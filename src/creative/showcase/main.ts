@@ -21,6 +21,7 @@ import { entries as cropsEntries } from '@/creative/crops/registry';
 import { entries as structuresEntries } from '@/creative/structures/registry';
 import { entries as creaturesEntries } from '@/creative/creatures/registry';
 import { entries as environmentsEntries } from '@/creative/environments/registry';
+import { unitEntries as environmentUnitEntries } from '@/creative/environments/units';
 import { makeScrubEntries } from './scrub';
 
 const LANE_LABELS: Record<string, string> = {
@@ -29,6 +30,7 @@ const LANE_LABELS: Record<string, string> = {
   c: 'Structures',
   d: 'Creatures & Atmosphere',
   e: 'Environments',
+  u: 'Environment Units',
 };
 
 interface TaggedEntry extends AssetEntry {
@@ -41,6 +43,7 @@ const allEntries: TaggedEntry[] = [
   ...structuresEntries.map((e) => ({ ...e, lane: 'c' })),
   ...creaturesEntries.map((e) => ({ ...e, lane: 'd' })),
   ...environmentsEntries.map((e) => ({ ...e, lane: 'e' })),
+  ...environmentUnitEntries.map((e) => ({ ...e, lane: 'u' })),
 ];
 
 // Merge QUERY (?only=…&mode=big) and HASH (#lane=b) params — both styles are
