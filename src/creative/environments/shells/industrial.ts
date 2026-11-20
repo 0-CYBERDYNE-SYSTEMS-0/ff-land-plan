@@ -1,12 +1,56 @@
 /**
  * Industrial shells — vertical-farm warehouse hall + container farm (A9/A10).
  * (Split from the former monolithic shells.ts — see shells/index.ts.)
+ *
+ * Craft notes: the container corrugation is a CONTINUOUS sheet (full-width
+ * cubes alternating ±0.35 outboard/inboard, so adjacent columns overlap and
+ * no background shows through) framed by proud top/bottom rails — the old
+ * narrow proud ribs left see-through gaps that read as an open cage. The
+ * warehouse layers base course / ribbed field / parapet cap, carries an
+ * interior column grid, truss diagonals + purlins, high-bay light fixtures
+ * with unlit warm glow and faint light volumes, and oil-stained floor
+ * dressing near the roll-up door. Both keep the dollhouse cutaway (near
+ * faces open toward the +X/+Z judged corner).
  */
 import * as THREE from 'three';
 import { PALETTE, Voxel, group, mixColor, rng } from '@/creative/voxel';
 import { weighted } from '../../structures/shared';
-import { T, paneMesh, solidMesh } from '../kit';
-import { explicitHeightVoxels, shellVoxels, spanBlocks, type ShellSpec } from './spec';
+import { T, glowMesh, paneMesh, solidMesh } from '../kit';
+import { explicitHeightVoxels, riseBlocks, shellVoxels, spanBlocks, type ShellSpec } from './spec';
+
+// --- local corten/steel tones (module-scope, PALETTE/T-derived) --------------
+
+// weathered shipping-container steel: one hue family, ridges lighter,
+// valleys deeper, rails framing darker, streaks near-black runoff
+const cortenField = T.rust;
+const cortenValley = mixColor(T.rust, T.rustDark, 0.55);
+const cortenRidge = mixColor(T.rustLight, T.rust, 0.4);
+const cortenRail = mixColor(T.rustDark, PALETTE.black, 0.18);
+const cortenStreak = mixColor(T.rustDark, PALETTE.black, 0.34);
+const cortenDoor = mixColor(T.rust, T.rustDark, 0.3);
+const cortenRoofA = mixColor(T.rust, PALETTE.gravelDark, 0.4);
+const cortenRoofB = mixColor(cortenRoofA, T.rustDark, 0.4);
+const plywoodLight = mixColor(PALETTE.wood, PALETTE.potato, 0.5);
+const plywoodDark = mixColor(PALETTE.woodDark, PALETTE.potato, 0.35);
+
+// warehouse cladding: blue-gray panel field with girts, base course, cap
+const whFieldA = T.panelDark;
+const whFieldB = mixColor(T.panelDark, PALETTE.charcoal, 0.22);
+const whFieldC = mixColor(T.panelDark, PALETTE.metalDark, 0.3);
+const whWainscot = mixColor(T.panelDark, PALETTE.black, 0.24);
+const whWainscotRib = mixColor(T.panelDark, PALETTE.black, 0.06);
+const whCap = mixColor(T.panelSeam, PALETTE.black, 0.25);
+const whColumn = mixColor(PALETTE.ironDark, T.panelSeam, 0.35);
+const whDiag = mixColor(PALETTE.iron, PALETTE.ironDark, 0.4);
+const whOil = mixColor(T.concrete, PALETTE.black, 0.42);
+const whWear = mixColor(T.concrete, PALETTE.black, 0.26);
+
+/**
+ * Clamp a sheet-cube center so its oversized block still honors the footprint
+ * (Box3 size must stay within half + ~0.05 m per side).
+ */
+const clampC = (v: number, half: number, s: number): number =>
+  Math.max(-(half + 0.45 - s / 2), Math.min(half + 0.45 - s / 2, v));
 
 // ---------------------------------------------------------------------------
 // Warehouse enclosure — 4.0 m dark far walls, roof trusses and skylights.
@@ -16,7 +60,9 @@ import { explicitHeightVoxels, shellVoxels, spanBlocks, type ShellSpec } from '.
 export function makeWarehouseShell(spec: ShellSpec): THREE.Object3D {
   const rand = rng(5501);
   const solid: Voxel[] = [];
+  const glow: Voxel[] = [];
   const skylight: Voxel[] = [];
+  const cone: Voxel[] = [];
   const { wV, dV, scale } = shellVoxels(spec);
   const hx = wV / 2;
   const hz = dV / 2;
@@ -25,21 +71,59 @@ export function makeWarehouseShell(spec: ShellSpec): THREE.Object3D {
   const st = wV + dV > 520 ? 3 : 2;
   const gx = spanBlocks(hx, st);
   const gz = spanBlocks(hz, st);
+  const rows = riseBlocks(H, st);
+  const sWallX = Math.max(gx.sp, rows.sp) * 1.06;
+  const sWallZ = Math.max(gz.sp, rows.sp) * 1.06;
+  const tieY = H * 0.825;
+  const chordY = H * 0.95;
 
-  // dark far walls with vertical seam columns every 12 voxels; rows are
-  // centered over 0..H so the parapet lands at the 4 m mark exactly
-  const panel = (i: number): number =>
-    i % 12 < st ? T.panelSeam : rand() < 0.06 ? mixColor(T.panelDark, PALETTE.black, 0.2) : T.panelDark;
-  const rowsH = Math.max(1, Math.round(H / st));
-  const stepH = H / rowsH;
-  const wallS = Math.max(st, stepH) * 1.06;
-  for (let iy = 0; iy < rowsH; iy++) {
-    const y = (iy + 0.5) * stepH;
-    for (let ix = 0; ix < gx.n; ix++)
-      solid.push({ x: gx.at(ix), y, z: -hz + st / 2, s: wallS, color: panel(ix) });
-    for (let iz = 1; iz < gz.n; iz++)
-      solid.push({ x: -hx + st / 2, y, z: gz.at(iz), s: wallS, color: panel(iz) });
+  // cladding tone per column: seams every 12 columns; between them a stable
+  // panel tone (per-column jitter reads as panel-to-panel variation, not noise)
+  const colTone: number[] = [];
+  for (let i = 0; i < Math.max(gx.n, gz.n); i++)
+    colTone.push(i % 12 < st ? T.panelSeam : weighted([[whFieldA, 0.6], [whFieldB, 0.28], [whFieldC, 0.12]], rand()));
+
+  const wallCube = (
+    axis: 'x' | 'z', along: number, y: number, plane: number, i: number, iy: number,
+    s: number, lastRow: boolean, halfAlong: number,
+  ): void => {
+    const seam = i % 12 < st;
+    const girt = !seam && iy % 5 === 4;
+    let color: number;
+    let size = s;
+    if (lastRow) {
+      color = whCap; // parapet cap course
+      size = s * 1.14;
+    } else if (y < 5) {
+      color = i % 2 === 0 ? whWainscot : whWainscotRib; // ribbed base course
+      size = s * 1.1;
+    } else if (seam || girt) {
+      color = T.panelSeam;
+      size = s * 1.1;
+    } else {
+      color = rand() < 0.08 ? mixColor(colTone[i], PALETTE.black, 0.25) : colTone[i];
+    }
+    // keep proud edge/cap compounds inside the footprint envelope
+    size = Math.min(size, 2 * (halfAlong + 0.45 - Math.abs(along)));
+    if (axis === 'x') solid.push({ x: along, y, z: plane, s: size, color });
+    else solid.push({ x: plane, y, z: along, s: size, color });
+  };
+
+  // far (-Z) long wall + far (-X) short wall; rows centered over 0..H so the
+  // parapet cap lands just past the H mark; end columns of each wall run
+  // full-height slightly proud so the cutaway edges read as finished corners
+  for (let iy = 0; iy < rows.n; iy++) {
+    const y = (iy + 0.5) * rows.sp;
+    for (let ix = 0; ix < gx.n; ix++) {
+      const edge = ix === 0 || ix === gx.n - 1;
+      wallCube('x', gx.at(ix), y, -hz + st / 2, ix, iy, edge ? sWallX * 1.13 : sWallX, iy === rows.n - 1, hx);
+    }
+    for (let iz = 0; iz < gz.n; iz++) {
+      const edge = iz === 0 || iz === gz.n - 1;
+      wallCube('z', gz.at(iz), y, -hx + st / 2, iz, iy, edge ? sWallZ * 1.13 : sWallZ, iy === rows.n - 1, hz);
+    }
   }
+
   // concrete curb + safety yellow curb line at the wall bases
   for (let ix = 0; ix < gx.n; ix++) {
     const x = gx.at(ix);
@@ -52,63 +136,198 @@ export function makeWarehouseShell(spec: ShellSpec): THREE.Object3D {
     solid.push({ x: -hx + 1.4, y: 2.3, z, s: 1.6, color: T.tape });
   }
 
-  // roof trusses spanning X at intervals — beams + king posts, NO ceiling
-  const tieY = H * 0.825;
-  const chordY = H * 0.95;
-  const postY0 = H * 0.84;
-  const postY1 = H * 0.95;
-  const trussStep = Math.max(24, Math.round(dV / 8));
+  // interior column grid hugging both far walls — H-section read (two flange
+  // lines) with a safety-yellow bumper wrap and a cap plate at the truss tie
+  if (Math.min(wV, dV) >= 24) {
+    const nc = Math.max(2, Math.min(6, Math.round(wV / 22)));
+    for (let i = 0; i < nc; i++) {
+      const cx = -hx * 0.62 + (1.24 * hx * i) / Math.max(1, nc - 1);
+      for (const off of [-0.85, 0.85])
+        for (let y = 1.2; y <= tieY - 1; y += 1.6)
+          solid.push({ x: cx, y, z: -hz + 3.2 + off, s: 1.3, color: y < 4.2 ? T.tape : whColumn });
+      solid.push({ x: cx, y: tieY - 0.6, z: -hz + 3.2, s: 2.1, color: mixColor(whColumn, PALETTE.black, 0.25) });
+    }
+    const nc2 = Math.max(2, Math.min(6, Math.round(dV / 22)));
+    for (let i = 0; i < nc2; i++) {
+      const cz = -hz * 0.62 + (1.24 * hz * i) / Math.max(1, nc2 - 1);
+      for (const off of [-0.85, 0.85])
+        for (let y = 1.2; y <= tieY - 1; y += 1.6)
+          solid.push({ x: -hx + 3.2 + off, y, z: cz, s: 1.3, color: y < 4.2 ? T.tape : whColumn });
+      solid.push({ x: -hx + 3.2, y: tieY - 0.6, z: cz, s: 2.1, color: mixColor(whColumn, PALETTE.black, 0.25) });
+    }
+  }
+
+  // roof trusses spanning X at intervals — bottom tie + top chord + king
+  // posts + alternating diagonal web members, NO ceiling
+  const trussStep = Math.max(14, Math.round(dV / 5));
   for (let z = -hz + trussStep; z < hz - 4; z += trussStep) {
     for (let x = -hx + 3; x <= hx - 3; x += 2.4)
       solid.push({ x, y: tieY, z, s: 2.4, color: T.galvDark }); // bottom tie
     for (let x = -hx + 6; x <= hx - 6; x += 3)
       solid.push({ x, y: chordY, z, s: 1.8, color: mixColor(PALETTE.metal, PALETTE.metalDark, 0.4) }); // top chord
     for (const px of [-hx * 0.5, 0, hx * 0.5])
-      for (let y = postY0; y < postY1; y += 1.6)
+      for (let y = tieY + 1.2; y < chordY; y += 1.6)
         solid.push({ x: px, y, z, s: 1.5, color: PALETTE.iron }); // king posts
+    // diagonal web: rising/falling members alternate per panel
+    let panel = 0;
+    for (let x = -hx + 6; x < hx - 8; x += 6) {
+      const rising = panel % 2 === 0;
+      for (let t = 0.15; t < 1; t += 0.22) {
+        const yy = rising ? tieY + (chordY - tieY) * t : chordY - (chordY - tieY) * t;
+        solid.push({ x: x + 6 * t, y: yy, z, s: 1.35, color: whDiag });
+      }
+      panel++;
+    }
   }
 
-  // dashed floor tape lines marking the aisle
-  for (const lx of [-hx * 0.28, hx * 0.42]) {
-    if (Math.abs(lx) > hx - 4) continue;
-    for (let z = -hz + 4; z <= hz - 4; z += 2.2)
-      solid.push({ x: lx, y: 0.45, z, s: 0.85, color: T.tape });
-  }
+  // purlins across the trusses (Z runs) carry the skylight strips
+  if (Math.min(wV, dV) >= 12)
+    for (const px of [-hx * 0.62, -hx * 0.21, hx * 0.21, hx * 0.62])
+      for (let z = -hz + 3; z <= hz - 3; z += 2.2)
+        solid.push({ x: px, y: chordY + 1, z, s: 1.5, color: T.galvDark });
 
-  // translucent skylight strips in the truss bays — low-opacity panes so the
-  // open top reads as a glazed hall roof instead of a sky hole at obliques
-  const skyS = Math.max(2.2, st * 1.1);
+  // translucent skylight strips in the truss bays — continuous sheets (sizes
+  // overlap the step) so the roof reads glazed, not perforated
+  const skyStep = Math.max(2.2, st * 1.1);
   for (let z = -hz + trussStep / 2; z < hz - 2; z += trussStep)
-    for (let x = -hx + 4; x <= hx - 4; x += skyS * 1.15)
-      skylight.push({ x, y: chordY, z, s: skyS, color: T.glassPane });
+    for (let x = -hx + 4; x <= hx - 4; x += skyStep)
+      skylight.push({ x, y: chordY + 1, z, s: skyStep * 1.1, color: T.glassPane });
 
-  // roll-up door on the far (-X) wall: slat curtain between proud guide
-  // tracks and bottom seal (curtain span clamped inside shallow walls)
+  // high-bay light fixtures hanging from the top chord: cable, dark pan,
+  // hot warm core + dimmer skirt (unlit glow), and a faint widening light
+  // volume below so the glow pools toward the floor without any real light
+  if (Math.min(wV, dV) >= 20) {
+    const nx = Math.max(2, Math.min(4, Math.round(wV / 24)));
+    const nz = Math.max(2, Math.min(4, Math.round(dV / 26)));
+    const fu = Math.max(1.5, Math.min(3.2, Math.min(wV, dV) * 0.055));
+    for (let i = 0; i < nx; i++)
+      for (let j = 0; j < nz; j++) {
+        const fx = -hx * 0.58 + (1.16 * hx * i) / Math.max(1, nx - 1) + (rand() - 0.5) * 1.2;
+        const fz = -hz * 0.55 + (1.1 * hz * j) / Math.max(1, nz - 1) + (rand() - 0.5) * 1.2;
+        const hangY = tieY - 2.2 - rand() * 1.2;
+        for (let y = chordY - 0.6; y > hangY + fu * 0.5; y -= 1.4)
+          solid.push({ x: fx, y, z: fz, s: 0.6, color: T.pipeBlack }); // cable run
+        solid.push({ x: fx, y: hangY + fu * 0.5, z: fz, s: fu * 0.5, color: T.pipeBlack });
+        solid.push({ x: fx, y: hangY, z: fz, s: fu * 1.15, color: mixColor(T.panelSeam, PALETTE.metalDark, 0.35) });
+        glow.push({ x: fx, y: hangY - fu * 0.42, z: fz, s: fu * 0.95, color: T.glowWarmHot });
+        for (const [ox, oz] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as Array<[number, number]>)
+          glow.push({ x: fx + ox * fu * 0.55, y: hangY - fu * 0.42, z: fz + oz * fu * 0.55, s: fu * 0.55, color: T.glowWarm });
+        // two faint widening slabs just under the pan suggest the light volume
+        // without reading as glass shelves in the empty hall
+        const ringY = [hangY - fu * 1.5, hangY - fu * 3.4];
+        const ringS = [fu * 1.6, fu * 2.5];
+        for (let k = 0; k < 2; k++) {
+          if (ringY[k] < 3.4) break;
+          const ss = Math.min(ringS[k], 2 * Math.min(hx - Math.abs(fx), hz - Math.abs(fz)) - 1.5);
+          if (ss > 1.2) cone.push({ x: fx, y: ringY[k], z: fz, s: ss, color: PALETTE.glass });
+        }
+      }
+  }
+
+  // roll-up door on the far (-X) wall: ribbed slat curtain, safety-yellow
+  // frame posts + lintel, drum hood above, guide tracks, motor with a green
+  // power LED, bottom seal
   const doorW = Math.max(6, Math.min(18, Math.round(dV * 0.26)));
   const doorHalf = Math.min(doorW / 2, hz - 1.2);
-  const doorTop = Math.min(24, H - 4);
-  if (doorTop > 4) {
-    for (let y = 3.5; y <= doorTop; y += 2)
-      for (let z = -doorHalf + 1; z <= doorHalf - 1; z += 1.8)
-        solid.push({ x: -hx + 2.2, y, z, s: 1.95, color: y % 6 < 2 ? T.galvDark : PALETTE.metal });
+  const doorTop = Math.min(Math.round(H * 0.6), H - 4);
+  if (doorTop > 4 && Math.min(wV, dV) >= 12) {
+    let slat = 0;
+    for (let y = 3.5; y <= doorTop; y += 2.2, slat++)
+      for (let z = -doorHalf + 1; z <= doorHalf - 1; z += 1.9)
+        solid.push({
+          x: -hx + 2.2 + (slat % 2) * 0.12, y, z, s: 1.95,
+          color: slat % 2 === 0 ? PALETTE.metal : T.galvDark,
+        });
     for (let z = -doorHalf + 0.8; z <= doorHalf - 0.8; z += 1.6)
       solid.push({ x: -hx + 2.4, y: 2.8, z, s: 1.7, color: T.panelSeam }); // bottom seal
-    for (const gz of [-doorHalf - 0.6, doorHalf + 0.6])
+    for (const tz of [-doorHalf - 0.6, doorHalf + 0.6])
       for (let y = 2; y <= doorTop + 2.5; y += 1.7)
-        solid.push({ x: -hx + 2.7, y, z: gz, s: 1.05, color: PALETTE.metalDark });
+        solid.push({ x: -hx + 2.7, y, z: tz, s: 1.05, color: PALETTE.metalDark });
+    // safety-yellow frame posts + lintel beam
+    for (const fz of [-doorHalf - 1.7, doorHalf + 1.7])
+      for (let y = 1.2; y <= doorTop + 1.2; y += 1.7)
+        solid.push({ x: -hx + 2.3, y, z: fz, s: 1.25, color: T.tape });
+    for (let z = -doorHalf - 1.7; z <= doorHalf + 1.7; z += 1.7)
+      solid.push({ x: -hx + 2.3, y: doorTop + 1.3, z, s: 1.3, color: T.tape });
+    // drum hood over the curtain
+    for (let z = -doorHalf - 0.5; z <= doorHalf + 0.5; z += 1.9)
+      solid.push({ x: -hx + 2.4, y: doorTop + 2.6, z, s: 2, color: T.panelSeam });
+    for (const ez of [-doorHalf - 0.8, doorHalf + 0.8])
+      solid.push({ x: -hx + 2.4, y: doorTop + 2.6, z: ez, s: 2.4, color: whCap });
+    // motor box + power LED beside the door
+    const mz = Math.min(doorHalf + 3.4, hz - 1.5);
+    solid.push({ x: -hx + 2.6, y: doorTop - 1.6, z: mz, s: 2.2, color: mixColor(PALETTE.ironDark, PALETTE.black, 0.2) });
+    solid.push({ x: -hx + 2.6, y: doorTop - 3, z: mz, s: 1.4, color: PALETTE.metalDark });
+    glow.push({ x: -hx + 2.6, y: doorTop - 3, z: mz + 0.8, s: 0.55, color: T.ledGreen });
+    // hazard chevrons on the wall base beside the door opening
+    for (let k = 0; k < 4; k++)
+      for (const side of [-1, 1]) {
+        const cz = side * (doorHalf + 2.6 + k * 1.4);
+        if (Math.abs(cz) > hz - 1.5) continue;
+        solid.push({ x: -hx + 1.9, y: 1.3, z: cz, s: 1.1, color: k % 2 === 0 ? T.tape : PALETTE.black });
+      }
+    // dashed safety landing outline in front of the door
+    const landX0 = -hx + 4;
+    const landX1 = Math.min(-hx + 13, -hx * 0.3);
+    for (let z = -doorHalf - 2.5; z <= doorHalf + 2.5; z += 2.2) {
+      solid.push({ x: landX0, y: 1.9, z, s: 0.85, color: T.tape });
+      solid.push({ x: landX1, y: 1.9, z, s: 0.85, color: T.tape });
+    }
+    for (let x = landX0; x <= landX1; x += 2.2) {
+      solid.push({ x, y: 1.9, z: -doorHalf - 2.5, s: 0.85, color: T.tape });
+      solid.push({ x, y: 1.9, z: doorHalf + 2.5, s: 0.85, color: T.tape });
+    }
   }
-  return group([solidMesh(solid), paneMesh(skylight, 0.25, PALETTE.glass)]);
+
+  // floor dressing — oil stains, tire wear tracks from the door, dashed
+  // aisle tape (line positions pinned by the warehouse diorama composition)
+  if (Math.min(wV, dV) >= 24) {
+    for (let z = -hz + 4; z <= hz - 4; z += 2.2) {
+      solid.push({ x: -hx * 0.28, y: 1.9, z, s: 0.85, color: T.tape });
+      solid.push({ x: hx * 0.42, y: 1.9, z, s: 0.85, color: T.tape });
+    }
+    // tire wear tracks rolling in from the roll-up door
+    for (let x = -hx + 4; x <= -hx + 26; x += 1.3)
+      for (const tz of [-2.6, 2.6])
+        if (rand() < 0.78)
+          solid.push({ x, y: 1.45, z: tz, s: 0.9, color: whWear });
+    // oil patches near the door (deterministic blobs)
+    for (const [px, pz, r] of [[-hx + 9, -6, 2.6], [-hx + 14, 3, 3.2], [-hx + 6, 8, 2.1]] as Array<[number, number, number]>) {
+      const n = 6 + Math.floor(rand() * 6);
+      for (let k = 0; k < n; k++) {
+        const a = rand() * Math.PI * 2;
+        const rr = rand() * r;
+        solid.push({ x: px + Math.cos(a) * rr, y: 1.5, z: pz + Math.sin(a) * rr, s: 1.05, color: rand() < 0.3 ? whWear : whOil });
+      }
+    }
+  }
+
+  return group([
+    solidMesh(solid),
+    glowMesh(glow),
+    paneMesh(cone, 0.09, mixColor(T.glowWarm, PALETTE.glass, 0.4)),
+    paneMesh(skylight, 0.45, mixColor(PALETTE.glass, PALETTE.white, 0.35)),
+  ]);
 }
 
 // ---------------------------------------------------------------------------
 // Container-farm shell — corrugated ISO box oriented along its long X
-// dimension. Dollhouse cutaway on the near faces: the far (-Z) long wall is
-// solid corrugated steel, the far (-X) short end is solid with lock rods,
-// the near (+Z) long wall is cut to base/roof bands, and the near (+X) short
-// end carries the door frame + one swung leaf. Vertical corrugation ribs run
-// the full length of both long walls — the ISO signature. Corner castings
-// and fork pockets are integral shell details (A10).
+// dimension. Dollhouse cutaway on the near faces: the far (-Z) long wall and
+// the far (-X) short end are solid corrugated steel, the near (+Z) long wall
+// is cut to its bottom/top rails plus corner returns, and the near (+X) short
+// end is a full ISO door pair (lock rods, cam handles, hinges, painted
+// number-panel decals). The corrugation is a continuous sheet — full-width
+// cubes alternate ±0.35 outboard/inboard so columns overlap and the wall
+// never reads as an open cage — framed by proud bottom/top rails, chunky
+// corner castings, a corrugated roof over a plywood floor (A10).
 // ---------------------------------------------------------------------------
+
+/** Per-column corrugation + weathering state, decided once for coherence. */
+interface CorrCol {
+  ridge: boolean;
+  streakLen: number;
+  scuff: boolean;
+}
 
 export function makeContainerShell(spec: ShellSpec): THREE.Object3D {
   const rand = rng(5601);
@@ -118,114 +337,212 @@ export function makeContainerShell(spec: ShellSpec): THREE.Object3D {
   const hz = dV / 2;
   // Wall height follows the saved usable height when present (5-voxel clamp).
   const H = explicitHeightVoxels(spec, 5) ?? Math.max(5, Math.round(26 * scale));
-  const st = 2;
+  const st = wV + dV > 520 ? 3 : 2;
+  const sheetStep = wV * dV > 60000 ? 4 : st; // roof/floor sheets block up on big canvases
   const gx = spanBlocks(hx, st);
   const gz = spanBlocks(hz, st);
-  const gyN = Math.max(1, Math.round(H / st));
-  const gySp = H / gyN;
+  const rows = riseBlocks(H, st);
+  const nRows = rows.n;
 
-  const rustTone = (): number =>
-    weighted([[T.rust, 0.5], [T.rustDark, 0.28], [T.rustLight, 0.14], [PALETTE.woodDark, 0.08]], rand());
-  // corrugation: alternating proud ridge columns read as vertical ribs.
-  // On long walls the ribs run along Z (perpendicular to the long X axis),
-  // emphasising the ISO length; on short ends they run along X.
-  const corrugZ = (z: number, y: number, x: number, ridge: boolean): void => {
-    solid.push({
-      z: z + (ridge ? Math.sign(z) * 0.35 : 0), y, x,
-      s: ridge ? 1.35 : 1.7,
-      color: ridge ? rustTone() : mixColor(T.rustDark, PALETTE.black, 0.12),
-    });
-  };
-  const corrugX = (x: number, y: number, z: number, ridge: boolean): void => {
-    solid.push({
-      x: x + (ridge ? Math.sign(x) * 0.35 : 0), y, z,
-      s: ridge ? 1.35 : 1.7,
-      color: ridge ? rustTone() : mixColor(T.rustDark, PALETTE.black, 0.12),
-    });
+  const colState = (n: number): CorrCol[] => {
+    const out: CorrCol[] = [];
+    for (let i = 0; i < n; i++)
+      out.push({
+        ridge: i % 2 === 0,
+        streakLen: rand() < 0.24 ? 2 + Math.floor(rand() * 4) : 0,
+        scuff: rand() < 0.2,
+      });
+    return out;
   };
 
-  // far (-Z) long wall: full corrugated, vertical ribs running along X
-  for (let ix = 0; ix < gx.n; ix++)
-    for (let iy = 0; iy < gyN; iy++) {
-      const x = gx.at(ix);
-      const y = (iy + 0.5) * gySp;
-      corrugX(x, y, -hz + st / 2, ix % 2 === 0);
-    }
-  // far (-X) short end: full corrugated + lock rods
-  for (let iz = 0; iz < gz.n; iz++)
-    for (let iy = 0; iy < gyN; iy++) {
-      const z = gz.at(iz);
-      const y = (iy + 0.5) * gySp;
-      corrugZ(z, y, -hx + st / 2, iz % 2 === 0);
-    }
-  if (wV >= 20) {
-    for (const rz of [-hz + 3, -hz + 6, hz - 6, hz - 3])
-      for (let y = 1; y <= H - 1; y += 1.6)
-        solid.push({ x: -hx + 0.35, y, z: rz, s: 0.8, color: mixColor(PALETTE.metal, PALETTE.metalDark, 0.4) });
-    for (const rz of [-hz + 3, -hz + 6, hz - 6, hz - 3]) {
-      solid.push({ x: -hx + 0.35, y: 3.5, z: rz, s: 1.0, color: PALETTE.ironDark });
-      solid.push({ x: -hx + 0.35, y: H - 3.5, z: rz, s: 1.0, color: PALETTE.ironDark });
-    }
-  }
+  /** Sheet tone: corten field, runoff streaks under the top rail, scuffed base. */
+  const sheetTone = (c: CorrCol, iy: number): number => {
+    const fromTop = nRows - 1 - iy;
+    if (c.streakLen > 0 && fromTop < c.streakLen) return cortenStreak;
+    if (c.scuff && iy === 0) return mixColor(T.rustLight, T.rust, 0.3);
+    return c.ridge ? cortenRidge : rand() < 0.3 ? cortenValley : cortenField;
+  };
 
-  // near (+Z) long wall cut away: keep a base band, a roof band and a far
-  // corner return so the box still reads as a container from the near side
-  for (let ix = 0; ix < gx.n; ix++) {
-    const x = gx.at(ix);
-    for (let iy = 0; iy < 2; iy++)
-      corrugX(x, (iy + 0.5) * st, hz - st / 2, ix % 2 === 0);
-    for (let iy = Math.floor((H - 4) / st); iy < H / st; iy++)
-      corrugX(x, (iy + 0.5) * st, hz - st / 2, ix % 2 === 0);
-  }
-  // far corner return on the near long wall
-  for (let iy = 0; iy < gyN; iy++)
-    for (let iz = 0; iz < 3; iz++) {
-      const z = Math.min(-hz + (iz + 0.5) * st, hz - 0.4);
-      corrugX(-hx + st / 2, (iy + 0.5) * gySp, z, iz % 2 === 0);
-    }
-
-  // near (+X) short end: door frame + one leaf swung open inward
-  const doorHalf = Math.min(3, dV / 4);
-  for (const dz of [-doorHalf, doorHalf])
-    for (let y = 0.6; y <= H; y += 1.5)
-      solid.push({ x: hx - 1.2, y, z: dz, s: 1.7, color: mixColor(T.rustDark, PALETTE.black, 0.1) });
-  for (let z = -doorHalf; z <= doorHalf; z += 1.8)
-    solid.push({ x: hx - 1.2, y: H + 0.4, z, s: 1.8, color: mixColor(T.rustDark, PALETTE.black, 0.1) });
-  // swung door leaf: corrugated panel rotated inward along the -Z side
-  if (dV >= 10) {
-    for (let iz = 0; iz < Math.min(10, dV - 2) / st; iz++)
-      for (let iy = 0; iy < H / st; iy++) {
-        const z = Math.min(-doorHalf + 0.6 + (iz + 0.5) * st, hz - st / 2);
-        const y = (iy + 0.5) * st;
-        corrugZ(z, y, hx - 1.2 - (iz + 0.5) * st * 0.4, iz % 2 === 0);
+  /**
+   * One continuous corrugated wall face: full-width cubes (spacing = sp, so
+   * neighbors overlap — zero see-through gaps) alternating ±0.35 toward the
+   * outward normal; bottom/top rows swap to proud dark rails. `along` picks
+   * the axis the wall runs along; `plane` is the base wall offset.
+   */
+  const corrWall = (
+    cols: CorrCol[],
+    axis: 'x' | 'z',
+    plane: number,
+    outward: number,
+    tone: (c: CorrCol, iy: number, along: number) => number,
+    railTone: (c: CorrCol, iy: number, along: number) => number,
+    railRows = 2,
+  ): void => {
+    const sp = axis === 'x' ? gx.sp : gz.sp;
+    const at = axis === 'x' ? gx.at : gz.at;
+    for (let iy = 0; iy < nRows; iy++) {
+      const y = (iy + 0.5) * rows.sp;
+      const isRail = iy < railRows || iy >= nRows - railRows;
+      for (let i = 0; i < cols.length; i++) {
+        const c = cols[i];
+        const off = isRail ? railOff * outward : (c.ridge ? 0.35 : -0.35) * outward;
+        const size = isRail ? sp * 1.24 : sp * 1.08;
+        const color = isRail ? railTone(c, iy, at(i)) : tone(c, iy, at(i));
+        if (axis === 'x') solid.push({ x: at(i), y, z: plane + off, s: size, color });
+        else solid.push({ x: plane + off, y, z: at(i), s: size, color });
       }
+    }
+  };
+
+  // corrugation states shared by both long walls so ribs stay phase-aligned
+  const wallCols = colState(gx.n);
+  const endCols = colState(gz.n);
+  const doorCols = colState(gz.n);
+
+  const plainTone = (c: CorrCol, iy: number, _along: number): number => sheetTone(c, iy);
+  // door leaves keep the corrugation rhythm but a step darker/cleaner than
+  // the weathered side walls, so the door pair reads as a distinct assembly
+  const doorTone = (c: CorrCol): number =>
+    c.ridge ? mixColor(cortenDoor, cortenRidge, 0.45) : mixColor(cortenDoor, cortenValley, 0.45);
+  const railOff = st >= 3 ? 0.12 : 0.2;
+
+  // forklift pockets read as black slots IN the bottom rail face (same
+  // plane as the rail cubes — a replacement tone, never coplanar geometry)
+  const isPocket = (along: number, iy: number): boolean =>
+    iy < 2 && (along >= -hx + 4 && along <= -hx + 9 || along >= -hx + 12 && along <= -hx + 17);
+  const wallTone = (c: CorrCol, iy: number, along: number): number =>
+    isPocket(along, iy) ? PALETTE.black : sheetTone(c, iy);
+  const pocketRailTone = (_c: CorrCol, iy: number, along: number): number =>
+    isPocket(along, iy) ? PALETTE.black : cortenRail;
+
+  // far (-Z) long wall (carries the pockets) + far (-X) short end
+  corrWall(wallCols, 'x', -hz + st / 2, -1, wallTone, pocketRailTone);
+  corrWall(endCols, 'z', -hx + st / 2, -1, plainTone, plainTone);
+
+  // near (+Z) long wall cut away: keep bottom/top rails + corner returns so
+  // the box still closes visually from the near side (outward = +Z)
+  for (let iy = 0; iy < nRows; iy++) {
+    const y = (iy + 0.5) * rows.sp;
+    const isRail = iy < 2 || iy >= nRows - 2;
+    for (let i = 0; i < gx.n; i++) {
+      const c = wallCols[i];
+      const isReturn = i < 3 || i >= gx.n - 3;
+      if (!isRail && !isReturn) continue;
+      const off = isRail ? railOff : c.ridge ? 0.35 : -0.35;
+      solid.push({
+        x: gx.at(i), y, z: hz - st / 2 + off,
+        s: isRail ? gx.sp * 1.24 : gx.sp * 1.08,
+        color: isRail ? pocketRailTone(c, iy, gx.at(i)) : sheetTone(c, iy),
+      });
+    }
   }
 
-  // roof rim + corrugated roof strip along the far edge
-  for (let ix = 0; ix < gx.n; ix++)
-    for (let iz = 0; iz < gz.n; iz++) {
-      const x = Math.max(-hx + 0.8, Math.min(hx - 0.8, gx.at(ix)));
-      const z = Math.max(-hz + 0.8, Math.min(hz - 0.8, gz.at(iz)));
-      const edge = iz < 2 || ix < 2 || ix >= gx.n - 2;
-      if (!edge) continue;
-      solid.push({ x, y: H + 1, z, s: st * 1.06, color: mixColor(T.rustDark, PALETTE.black, 0.15) });
+  // near (+X) short end: recessed ISO door pair — perimeter rails + corner
+  // frame columns stay on the end-wall plane, the corrugated leaves sit
+  // ~0.8 voxels deeper (the authentic door reveal), split by a dark center gap
+  const leafPlane = hx - st / 2 - 0.8;
+  for (let iy = 0; iy < nRows; iy++) {
+    const y = (iy + 0.5) * rows.sp;
+    const isRail = iy < 2 || iy >= nRows - 2;
+    for (let i = 0; i < gz.n; i++) {
+      const c = doorCols[i];
+      const z = gz.at(i);
+      const isEdge = i < 2 || i >= gz.n - 2;
+      if (isRail || isEdge) {
+        const off = isRail ? railOff : c.ridge ? 0.35 : -0.35;
+        solid.push({
+          x: hx - st / 2 + off, y, z,
+          s: isRail ? gz.sp * 1.24 : gz.sp * 1.08,
+          color: isRail ? cortenRail : sheetTone(c, iy),
+        });
+      } else {
+        const gap = Math.abs(z) < gz.sp;
+        solid.push({
+          x: leafPlane + (c.ridge ? 0.35 : -0.35), y, z,
+          s: gz.sp * 1.08,
+          color: gap ? mixColor(cortenStreak, PALETTE.black, 0.3) : doorTone(c),
+        });
+      }
     }
-
-  // corner castings at all four corners (top + bottom), slightly proud but
-  // kept inside the footprint envelope
-  for (const [px, pz] of [[-hx + 0.45, -hz + 0.45], [hx - 0.45, -hz + 0.45], [-hx + 0.45, hz - 0.45], [hx - 0.45, hz - 0.45]] as Array<[number, number]>)
-    for (const py of [1.5, H - 1.5]) {
-      solid.push({ x: px, y: py, z: pz, s: 1.8, color: mixColor(T.rustDark, PALETTE.black, 0.25) });
-      solid.push({ x: px, y: py, z: pz + (pz < 0 ? -0.2 : 0.2), s: 0.9, color: PALETTE.black });
-    }
-
-  // forklift pockets in the base rail of the far end
-  if (wV >= 20) {
-    for (const fz of [-hz + dV * 0.28, -hz + dV * 0.62])
-      for (let x = -hx; x <= -hx + 2.4; x += 1.6)
-        for (let y = 1.2; y <= 3.4; y += 1.6)
-          solid.push({ x: Math.max(x, -hx + 0.3), y, z: fz, s: 1.5, color: PALETTE.black });
   }
+
+  // door hardware: 4 vertical lock rods with cam handles + keepers, hinges
+  // at both leaf edges, painted number-panel decals — all proud of the leaf
+  // ridges but still inside the footprint envelope
+  if (hz >= 8 && gz.n >= 8) {
+    const ridgeFace = leafPlane + 0.35 + gz.sp * 0.54;
+    const rodX = ridgeFace + 0.3 - 0.4;
+    const rodMetal = mixColor(PALETTE.metal, PALETTE.metalDark, 0.25);
+    for (const rz of [hz * 0.3, hz * 0.68, -hz * 0.3, -hz * 0.68]) {
+      for (let y = 2.4; y <= H - 1.6; y += 1.35)
+        solid.push({ x: rodX, y, z: rz, s: 0.85, color: rodMetal });
+      solid.push({ x: rodX, y: H * 0.42, z: rz, s: 0.95, color: PALETTE.iron }); // cam handle
+      for (const ky of [4, H - 4])
+        solid.push({ x: rodX, y: ky, z: rz, s: 1, color: mixColor(PALETTE.iron, PALETTE.metalDark, 0.3) }); // keepers
+    }
+    for (const edge of [-(hz - 2.2), hz - 2.2])
+      for (const hy of [3.5, H * 0.5, H - 3.5])
+        solid.push({ x: rodX + 0.1, y: hy, z: edge, s: 1.1, color: mixColor(PALETTE.iron, PALETTE.metalDark, 0.2) });
+    // painted door number panel (pale plate + dark digit blocks) + small red plate
+    const pz0 = -hz * 0.78;
+    for (let dz = 0; dz < 4; dz++)
+      for (let dy = 0; dy < 3; dy++)
+        solid.push({ x: rodX + 0.05, y: H - 4.6 - dy * 0.55, z: pz0 + dz * 0.55, s: 0.5, color: mixColor(PALETTE.woolWhite, PALETTE.white, 0.4) });
+    for (let d = 0; d < 3; d++)
+      solid.push({ x: rodX + 0.09, y: H - 5.5, z: pz0 + 0.6 + d * 0.55, s: 0.38, color: PALETTE.black });
+    for (let dz = 0; dz < 2; dz++)
+      for (let dy = 0; dy < 2; dy++)
+        solid.push({ x: rodX + 0.05, y: H - 8.4 - dy * 0.5, z: hz * 0.45 + dz * 0.5, s: 0.45, color: mixColor(PALETTE.chickenRed, PALETTE.white, 0.25) });
+  }
+
+  // corrugated roof sheet + transverse rib hints (corrugation runs across
+  // the width, repeating along the length — the plan-view ISO signature);
+  // ribs ride just proud of the sheet so they survive the sheet's thickness.
+  // Weathering is decided per COLUMN (full-length streaks), never per cube —
+  // per-cube patches read as confetti from above.
+  {
+    const s = sheetStep * 1.06;
+    const ribS = sheetStep * 0.7;
+    const ribY = H + 0.8 + s / 2 + 0.25 - ribS / 2;
+    for (let x = -hx + 0.8; x <= hx - 0.8; x += sheetStep) {
+      const xc = clampC(x, hx, s);
+      const rib = Math.round((x + hx) / sheetStep) % 4 === 2;
+      const streak = rand() < 0.12;
+      const base = rib ? cortenRoofB : rand() < 0.3 ? mixColor(cortenRoofA, cortenRoofB, 0.5) : cortenRoofA;
+      for (let z = -hz + 0.8; z <= hz - 0.8; z += sheetStep) {
+        const zc = clampC(z, hz, s);
+        solid.push({ x: xc, y: H + 0.8, z: zc, s, color: streak ? cortenStreak : base });
+      }
+      if (rib)
+        for (let z = -hz + 0.8; z <= hz - 0.8; z += sheetStep)
+          solid.push({
+            x: xc, y: ribY, z: clampC(z, hz, ribS), s: ribS,
+            color: mixColor(base, cortenRidge, 0.35),
+          });
+    }
+  }
+
+  // plywood floor slab — sits just proud of the diorama floor plate (real
+  // containers carry their floor on the bottom rails), plank-striped
+  {
+    const s = sheetStep * 1.06;
+    for (let x = -hx + 2.5; x <= hx - 2.5; x += sheetStep) {
+      const stripe = Math.floor((x + hx) / 4) % 2 === 0;
+      for (let z = -hz + 2.5; z <= hz - 2.5; z += sheetStep)
+        solid.push({
+          x, y: 1.2, z, s,
+          color: rand() < 0.15 ? plywoodDark : stripe ? plywoodLight : mixColor(plywoodLight, plywoodDark, 0.4),
+        });
+    }
+  }
+
+  // chunky corner castings at all eight corners with dark void detail
+  for (const sx of [-1, 1])
+    for (const sz of [-1, 1])
+      for (const py of [1.7, H + 0.6]) {
+        solid.push({ x: sx * (hx - 0.85), y: py, z: sz * (hz - 0.85), s: 2.5, color: mixColor(cortenRail, PALETTE.black, 0.25) });
+        solid.push({ x: sx * (hx - 0.5), y: py, z: sz * (hz - 0.5), s: 1, color: PALETTE.black });
+      }
 
   return group([solidMesh(solid)]);
 }
