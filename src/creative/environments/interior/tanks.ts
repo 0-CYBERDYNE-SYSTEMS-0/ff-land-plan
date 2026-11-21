@@ -22,9 +22,9 @@ const TANK = T.tankBlue;
 const TANK_DK = T.tankBlueDark;
 const TANK_LT = mixColor(T.tankBlue, PALETTE.waterLight, 0.38);
 const STEEL = PALETTE.metal;
-const STEEL_LT = mixColor(PALETTE.metal, PALETTE.white, 0.5);
 const STEEL_DK = PALETTE.ironDark;
 const PIPE = T.pipeBlack;
+const HOSE = mixColor(PALETTE.metalDark, PALETTE.iron, 0.5); // two steps off void black
 const BRASS = PALETTE.copper;
 const WHEEL_RED = mixColor(PALETTE.chickenRed, PALETTE.flowerRed, 0.5);
 const GALV = T.galvDark;
@@ -110,6 +110,11 @@ function valveWheel(out: Voxel[], x: number, y: number, z: number, scale = 1): v
 }
 
 const near = (v: number, t: number) => Math.abs(v - t) < 0.55;
+
+/** Snap an angle to its octagon facet centre — one cast tone per side. */
+function facet(a: number): number {
+  return Math.round(a / (Math.PI / 4)) * (Math.PI / 4);
+}
 
 /** Solid body + any unlit glow LEDs, as one fresh group. */
 function vessel(solid: Voxel[], glow: Voxel[]): THREE.Object3D {
@@ -220,21 +225,26 @@ export function makeSwirlFilter(): THREE.Object3D {
   const RB = 3.0; // body radius
   const BODY0 = 4.6;
   const BODY1 = 11.6;
-  const TIP = 1.5; // cone tip drain height
+  const TIP = 2.6; // cone tip height — drains via a pipe into the offset bucket
+  // frame steel one value lighter than ironDark — the inlet stand must read
+  // as built structure, not the darkest mass in the piece
+  const POST = mixColor(PALETTE.ironDark, PALETTE.metal, 0.45);
+  const WIRE = mixColor(PALETTE.metal, PALETTE.ironDark, 0.35); // bucket bail wire
 
-  // three splayed legs with floor pads (cone clears the sludge bucket below)
+  // three chunky splayed legs (flange-tone steel, not dark sticks) with pads
   for (const la of [Math.PI / 2, Math.PI / 2 + 2.094, Math.PI / 2 + 4.189]) {
-    pipeRun(solid, Math.cos(la) * 2.5, 3.4, Math.sin(la) * 2.5, Math.cos(la) * 3.9, 0.5, Math.sin(la) * 3.9, 0.7, STEEL_DK);
+    pipeRun(solid, Math.cos(la) * 2.5, 3.4, Math.sin(la) * 2.5, Math.cos(la) * 3.9, 0.5, Math.sin(la) * 3.9, 1.0, GALV);
     solid.push({ x: Math.cos(la) * 3.9, y: 0.35, z: Math.sin(la) * 3.9, s: 1.0, color: PALETTE.black });
   }
-  // cone: rings tightening toward the drain, darkening as they drop
+  // cone: rings tightening toward the drain, shaded mid-cone so the skirt
+  // stays mid-tone and reads discharging into the pipe, not merging into a clump
   for (let y = TIP; y <= BODY0 + 0.001; y += 0.78) {
     const t = (y - TIP) / (BODY0 - TIP);
     octWall(solid, 0, 0, y, y, 0.85 + t * (RB - 0.85), (_y, a) => {
       const c = Math.cos(a);
       const col = c > 0.45 ? TANK_LT : c < -0.55 ? TANK_DK : TANK;
       return rand() < 0.1 ? mixColor(col, PALETTE.black, 0.15)
-        : mixColor(col, PALETTE.black, (1 - t) * 0.22);
+        : mixColor(col, PALETTE.black, 0.2 * Math.sin(t * Math.PI));
     });
   }
   // body: stave shading + proud steel clamp flanges at the joints
@@ -245,14 +255,36 @@ export function makeSwirlFilter(): THREE.Object3D {
   });
   for (const fy of [BODY0 + 0.3, 7.9, BODY1 - 0.4])
     octWall(solid, 0, 0, fy, fy, RB + 0.28, (_y, a) =>
-      Math.cos(a) > 0.2 ? mixColor(STEEL, TANK, 0.35) : STEEL_DK);
-  // lid: rolled rim, top plate, inspection hatch + vent stack
-  octWall(solid, 0, 0, BODY1 + 0.4, BODY1 + 0.4, RB + 0.45, () => mixColor(TANK, PALETTE.white, 0.25));
-  octFill(solid, 0, 0, BODY1 + 0.15, RB - 0.3, 1.0, () => mixColor(TANK_DK, PALETTE.black, 0.15));
-  solid.push({ x: 0.9, y: BODY1 + 1.0, z: 0.9, s: 1.3, color: TANK_DK });
-  solid.push({ x: 0.9, y: BODY1 + 1.45, z: 0.9, s: 0.4, color: STEEL });
-  pipeRun(solid, -0.9, BODY1 + 0.2, -0.9, -0.9, BODY1 + 1.5, -0.9, 0.55, PIPE);
-  solid.push({ x: -0.9, y: BODY1 + 1.75, z: -0.9, s: 0.9, color: PALETTE.metalDark });
+      Math.cos(facet(a)) > 0.2 ? mixColor(GALV, PALETTE.white, 0.15) : STEEL_DK);
+  // lid: rolled rim cast per facet (sun facets warm-cast, one glint cell at
+  // the sun tangent — per-cell tone read as castellation teeth), then a top
+  // plate of three clearly separated rings — dark outer seam, mid band with
+  // its own sun-tangent glint, pale inspection cap — never a flat navy field
+  octWall(solid, 0, 0, BODY1 + 0.4, BODY1 + 0.4, RB + 0.45, (_y, a) => {
+    const fa = facet(a);
+    if (Math.abs(a - fa) < 0.2 && Math.cos(fa) > 0.9)
+      return mixColor(mixColor(TANK, PALETTE.white, 0.55), PALETTE.straw, 0.3);
+    if (Math.cos(fa) > 0.3)
+      return mixColor(mixColor(TANK, PALETTE.white, 0.26), PALETTE.straw, 0.18);
+    return TANK_DK;
+  });
+  octFill(solid, 0, 0, BODY1 + 0.15, RB - 0.3, 1.0, (dx, dz) => {
+    const d = Math.hypot(dx, dz);
+    let base: number;
+    if (d > 1.55) base = mixColor(TANK_DK, PALETTE.black, 0.3); // outer seam
+    else if (d > 0.75) base = mixColor(TANK, PALETTE.white, 0.14); // mid band
+    else base = mixColor(TANK_LT, PALETTE.white, 0.22); // pale cap
+    if (d > 0.75 && d <= 1.55 && dx / (d + 0.001) > 0.85)
+      base = mixColor(mixColor(TANK, PALETTE.white, 0.5), PALETTE.straw, 0.28); // sun glint
+    return rand() < 0.14 ? mixColor(base, PALETTE.black, 0.14) : base;
+  });
+  // inspection hatch sits on the LEE side of the lid so it never shades the
+  // sun-tangent glint cell on the +x mid ring; lifting pin rides proud of the
+  // hatch top (a flush pin top-faces coplanar with the hatch and shimmers)
+  solid.push({ x: -0.9, y: BODY1 + 1.0, z: 0.9, s: 1.3, color: mixColor(TANK, PALETTE.white, 0.18) });
+  solid.push({ x: -0.9, y: BODY1 + 1.8, z: 0.9, s: 0.4, color: STEEL_DK });
+  pipeRun(solid, -1.7, BODY1 + 0.3, -1.7, -1.7, BODY1 + 1.6, -1.7, 0.55, STEEL);
+  solid.push({ x: -1.7, y: BODY1 + 1.85, z: -1.7, s: 0.9, color: PALETTE.metalDark });
   // sight glass on the sun face: dark sludge below, clearer effluent above
   for (let y = 5.4; y <= 10.6; y += 0.85)
     solid.push({
@@ -267,17 +299,76 @@ export function makeSwirlFilter(): THREE.Object3D {
   pipeRun(solid, -7.4, 10.4, 1.2, -3.6, 10.4, 1.2, 0.8, PIPE);
   pipeRun(solid, -3.6, 10.4, 1.2, -3.15, 9.6, 0.7, 0.8, PIPE);
   valveWheel(solid, -5.6, 10.9, 1.2);
-  for (const px of [-6.9, -4.2]) {
-    pipeRun(solid, px, 10.1, 1.2, px, 0.5, 1.2, 0.55, STEEL_DK);
-    solid.push({ x: px, y: 0.3, z: 1.2, s: 1.0, color: PALETTE.black });
+  // inlet stand: posts thickened to 0.7 in the lighter steel, each with one
+  // diagonal ground brace onto its own pad (splayed stance reads as a
+  // built scaffold, not two sticks holding a pipe)
+  for (const [px, bx] of [
+    [-6.9, -8.45], // far post braces outboard
+    [-4.2, -2.85], // near post braces back toward the tank foot
+  ] as Array<[number, number]>) {
+    pipeRun(solid, px, 10.1, 1.2, px, 0.5, 1.2, 0.7, POST);
+    pipeRun(solid, px, 5.6, 1.2, bx, 0.75, 1.2, 0.5, POST);
+    solid.push({ x: bx, y: 0.3, z: 1.2, s: 0.9, color: mixColor(POST, PALETTE.black, 0.3) });
+    solid.push({ x: px, y: 0.3, z: 1.2, s: 1.0, color: mixColor(POST, PALETTE.black, 0.35) });
   }
-  // drain: stub + mini valve lever into the sludge bucket below
-  pipeRun(solid, 0, TIP - 0.5, 0, 0, 0.9, 0, 0.7, PIPE);
-  solid.push({ x: 0, y: 1.1, z: 0.55, s: 0.5, color: WHEEL_RED });
-  octWall(solid, 0, 0, 0.25, 0.85, 1.5, () => PALETTE.charcoal);
-  octFill(solid, 0, 0, 0.5, 1.1, 1.0, () => mixColor(PALETTE.soilDark, PALETTE.black, 0.3));
-  for (const hx of [-1.5, 1.5])
-    solid.push({ x: hx, y: 0.7, z: 0, s: 0.4, color: STEEL_DK });
+  // amber work lamp hung off the near post's camera-facing flank: the bulb
+  // rides BELOW and IN FRONT of the hood (a 28°-down camera never sees a
+  // bulb buried under its own shade) in saturated orange, and its glow is
+  // baked onto the adjacent cubes by the warm-cast pass below
+  solid.push({ x: -3.95, y: 9.95, z: 1.38, s: 0.5, color: PALETTE.charcoal });
+  glow.push({ x: -3.95, y: 9.55, z: 1.78, s: 0.6, color: mixColor(PALETTE.flowerOrange, PALETTE.white, 0.12) });
+  // discharge: a pipe emerges from the cone skirt and empties into a bucket
+  // set OUTSIDE the cone's shadow — under the tip, the flaring cone rings
+  // cage the mouth and no sludge surface can ever read from the camera
+  pipeRun(solid, 0, 3.05, 0, 2.5, 2.45, 2.5, 0.6, PIPE);
+  // galvanised bucket: three tone-broken zinc courses (darker base, lighter
+  // field, dark rolled rim) so the sidewall reads as metal, not gray blocks
+  for (let bx = 2; bx <= 4; bx++)
+    for (let bz = 2; bz <= 4; bz++)
+      if (bx === 2 || bx === 4 || bz === 2 || bz === 4) {
+        const dent = bx === 4 && bz === 3;
+        solid.push({
+          x: bx, y: 0.3, z: bz, s: 1.0,
+          color: mixColor(GALV, PALETTE.black, dent ? 0.38 : 0.2),
+        });
+        solid.push({
+          x: bx, y: 1.3, z: bz, s: 1.0,
+          color: dent ? mixColor(GALV, PALETTE.black, 0.26) : mixColor(GALV, PALETTE.white, 0.16),
+        });
+        solid.push({ x: bx, y: 1.85, z: bz, s: 0.9, color: mixColor(GALV, PALETTE.black, 0.42) });
+      }
+  // bail handles: proud wire arcs breaking the rim silhouette on both z faces
+  for (const hz of [1.4, 4.6]) {
+    solid.push({ x: 3, y: 1.6, z: hz, s: 0.5, color: WIRE });
+    solid.push({ x: 3, y: 2.25, z: hz + Math.sign(hz - 3) * 0.25, s: 0.7, color: WIRE });
+    solid.push({ x: 3, y: 2.75, z: hz, s: 0.5, color: WIRE });
+  }
+  // sludge: wet-soil brown fill flush in the mouth plus a dome lapping ABOVE
+  // the rim line, flecked dark with a lighter wet clod — the namesake
+  // function, visible
+  solid.push({ x: 3, y: 2.05, z: 3, s: 0.9, color: PALETTE.soilWet });
+  solid.push({
+    x: 3, y: 2.7, z: 3, s: 0.8,
+    color: rand() < 0.3 ? mixColor(PALETTE.soilWet, PALETTE.black, 0.25) : PALETTE.soilWet,
+  });
+  solid.push({ x: 4.6, y: 2.0, z: 3, s: 0.5, color: WHEEL_RED }); // rim lever
+  // spill dribble over the camera-facing rim + fresh drip trail on the floor
+  solid.push({ x: 3.55, y: 1.7, z: 4.6, s: 0.5, color: mixColor(PALETTE.soilWet, PALETTE.black, 0.18) });
+  solid.push({ x: 3.55, y: 1.1, z: 4.7, s: 0.45, color: mixColor(PALETTE.soilWet, PALETTE.black, 0.3) });
+  for (const [tx, tz] of [
+    [3.5, 5.5], [3.2, 6.1], [3.8, 6.6], [3.4, 7.2],
+  ] as Array<[number, number]>)
+    solid.push({
+      x: tx, y: 0.05, z: tz, s: 0.75,
+      color: mixColor(PALETTE.gravelDark, PALETTE.black, 0.32 + ((tx + tz) % 1) * 0.1),
+    });
+  // baked warm cast from the lamp: recolors the already-built solids within
+  // ~1.5 voxels of the bulb (vertex tints only — the glow itself is unlit
+  // vertex colors, never a light); deterministic, bounded pass
+  for (const v of solid) {
+    const d = Math.hypot(v.x + 3.95, v.y - 9.55, v.z - 1.78);
+    if (d < 1.6) v.color = mixColor(v.color, PALETTE.flowerOrange, 0.42 * (1 - d / 1.6));
+  }
 
   return vessel(solid, glow);
 }
@@ -392,14 +483,14 @@ export function makeStorageTank(): THREE.Object3D {
   const W0 = 1.0;
   const W1 = 14.5; // wall band on the plinth
 
-  // concrete plinth pad with a darker chamfer course; tank seats into it
+  // concrete plinth pad with a darker chamfer course; tank seats into it.
+  // A warm work-lamp pool (below, by the outlet valve) tints these cells.
   for (let ix = -3; ix <= 3; ix++)
     for (let iz = -3; iz <= 3; iz++) {
       const edge = Math.max(Math.abs(ix), Math.abs(iz)) === 3;
-      solid.push({
-        x: ix, y: 0.4, z: iz, s: 0.85,
-        color: edge ? T.concrete : mixColor(T.concreteLight, T.concrete, 0.4),
-      });
+      let col = edge ? T.concrete : mixColor(T.concreteLight, T.concrete, 0.4);
+      if (Math.hypot(ix - 4.4, iz - 0.2) < 1.6) col = mixColor(col, PALETTE.flowerOrange, 0.24);
+      solid.push({ x: ix, y: 0.4, z: iz, s: 0.85, color: col });
     }
   octWall(solid, 0, 0, W0 - 0.25, W0 - 0.25, R + 0.35, () => mixColor(T.concrete, PALETTE.black, 0.3));
   // wall: sun-side white sheen, lee shading, weld seam courses, base rust
@@ -411,48 +502,83 @@ export function makeStorageTank(): THREE.Object3D {
     if (y < 2.6 && c < -0.2 && rand() < 0.3) col = mixColor(col, T.rustLight, 0.35);
     return rand() < 0.1 ? mixColor(col, PALETTE.gravelDark, 0.16) : col;
   });
-  for (const sy of [4.4, 8.9, 13.4]) // proud seam rolls at the weld courses
-    octWall(solid, 0, 0, sy, sy, R + 0.18, () => mixColor(STEEL, PALETTE.gravelDark, 0.3));
+  // (weld seams read as tone bands only — a second coaxial ring at this grid
+  // would reuse the wall's own cells and z-fight coplanar faces)
   // domed top: stepped caps + knob + vent stack
   octFill(solid, 0, 0, W1 + 0.5, R - 0.2, 1.0, () => mixColor(C.frameWhite, PALETTE.white, 0.35));
   octFill(solid, 0, 0, W1 + 1.15, R - 1.3, 1.0, () => mixColor(C.frameWhite, PALETTE.gravel, 0.15));
   solid.push({ x: 0, y: W1 + 1.75, z: 0, s: 1.0, color: STEEL });
   pipeRun(solid, 1.0, W1 + 0.7, 1.0, 1.0, W1 + 1.9, 1.0, 0.5, PIPE);
   solid.push({ x: 1.0, y: W1 + 2.15, z: 1.0, s: 0.8, color: PALETTE.metalDark });
-  // gauge board: white strip, tick marks, red float (level read at cell scale)
-  for (let y = 3.0; y <= 12.0; y += 1)
-    solid.push({ x: R + 0.75, y, z: 0, s: 0.7, color: PALETTE.woolWhite });
-  for (let y = 3.0; y <= 12.0; y += 2)
-    solid.push({ x: R + 1.15, y, z: 0, s: 0.35, color: PALETTE.black });
-  solid.push({ x: R + 1.15, y: 8.0, z: 0, s: 0.55, color: PALETTE.pepperRed });
-  pipeRun(solid, R + 0.2, 2.9, 0, R + 0.75, 2.9, 0, 0.4, STEEL_DK);
-  pipeRun(solid, R + 0.2, 12.1, 0, R + 0.75, 12.1, 0, 0.4, STEEL_DK);
-  // ladder with safety cage on the front face (climb read in silhouette)
+  // gauge board: continuous 1.5-wide 2-tone strip (no air gaps to shimmer),
+  // proud tick ridges, red float sitting ON the strip and proud of it
+  for (let y = 3.0; y <= 12.0; y += 0.9)
+    solid.push({
+      x: R + 0.7, y, z: 0, s: 1.45,
+      color: Math.floor(y / 0.9) % 2 === 0
+        ? PALETTE.woolWhite
+        : mixColor(PALETTE.woolWhite, PALETTE.gravelDark, 0.4),
+    });
+  for (let y = 3.0; y <= 12.0; y += 1.8)
+    solid.push({ x: R + 1.45, y, z: 0, s: 0.45, color: PALETTE.charcoal });
+  solid.push({ x: R + 1.55, y: 7.6, z: 0, s: 0.6, color: PALETTE.pepperRed });
+  // access hatch behind the ladder top: dark frame, light fill, proud bolts
+  for (const [hy, hc] of [
+    [12.7, STEEL_DK],
+    [13.5, mixColor(C.frameWhite, PALETTE.white, 0.3)],
+    [14.3, STEEL_DK],
+  ] as Array<[number, number]>)
+    for (const hx of [-0.55, 0.35])
+      solid.push({ x: hx, y: hy, z: 2.75, s: 0.9, color: hc });
+  for (const [by, bx] of [
+    [12.8, -0.75], [12.8, 0.55], [14.2, -0.75], [14.2, 0.55],
+  ] as Array<[number, number]>)
+    solid.push({ x: bx, y: by, z: 3.15, s: 0.42, color: STEEL });
+  // ladder with safety cage climbing to a top platform at the dome shoulder
   for (const lx of [-0.8, 0.8])
-    pipeRun(solid, lx, 1.2, R + 0.9, lx, 12.6, R + 0.9, 0.5, STEEL_DK);
-  for (let y = 1.8; y <= 12.2; y += 1.2)
-    pipeRun(solid, -0.8, y, R + 0.9, 0.8, y, R + 0.9, 0.42, STEEL);
-  for (const cy of [9.2, 10.6, 12.0])
+    pipeRun(solid, lx, 1.2, R + 0.65, lx, 15.4, R + 0.65, 0.5, STEEL_DK);
+  for (let y = 1.8; y <= 15.0; y += 1.2)
+    pipeRun(solid, -0.8, y, R + 0.65, 0.8, y, R + 0.65, 0.42, STEEL);
+  // standoff brackets tie the rails to the wall (not just adjacent)
+  for (const sy of [3.4, 7.4, 11.4])
+    for (const lx of [-0.8, 0.8])
+      pipeRun(solid, lx, sy, R + 0.65, lx, sy, R + 0.2, 0.4, STEEL_DK);
+  for (const cy of [9.2, 10.6, 12.0, 13.4])
     for (let k = 0; k <= 4; k++)
       solid.push({
-        x: -0.9 + k * 0.45, y: cy, z: R + 0.9 + Math.sin((k / 4) * Math.PI) * 0.9,
+        x: -0.8 + k * 0.4, y: cy, z: R + 0.75 + Math.sin((k / 4) * Math.PI) * 0.3,
         s: 0.5, color: STEEL_DK,
       });
-  for (const lx of [-0.9, 0, 0.9])
-    pipeRun(solid, lx, 9.2, R + 1.8, lx, 12.0, R + 1.8, 0.42, STEEL_DK);
-  // fill inlet: riser stand + elbow over the rim + downspout into the dome
-  pipeRun(solid, 5.2, 0.5, -1.2, 5.2, 15.6, -1.2, 0.6, PIPE);
-  pipeRun(solid, 5.2, 15.6, -1.2, 1.6, 15.6, -1.2, 0.6, PIPE);
-  pipeRun(solid, 1.6, 15.6, -1.2, 1.6, 14.6, -1.2, 0.6, PIPE);
-  solid.push({ x: 5.2, y: 0.3, z: -1.2, s: 1.0, color: PALETTE.black });
+  for (const lx of [-0.5, 0, 0.5])
+    pipeRun(solid, lx, 9.2, R + 1.05, lx, 13.4, R + 1.05, 0.42, STEEL_DK);
+  // top platform + parapet: the climb completes at the dome shoulder
+  for (let px = -1; px <= 1; px += 1)
+    for (const pz of [3.0, 3.8])
+      solid.push({ x: px, y: 15.3, z: pz, s: 0.85, color: GALV });
+  for (const [cx2, cz2] of [
+    [-1, 3.0], [1, 3.0], [-1, 3.8], [1, 3.8],
+  ] as Array<[number, number]>)
+    pipeRun(solid, cx2, 15.3, cz2, cx2, 16.15, cz2, 0.4, STEEL_DK);
+  pipeRun(solid, -1, 16.15, 3.0, 1, 16.15, 3.0, 0.35, STEEL_DK);
+  pipeRun(solid, -1, 16.15, 3.8, 1, 16.15, 3.8, 0.35, STEEL_DK);
+  pipeRun(solid, -1, 16.15, 3.0, -1, 16.15, 3.8, 0.35, STEEL_DK);
+  pipeRun(solid, 1, 16.15, 3.0, 1, 16.15, 3.8, 0.35, STEEL_DK);
+  // fill inlet: galvanised riser stand (joint bands, not void black) + elbow
+  pipeRun(solid, 5.2, 0.5, -1.2, 5.2, 15.6, -1.2, 0.6, GALV);
+  for (const by of [4.2, 8.2, 12.2])
+    solid.push({ x: 5.2, y: by, z: -1.2, s: 0.68, color: PIPE });
+  pipeRun(solid, 5.2, 15.6, -1.2, 1.6, 15.6, -1.2, 0.6, GALV);
+  pipeRun(solid, 1.6, 15.6, -1.2, 1.6, 14.6, -1.2, 0.6, GALV);
+  solid.push({ x: 5.2, y: 0.3, z: -1.2, s: 1.0, color: STEEL_DK });
   // bottom outlet: stub + red gate valve + drop at the plinth face
   pipeRun(solid, R - 0.6, 1.8, 0.6, R + 1.6, 1.8, 0.6, 0.7, PIPE);
   valveWheel(solid, R + 2.3, 2.2, 0.6);
   pipeRun(solid, R + 1.6, 1.8, 0.6, R + 1.6, 0.5, 0.6, 0.7, PIPE);
-  // conduit down the lee corner to a junction box with a run LED
-  pipeRun(solid, -2.2, 13.4, 2.7, -2.2, 1.6, 2.7, 0.4, PIPE);
-  solid.push({ x: -2.2, y: 1.0, z: 2.9, s: 1.3, color: PALETTE.charcoal });
-  glow.push({ x: -2.2, y: 1.35, z: 3.6, s: 0.45, color: T.ledGreen });
+  // work lamp off the fill riser lights the outlet-valve work area — the
+  // piece's one emissive (warm bulb + baked warm pool on the plinth below)
+  pipeRun(solid, 5.2, 3.2, -1.2, 4.4, 3.2, 0.2, 0.45, PIPE);
+  solid.push({ x: 4.4, y: 2.95, z: 0.2, s: 0.6, color: PALETTE.charcoal });
+  glow.push({ x: 4.4, y: 2.55, z: 0.2, s: 0.45, color: mixColor(PALETTE.flowerOrange, PALETTE.white, 0.3) });
 
   return vessel(solid, glow);
 }
@@ -466,35 +592,39 @@ export function makeCo2Tank(): THREE.Object3D {
   const solid: Voxel[] = [];
   const glow: Voxel[] = [];
 
-  // base plate + bolt heads ground the cylinder
+  // base plate grounds the cylinder (solenoid box is the one base focal)
   discFill(solid, 0, 0, 0.25, 2.3, 0.55, (dx, dz) =>
     Math.hypot(dx, dz) > 1.7 ? PALETTE.ironDark : mixColor(PALETTE.ironDark, PALETTE.black, 0.25));
-  for (let k = 0; k < 4; k++) {
-    const a = Math.PI / 4 + k * Math.PI / 2;
-    solid.push({ x: Math.cos(a) * 1.95, y: 0.6, z: Math.sin(a) * 1.95, s: 0.4, color: STEEL_LT });
-  }
-  // cylinder: slim vessel — kit cylShell's stacked-voxel shell is right here
+  // cylinder: slim vessel — kit cylShell's stacked-voxel shell is right here,
+  // shaded with the file's stave language at full value separation (warm sun
+  // band / mid steel / deep lee) so the round form models instead of a monolith
   cylShell(solid, 0, 0, 0.7, 9.3, 1.5, (_y, a) => {
     const c = Math.cos(a);
-    if (c > 0.72) return mixColor(PALETTE.metal, PALETTE.white, 0.42);
-    if (c < -0.75) return PALETTE.ironDark;
-    return rand() < 0.1 ? mixColor(PALETTE.iron, PALETTE.black, 0.14) : PALETTE.iron;
+    if (c > 0.45) return mixColor(mixColor(PALETTE.metal, PALETTE.white, 0.3), PALETTE.straw, 0.18);
+    if (c < -0.55) return mixColor(PALETTE.ironDark, PALETTE.black, 0.2);
+    return rand() < 0.1
+      ? mixColor(PALETTE.metal, PALETTE.metalDark, 0.25)
+      : mixColor(PALETTE.metal, PALETTE.iron, 0.4);
   }, 1);
   // shoulder dome + neck
   cylShell(solid, 0, 0, 9.3, 10.1, 1.2, () => PALETTE.metalDark, 1);
   cylShell(solid, 0, 0, 10.1, 10.7, 0.8, () => PALETTE.metalDark, 1);
   cylShell(solid, 0, 0, 10.7, 11.2, 0.5, () => STEEL, 1);
-  // CO2 label plate on the sun face
-  solid.push({ x: 1.58, y: 5.6, z: 0, s: 1.0, color: PALETTE.woolWhite });
-  solid.push({ x: 1.85, y: 5.9, z: 0, s: 0.35, color: PALETTE.black });
-  solid.push({ x: 1.85, y: 5.35, z: 0, s: 0.35, color: PALETTE.black });
-  // twin bracket straps joined by a bar to a footed floor stand
+  // CO2 label plate proud of the sun facet (was buried inside the shell
+  // cube), with two readable code ticks
+  solid.push({ x: 2.2, y: 5.6, z: 0, s: 0.9, color: PALETTE.woolWhite });
+  solid.push({ x: 2.6, y: 5.9, z: 0, s: 0.5, color: PALETTE.black });
+  solid.push({ x: 2.6, y: 5.3, z: 0, s: 0.5, color: PALETTE.black });
+  // twin bracket straps: sun-lit tops / shaded lee, joined by a visible steel
+  // bar down to a two-cube skid foot aligned with the bar (no dropped dice)
   for (const sy of [3.2, 7.9])
-    cylShell(solid, 0, 0, sy, sy, 1.62, () => PALETTE.ironDark, 1);
-  for (let y = 3.2; y <= 7.9; y += 1.18)
-    solid.push({ x: 0, y, z: 1.62, s: 0.5, color: PALETTE.ironDark });
-  pipeRun(solid, 0, 2.6, 1.62, 0, 0.7, 1.62, 0.55, PALETTE.ironDark);
-  solid.push({ x: 0, y: 0.5, z: 2.1, s: 1.1, color: PALETTE.ironDark });
+    cylShell(solid, 0, 0, sy, sy, 1.62, (_y, a) =>
+      Math.cos(a) > 0.2
+        ? mixColor(PALETTE.metal, PALETTE.iron, 0.25)
+        : mixColor(PALETTE.iron, PALETTE.metalDark, 0.3), 1);
+  pipeRun(solid, 0, 3.4, 2.3, 0, 0.75, 2.3, 0.5, STEEL);
+  solid.push({ x: 0, y: 0.45, z: 2.05, s: 1.0, color: STEEL });
+  solid.push({ x: 0, y: 0.45, z: 2.9, s: 1.0, color: STEEL });
   // brass regulator block + twin readable gauges tied by a manifold bar
   solid.push({ x: 0, y: 11.5, z: 0.9, s: 1.5, color: BRASS });
   solid.push({ x: 0.35, y: 12.4, z: 0.9, s: 0.8, color: STEEL }); // valve knob
@@ -508,11 +638,13 @@ export function makeCo2Tank(): THREE.Object3D {
       color: gx < 0 ? T.ledGreen : PALETTE.pepperRed, // zone tick
     });
   }
-  // outlet nozzle + hose down to the solenoid box (green run LED)
+  // outlet nozzle + hose arcing clear of the body silhouette, down to the
+  // solenoid box (green run LED) — the single base focal cluster
   solid.push({ x: 0, y: 11.5, z: -0.95, s: 0.7, color: BRASS });
-  pipeRun(solid, 0, 11.2, -0.95, 0.7, 10.4, -1.15, 0.42, PIPE);
-  pipeRun(solid, 0.7, 10.4, -1.15, 1.9, 8.4, -0.7, 0.42, PIPE);
-  pipeRun(solid, 1.9, 8.4, -0.7, 1.9, 2.9, -0.3, 0.42, PIPE);
+  pipeRun(solid, 0, 11.3, -0.95, 1.4, 10.7, -1.45, 0.55, HOSE);
+  pipeRun(solid, 1.4, 10.7, -1.45, 2.45, 9.6, -0.7, 0.55, HOSE);
+  pipeRun(solid, 2.45, 9.6, -0.7, 2.45, 3.0, -0.35, 0.55, HOSE);
+  pipeRun(solid, 2.45, 3.0, -0.35, 2.15, 2.35, -0.2, 0.55, HOSE);
   solid.push({ x: 2.0, y: 1.45, z: -0.2, s: 1.7, color: PALETTE.charcoal });
   solid.push({ x: 2.0, y: 2.45, z: -0.2, s: 1.2, color: mixColor(PALETTE.charcoal, PALETTE.black, 0.25) });
   glow.push({ x: 2.0, y: 1.9, z: 0.75, s: 0.45, color: T.ledGreen });

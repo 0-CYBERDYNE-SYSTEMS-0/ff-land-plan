@@ -15,9 +15,9 @@
  * shells/index.ts for the module contract.)
  */
 import * as THREE from 'three';
-import { PALETTE, Voxel, group, mixColor, rng } from '@/creative/voxel';
+import { PALETTE, Voxel, buildVoxelGeometry, group, mixColor, rng } from '@/creative/voxel';
 import { C, weighted } from '../../structures/shared';
-import { T, disc, glowMesh, paneMesh, solidMesh } from '../kit';
+import { T, disc, glowMesh, solidMesh } from '../kit';
 import { explicitHeightVoxels, riseBlocks, shellVoxels, spanBlocks, type ShellSpec } from './spec';
 
 // --- local tones (PALETTE-derived at module load — deterministic) -----------
@@ -30,10 +30,33 @@ const FRAME_WEATHER = mixColor(C.frameWhite, PALETTE.gravelDark, 0.16); // aged 
 const IRON = mixColor(PALETTE.ironDark, PALETTE.black, 0.32); // hinges / struts
 const MOSS = mixColor(PALETTE.leafDark, PALETTE.black, 0.35); // damp base specks
 
+// --- round-2 light/veil tones (PALETTE-derived — deterministic) -------------
+const GLOW_HOT = mixColor(PALETTE.flowerYellow, PALETTE.white, 0.95); // pipe core
+const VEIL_TINT = PALETTE.glassDim; // cool open-face glazing tint (0.42 — reads at 1x)
+const DRUM_BRIGHT = mixColor(T.drumBlue, PALETTE.white, 0.25); // rib highlight step
+const DRUM_SPARK = mixColor(T.drumBlue, PALETTE.white, 0.6); // single specular pop
+const SEAM_DARK = mixColor(T.screenCloth, PALETTE.metalDark, 0.55); // mylar seam
+const BACKING_DARK = mixColor(PALETTE.charcoal, PALETTE.black, 0.4); // louvre box
+
+/**
+ * Translucent pane mesh that HONORS per-voxel colors. The kit's paneMesh
+ * builds its material without `vertexColors`, so baked pane tints (sheen
+ * bands, the warm ridge halo) would silently render flat. Here the material
+ * color stays white and the vertex colors carry every hue; transparency and
+ * no-depth-write behavior match the kit pane exactly.
+ */
+function tintedPaneMesh(voxels: Voxel[], opacity: number): THREE.Mesh {
+  return new THREE.Mesh(
+    buildVoxelGeometry(voxels),
+    new THREE.MeshLambertMaterial({ color: 0xffffff, vertexColors: true, transparent: true, opacity, depthWrite: false }),
+  );
+}
+
 export function makeGreenhouseShell(spec: ShellSpec): THREE.Object3D {
   const rand = rng(5301);
   const solid: Voxel[] = [];
   const glass: Voxel[] = [];
+  const veil: Voxel[] = []; // near-invisible cool panes on the open dollhouse faces
   const glow: Voxel[] = [];
   const { wV, dV, scale } = shellVoxels(spec);
   const hx = wV / 2;
@@ -108,9 +131,19 @@ export function makeGreenhouseShell(spec: ShellSpec): THREE.Object3D {
 
   // --- glazed walls: far gable (-Z) + west side (-X); near faces stay open
   // (dollhouse: the camera looks from +X/+Z). Panes rise from the capping.
+  const skipDoor = (v: number): boolean => Math.abs(v) < 5.6;
+  // rain-barrel service bay (placed early so the open-face glazing and posts
+  // can frame a clear window around the drum instead of slicing it)
+  const hasBarrel = wV >= 30 && eave >= 8;
+  const bVX = hx - 5.6;
+  const bVZ = hz - 4.8;
+  const inDrumWinX = (v: number): boolean => hasBarrel && Math.abs(v - bVX) < 3.6;
+  const inDrumWinZ = (v: number): boolean => hasBarrel && Math.abs(v - bVZ) < 3.6;
   const wallRows = riseBlocks(eave - wallTop, st);
   const paneWallS = Math.max(gx.sp, gz.sp, wallRows.sp) * 1.04;
   const glazeCols = (
+    out: Voxel[],
+    tone: (ic: number, iy: number) => number,
     lat: { n: number; at: (i: number) => number },
     plane: number,
     axis: 'x' | 'z',
@@ -121,13 +154,18 @@ export function makeGreenhouseShell(spec: ShellSpec): THREE.Object3D {
       for (let ic = 0; ic < lat.n; ic++) {
         const v = lat.at(ic);
         if (skip && skip(v)) continue;
-        if (axis === 'x') glass.push({ x: fx(plane, paneWallS), y, z: fz(v, paneWallS), s: paneWallS, color: paneTone(ic, iy, 0) });
-        else glass.push({ x: fx(v, paneWallS), y, z: fz(plane, paneWallS), s: paneWallS, color: paneTone(ic, iy, 0) });
+        if (axis === 'x') out.push({ x: fx(plane, paneWallS), y, z: fz(v, paneWallS), s: paneWallS, color: tone(ic, iy) });
+        else out.push({ x: fx(v, paneWallS), y, z: fz(plane, paneWallS), s: paneWallS, color: tone(ic, iy) });
       }
     }
   };
-  glazeCols(gx, -hz + st / 2, 'x'); // far gable
-  glazeCols(gz, -hx + st / 2, 'z', (v) => v < -hz + gz.sp); // west side; corner column belongs to the gable
+  glazeCols(glass, (ic, iy) => paneTone(ic, iy, 0), gx, -hz + st / 2, 'x'); // far gable
+  glazeCols(glass, (ic, iy) => paneTone(ic, iy, 0), gz, -hx + st / 2, 'z', (v) => v < -hz + gz.sp); // west side; corner column belongs to the gable
+  // the two open dollhouse faces get a VISIBLY glazed cool veil (0.42): they
+  // read as deliberate glazing instead of a glassless skeleton; the barrel's
+  // service bay stays open so the drum reads at full strength at 1x
+  glazeCols(veil, () => VEIL_TINT, gz, hx - st / 2, 'z', inDrumWinZ); // east side
+  glazeCols(veil, () => VEIL_TINT, gx, hz - st / 2, 'x', (v) => skipDoor(v) || inDrumWinX(v)); // near gable around the door
 
   // glazed gable triangles filling the roof profile at both ends
   for (const gzs of [-1, 1]) {
@@ -145,9 +183,10 @@ export function makeGreenhouseShell(spec: ShellSpec): THREE.Object3D {
 
   // --- roof planes: stepped sheened panes; the beam zone keeps the center ---
   const hasVents = hx * 0.45 > st * 2 && ridge - eave >= 5;
+  // the two bays mirror exactly about mid-depth so the plan reads as a pair
   const ventBays: Array<[number, number]> = [
-    [-hz + dV * 0.18, -hz + dV * 0.36],
-    [-hz + dV * 0.6, -hz + dV * 0.78],
+    [-hz + dV * 0.16, -hz + dV * 0.36],
+    [-hz + dV * 0.64, -hz + dV * 0.84],
   ];
   const inVent = (x: number, z: number): boolean => {
     if (!hasVents || x < st * 0.9 || x > hx * 0.45) return false;
@@ -159,7 +198,10 @@ export function makeGreenhouseShell(spec: ShellSpec): THREE.Object3D {
     // one-voxel stair: extra pane height seals each step so the slope reads
     // as a continuous sheet with crisp stair lines, never a lump quilt
     const paneY = (t: number): number => t + st * 0.15;
-    const warm = Math.max(0, 1 - Math.abs(x) / (st * 4.5)) * 0.45;
+    // baked glow pool: a STRONG wide warm gradient down the upper slope. The
+    // mix is near-saturated close to the ridge and the throw spans ~5.5 pane
+    // columns so the band survives a squint at showcase distance.
+    const warm = Math.max(0, 1 - Math.abs(x) / (st * 5.5)) * 0.85;
     for (let iz = 0; iz < gz.n; iz++) {
       const z = gz.at(iz);
       if (inVent(x, z)) continue; // propped-open vent slots
@@ -189,14 +231,13 @@ export function makeGreenhouseShell(spec: ShellSpec): THREE.Object3D {
       }
     }
   };
-  const skipDoor = (v: number): boolean => Math.abs(v) < 5.6;
   verticals(spanBlocks(hx, mullStepX), -(hz - FRAME_OFF), 'x'); // far gable (glazed backdrop)
   verticals(spanBlocks(hx, mullStepX), hz - FRAME_OFF, 'x', skipDoor); // near gable around the door
   verticals(spanBlocks(hz, mullStepZ), -(hx - FRAME_OFF), 'z'); // west side (glazed)
-  // the two dollhouse-open faces carry a SPARSE structural frame: dense
-  // picket-spacing with no glass reads as a cage, wide bays read as framing
-  verticals(spanBlocks(hz, Math.max(9, Math.round(dV / 5))), hx - FRAME_OFF, 'z');
-  verticals(spanBlocks(hx, Math.max(9, Math.round(wV / 5))), hz - FRAME_OFF, 'x', skipDoor);
+  // open faces reuse the SAME mullion rhythm as the glazed walls: one lattice
+  // rhythm everywhere, so the near gable no longer superposes three grids
+  verticals(spanBlocks(hz, mullStepZ), hx - FRAME_OFF, 'z', inDrumWinZ);
+  verticals(spanBlocks(hx, mullStepX), hz - FRAME_OFF, 'x', (v) => skipDoor(v) || inDrumWinX(v));
   // proud corner posts tie the two wall planes together
   for (const cx of [-(hx - FRAME_OFF), hx - FRAME_OFF])
     for (const cz of [-(hz - FRAME_OFF), hz - FRAME_OFF]) {
@@ -212,8 +253,11 @@ export function makeGreenhouseShell(spec: ShellSpec): THREE.Object3D {
     y: number,
     s: number,
     skip?: (v: number) => boolean,
+    warm = 0,
   ): void => {
-    const tone = frameTone(); // one tone per run
+    // one tone per run; `warm` bakes a glow cast into interior-visible whites
+    let tone = frameTone();
+    if (warm > 0) tone = mixColor(tone, PALETTE.flowerYellow, warm);
     const so = s + 0.05; // oversize seals the lattice rounding
     for (let ic = 0; ic < lat.n; ic++) {
       const v = lat.at(ic);
@@ -234,7 +278,8 @@ export function makeGreenhouseShell(spec: ShellSpec): THREE.Object3D {
     horizontals(latXr2, -(hz - FRAME_OFF), 'x', y, s);
     horizontals(latXr2, hz - FRAME_OFF, 'x', y, s, skipDoor);
     horizontals(latZr2, -(hx - FRAME_OFF), 'z', y, s);
-    if (openFaces) horizontals(latZr2, hx - FRAME_OFF, 'z', y, s);
+    // the open-face runs sit inside the glow's throw — bake a warm cast in
+    if (openFaces) horizontals(latZr2, hx - FRAME_OFF, 'z', y, s, undefined, y > wallTop + 1 ? 0.22 : 0.16);
   }
 
   // --- roof ironwork: down-slope glazing bars + purlins + ridge roll --------
@@ -302,17 +347,27 @@ export function makeGreenhouseShell(spec: ShellSpec): THREE.Object3D {
     for (const [za, zb] of ventBays) {
       const nzb = Math.max(1, Math.floor((zb - za) / st));
       const zsp = (zb - za) / nzb;
-      // dark slot under the flap: the open vent reads as an opening, not a hole
-      for (let izb = 0; izb < nzb; izb++)
-        solid.push({
-          x: fx(st * 1.1, st * 0.9), y: roofStep(st * 1.1) + st * 0.1,
-          z: fz(za + (izb + 0.5) * zsp, st * 0.9), s: st * 0.9, color: T.panelDark,
-        });
+      // dark slot: ONE flat rectangle — constant y (flush under the ridge
+      // line), single tone, consistent width — so plan view reads a clean
+      // opening instead of stair noise
+      const slotY = ridge - 1.2;
+      const slotXs = spanBlocks(hx, st);
+      for (let ic = 0; ic < slotXs.n; ic++) {
+        const x = slotXs.at(ic);
+        if (x < st * 0.9 || x > flapX1) continue;
+        for (let izb = 0; izb < nzb; izb++)
+          solid.push({
+            x: fx(x, st * 0.95), y: slotY, z: fz(za + (izb + 0.5) * zsp, st * 0.9),
+            s: st * 0.95, color: T.panelDark,
+          });
+      }
+      // flap panes carry ONE flat tone: no per-column jitter inside the bays
+      const flapTone = mixColor(T.glassPane, PALETTE.glassDim, 0.15);
       for (let ic = 0; ic < flapCols; ic++) {
         const x = flapX0 + (ic + 0.5) * flapDx;
         for (let izb = 0; izb < nzb; izb++) {
           const z = za + (izb + 0.5) * zsp;
-          glass.push({ x: fx(x, st), y: flapY(x), z: fz(z, st), s: st, color: paneTone(ic, izb, 0.08) });
+          glass.push({ x: fx(x, st), y: flapY(x), z: fz(z, st), s: st, color: flapTone });
         }
       }
       // flap frame: slope-edge bars + tight z-edge bars riding the tilt
@@ -357,21 +412,26 @@ export function makeGreenhouseShell(spec: ShellSpec): THREE.Object3D {
     const dxs = (sx1 - sx0) / cols;
     const zspS = Math.max(st, dV / 24);
     const nzS = Math.max(1, Math.floor((dV - 4) / zspS));
-    // hangs 0.25 clear of the pane underside whatever the lattice scale
-    const scrY = (x: number): number => roofStep(x) - st * 0.925 - 0.25;
+    // hangs a full voxel clear of the pane underside: the sheet reads as its
+    // own plane, not a doubling of the glass
+    const scrY = (x: number): number => roofStep(x) - st * 0.925 - 1.25;
     for (let ic = 0; ic < cols; ic++) {
       const x = sx0 + (ic + 0.5) * dxs;
+      // warm cast falls off away from the ridge (the glow sits there)
+      const warmCast = 0.3 * (ic / cols);
       for (let iz = 0; iz < nzS; iz++) {
         const z = -hz + 2 + (iz + 0.5) * zspS;
-        solid.push({
-          x: fx(x, st), y: scrY(x), z: fz(z, st), s: st,
-          color: iz % 2 === 1 ? T.mylarSeam : rand() < 0.08 ? mixColor(T.screenCloth, PALETTE.white, 0.4) : T.screenCloth,
-        });
+        const base = iz % 2 === 1
+          ? SEAM_DARK
+          : ic === 0
+            ? mixColor(PALETTE.woolWhite, PALETTE.white, 0.7) // bright hem at the drawn edge
+            : rand() < 0.08 ? mixColor(T.screenCloth, PALETTE.white, 0.4) : T.screenCloth;
+        solid.push({ x: fx(x, st), y: scrY(x), z: fz(z, st), s: st, color: mixColor(base, PALETTE.flowerYellow, warmCast) });
       }
     }
-    // roller bar at the drawn (ridge) edge
+    // roller bar at the drawn (ridge) edge — bright so the hardware reads
     for (let i = 0; i < latZr.n; i++)
-      solid.push({ x: fx(sx0 - 0.8, 1.4), y: scrY(sx0) + 0.4, z: fz(latZr.at(i), 1.4), s: 1.4, color: T.galvDark });
+      solid.push({ x: fx(sx0 - 0.8, 1.4), y: scrY(sx0) + 0.4, z: fz(latZr.at(i), 1.4), s: 1.4, color: mixColor(PALETTE.metal, PALETTE.white, 0.35) });
   }
 
   // --- eave gutters + downpipe into a rain barrel ---------------------------
@@ -389,42 +449,49 @@ export function makeGreenhouseShell(spec: ShellSpec): THREE.Object3D {
       }
     }
     if (wV >= 30) {
-      // barrel stands proud of the corner, inside the open dollhouse bay,
-      // where the camera actually sees it (a corner clump reads as shadow)
-      const bX = hx - 6.2;
-      const bZ = hz - 6.2;
+      // barrel in its framed service bay (posts + veil skip the window):
+      // gutter → pipe → neck → barrel reads as one line at 1x
+      const bX = bVX;
+      const bZ = bVZ;
       // gravel plinth pad grounds the barrel
       disc(solid, bX, bZ, 0.35, 2.6, 1.1, () =>
         weighted([[PALETTE.gravelDark, 0.6], [PALETTE.gravel, 0.4]], rand()));
-      // ribbed barrel body + lid
+      // ribbed barrel body + lid — one step brighter than r2 so the drum
+      // registers unzoomed against the dark interior
       for (let ib = 0; ib < 8; ib++)
         disc(solid, bX, bZ, 1.1 + ib * 1.08, 2.7, 1.12, (dx) =>
-          (ib + Math.round(Math.abs(dx))) % 2 === 0 ? T.drumBlue : T.tankBlueDark);
-      disc(solid, bX, bZ, 9.7, 2.7, 1.12, () => T.tankBlueDark);
-      // downpipe drops from the near gutter end, then a swan-neck carries it
-      // diagonally into the barrel lid
-      const dpX = hx - 0.3;
-      const dpZ = hz - 1.0;
-      const dpN = Math.max(1, Math.min(8, Math.ceil((eave - 1.7 - 12.4) / 1.15)));
+          (ib + Math.round(Math.abs(dx))) % 2 === 0 ? DRUM_BRIGHT : T.drumBlue);
+      disc(solid, bX, bZ, 9.7, 2.7, 1.12, () => T.drumBlue);
+      // single specular pop on the camera-facing upper shoulder
+      solid.push({ x: fx(bX + 1.9, 1.0), y: 8.65, z: fz(bZ + 1.9, 1.0), s: 1.0, color: DRUM_SPARK });
+      // downpipe hangs off the OPEN-face gutter end beside the corner post:
+      // single tone, continuous run, so it reads as plumbing — not specks
+      const dpX = hx - 0.35;
+      const dpZ = hz - 1.1;
+      solid.push({ x: fx(dpX, 1.5), y: eave - 1.05, z: fz(hz - 0.4, 1.4), s: 1.4, color: T.pipeBlack }); // gutter stop
+      const dpN = Math.max(1, Math.min(10, Math.ceil((eave - 1.7 - 12.4) / 1.45)));
       for (let i = 0; i < dpN; i++)
         solid.push({
-          x: fx(dpX, 1.15), y: eave - 1.7 - i * 1.15, z: fz(dpZ, 1.15), s: 1.15,
-          color: i % 3 === 0 ? mixColor(T.pipeBlack, PALETTE.metalDark, 0.5) : T.pipeBlack,
+          x: fx(dpX, 1.4), y: eave - 1.7 - i * 1.45, z: fz(dpZ, 1.4), s: 1.4, color: T.pipeBlack,
         });
-      const neckN = 5;
+      // swan-neck carries the flow diagonally into the barrel lid
+      const neckN = 6;
       const exX = bX + 0.5;
       const exZ = bZ + 0.5;
-      const neckY0 = eave - 1.7 - (dpN - 1) * 1.15 - 0.5;
+      const neckY0 = eave - 1.7 - (dpN - 1) * 1.45 - 0.4;
       for (let k = 0; k < neckN; k++) {
         const t = k / (neckN - 1);
         solid.push({
-          x: fx(dpX + (exX - dpX) * t, 1.2), y: neckY0 + (10.9 - neckY0) * t, z: fz(dpZ + (exZ - dpZ) * t, 1.2),
-          s: 1.2, color: k % 2 === 0 ? T.pipeBlack : mixColor(T.pipeBlack, PALETTE.metalDark, 0.5),
+          x: fx(dpX + (exX - dpX) * t, 1.3), y: neckY0 + (10.9 - neckY0) * t, z: fz(dpZ + (exZ - dpZ) * t, 1.3),
+          s: 1.3, color: T.pipeBlack,
         });
       }
-      // spigot + splash puddle tell the water story
-      solid.push({ x: fx(bX + 2.9, 0.7), y: 2.6, z: fz(bZ, 0.7), s: 0.7, color: PALETTE.metalDark });
-      solid.push({ x: fx(bX + 2.2, 0.15), y: 0.15, z: fz(bZ + 1.6, 1.6), s: 1.6, color: PALETTE.waterDeep });
+      // spigot raised above the knee-wall capping so the water story reads
+      // unzoomed; the drip falls toward a floor puddle kept for plan/zoom
+      solid.push({ x: fx(bX + 2.9, 0.7), y: 4.3, z: fz(bZ, 0.7), s: 0.7, color: PALETTE.metalDark });
+      solid.push({ x: fx(bX + 2.9, 0.45), y: 3.6, z: fz(bZ, 0.45), s: 0.45, color: PALETTE.metalDark });
+      solid.push({ x: fx(bX + 2.9, 0.3), y: 3.15, z: fz(bZ, 0.3), s: 0.3, color: PALETTE.waterDeep });
+      solid.push({ x: fx(bX + 2.5, 1.5), y: 0.15, z: fz(bZ + 1.5, 1.5), s: 1.5, color: PALETTE.waterDeep });
     }
   }
 
@@ -468,22 +535,23 @@ export function makeGreenhouseShell(spec: ShellSpec): THREE.Object3D {
         x: fx(-4.6 + (i + 0.5) * 0.5, 0.55), y: 9.35, z: fz(dz + 0.55, 0.55), s: 0.55,
         color: mixColor(C.frameWhite, PALETTE.charcoal, 0.4),
       });
-    // glazed top leaf: bars at the edges + thirds, big panes between
+    // glazed top leaf: ONE square rhythm — verticals every 2.8, rails every
+    // ~2.9 — a 3x3 glazed grid instead of a third clashing lattice
     const topY0 = 11.2;
     const topY1 = doorTop - 0.6;
-    const halfSpan = (topY1 - topY0) / 2;
+    const rowH = (topY1 - topY0) / 3;
     for (const vx of [-4.2, -1.4, 1.4, 4.2]) {
       const nV = Math.max(1, Math.ceil((topY1 - topY0) / 0.85));
       for (let i = 0; i < nV; i++)
         solid.push({ x: fx(vx, 0.85), y: topY0 + (i + 0.5) * ((topY1 - topY0) / nV), z: fz(dz, 0.85), s: 0.85, color: C.frameWhite });
     }
-    for (const ry of [topY0, topY0 + halfSpan, topY1])
+    for (let k = 0; k <= 3; k++)
       for (let i = 0; i < 11; i++)
-        solid.push({ x: fx(-4.2 + (i + 0.5) * 0.8, 0.8), y: ry, z: fz(dz, 0.8), s: 0.8, color: C.frameWhite });
+        solid.push({ x: fx(-4.2 + (i + 0.5) * 0.8, 0.8), y: topY0 + k * rowH, z: fz(dz, 0.8), s: 0.8, color: C.frameWhite });
     for (const px of [-2.8, 0, 2.8])
-      for (let iy = 0; iy < 2; iy++)
+      for (let iy = 0; iy < 3; iy++)
         glass.push({
-          x: fx(px, Math.min(4.0, halfSpan * 0.94)), y: topY0 + (iy + 0.5) * halfSpan,
+          x: fx(px, 2.4), y: topY0 + (iy + 0.5) * rowH,
           z: fz(dz, 1.5), s: 1.5, color: T.glassPane,
         });
     // strap hinges on the lower leaf + upper-leaf hinge, thumb latch + pull
@@ -499,57 +567,60 @@ export function makeGreenhouseShell(spec: ShellSpec): THREE.Object3D {
   }
 
   // --- framed louvre high in the far gable -----------------------------------
+  // near-black backing box + bright slats: the contrast survives the 0.4
+  // gable glass so the vent reads instead of dissolving
   if (wV >= 14 && ridge >= 22) {
     const lz = -hz + 0.6;
-    const ly0 = eave + 1.4;
-    const ly1 = Math.min(eave + 6.6, ridge - 5);
-    for (const lx of [-4.5, 4.5]) {
+    const ly0 = eave + 1.2;
+    const ly1 = Math.min(eave + 7.2, ridge - 5);
+    for (const lx of [-5, 5]) {
       const nL = Math.max(1, Math.ceil((ly1 - ly0) / 1.45));
       for (let i = 0; i < nL; i++)
         solid.push({ x: fx(lx, 1.5), y: ly0 + (i + 0.5) * ((ly1 - ly0) / nL), z: fz(lz, 1.5), s: 1.5, color: C.frameWhite });
     }
-    for (let i = 0; i < 8; i++) {
-      const x = -3.9 + (i + 0.5) * 0.975;
+    for (let i = 0; i < 10; i++) {
+      const x = -4.5 + (i + 0.5) * 0.9;
       solid.push({ x: fx(x, 1.0), y: ly0 - 0.4, z: fz(lz, 1.0), s: 1.0, color: C.frameWhite });
       solid.push({ x: fx(x, 1.0), y: ly1 + 0.4, z: fz(lz, 1.0), s: 1.0, color: C.frameWhite });
     }
-    // dark interior panel behind three slat runs gives the vent depth
+    // oversized near-black interior box behind the slat runs
     const backRows = Math.max(1, Math.ceil((ly1 - ly0) / 1.8));
     for (let iy = 0; iy <= backRows; iy++)
-      for (let i = 0; i < 9; i++)
+      for (let i = 0; i < 11; i++)
         solid.push({
-          x: fx(-4 + (i + 0.5) * 0.89, 0.9), y: ly0 + (iy + 0.5) * ((ly1 - ly0) / backRows), z: fz(lz + 1.1, 0.9),
-          s: 0.9, color: T.panelDark,
+          x: fx(-5 + (i + 0.5) * 0.91, 0.95), y: ly0 + (iy + 0.5) * ((ly1 - ly0) / backRows), z: fz(lz + 1.1, 0.95),
+          s: 0.95, color: BACKING_DARK,
         });
-    for (const sy of [ly0 + 0.6, (ly0 + ly1) / 2, ly1 - 0.6])
-      for (let i = 0; i < 9; i++)
+    for (const sy of [ly0 + 0.5, ly0 + (ly1 - ly0) * 0.3, ly0 + (ly1 - ly0) * 0.62, ly1 - 0.5])
+      for (let i = 0; i < 11; i++)
         solid.push({
-          x: fx(-4 + (i + 0.5) * 0.89, 0.95), y: sy, z: fz(lz + 0.35, 0.95), s: 0.95,
-          color: i % 2 === 0 ? C.frameWhite : FRAME_WEATHER,
+          x: fx(-5 + (i + 0.5) * 0.91, 0.95), y: sy, z: fz(lz + 0.35, 0.95), s: 0.95,
+          color: i % 2 === 0 ? mixColor(C.frameWhite, PALETTE.white, 0.35) : C.frameWhite,
         });
   }
 
-  // --- interior warmth: unlit glow lines under the ridge (no lights) -------
-  // Two beaded rows read as a heated pipe run; seen through the glazing they
-  // give the house a warm core against the cool glass.
+  // --- interior warmth: unlit glow pipe under the ridge (no lights) ---------
+  // One CONTINUOUS chunky hot pipe (2.2 beads at 2.2 spacing = no gaps),
+  // hung 2 voxels below the ridge shadow line so it reads as its own object;
+  // a dimmer second run adds depth. Through the roof glass it reads as a
+  // warm band — the mood half of the light story.
   if (ridge >= 14) {
-    // hung low enough to sit in open interior air, visible through the roof
-    // glass and from the open dollhouse side — chunky beads read as lamp heads
-    const glowY = Math.max(eave + 2, ridge - 3.4);
-    const glowZs = spanBlocks(Math.max(1, hz - 3), 2.6);
+    const glowY = Math.max(eave + 2, ridge - 4.5);
+    const glowZs = spanBlocks(Math.max(1, hz - 3), 2.2);
     for (let i = 0; i < glowZs.n; i++) {
       glow.push({
-        x: 0, y: glowY, z: glowZs.at(i), s: 1.4,
-        color: i % 3 === 0 ? T.glowWarmHot : T.glowWarm,
+        x: 0, y: glowY, z: glowZs.at(i), s: 2.25,
+        color: i % 3 === 0 ? GLOW_HOT : T.glowWarmHot,
       });
       if (i % 2 === 0)
-        glow.push({ x: 0, y: glowY - 1.3, z: glowZs.at(i), s: 1.0, color: T.glowWarm });
+        glow.push({ x: 0, y: glowY - 1.8, z: glowZs.at(i), s: 1.7, color: T.glowWarm });
     }
   }
 
   return group([
     solidMesh(solid),
-    paneMesh(glass, 0.4, PALETTE.glass),
+    tintedPaneMesh(glass, 0.4), // vertex colors carry hue (sheen + warm halo)
+    tintedPaneMesh(veil, 0.42), // visible cool glazing on the open bays
     glowMesh(glow),
   ]);
 }

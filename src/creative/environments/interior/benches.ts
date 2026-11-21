@@ -7,10 +7,14 @@
  * no InstancedMesh; glow reads via unlit basic-material vertex colors.
  * (Split from the former monolithic interior.ts — see interior/index.ts.)
  *
- * Craft notes: every piece is a real construction — posts carry aprons,
- * aprons carry trays, trays sit INTO frames (no air gaps), plumbing runs
- * have a source and a return, and water reads as water (depth gradient,
- * waterline stains, foam where aeration breaks the surface).
+ * Craft notes (round 3): the showcase camera sits in the +x/+z quadrant at a
+ * 28° elevation, so every piece stages its working story — dressing, lamp,
+ * plumbing, indicator LEDs — on that side where the hero oblique can see it.
+ * Pipe runs keep pitch ≤ half their cube size so plumbing reads as solid
+ * tube, not beads; board and slat runs stay continuous along their length
+ * with honest gaps only between runs; water tone is a smooth radial ramp
+ * with glints scattered along one light direction; every pipe terminus
+ * lands on hardware (floor elbows, drum lids, pump inlets).
  */
 import * as THREE from 'three';
 import { PALETTE, Voxel, mixColor, rng } from '@/creative/voxel';
@@ -28,6 +32,8 @@ const cedarGrey = mixColor(C.plankWeathered, PALETTE.gravelDark, 0.4);
 
 /** Galvanised frame steel for legwork (cooler counterpoint to the cedar). */
 const frameSteel = mixColor(PALETTE.metal, PALETTE.metalDark, 0.28);
+/** Darker brace steel — visibly a different member from the legs. */
+const braceSteel = mixColor(PALETTE.metalDark, PALETTE.black, 0.22);
 
 /** Wet waterline band — where water wicks up a wall or a floating board. */
 const wetBand = mixColor(T.waterEdge, PALETTE.water, 0.5);
@@ -35,18 +41,63 @@ const wetBand = mixColor(T.waterEdge, PALETTE.water, 0.5);
 /** Bright specular glint for water sheen (a vertex tint, never a light). */
 const waterGlint = mixColor(PALETTE.waterLight, PALETTE.white, 0.55);
 
+/** Terracotta pot family for bench dressing (module-load mix, deterministic). */
+const potBody = PALETTE.terracotta;
+const potRim = mixColor(PALETTE.terracotta, PALETTE.clay, 0.45);
+const potSoil = mixColor(PALETTE.soilDark, PALETTE.soil, 0.3);
+
+/** Warm-white foam glint for the DWC light story (unlit vertex tint). */
+const warmGlint = mixColor(T.glowWarm, PALETTE.white, 0.25);
+
+/** Hot lamp filament — saturated amber so the unlit bulb pops against tan. */
+const lampGlow = mixColor(PALETTE.flowerOrange, PALETTE.white, 0.52); // warm-white, not salmon (r-b ≤ 60)
+/** Hottest filament tone for the lamp's core bulb. */
+const lampGlowHot = mixColor(PALETTE.flowerOrange, PALETTE.white, 0.66);
+
+/** HDPE liner tones — structured band system for the DWC pond walls. */
+const linerBase = mixColor(PALETTE.black, PALETTE.charcoal, 0.3);
+const linerField = mixColor(PALETTE.charcoal, PALETTE.gravelDark, 0.4); // r5: two more steps off black — the wall must stop eating the frame's contrast budget
+const linerFade = mixColor(PALETTE.charcoal, PALETTE.stoneLight, 0.4);
+const linerLip = mixColor(PALETTE.charcoal, PALETTE.stoneLight, 0.42);
+const linerRib = mixColor(PALETTE.charcoal, PALETTE.stoneLight, 0.24);
+const linerRecess = mixColor(PALETTE.black, PALETTE.charcoal, 0.28);
+
+/** Ebb-and-flood water ramp stops — deep centre → rim, smooth and spatial. */
+const fwDeep = mixColor(PALETTE.waterDeep, PALETTE.black, 0.3);
+const fwMid = mixColor(PALETTE.waterDeep, PALETTE.water, 0.45);
+const fwEdge = PALETTE.water;
+const fwRim = mixColor(PALETTE.water, T.waterEdge, 0.6);
+
+/** Continuous multi-stop colour ramp (smoothstep between stops). */
+function rampColor(t: number, stops: Array<[number, number]>): number {
+  if (t <= stops[0][0]) return stops[0][1];
+  for (let i = 1; i < stops.length; i++) {
+    if (t <= stops[i][0]) {
+      const u = (t - stops[i - 1][0]) / (stops[i][0] - stops[i - 1][0]);
+      const s = u * u * (3 - 2 * u);
+      return mixColor(stops[i - 1][1], stops[i][1], s);
+    }
+  }
+  return stops[stops.length - 1][1];
+}
+
 // ---------------------------------------------------------------------------
 // Cedar/aluminum growing bench — 0.7 m deep top at 0.9 m (#31). Posts carry
-// aprons just under the slats, knee braces stiffen the corners, and a lower
-// shelf gives the bench its storage under-story: no floating slat plane.
+// aprons under proud caps (joinery reads as separate members), a lower shelf
+// of real board runs rests on galvanised cross bearers, and the camera-side
+// corner is dressed as a working potting station: seed tray, 2-voxel pots,
+// soil spill across the plank gaps, a trowel, and a clamp task lamp casting
+// a warm unlit pool over the working edge of the deck.
 // ---------------------------------------------------------------------------
 
 export function makeBench({ wM = 1.8 }: { wM?: number } = {}): THREE.Object3D {
   const rand = rng(6101);
   const solid: Voxel[] = [];
+  const glow: Voxel[] = [];
   const L = Math.max(12, Math.round(wM * 10));
   const D = 7; // 0.7 m working depth
   const x0 = -L / 2;
+  const xEnd = x0 + L;
 
   const slatTone = (): number =>
     weighted(
@@ -60,78 +111,159 @@ export function makeBench({ wM = 1.8 }: { wM?: number } = {}): THREE.Object3D {
       rand(),
     );
 
+  // task-lamp anchor + working-zone anchor (dressing clusters here, on the
+  // +x/+z corner the showcase camera looks at)
+  const lampX = xEnd - 4.0;
+  const lampZ = 2.2;
+  const workX0 = xEnd - 9.5;
+
   // post runs: corners always, a mid pair once the span passes 2.4 m
-  const legXs = L >= 26 ? [x0 + 1.6, 0, x0 + L - 1.6] : [x0 + 1.6, x0 + L - 1.6];
+  const legXs = L >= 26 ? [x0 + 1.6, 0, xEnd - 1.6] : [x0 + 1.6, xEnd - 1.6];
   const legZs = [-(D / 2 - 1.3), D / 2 - 1.3];
   for (const lx of legXs)
     for (const lz of legZs) {
       solid.push({ x: lx, y: 0.55, z: lz, s: 1.3, color: mixColor(cedarDeep, PALETTE.black, 0.3) }); // foot pad
       solid.push({ x: lx, y: 1.25, z: lz, s: 1.35, color: mixColor(cedarDeep, PALETTE.black, 0.18) }); // collar
-      for (let y = 2.2; y <= 7.25; y += 1.05)
+      for (let y = 2.2; y <= 7.2; y += 1.05)
         solid.push({
-          x: lx, y, z: lz, s: 1.2,
+          x: lx, y, z: lz, s: 1.1,
           color: weighted([[cedarMid, 0.5], [cedarField, 0.3], [cedarDeep, 0.2]], rand()),
         });
+      // proud cap block on each post — the joinery reads: leg, cap, apron
+      solid.push({ x: lx, y: 7.65, z: lz, s: 1.25, color: mixColor(cedarMid, cedarField, 0.3) });
     }
 
-  // aprons tie the posts together just under the slats — the slats land ON
-  // this rail, killing the air gap under the top
+  // aprons tenoned under the caps, carrying the slats (no air gap on top)
   for (const lz of legZs)
-    for (let x = legXs[0]; x <= legXs[legXs.length - 1]; x += 1.3)
-      solid.push({ x, y: 7, z: lz, s: 1.15, color: rand() < 0.22 ? cedarDeep : cedarField });
+    for (let x = legXs[0]; x <= legXs[legXs.length - 1]; x += 1.25)
+      solid.push({ x, y: 7.0, z: lz, s: 1.05, color: rand() < 0.22 ? cedarDeep : cedarField });
   for (const lx of legXs)
-    for (let z = -1.1; z <= 1.1; z += 1.1)
-      solid.push({ x: lx, y: 7, z, s: 1.15, color: cedarField });
+    for (let z = -2.2; z <= 2.2; z += 1.0)
+      solid.push({ x: lx, y: 7.0, z, s: 1.0, color: cedarField });
 
-  // knee braces: one diagonal stub per corner post, rising into the apron
+  // knee braces: thinner, clearly below the apron line — separate silhouette
   for (const lx of [legXs[0], legXs[legXs.length - 1]])
     for (const lz of legZs) {
       const dir = lx < 0 ? 1 : -1;
-      solid.push({ x: lx + dir * 0.75, y: 6.3, z: lz, s: 1.0, color: cedarDeep });
-      solid.push({ x: lx + dir * 1.5, y: 5.7, z: lz, s: 1.0, color: cedarDeep });
+      solid.push({ x: lx + dir * 0.7, y: 6.0, z: lz, s: 0.85, color: cedarDeep });
+      solid.push({ x: lx + dir * 1.35, y: 5.45, z: lz, s: 0.85, color: cedarDeep });
     }
 
-  // lower storage shelf on galvanised cross bearers — potting benches carry
-  // pots below, and the shelf closes the under-story visually
+  // lower storage shelf: galvanised cross bearers first, then CONTINUOUS
+  // board runs resting on them (pitch ≤ cube size along x, honest gaps only
+  // between runs in z) — a real storage plane, not scattered blocks
   for (const lx of legXs)
     for (let z = -2; z <= 2; z += 1.0)
       solid.push({ x: lx, y: 2.1, z, s: 1.0, color: frameSteel });
-  for (let x = legXs[0] + 1; x <= legXs[legXs.length - 1] - 1; x += 1.35)
-    for (let z = -1.7; z <= 1.7; z += 1.15)
-      solid.push({
-        x, y: 2.6, z, s: 1.05,
-        color: rand() < 0.2 ? cedarGrey : weighted([[cedarDeep, 0.6], [cedarField, 0.4]], rand()),
-      });
+  for (let z = -(D / 2 - 0.6); z <= D / 2 - 0.6; z += 1.45) {
+    const runTone = weighted([[cedarDeep, 0.5], [cedarField, 0.3], [cedarGrey, 0.2]], rand());
+    for (let x = x0 + 0.7; x <= xEnd - 0.7; x += 1.2)
+      solid.push({ x, y: 2.75, z, s: 1.3, color: rand() < 0.08 ? cedarGrey : runTone });
+  }
 
-  // slat top: five board runs with honest 2 cm drainage gaps between them
+  // slat top: five board runs, each CONTINUOUS along x (pitch < cube size),
+  // with honest 2 cm drainage gaps only between runs in z. The working zone
+  // carries a sun-worn wear band and the lamp end pools warm unlit tint.
   for (let z = -(D / 2 - 0.6); z <= D / 2 - 0.6; z += 1.45) {
     const rowTone = slatTone();
-    for (let x = x0 + 0.3; x <= x0 + L - 0.3; x += 1.5) {
+    for (let x = x0 + 0.3; x <= xEnd - 0.3; x += 1.2) {
       let c = rowTone;
       const r = rand();
       if (r < 0.05) c = mixColor(rowTone, PALETTE.black, 0.22); // knot / weather pit
       else if (r > 0.95) c = mixColor(rowTone, PALETTE.cream, 0.14); // sun-bleached fleck
-      solid.push({ x, y: 8, z, s: 1.28, color: c });
+      if (x > workX0 && (z === 0 || z === 1.45) && r > 0.72 && r <= 0.95)
+        c = mixColor(c, PALETTE.cream, 0.16); // wear band along the working edge
+      const dx = x - lampX;
+      const dz = z - lampZ;
+      // warm pool under the lamp — value-lifted toward warm-white (r4: the
+      // hue-only pool read as a faint tan blush; the pool must be the
+      // brightest surface on the deck to read as lamplight at 1x)
+      if (dx * dx + dz * dz < 5.8) c = mixColor(c, mixColor(T.glowWarm, PALETTE.white, 0.45), 0.5);
+      solid.push({ x, y: 8, z, s: 1.3, color: c });
     }
   }
 
   // end head boards cap the slat ends proud — the seat line for crops
-  for (const hx of [x0 + 0.35, x0 + L - 0.35])
+  for (const hx of [x0 + 0.35, xEnd - 0.35])
     for (let z = -(D / 2 - 0.6); z <= D / 2 - 0.6; z += 1.45)
-      solid.push({ x: hx, y: 8.45, z, s: 1.15, color: mixColor(cedarDeep, PALETTE.black, 0.06) });
+      solid.push({ x: hx, y: 8.45, z, s: 1.0, color: mixColor(cedarDeep, PALETTE.black, 0.06) });
 
-  return solidMesh(solid);
+  // clamp task lamp on the +x end cap — rebuilt r5 as a CONTINUOUS LIT
+  // PLATE (the wire-shelf PASS pattern): three rounds of sub-voxel point
+  // bulbs produced nothing but specks at cell scale, so the lamp is now a
+  // 3×2-voxel glowing slab under a chunky charcoal head. Whole lamp stays
+  // under the crop-seat reference (greenhouse test bounds the bench bbox).
+  solid.push({ x: xEnd - 1.6, y: 8.5, z: lampZ, s: 0.55, color: PALETTE.metalDark });
+  solid.push({ x: xEnd - 1.6, y: 8.85, z: lampZ, s: 0.55, color: PALETTE.metalDark });
+  solid.push({ x: xEnd - 2.5, y: 8.98, z: lampZ, s: 0.5, color: PALETTE.metalDark });
+  solid.push({ x: lampX, y: 8.98, z: lampZ, s: 0.8, color: PALETTE.charcoal });
+  // r6: the lit plate sits just under the head (its r5 deck-level position
+  // read as a raised mat); from the oblique it peeks under the head overhang
+  for (let lx = lampX - 0.75; lx <= lampX + 0.75; lx += 0.75)
+    for (const lz of [lampZ - 0.5, lampZ + 0.5])
+      glow.push({ x: lx, y: 8.45, z: lz, s: 0.78, color: lampGlow });
+  glow.push({ x: lampX, y: 8.5, z: lampZ, s: 0.8, color: lampGlowHot });
+
+  // --- working dressing, clustered at the camera corner ---
+  // seed tray: 3×2 soil cells with fresh sprouts
+  for (let tx = xEnd - 8.9; tx <= xEnd - 6.7; tx += 1.1)
+    for (const tz of [0.6, 1.7]) {
+      solid.push({ x: tx, y: 8.55, z: tz, s: 0.78, color: mixColor(T.pipeBlack, PALETTE.charcoal, 0.25) });
+      solid.push({ x: tx, y: 8.74, z: tz, s: 0.48, color: rand() < 0.3 ? potSoil : mixColor(potSoil, PALETTE.black, 0.2) });
+      if (rand() < 0.8)
+        solid.push({ x: tx, y: 8.92, z: tz, s: 0.24, color: rand() < 0.5 ? PALETTE.leafYoung : PALETTE.sprout });
+    }
+  // two 2-voxel pots — body + proud rim + dark soil; one carries a seedling
+  for (const [px, pz, planted] of [
+    [xEnd - 4.7, 0.6, true],
+    [xEnd - 6.0, 1.9, false],
+  ] as Array<[number, number, boolean]>) {
+    solid.push({ x: px, y: 8.5, z: pz, s: 0.85, color: potBody });
+    solid.push({ x: px, y: 8.72, z: pz, s: 1.0, color: potRim });
+    solid.push({ x: px, y: 8.86, z: pz, s: 0.55, color: planted ? potSoil : mixColor(potSoil, PALETTE.black, 0.25) });
+    if (planted) solid.push({ x: px, y: 9.02, z: pz, s: 0.3, color: PALETTE.leafYoung });
+  }
+  // soil spill: a crumb pool spreading across two plank drainage gaps
+  for (const [sx, sz, ss] of [
+    [xEnd - 6.3, 0.35, 0.42],
+    [xEnd - 5.7, 0.8, 0.34],
+    [xEnd - 5.2, 1.15, 0.5],
+    [xEnd - 6.0, 1.5, 0.3],
+    [xEnd - 4.9, 1.95, 0.44],
+    [xEnd - 5.6, 2.25, 0.32],
+    [xEnd - 4.5, 0.6, 0.3],
+  ] as Array<[number, number, number]>) {
+    solid.push({ x: sx, y: 8.62, z: sz, s: ss, color: rand() < 0.4 ? PALETTE.soilDark : potSoil });
+  }
+  // hand trowel lying on the deck: 2-voxel blade + handle
+  solid.push({ x: xEnd - 6.6, y: 8.85, z: 2.25, s: 0.5, color: PALETTE.metal });
+  solid.push({ x: xEnd - 7.25, y: 8.85, z: 2.25, s: 0.5, color: PALETTE.woodDark });
+
+  // under-story storage: stacked pots and a twine ball resting ON the shelf
+  for (const [bx2, bz2] of [[x0 + 4.5, -1.45], [x0 + 4.5, 1.45]] as Array<[number, number]>) {
+    solid.push({ x: bx2, y: 3.35, z: bz2, s: 0.7, color: potBody });
+    solid.push({ x: bx2, y: 3.6, z: bz2, s: 0.55, color: potRim });
+  }
+  solid.push({ x: x0 + 4.5, y: 4.05, z: -1.45, s: 0.6, color: potBody });
+  solid.push({ x: x0 + 4.5, y: 4.3, z: -1.45, s: 0.5, color: potRim });
+  solid.push({ x: xEnd - 4.5, y: 3.55, z: 1.45, s: 0.5, color: PALETTE.straw }); // twine ball
+
+  return glow.length ? group2(solid, glow) : solidMesh(solid);
 }
 
 // ---------------------------------------------------------------------------
 // Ebb-and-flood table — 2.5 × 1.3 m watertight tray seated INTO a galvanised
-// frame (#17). Water fills to a visible line below the rolled rim, the tray
-// floor is ribbed, and an over-rim fitting drops to a pump under the table.
+// frame (#17). Water fills as ONE continuous sheet with a smooth radial
+// depth ramp; the over-rim fitting drops down the CAMERA side to a floor
+// elbow that runs visibly into a pump proud of the leg line; the old
+// detached slab chain is now a continuous cross-brace tenoned into both
+// legs; net pots and a seedling tray sit in the flood.
 // ---------------------------------------------------------------------------
 
 export function makeFloodTable({ wM = 2.5 }: { wM?: number } = {}): THREE.Object3D {
   const rand = rng(6201);
   const solid: Voxel[] = [];
+  const glow: Voxel[] = [];
   const L = Math.max(14, Math.round(wM * 10));
   const D = Math.max(6, Math.min(13, Math.round(L * 0.52)));
   const x0 = -L / 2;
@@ -147,19 +279,22 @@ export function makeFloodTable({ wM = 2.5 }: { wM?: number } = {}): THREE.Object
         solid.push({ x: lx, y, z: lz, s: 1.0, color: Math.floor(y) % 3 === 0 ? T.galvDark : frameSteel });
     }
 
+  // CONTINUOUS cross-brace tenoned into both leg lines (was a detached slab
+  // chain): darker, thinner steel, pitch ≤ size so it reads as one member
+  for (const lz of legZs)
+    for (let x = legXs[0]; x <= legXs[1] + 0.01; x += 0.8)
+      solid.push({ x, y: 2.35, z: lz, s: 0.85, color: braceSteel });
+
   // frame rails carry the tray (tray bottom lands ON the rails — no gap)
   for (const lz of legZs)
-    for (let x = legXs[0]; x <= legXs[1]; x += 1.3)
+    for (let x = legXs[0]; x <= legXs[1]; x += 1.2)
       solid.push({ x, y: 6.55, z: lz, s: 1.15, color: frameSteel });
   for (const lx of legXs)
-    for (let z = legZs[0]; z <= legZs[1]; z += 1.2)
+    for (let z = legZs[0]; z <= legZs[1]; z += 1.0)
       solid.push({ x: lx, y: 6.55, z, s: 1.1, color: T.galvDark });
-  // mid stretcher + lower side rails brace the legs
-  for (let z = legZs[0]; z <= legZs[1]; z += 1.2)
+  // mid stretcher (continuous) braces the legs across the middle
+  for (let z = legZs[0]; z <= legZs[1]; z += 0.9)
     solid.push({ x: 0, y: 3.9, z, s: 1.0, color: T.galvDark });
-  for (const lz of legZs)
-    for (let x = legXs[0] + 1.2; x <= legXs[1] - 1.2; x += 1.35)
-      solid.push({ x, y: 2.35, z: lz, s: 0.95, color: T.galvDark });
 
   // tray floor — ribbed moulding runs along the length, faint scuff dither
   for (let x = x0 + 0.6; x <= x0 + L - 0.6; x += 1.4)
@@ -189,55 +324,112 @@ export function makeFloodTable({ wM = 2.5 }: { wM?: number } = {}): THREE.Object
       solid.push({ x: ex, y: 8.3, z, s: 1.5, color: mixColor(T.trayWhite, PALETTE.white, 0.35) });
     }
 
-  // flood water: a real sheet dithered for depth, glinting where light catches
+  // flood water: ONE continuous sheet (pitch < size), tone from a smooth
+  // elliptical depth ramp (no discrete patches), floor ribs as a subtle
+  // darker band IN the water, glints scattered along the +x/−z light diagonal
   const zw = Math.floor((wallZ - 1.6) / 0.75) * 0.75;
-  for (let x = x0 + 2.2; x <= x0 + L - 2.2; x += 1.5)
-    for (let z = -zw; z <= zw + 0.01; z += 1.5) {
+  const xw = L / 2 - 2.2;
+  for (let x = x0 + 2.2; x <= x0 + L - 2.2; x += 1.05)
+    for (let z = -zw; z <= zw + 0.01; z += 1.05) {
+      const t = Math.sqrt((x / xw) * (x / xw) + (z / zw) * (z / zw)) / 1.2;
+      let c = rampColor(t, [[0, fwDeep], [0.38, fwMid], [0.72, fwEdge], [1.05, fwRim]]);
+      if (Math.abs((z + wallZ) % 2.8) < 0.7) c = mixColor(c, PALETTE.waterDeep, 0.15); // rib band
+      // glints: SMALL (1-voxel), CLUSTERED hard toward the +x/−z light
+      // diagonal, half the old count — the elliptical ramp is the visible
+      // story, glints are accents on it (r4: uniform 2×2 bright squares read
+      // as floating foam mats)
+      const u = ((x - x0) / L + (zw - z) / (2 * zw)) / 2;
       const r = rand();
-      solid.push({
-        x, y: 7.55, z, s: 1.1,
-        color: r < 0.12
-          ? waterGlint
-          : r < 0.2
-            ? PALETTE.waterLight
-            : r < 0.5
-              ? mixColor(T.waterEdge, PALETTE.water, 0.4)
-              : T.waterEdge,
-      });
+      if (r < Math.max(0, u - 0.45) * 0.28) {
+        c = r < 0.1 ? waterGlint : PALETTE.waterLight; // sheen along the diagonal
+      }
+      solid.push({ x, y: 7.4, z, s: 1.15, color: c });
+      if (r < Math.max(0, u - 0.55) * 0.14)
+        solid.push({ x, y: 7.62, z, s: 0.55, color: waterGlint }); // proud sparkle cube
     }
-  // fill line: wet band clinging to the inner wall faces at the waterline
-  for (let x = x0 + 2; x <= x0 + L - 2; x += 1.4)
-    for (const z of [-wallZ + 0.75, wallZ - 0.75])
-      solid.push({ x, y: 7.95, z, s: 0.5, color: wetBand });
+  // fill line: a DARKER 1-voxel tide band ON the inner rim wall faces at
+  // water height (r5's band sat on the bare floor beside the water — the
+  // walls carry the waterline stain where the eye reads the fill height)
+  for (let x = x0 + 1.8; x <= x0 + L - 1.8; x += 0.9)
+    for (const z of [-wallZ + 0.55, wallZ - 0.55])
+      solid.push({ x, y: 7.75, z, s: 0.9, color: mixColor(T.trayWhite, PALETTE.waterDeep, 0.45) });
   for (const ex of [x0 + 1.35, x0 + L - 1.35])
-    for (let z = -zw; z <= zw + 0.01; z += 1.4)
-      solid.push({ x: ex, y: 7.95, z, s: 0.5, color: wetBand });
+    for (let z = -wallZ + 1; z <= wallZ - 1 + 0.01; z += 0.9)
+      solid.push({ x: ex, y: 7.75, z, s: 0.9, color: mixColor(T.trayWhite, PALETTE.waterDeep, 0.45) });
 
-  // over-rim plumbing: bulkhead + standpipe inside the tray, elbow over the
-  // rim, downpipe to a pump tucked under the table; red drain valve wheel
-  solid.push({ x: x0 + 1.5, y: 7.3, z: 0, s: 0.9, color: T.pipeBlack }); // bulkhead
-  for (let y = 7.6; y <= 9.2; y += 0.8)
-    solid.push({ x: x0 + 1.5, y, z: 0, s: 0.62, color: T.pipeBlack });
-  solid.push({ x: x0 + 1.5, y: 9.5, z: 0, s: 0.7, color: T.pipeBlack }); // elbow
-  for (const px of [x0 + 0.9, x0 + 0.3, x0 - 0.3])
-    solid.push({ x: px, y: 9.5, z: 0, s: 0.62, color: T.pipeBlack });
-  for (let y = 9.1; y >= 0.8; y -= 1.05)
-    solid.push({ x: x0 - 0.55, y, z: 0, s: 0.62, color: y === 9.1 ? T.pipeBlack : y % 3 < 1 ? T.galvDark : T.pipeBlack });
-  solid.push({ x: x0 - 0.55, y: 2.3, z: 0.6, s: 0.75, color: PALETTE.flowerRed }); // valve wheel
+  // crop in the flood: a seedling tray seated in the water + three net pots
+  for (let tx = -4.4; tx <= -2.2; tx += 1.1)
+    for (const tz of [-1.9, -0.8]) {
+      solid.push({ x: tx, y: 7.55, z: tz, s: 0.85, color: mixColor(T.pipeBlack, PALETTE.charcoal, 0.2) });
+      solid.push({ x: tx, y: 7.9, z: tz, s: 0.4, color: rand() < 0.3 ? potSoil : mixColor(potSoil, PALETTE.black, 0.2) });
+      if (rand() < 0.7)
+        solid.push({ x: tx, y: 8.05, z: tz, s: 0.25, color: rand() < 0.5 ? PALETTE.leafYoung : PALETTE.sprout });
+    }
+  for (const [px, pz, sprout] of [
+    [-0.5, 1.4, true],
+    [2.8, -1.2, false],
+    [5.8, 0.6, true],
+  ] as Array<[number, number, boolean]>) {
+    solid.push({ x: px, y: 7.9, z: pz, s: 0.55, color: mixColor(PALETTE.gravelDark, PALETTE.black, 0.3) });
+    solid.push({ x: px, y: 8.1, z: pz, s: 0.35, color: mixColor(PALETTE.waterDeep, PALETTE.black, 0.3) });
+    if (sprout) solid.push({ x: px, y: 8.32, z: pz, s: 0.32, color: PALETTE.leafYoung });
+  }
 
-  // pump under the table + short suction hose up to the downpipe foot
-  solid.push({ x: x0 + 0.9, y: 0.85, z: 2.0, s: 1.9, color: PALETTE.charcoal });
-  solid.push({ x: x0 + 0.9, y: 1.85, z: 2.0, s: 2.0, color: T.galvDark });
-  for (const [hx, hz] of [[x0 - 0.1, 1.3], [x0 - 0.4, 0.6], [x0 + 0.2, 1.9]] as Array<[number, number]>)
-    solid.push({ x: hx, y: 0.9, z: hz, s: 0.5, color: T.pipeBlack });
+  // over-rim plumbing on the CAMERA side (+x end): bulkhead + standpipe in
+  // the tray, elbow over the rim, downpipe outside the tray wall to a floor
+  // elbow, then a visible floor run forward of the leg line into the pump
+  // inlet. Pitch ≤ half cube size on every run — solid tube, not beads.
+  const px = x0 + L + 0.9; // downpipe centreline (clear of the tray rim)
+  solid.push({ x: x0 + L - 1.5, y: 7.3, z: 0, s: 0.9, color: T.pipeBlack }); // bulkhead
+  for (let y = 7.6; y <= 9.2; y += 0.3)
+    solid.push({ x: x0 + L - 1.5, y, z: 0, s: 0.62, color: T.pipeBlack }); // standpipe
+  for (let ex = x0 + L - 1.5; ex <= px; ex += 0.3)
+    solid.push({ x: ex, y: 9.5, z: 0, s: 0.62, color: T.pipeBlack }); // over-rim elbow
+  solid.push({ x: px, y: 9.5, z: 0, s: 0.7, color: T.pipeBlack }); // elbow corner
+  for (let y = 9.1; y >= 0.8; y -= 0.3)
+    solid.push({ x: px, y, z: 0, s: 0.62, color: Math.abs(y - 5) < 0.6 ? T.galvDark : T.pipeBlack }); // downpipe
+  solid.push({ x: px, y: 0.45, z: 0, s: 0.75, color: T.pipeBlack }); // floor elbow — grounded
+  // drain valve: red handwheel cross on the downpipe (readable at 1x)
+  solid.push({ x: px, y: 5.0, z: 0, s: 0.5, color: PALETTE.flowerRed });
+  for (const [vx, vz] of [[0.42, 0], [-0.42, 0], [0, 0.42], [0, -0.42]] as Array<[number, number]>)
+    solid.push({ x: px + vx, y: 5.0, z: vz, s: 0.3, color: PALETTE.flowerRed });
+  const pumpZ = wallZ + 0.9; // proud of the near leg line, camera side
+  const pumpX = x0 + L - 3.1;
+  for (let z = 0.3; z <= pumpZ; z += 0.3)
+    solid.push({ x: px, y: 0.45, z, s: 0.62, color: T.pipeBlack }); // floor run, front of leg line
+  for (let fx = px - 0.3; fx >= pumpX + 0.6; fx -= 0.3)
+    solid.push({ x: fx, y: 0.45, z: pumpZ, s: 0.62, color: T.pipeBlack }); // into the pump inlet
 
-  return solidMesh(solid);
+  // pump under the table, proud toward the camera; intake grille + status LED
+  solid.push({ x: pumpX, y: 0.85, z: pumpZ, s: 1.8, color: PALETTE.charcoal });
+  solid.push({ x: pumpX, y: 1.8, z: pumpZ, s: 1.9, color: T.galvDark });
+  for (const gx of [pumpX - 0.55, pumpX, pumpX + 0.55])
+    solid.push({ x: gx, y: 1.2, z: pumpZ + 0.9, s: 0.28, color: mixColor(PALETTE.metalDark, PALETTE.black, 0.3) });
+  // pump status LED — r5: a 3×2 lit plate on a standoff stub, fully clear
+  // of the pump cap (side/edge/flush mounts all left sub-threshold slivers
+  // past the cap overhang from the down-looking camera)
+  for (let sy = 2.75; sy <= 3.55; sy += 0.5)
+    solid.push({ x: pumpX, y: sy, z: pumpZ, s: 0.45, color: PALETTE.metalDark });
+  for (const lx of [-0.9, 0, 0.9])
+    for (const lz of [-0.45, 0.45])
+      glow.push({
+        x: pumpX + lx, y: 3.85, z: pumpZ + lz, s: 0.9,
+        // saturated indicator green — bright but unmistakably GREEN (the
+        // 0.55-0.72 white mixes rendered the plate as a white slab)
+        color: mixColor(PALETTE.leafLight, PALETTE.white, lx > 0.3 ? 0.22 : 0.1),
+      });
+
+  return glow.length ? group2(solid, glow) : solidMesh(solid);
 }
 
 // ---------------------------------------------------------------------------
-// NFT channel bench — sloped white gullies on a galvanised frame, fed by a
-// pumped manifold at the high end, draining through a collector into a
-// ribbed reservoir barrel on skids under the low end (#18)
+// NFT channel bench — sloped white gullies (a real ~4% fall that reads in
+// silhouette) on a galvanised frame, fed by a pumped manifold at the high
+// end, draining through a bracket-supported collector into a ribbed
+// reservoir barrel on skids under the low end (#18). The nutrient film
+// glints continuously down the drain half of every gully slot (unlit vertex
+// tints), the wet band darkens toward the gutter, drips show at the gutter
+// heads, and all pipe runs are solid tube (pitch ≤ half cube size).
 // ---------------------------------------------------------------------------
 
 export function makeNftBench({ wM = 2.4, rows = 3 }: { wM?: number; rows?: number } = {}): THREE.Object3D {
@@ -247,9 +439,9 @@ export function makeNftBench({ wM = 2.4, rows = 3 }: { wM?: number; rows?: numbe
   const L = Math.max(16, Math.round(wM * 10));
   const nR = Math.max(1, Math.min(4, rows));
   const x0 = -L / 2;
-  const yTop = (x: number): number => 7.5 - ((x - x0) / L) * 0.9; // ≈2.5% fall
+  const yTop = (x: number): number => 7.9 - ((x - x0) / L) * 1.6; // ≈4% fall — must READ
   const rowZ = (r: number): number => (r - (nR - 1) / 2) * 2.9;
-  const SUPPLY_Z = 4.2; // pumped main clipped along the near-side rail
+  const SUPPLY_Z = 3.3; // pumped main clipped ON the near-side rail
 
   // frame: leg pairs + feet, side rails, end rails, mid cross brace
   const legXs = [x0 + 1.8, 0, x0 + L - 1.8];
@@ -260,55 +452,118 @@ export function makeNftBench({ wM = 2.4, rows = 3 }: { wM?: number; rows?: numbe
         solid.push({ x: lx, y, z: lz, s: 1.0, color: Math.floor(y) % 3 === 0 ? T.galvDark : frameSteel });
     }
   for (const lz of [-3.3, 3.3])
-    for (let x = legXs[0]; x <= legXs[2]; x += 1.3)
+    for (let x = legXs[0]; x <= legXs[2]; x += 1.2)
       solid.push({ x, y: 6.55, z: lz, s: 1.15, color: frameSteel });
   for (const lx of legXs)
-    for (let z = -3.3; z <= 3.3; z += 1.1)
+    for (let z = -3.3; z <= 3.3; z += 1.0)
       solid.push({ x: lx, y: 6.55, z, s: 1.1, color: T.galvDark });
-  for (let z = -3.3; z <= 3.3; z += 1.1)
+  for (let z = -3.3; z <= 3.3; z += 1.0)
     solid.push({ x: 0, y: 3.6, z, s: 1.0, color: T.galvDark });
 
-  // gently sloped channels: body + top lips + dark slot line + capped ends
+  // sloped channels: body + top lips + dark slot line + capped ends.
+  // Weathering is structured: algae wet band + glint clusters toward the
+  // drain end, a green bounce pool under the manifold head, scuffs anywhere.
+  let gullyI = 0;
   for (let r2 = 0; r2 < nR; r2++) {
     const z = rowZ(r2);
-    for (let x = x0 + 0.7; x <= x0 + L - 0.7; x += 1.1) {
+    for (let x = x0 + 0.7; x <= x0 + L - 0.7; x += 1.1, gullyI++) {
       const t = yTop(x);
-      solid.push({
-        x, y: t - 0.6, z, s: 1.1,
-        color: rand() < 0.15 ? mixColor(T.trayWhite, PALETTE.gravel, 0.14) : T.trayWhite,
-      });
-      solid.push({ x, y: t + 0.05, z, s: 0.5, color: mixColor(T.trayWhite, PALETTE.black, 0.3) }); // slot
+      const wet = x > x0 + L - 6.6; // last ~6 slots before the gutter
+      const head = x < x0 + 2.5; // manifold end bounce
+      let c = T.trayWhite;
+      const r = rand();
+      if (wet && r < 0.3) c = mixColor(T.trayWhite, PALETTE.water, 0.26); // wet band
+      else if (head && r < 0.3) c = mixColor(T.trayWhite, PALETTE.leaf, 0.16); // green pool
+      else if (r < 0.08) c = mixColor(T.trayWhite, PALETTE.black, 0.22); // scuff
+      else if (r < 0.16) c = mixColor(T.trayWhite, PALETTE.gravel, 0.14);
+      solid.push({ x, y: t - 0.6, z, s: 1.1, color: c });
+      solid.push({ x, y: t + 0.05, z, s: 0.5, color: mixColor(T.trayWhite, PALETTE.black, wet ? 0.4 : 0.3) }); // slot
+      if (wet) {
+        // nutrient film: continuous NEAR-WHITE glint strip down the drain
+        // half — r5: 1-voxel contiguous glow cubes (the r4 s0.34 dots
+        // produced 3 bright pixels total at 1x)
+        glow.push({ x, y: t + 0.16, z, s: 0.72, color: mixColor(waterGlint, PALETTE.white, 0.8) });
+        if (gullyI % 3 === 0)
+          glow.push({ x, y: t + 0.3, z, s: 0.55, color: mixColor(waterGlint, PALETTE.white, 0.9) }); // bright cluster
+      } else if (gullyI % 2 === 0) {
+        glow.push({ x, y: t + 0.16, z, s: 0.6, color: mixColor(waterGlint, PALETTE.white, 0.45) }); // sparse film
+      }
       for (const rz of [-0.62, 0.62])
-        solid.push({ x, y: t, z: z + rz, s: 0.62, color: T.trayWhite });
+        solid.push({ x, y: t, z: z + rz, s: 0.62, color: rand() < 0.06 ? mixColor(T.trayWhite, PALETTE.black, 0.16) : T.trayWhite });
     }
-    // capped ends: inlet nozzle at the head, drip spigot over the collector
+    // capped ends: inlet nozzle at the head, drain spigot dropping INTO the
+    // collector gutter (gully bottoms already overlap the gutter lip)
     solid.push({ x: x0 + 0.35, y: yTop(x0 + 0.35) - 0.5, z, s: 1.35, color: T.trayWhite });
-    solid.push({ x: x0 + 0.35, y: yTop(x0 + 0.35) + 0.3, z, s: 0.5, color: T.pipeBlack });
-    solid.push({ x: x0 + L - 0.35, y: yTop(x0 + L - 0.35) - 0.5, z, s: 1.35, color: T.trayWhite });
-    solid.push({ x: x0 + L - 0.15, y: yTop(x0 + L - 0.35) - 0.9, z, s: 0.4, color: T.pipeBlack });
+    solid.push({ x: x0 + 0.35, y: yTop(x0 + 0.35) + 0.3, z, s: 0.55, color: T.pipeBlack });
+    const tLow = yTop(x0 + L - 0.35);
+    solid.push({ x: x0 + L - 0.35, y: tLow - 0.5, z, s: 1.35, color: T.trayWhite });
+    solid.push({ x: x0 + L - 0.15, y: tLow - 0.9, z, s: 0.5, color: T.pipeBlack }); // drain spigot
+    // visible drip at the gutter head: proud splash over the lip + wet
+    // streak running down the gutter's camera-side face
+    solid.push({ x: x0 + L + 0.35, y: 6.4, z, s: 0.32, color: PALETTE.waterLight });
+    solid.push({ x: x0 + L + 0.9, y: 6.0, z, s: 0.28, color: mixColor(wetBand, PALETTE.water, 0.3) });
+    solid.push({ x: x0 + L + 0.9, y: 5.55, z, s: 0.28, color: mixColor(wetBand, PALETTE.water, 0.45) });
 
-    // lettuce on a 20 cm lattice — net pot seated in the slot, rosette above
+    // lettuce GRADED along the fall (r4: random classes anywhere left the
+    // slope invisible — small plants at the supply end ripening toward large
+    // harvest-ready heads at the drain end turns the 4% fall into a story)
     for (let x = x0 + 1.9; x <= x0 + L - 1.9; x += 2.0) {
       const t = yTop(x);
       solid.push({ x, y: t + 0.02, z, s: 0.5, color: PALETTE.soilDark }); // hole
       solid.push({ x, y: t + 0.3, z, s: 0.6, color: mixColor(PALETTE.gravelDark, PALETTE.black, 0.25) }); // pot
-      solid.push({
-        x, y: t + 0.65, z, s: 0.85,
-        color: weighted([[PALETTE.leafLight, 0.45], [PALETTE.leaf, 0.4], [PALETTE.leafYoung, 0.15]], rand()),
-      });
-      solid.push({
-        x, y: t + 1.05, z, s: 0.55,
-        color: rand() < 0.5 ? PALETTE.leafYoung : PALETTE.leafLight,
-      });
-      if (rand() < 0.4) solid.push({ x, y: t + 1.4, z, s: 0.4, color: PALETTE.leaf });
+      const along = (x - x0) / L; // 0 supply → 1 drain
+      const cls = rand() * (0.55 + 0.75 * along); // downstream = bigger draws
+      if (cls < 0.09) {
+        solid.push({ x, y: t + 0.5, z, s: 0.4, color: mixColor(PALETTE.gravelDark, PALETTE.black, 0.1) }); // empty net pot
+        continue;
+      }
+      if (cls < 0.32) {
+        solid.push({ x, y: t + 0.62, z, s: 0.7, color: weighted([[PALETTE.leafLight, 0.4], [PALETTE.leaf, 0.4], [PALETTE.leafYoung, 0.2]], rand()) });
+        continue;
+      }
+      if (cls < 0.78) {
+        solid.push({
+          x, y: t + 0.65, z, s: 0.85,
+          color: weighted([[PALETTE.leafLight, 0.45], [PALETTE.leaf, 0.4], [PALETTE.leafYoung, 0.15]], rand()),
+        });
+        solid.push({
+          x, y: t + 1.05, z, s: 0.55,
+          color: rand() < 0.5 ? PALETTE.leafYoung : PALETTE.leafLight,
+        });
+        if (rand() < 0.4) solid.push({ x, y: t + 1.4, z, s: 0.4, color: PALETTE.leaf });
+        continue;
+      }
+      // harvest-ready head: dark under-leaves, big pale body, tight heart
+      for (const [ox, oz] of [[-0.45, 0], [0.45, 0], [0, -0.45], [0, 0.45]] as Array<[number, number]>)
+        solid.push({ x: x + ox, y: t + 0.6, z: z + oz, s: 0.7, color: PALETTE.leafDark });
+      solid.push({ x, y: t + 0.95, z, s: 1.05, color: PALETTE.leafLight });
+      solid.push({ x, y: t + 1.4, z, s: 0.65, color: PALETTE.leafYoung });
+      if (rand() < 0.6) solid.push({ x, y: t + 1.75, z, s: 0.35, color: PALETTE.sprout });
     }
   }
 
-  // collector gutter under the low ends → bridge spigot → reservoir barrel
-  for (let z = -3.9; z <= 3.9; z += 1.15)
+  // collector gutter under the low ends — a real channel (dark interior
+  // run, end caps) carried by L-brackets off the end frame and a grounded
+  // centre post, so nothing cantilevers past the bench end
+  for (let z = -3.9; z <= 3.9; z += 1.05)
     solid.push({ x: x0 + L + 0.35, y: 5.7, z, s: 1.05, color: T.trayWhite });
+  for (let z = -3.3; z <= 3.3; z += 1.05)
+    solid.push({ x: x0 + L + 0.35, y: 6.0, z, s: 0.55, color: mixColor(T.trayWhite, PALETTE.black, 0.35) }); // channel interior
+  for (const ez of [-3.9, 3.9])
+    solid.push({ x: x0 + L + 0.35, y: 5.7, z: ez, s: 1.15, color: mixColor(T.trayWhite, PALETTE.gravel, 0.1) }); // end caps
+  for (const bz of [-3.3, 3.3])
+    for (let bx2 = x0 + L - 1.35; bx2 <= x0 + L + 0.35; bx2 += 0.6)
+      solid.push({ x: bx2, y: 5.7, z: bz, s: 0.6, color: frameSteel }); // L-brackets off the end rail
+  solid.push({ x: x0 + L + 0.35, y: 0.3, z: 0, s: 1.2, color: T.galvDark }); // centre-post foot
+  for (let y = 1.1; y <= 5.0; y += 0.95)
+    solid.push({ x: x0 + L + 0.35, y, z: 0, s: 0.7, color: Math.floor(y) % 3 === 0 ? T.galvDark : frameSteel });
+  solid.push({ x: x0 + L + 0.35, y: 5.35, z: 0, s: 0.9, color: T.galvDark }); // top plate under the gutter
   solid.push({ x: x0 + L + 0.35, y: 5.85, z: 0, s: 0.6, color: mixColor(T.trayWhite, PALETTE.black, 0.2) }); // gutter drain
-  solid.push({ x: x0 + L - 0.15, y: 5.7, z: 0, s: 0.9, color: T.pipeBlack }); // bridge into the drum
+
+  // return run: continuous solid tube from the gutter drain INTO the barrel
+  // lid (the drum lid slab swallows the pipe foot — no mid-air stub)
+  for (let bx2 = x0 + L + 0.05; bx2 >= x0 + L - 1.95; bx2 -= 0.28)
+    solid.push({ x: bx2, y: 5.7, z: 0, s: 0.58, color: T.pipeBlack });
 
   // reservoir barrel on timber skids — rib bands, sheen, lid, bung caps
   const drumX = x0 + L - 3.2;
@@ -326,25 +581,49 @@ export function makeNftBench({ wM = 2.4, rows = 3 }: { wM?: number; rows?: numbe
   for (const bz of [-0.9, 0.9])
     solid.push({ x: drumX + 0.7, y: 6.0, z: bz, s: 0.5, color: PALETTE.metalDark }); // bungs
 
-  // pump beside the barrel (indicator LED reads unlit-bright) + hose + main
+  // pump beside the barrel with VALUE-LIFTED LEDs on the camera-facing faces
+  // (r4: pale-sage hue shifts read as plastic — an indicator must be brighter
+  // than everything around it)
   solid.push({ x: drumX - 3.4, y: 0.85, z: 2.8, s: 1.7, color: PALETTE.charcoal });
   solid.push({ x: drumX - 3.4, y: 1.8, z: 2.8, s: 1.8, color: T.galvDark });
-  glow.push({ x: drumX - 4.0, y: 1.9, z: 2.4, s: 0.35, color: T.ledGreen });
-  for (let z = 2.0; z >= 1.0; z -= 0.5)
-    solid.push({ x: drumX - 2.2, y: 1.3, z, s: 0.45, color: T.pipeBlack });
-  for (let y = 2.1; y <= 6.9; y += 0.8)
-    solid.push({ x: drumX - 3.4, y, z: SUPPLY_Z, s: 0.55, color: T.pipeBlack }); // riser
-  for (let x = drumX - 3.4; x >= x0 + 0.2; x -= 1.1)
-    solid.push({ x, y: 6.9, z: SUPPLY_Z, s: 0.55, color: Math.floor(x) % 5 === 0 ? T.galvDark : T.pipeBlack });
-  solid.push({ x: x0 + 0.1, y: 7.5, z: SUPPLY_Z, s: 0.55, color: T.pipeBlack }); // elbow up
-  solid.push({ x: x0 - 0.1, y: 8.0, z: 3.4, s: 0.55, color: T.pipeBlack });
-  // manifold across the channel heads with a nozzle into each gully
-  for (let r2 = 0; r2 < nR; r2++) {
-    const z = rowZ(r2);
-    for (let zz = z - 0.6; zz <= z + 0.6; zz += 0.6)
-      solid.push({ x: x0 - 0.3, y: 8.0, z: zz, s: 0.55, color: T.pipeBlack });
-    solid.push({ x: x0 + 0.3, y: 7.8, z, s: 0.5, color: T.pipeBlack });
+  glow.push({ x: drumX - 3.4, y: 1.5, z: 3.8, s: 0.72, color: PALETTE.leafLight }); // run LED, +z face — full-saturation green
+  glow.push({ x: drumX - 2.4, y: 1.2, z: 2.8, s: 0.62, color: mixColor(PALETTE.leafLight, PALETTE.white, 0.08) }); // power LED, +x face
+  // status LED on the camera-facing rail itself (visible at hero distance)
+  glow.push({ x: 2, y: 7.0, z: 3.95, s: 0.55, color: PALETTE.leafLight });
+  // green bounce pool: r6 — tint the rail INNER faces (camera-visible above
+  // the gullies) and the reservoir TOP face; undersides/lid were geometrically
+  // hidden from the canonical camera
+  for (let bx = x0 + L * 0.45; bx <= x0 + L - 1; bx += 1.0)
+    for (const rz2 of [-3.3, 3.3]) {
+      solid.push({ x: bx, y: 6.15, z: rz2 + (rz2 > 0 ? -0.65 : 0.65), s: 1.1, color: mixColor(frameSteel, PALETTE.leafYoung, 0.5) });
+    }
+  for (const [lx, lz] of [[-1.2, -0.9], [0, 0.9], [1.2, -0.7]] as Array<[number, number]>)
+    solid.push({ x: drumX + lx, y: 5.62, z: lz, s: 1.3, color: mixColor(T.drumBlue, PALETTE.leafYoung, 0.42) });
+
+  // suction hose: continuous solid run from the pump body INTO the drum wall
+  solid.push({ x: drumX - 2.35, y: 1.3, z: 2.2, s: 0.5, color: T.pipeBlack });
+  for (let z = 2.2; z >= 1.2; z -= 0.25)
+    solid.push({ x: drumX - 2.05, y: 1.3, z, s: 0.5, color: T.pipeBlack });
+
+  // supply riser from the pump cap, main clipped ON the near-side rail with
+  // saddle straps, then up to a manifold feeding each gully head — solid
+  // tube pitch everywhere (≤ half cube size)
+  for (let y = 2.55; y <= 6.8; y += 0.28)
+    solid.push({ x: drumX - 3.4, y, z: SUPPLY_Z, s: 0.58, color: T.pipeBlack }); // riser
+  solid.push({ x: drumX - 3.4, y: 7.25, z: SUPPLY_Z, s: 0.58, color: T.pipeBlack }); // elbow onto the rail line
+  let mainI = 0;
+  for (let x = drumX - 3.4; x >= x0 + 0.2; x -= 0.28, mainI++) {
+    solid.push({ x, y: 7.25, z: SUPPLY_Z, s: 0.58, color: Math.floor(x) % 5 === 0 ? T.galvDark : T.pipeBlack });
+    if (mainI % 8 === 4)
+      solid.push({ x, y: 7.25, z: SUPPLY_Z, s: 0.75, color: T.galvDark }); // saddle strap over the tube
   }
+  for (let y = 7.25; y <= 8.15; y += 0.28)
+    solid.push({ x: x0 - 0.1, y, z: SUPPLY_Z, s: 0.58, color: T.pipeBlack }); // riser to the manifold
+  // manifold across the channel heads with a nozzle into each gully
+  for (let mz = rowZ(0) - 0.6; mz <= rowZ(nR - 1) + 0.6 + 0.01; mz += 0.28)
+    solid.push({ x: x0 - 0.3, y: 8.15, z: mz, s: 0.58, color: T.pipeBlack });
+  for (let r2 = 0; r2 < nR; r2++)
+    solid.push({ x: x0 + 0.25, y: yTop(x0 + 0.35) + 0.3, z: rowZ(r2), s: 0.55, color: T.pipeBlack });
 
   return glow.length ? group2(solid, glow) : solidMesh(solid);
 }
@@ -358,13 +637,20 @@ function group2(solid: Voxel[], glow: Voxel[]): THREE.Group {
 }
 
 // ---------------------------------------------------------------------------
-// DWC raft pond — black HDPE liner form with a rolled lip, water with a real
-// depth gradient, floating raft boards seated INTO the water with net pots
-// and (optionally) lettuce, air-stone foam roiling at both end pockets, and
-// a floating thermometer (#19, Cornell raft dims). `showPlants` (default
-// true) toggles the decorative lettuce; the planner renders pass false so
-// visible crops only come from saved plan planting, and the clean fixture
-// stays under the 0.3 m net-pot height the World3D deck test pins.
+// DWC raft pond — black HDPE liner form built as structured bands (dark base
+// course, wall field, UV-faded sheen band, bright rolled lip) with proud
+// rib relief + recessed seams every ~3 voxels and a perimeter waterline
+// stain, water with a real depth gradient, floating raft boards (per-board
+// tones, one weathered veteran) seated INTO the water, and a deliberate
+// harvest wave across the full hole grid (cleared band → empty-pot band →
+// mature band with harvest-ready heads). Air-stone foam roils at the end
+// pockets with a warm-white glint cluster in the camera-side pocket, and an
+// indicator mast rises from the camera-side coping (planted views only —
+// the planner-clean fixture must stay under the 0.3 m deck pin). The air
+// line runs through a bulkhead at the liner base to submerged stones — no
+// over-lip floaters. `showPlants` (default true) toggles the decorative
+// lettuce; the planner renders pass false so visible crops only come from
+// saved plan planting (#19, Cornell raft dims).
 // ---------------------------------------------------------------------------
 
 export function makeDwcRaft({ wM = 2.4, dM = 1.2, showPlants = true }: { wM?: number; dM?: number; showPlants?: boolean } = {}): THREE.Object3D {
@@ -374,48 +660,92 @@ export function makeDwcRaft({ wM = 2.4, dM = 1.2, showPlants = true }: { wM?: nu
   const W = Math.max(14, Math.round(wM * 10));
   const D = Math.max(10, Math.round(dM * 10));
 
-  // --- liner: base skirt grounding into the floor, wall ring, rolled lip ---
-  const linerTone = (): number =>
-    weighted([[PALETTE.black, 0.5], [PALETTE.charcoal, 0.3], [PALETTE.stoneDark, 0.2]], rand());
-  for (let ix = 0; ix < W / 2; ix++)
-    for (const z of [-D / 2 + 1, D / 2 - 1]) {
-      const x = -W / 2 + (ix + 0.5) * 2;
-      solid.push({ x, y: 0.9, z, s: 2.1, color: linerTone() });
-      solid.push({ x, y: 1.5, z, s: 2.05, color: linerTone() });
-      solid.push({ x, y: 1.85, z, s: 2.2, color: linerTone() }); // rolled lip
-    }
-  for (let iz = 1; iz < D / 2; iz++)
-    for (const x of [-W / 2 + 1, W / 2 - 1]) {
-      const z = -D / 2 + (iz + 0.5) * 2;
-      solid.push({ x, y: 0.9, z, s: 2.1, color: linerTone() });
-      solid.push({ x, y: 1.5, z, s: 2.05, color: linerTone() });
-      solid.push({ x, y: 1.85, z, s: 2.2, color: linerTone() });
-    }
-  // molded side ribs — darker vertical seams on the outer faces
-  for (const rx of [-W / 2 + 5, 0, W / 2 - 5])
-    for (const z of [-D / 2 + 1, D / 2 - 1])
-      solid.push({ x: rx, y: 1.2, z, s: 2.3, color: mixColor(PALETTE.black, PALETTE.charcoal, 0.1) });
+  // --- liner: grounded base skirt + a THIN wall ring built as deliberate
+  // bands (base course / field / UV fade / rolled lip) so white decks
+  // dominate the footprint and the black reads as a moulded form ---
+  const wallX = W / 2 - 0.7;
+  const wallZ = D / 2 - 0.7;
+  const linerBand = (y: number, s: number, tone: () => number): void => {
+    for (let z = -wallZ; z <= wallZ + 0.01; z += 1.45)
+      for (const x of [-wallX, wallX])
+        solid.push({ x, y, z, s, color: tone() });
+    for (let x = -wallX + 1.45; x <= wallX - 1.45 + 0.01; x += 1.45)
+      for (const z of [-wallZ, wallZ])
+        solid.push({ x, y, z, s, color: tone() });
+  };
+  linerBand(0.9, 1.4, () => (rand() < 0.15 ? mixColor(linerBase, PALETTE.charcoal, 0.3) : linerBase));
+  linerBand(1.5, 1.4, () => (rand() < 0.12 ? mixColor(linerField, PALETTE.charcoal, 0.35) : linerField));
+  linerBand(1.95, 1.35, () => (rand() < 0.2 ? mixColor(linerFade, PALETTE.stoneLight, 0.14) : linerFade));
+  linerBand(2.25, 1.3, () => (rand() < 0.1 ? mixColor(linerLip, PALETTE.gravel, 0.15) : linerLip));
 
-  // --- water: deep shadow center grading lighter toward the liner shelf ---
-  const xIn = W / 2 - 2.05;
-  const zIn = D / 2 - 2.05;
-  for (let ix = 1; ix < W / 2 - 1; ix++)
-    for (let iz = 1; iz < D / 2 - 1; iz++) {
-      const x = -W / 2 + (ix + 0.5) * 2;
-      const z = -D / 2 + (iz + 0.5) * 2;
-      const t = Math.max(Math.abs(x) / xIn, Math.abs(z) / zIn); // 0 center → 1 wall
+  // moulded rib relief stepping proud of the outer faces every ~3 voxels,
+  // with darker recessed seams between ribs, so the wall field has rhythm
+  const ribYs = [0.9, 1.55, 2.1];
+  for (let rx = -W / 2 + 2.5; rx <= W / 2 - 2.5 + 0.01; rx += 3.0) {
+    for (const rz of [-(D / 2 - 0.15), D / 2 - 0.15])
+      for (const ry of ribYs)
+        solid.push({ x: rx, y: ry, z: rz, s: 0.55, color: linerRib });
+    const recX = rx + 1.5;
+    if (recX < W / 2 - 2)
+      for (const rz of [-(D / 2 - 0.35), D / 2 - 0.35])
+        for (const ry of ribYs)
+          solid.push({ x: recX, y: ry, z: rz, s: 0.4, color: linerRecess });
+  }
+  for (let rz = -D / 2 + 2.5; rz <= D / 2 - 2.5 + 0.01; rz += 3.0) {
+    for (const rx of [-(W / 2 - 0.15), W / 2 - 0.15])
+      for (const ry of ribYs)
+        solid.push({ x: rx, y: ry, z: rz, s: 0.55, color: linerRib });
+    const recZ = rz + 1.5;
+    if (recZ < D / 2 - 2)
+      for (const rx of [-(W / 2 - 0.35), W / 2 - 0.35])
+        for (const ry of ribYs)
+          solid.push({ x: rx, y: ry, z: recZ, s: 0.4, color: linerRecess });
+  }
+  // perimeter waterline stain — readable at 1x as a wet band on the outer
+  // wall field, sitting between the rib rows
+  for (let x = -W / 2 + 1; x <= W / 2 - 1; x += 1.2)
+    for (const z of [-(D / 2 - 0.35), D / 2 - 0.35])
+      solid.push({ x, y: 1.3, z, s: 0.4, color: mixColor(linerField, wetBand, 0.4) });
+  for (let z = -D / 2 + 1; z <= D / 2 - 1; z += 1.2)
+    for (const x of [-(W / 2 - 0.35), W / 2 - 0.35])
+      solid.push({ x, y: 1.3, z, s: 0.4, color: mixColor(linerField, wetBand, 0.4) });
+  // corner return folds: one clean proud post per corner, reading as a
+  // roto-moulded seam (replaces the old blocky lattice stack)
+  for (const cx of [-(W / 2 - 0.45), W / 2 - 0.45])
+    for (const cz of [-(D / 2 - 0.45), D / 2 - 0.45]) {
+      solid.push({ x: cx, y: 0.95, z: cz, s: 1.05, color: linerLip });
+      solid.push({ x: cx, y: 1.6, z: cz, s: 0.95, color: linerLip });
+      solid.push({ x: cx, y: 2.25, z: cz, s: 0.85, color: linerLip });
+    }
+
+  // --- water: deep shadow centre grading lighter toward the liner shelf;
+  // ONE continuous sheet, glints scattered along the +x/+z light diagonal ---
+  const xIn = W / 2 - 1.55;
+  const zIn = D / 2 - 1.55;
+  for (let x = -xIn + 0.75; x <= xIn - 0.74; x += 1.5)
+    for (let z = -zIn + 0.75; z <= zIn - 0.74; z += 1.5) {
+      const t = Math.max(Math.abs(x) / xIn, Math.abs(z) / zIn); // 0 centre → 1 wall
       let c: number;
       if (t < 0.3) c = mixColor(PALETTE.waterDeep, PALETTE.black, 0.32);
       else if (t < 0.62) c = mixColor(PALETTE.waterDeep, PALETTE.water, ((t - 0.3) / 0.32) * 0.55);
-      else c = mixColor(PALETTE.water, T.waterEdge, 0.55);
+      else c = mixColor(PALETTE.water, T.waterEdge, ((t - 0.62) / 0.38) * 0.5 + 0.2);
+      const u = (x / xIn + z / zIn) / 2; // −1..1 along the light diagonal
       const r = rand();
-      if (r < 0.12) c = waterGlint;
-      else if (r < 0.2) c = PALETTE.waterLight;
-      solid.push({ x, y: 1.3, z, s: 1.9, color: c });
+      if (r < Math.max(0, u - 0.1) * 0.24) {
+        c = r < 0.14 ? waterGlint : PALETTE.waterLight;
+        if (r < 0.06) solid.push({ x, y: 2.3, z, s: 0.4, color: waterGlint }); // proud sparkle
+      }
+      // tide band: darker water shadow where the sheet meets the liner wall
+      // (r6: the 0.86-threshold ring maxed at a 0.2 mix — invisible at 1x;
+      // start earlier and go darker so both channels show the ring)
+      if (t > 0.8) c = mixColor(c, PALETTE.waterDeep, 0.55 * ((t - 0.8) / 0.2));
+      solid.push({ x, y: 1.3, z, s: 1.55, color: c });
     }
 
   // --- raft boards tile from the −x pocket, seams included, trimmed so the
-  // ends leave open-water pockets where the air stones roil ---
+  // ends leave open-water pockets where the air stones roil. Each board
+  // carries its own tone; the second board (when present) is the weathered
+  // veteran with scuffs and a dark stain. ---
   const POCKET = 3.1;
   const bxStart = -xIn + POCKET - 0.4;
   const bxEnd = xIn - POCKET + 0.4;
@@ -436,33 +766,66 @@ export function makeDwcRaft({ wM = 2.4, dM = 1.2, showPlants = true }: { wM?: nu
       ? [{ bz: -zIn + 0.5, nR: 5 }, { bz: -zIn + 0.5 + 5.6, nR: 5 }]
       : [{ bz: -2.2, nR: 5 }];
 
-  for (const board of boards)
+  for (let bi = 0; bi < boards.length; bi++) {
+    const board = boards[bi];
+    const weathered = boards.length === 2 && bi === 1;
+    const boardTone = weathered
+      ? mixColor(T.trayWhite, PALETTE.gravel, 0.26)
+      : bi === 0
+        ? T.trayWhite
+        : mixColor(T.trayWhite, PALETTE.cream, 0.18);
     for (const row of boardRows) {
       // board deck: faint foam seams between cubes, waterline stain below
       for (let i = 0; i < board.nC; i++)
         for (let j = 0; j < row.nR; j++) {
           const bx2 = board.bx + i * 1.1;
           const bz2 = row.bz + j * 1.1;
-          solid.push({
-            x: bx2, y: 2.3, z: bz2, s: 1.04,
-            color: rand() < 0.12 ? mixColor(T.trayWhite, PALETTE.gravel, 0.12) : T.trayWhite,
-          });
+          let c = boardTone;
+          const r = rand();
+          if (weathered && i === 2 && j === 2) c = mixColor(boardTone, PALETTE.black, 0.18); // stain patch
+          else if (weathered && r < 0.18) c = mixColor(boardTone, PALETTE.gravel, 0.22);
+          else if (r < 0.1) c = mixColor(boardTone, PALETTE.gravel, 0.12);
+          solid.push({ x: bx2, y: 2.3, z: bz2, s: 1.04, color: c });
           const edge = i === 0 || i === board.nC - 1 || j === 0 || j === row.nR - 1;
           if (edge)
             solid.push({ x: bx2, y: 1.95, z: bz2, s: 1.16, color: mixColor(T.trayWhite, PALETTE.water, 0.5) });
         }
-      // net pots: hole glimpse of water, grey rim, pot body seating through
-      const holePitch = board.nC <= 5 ? 1.65 : 2.2;
-      const holeCols = Math.max(1, Math.floor(((board.nC - 1) * 1.1 - 0.55) / holePitch) + 1);
+      // net pots over a FULL hole grid with a deliberate harvest wave along
+      // the pond: cleared band (bare holes) → empty-pot band → mature band
+      // with harvest-ready heads at the far end
+      const holeCols = Math.max(1, Math.floor(((board.nC - 1) * 1.1 - 0.55) / 1.65) + 1);
       for (let i = 0; i < holeCols; i++)
         for (let j = 0; j < 2; j++) {
-          const hx = board.bx + 1.1 + i * holePitch;
+          const hx = board.bx + 1.1 + i * 1.65;
           const hz = row.bz + 1.1 + j * 2.2;
           if (hx > board.bx + (board.nC - 1) * 1.1 - 0.55) continue;
-          solid.push({ x: hx, y: 2.7, z: hz, s: 0.55, color: mixColor(PALETTE.waterDeep, PALETTE.black, 0.3) });
-          solid.push({ x: hx, y: 2.5, z: hz, s: 0.6, color: mixColor(PALETTE.gravelDark, PALETTE.black, 0.3) });
-          solid.push({ x: hx, y: 2.75, z: hz, s: 0.4, color: mixColor(PALETTE.gravel, PALETTE.stoneLight, 0.4) });
-          if (showPlants) {
+          // wave quantized PER COLUMN so band transitions are straight
+          // z-lines (r4: the continuous-fraction wave ragged the boundary
+          // into speckle — a column-grid wave reads as managed crop zones).
+          // r5: the pond is a CROP, not a pegboard — only the first band is
+          // cleared, planting starts a third of the way in, maturity scales
+          // with the wave (r4 left 70% of holes bare)
+          const wave = i / Math.max(1, holeCols - 1);
+          if (wave < 0.14) {
+            // cleared: bare hole showing water, faint rim ring left behind
+            solid.push({ x: hx, y: 2.7, z: hz, s: 0.5, color: mixColor(PALETTE.waterDeep, PALETTE.black, 0.3) });
+            solid.push({ x: hx, y: 2.52, z: hz, s: 0.42, color: mixColor(PALETTE.gravelDark, PALETTE.black, 0.45) });
+            continue;
+          }
+          solid.push({ x: hx, y: 2.72, z: hz, s: 0.4, color: mixColor(PALETTE.waterDeep, PALETTE.black, 0.3) });
+          solid.push({ x: hx, y: 2.58, z: hz, s: 0.62, color: mixColor(PALETTE.gravelDark, PALETTE.black, 0.3) });
+          solid.push({ x: hx, y: 2.78, z: hz, s: 0.42, color: mixColor(PALETTE.gravel, PALETTE.stoneLight, 0.4) });
+          if (!showPlants || wave < 0.3) continue; // young-transplant band: pot only
+          if (wave > 0.85 && rand() < 0.75) {
+            // harvest-ready head: dark under-leaves, big body, tight heart;
+            // the last column runs visibly larger (the crop's end state)
+            const big = wave > 0.97;
+            for (const [ox, oz] of [[-0.42, 0], [0.42, 0], [0, -0.42], [0, 0.42]] as Array<[number, number]>)
+              solid.push({ x: hx + ox, y: 3.0, z: hz + oz, s: big ? 0.8 : 0.7, color: PALETTE.leafDark });
+            solid.push({ x: hx, y: 3.3, z: hz, s: big ? 1.15 : 0.95, color: PALETTE.leafLight });
+            solid.push({ x: hx, y: 3.75, z: hz, s: big ? 0.75 : 0.65, color: PALETTE.leafYoung });
+            if (rand() < 0.7) solid.push({ x: hx, y: 4.1, z: hz, s: 0.4, color: PALETTE.sprout });
+          } else {
             const leaf = weighted([[PALETTE.leafLight, 0.4], [PALETTE.leaf, 0.35], [PALETTE.leafYoung, 0.25]], rand());
             for (const [ox, oz] of [[-0.35, 0], [0.35, 0], [0, -0.35], [0, 0.35]] as Array<[number, number]>)
               solid.push({ x: hx + ox, y: 3.15, z: hz + oz, s: 0.62, color: leaf });
@@ -474,8 +837,10 @@ export function makeDwcRaft({ wM = 2.4, dM = 1.2, showPlants = true }: { wM?: nu
           }
         }
     }
+  }
 
-  // --- aeration: foam roils where the air stones break the surface ---
+  // --- aeration: foam roils where the air stones break the surface; the
+  // camera-side pocket (+x, +z) carries the warm-white glint cluster ---
   const stoneZs = zIn >= 4.0 ? [-(zIn - 1.3), zIn - 1.3] : [0];
   const pockets: Array<number> = [];
   const firstStart = boards[0].bx - 0.52;
@@ -487,8 +852,10 @@ export function makeDwcRaft({ wM = 2.4, dM = 1.2, showPlants = true }: { wM?: nu
   }
   const lastEnd = boards[boards.length - 1].bx + (boards[boards.length - 1].nC - 1) * 1.1 + 0.52;
   pockets.push((lastEnd + xIn - 0.3) / 2);
-  for (const pc of pockets)
-    for (const sz of stoneZs) {
+  for (let pi = 0; pi < pockets.length; pi++) {
+    const pc = pockets[pi];
+    for (let si = 0; si < stoneZs.length; si++) {
+      const sz = stoneZs[si];
       // roiling cluster: dense pale foam tumbling just above the waterline
       for (let b = 0; b < 7; b++) {
         const by = 2.3 + b * 0.06 + rand() * 0.15;
@@ -500,27 +867,65 @@ export function makeDwcRaft({ wM = 2.4, dM = 1.2, showPlants = true }: { wM?: nu
           color: weighted([[waterGlint, 0.4], [PALETTE.waterLight, 0.4], [PALETTE.white, 0.2]], rand()),
         });
       }
-      // churn rings tint the water around the stone
-      for (let ring = 1; ring <= 2; ring++)
-        for (const [ox, oz] of [[ring * 1.1, 0], [-ring * 1.1, 0], [0, ring * 1.1], [0, -ring * 1.1]] as Array<[number, number]>)
-          solid.push({ x: pc + ox, y: 1.3, z: sz + oz, s: 1.7, color: mixColor(PALETTE.water, PALETTE.waterLight, 0.5) });
+      // warm glint cluster in the camera-side pocket (hero light story):
+      // hotter cores mixed through warm-white so it reads as lamplight
+      if (pi === pockets.length - 1 && si === stoneZs.length - 1)
+        for (let b = 0; b < 9; b++)
+          glow.push({
+            x: pc + (rand() - 0.5) * 1.1,
+            y: 2.34 + (b % 3) * 0.1,
+            z: sz + (rand() - 0.5) * 1.1,
+            s: 0.4 + (b % 2) * 0.1,
+            color: b % 3 === 0 ? T.glowWarmHot : warmGlint,
+          });
+      // churn rings tint the water around the stone — small and subtle so
+      // they stay inside the open pocket instead of sliding under boards
+      for (const [ox, oz] of [[1.1, 0], [-1.1, 0], [0, 1.1], [0, -1.1], [0.8, 0.8], [-0.8, -0.8]] as Array<[number, number]>)
+        solid.push({ x: pc + ox, y: 1.3, z: sz + oz, s: 1.15, color: mixColor(PALETTE.water, PALETTE.waterLight, 0.3) });
     }
+  }
 
-  // --- air line: pump on the floor beside the pond, hose arcing over the lip
+  // --- air line: pump on the floor beside the pond; the hose runs along
+  // grade into a bulkhead at the liner base and feeds submerged air
+  // stones — grounded at every segment, nothing arcs over the lip ---
   const pumpX = -W / 2 - 1.9;
   solid.push({ x: pumpX, y: 0.7, z: 0, s: 1.9, color: PALETTE.charcoal });
   solid.push({ x: pumpX, y: 1.6, z: 0, s: 2.0, color: T.galvDark });
-  glow.push({ x: pumpX + 0.8, y: 1.7, z: 0.7, s: 0.3, color: T.ledGreen });
-  for (const [hx, hy] of [[pumpX + 1.3, 1.8], [pumpX + 1.9, 2.3], [-W / 2 + 0.6, 2.75]] as Array<[number, number]>)
-    solid.push({ x: hx, y: hy, z: 0, s: 0.42, color: T.pipeBlack });
-  solid.push({ x: -W / 2 + 0.7, y: 2.2, z: 0, s: 0.42, color: T.pipeBlack }); // drop into the water
-  solid.push({ x: -W / 2 + 0.8, y: 1.7, z: 0, s: 0.5, color: mixColor(PALETTE.gravel, PALETTE.charcoal, 0.4) }); // air stone
+  glow.push({ x: pumpX + 1.05, y: 1.5, z: 0, s: 0.6, color: T.ledGreen }); // status LED, +x face
+  glow.push({ x: pumpX + 0.7, y: 1.5, z: 1.05, s: 0.55, color: T.ledGreen }); // power LED, +z face
+  for (let hx = pumpX + 1.0; hx <= -W / 2 + 1.4; hx += 0.24)
+    solid.push({ x: hx, y: 0.55, z: 0, s: 0.5, color: T.pipeBlack }); // hose along grade
+  solid.push({ x: -W / 2 + 1.55, y: 0.9, z: 0, s: 0.6, color: mixColor(PALETTE.gravelDark, PALETTE.black, 0.2) }); // bulkhead nut
+  const stoneX = pockets[0];
+  for (let ix = -W / 2 + 1.9; ix <= stoneX + 0.3; ix += 0.25)
+    solid.push({ x: ix, y: 0.7, z: 0, s: 0.45, color: T.pipeBlack }); // submerged airline, in to the spine
+  for (let sz2 = -0.5; sz2 <= zIn - 1.35 + 0.01; sz2 += 0.25)
+    solid.push({ x: stoneX, y: 0.7, z: sz2, s: 0.45, color: T.pipeBlack }); // spine to the far stone
+  for (let sz3 = -0.5; sz3 >= -(zIn - 1.3) - 0.01; sz3 -= 0.25)
+    solid.push({ x: stoneX, y: 0.7, z: sz3, s: 0.45, color: T.pipeBlack }); // spine to the near stone
+  for (const sz4 of stoneZs)
+    solid.push({ x: stoneX, y: 0.55, z: sz4, s: 0.6, color: mixColor(PALETTE.gravel, PALETTE.charcoal, 0.4) }); // air stones
 
-  // floating thermometer in the widest open-water pocket
-  const thermoX = pockets[pockets.length - 1] + 0.6;
-  solid.push({ x: thermoX, y: 2.15, z: 0.8, s: 0.55, color: wetBand }); // float ring
-  solid.push({ x: thermoX, y: 2.45, z: 0.8, s: 0.4, color: T.trayWhite }); // stem
-  solid.push({ x: thermoX, y: 2.7, z: 0.8, s: 0.4, color: PALETTE.flowerRed }); // dial
+  // camera-side indicator mast on the coping: sensor stub with a lit head,
+  // visible in the hero oblique. Planted views only — the planner-clean
+  // fixture must keep its whole silhouette under the 0.3 m deck pin.
+  if (showPlants) {
+    const mastX = wallX - 0.3;
+    const mastZ = wallZ - 0.3;
+    // mast stands 2 voxels proud of the coping with a VALUE-LIFTED LED
+    // topmost + camera-facing (r4: the mint stub read as foam, not a light)
+    for (let y = 2.7; y <= 5.4; y += 0.5)
+      solid.push({ x: mastX, y, z: mastZ, s: 0.42, color: PALETTE.metalDark });
+    solid.push({ x: mastX, y: 5.55, z: mastZ, s: 0.55, color: PALETTE.charcoal }); // head
+    glow.push({ x: mastX, y: 5.8, z: mastZ + 0.25, s: 0.66, color: PALETTE.leafLight }); // lit indicator — full saturation
+  }
+
+  // floating thermometer in the camera-side open-water pocket — large
+  // enough to read as an instrument, low enough to clear the clean pin
+  const thermoX = pockets[pockets.length - 1] + 0.8;
+  solid.push({ x: thermoX, y: 2.1, z: 0.8, s: 0.62, color: wetBand }); // float ring
+  solid.push({ x: thermoX, y: 2.4, z: 0.8, s: 0.48, color: T.trayWhite }); // stem
+  solid.push({ x: thermoX, y: 2.62, z: 0.8, s: 0.52, color: PALETTE.flowerRed }); // dial
 
   return glow.length ? group2(solid, glow) : solidMesh(solid);
 }

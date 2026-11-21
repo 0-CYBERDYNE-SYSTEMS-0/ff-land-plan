@@ -9,7 +9,13 @@
  * warehouse layers base course / ribbed field / parapet cap, carries an
  * interior column grid, truss diagonals + purlins, high-bay light fixtures
  * with unlit warm glow and faint light volumes, and oil-stained floor
- * dressing near the roll-up door. Both keep the dollhouse cutaway (near
+ * dressing near the roll-up door. Round 2: the -X wall cuts a REAL opening
+ * across the roll-up door span (frame posts + lintel wrap the wall plane so
+ * the doorway reads from both sides; curtain hangs to a grounded bottom
+ * seal, dock bumpers flank it outside), floor markings lie flat in the
+ * grounded band, the cladding field is lifted with a lighter galvanized
+ * girt course so panels stop crushing to black, and the skylight strips
+ * run cooler/more translucent. Both keep the dollhouse cutaway (near
  * faces open toward the +X/+Z judged corner).
  */
 import * as THREE from 'three';
@@ -33,13 +39,17 @@ const cortenRoofB = mixColor(cortenRoofA, T.rustDark, 0.4);
 const plywoodLight = mixColor(PALETTE.wood, PALETTE.potato, 0.5);
 const plywoodDark = mixColor(PALETTE.woodDark, PALETTE.potato, 0.35);
 
-// warehouse cladding: blue-gray panel field with girts, base course, cap
-const whFieldA = T.panelDark;
-const whFieldB = mixColor(T.panelDark, PALETTE.charcoal, 0.22);
-const whFieldC = mixColor(T.panelDark, PALETTE.metalDark, 0.3);
-const whWainscot = mixColor(T.panelDark, PALETTE.black, 0.24);
-const whWainscotRib = mixColor(T.panelDark, PALETTE.black, 0.06);
-const whCap = mixColor(T.panelSeam, PALETTE.black, 0.25);
+// warehouse cladding: blue-gray panel field with girts, base course, cap.
+// Field tones sit ~10% lighter than the old panelDark-centered mixes (which
+// crushed to black at distance) and every 5th row breaks lighter so the
+// cladding reads as metal panels with girt seams, not voids.
+const whFieldA = mixColor(T.panelDark, PALETTE.metal, 0.32);
+const whFieldB = mixColor(T.panelDark, PALETTE.iron, 0.42);
+const whFieldC = mixColor(T.panelDark, PALETTE.black, 0.05);
+const whGirt = mixColor(PALETTE.iron, PALETTE.metal, 0.5);
+const whWainscot = mixColor(PALETTE.ironDark, PALETTE.black, 0.12);
+const whWainscotRib = mixColor(PALETTE.iron, PALETTE.ironDark, 0.45);
+const whCap = mixColor(T.panelSeam, PALETTE.iron, 0.45);
 const whColumn = mixColor(PALETTE.ironDark, T.panelSeam, 0.35);
 const whDiag = mixColor(PALETTE.iron, PALETTE.ironDark, 0.4);
 const whOil = mixColor(T.concrete, PALETTE.black, 0.42);
@@ -83,6 +93,15 @@ export function makeWarehouseShell(spec: ShellSpec): THREE.Object3D {
   for (let i = 0; i < Math.max(gx.n, gz.n); i++)
     colTone.push(i % 12 < st ? T.panelSeam : weighted([[whFieldA, 0.6], [whFieldB, 0.28], [whFieldC, 0.12]], rand()));
 
+  // roll-up door geometry, hoisted above the wall loops so the -X wall can
+  // cut a real opening across the door span (round 1 built the door as an
+  // interior appliqué over solid cladding — from outside the hall had no
+  // door at all)
+  const doorW = Math.max(6, Math.min(18, Math.round(dV * 0.26)));
+  const doorHalf = Math.min(doorW / 2, hz - 1.2);
+  const doorTop = Math.min(Math.round(H * 0.6), H - 4);
+  const doorOpen = doorTop > 4 && Math.min(wV, dV) >= 12;
+
   const wallCube = (
     axis: 'x' | 'z', along: number, y: number, plane: number, i: number, iy: number,
     s: number, lastRow: boolean, halfAlong: number,
@@ -97,11 +116,14 @@ export function makeWarehouseShell(spec: ShellSpec): THREE.Object3D {
     } else if (y < 5) {
       color = i % 2 === 0 ? whWainscot : whWainscotRib; // ribbed base course
       size = s * 1.1;
-    } else if (seam || girt) {
+    } else if (girt) {
+      color = whGirt; // lighter galvanized break course every 5 rows
+      size = s * 1.1;
+    } else if (seam) {
       color = T.panelSeam;
       size = s * 1.1;
     } else {
-      color = rand() < 0.08 ? mixColor(colTone[i], PALETTE.black, 0.25) : colTone[i];
+      color = rand() < 0.06 ? mixColor(colTone[i], PALETTE.black, 0.12) : colTone[i];
     }
     // keep proud edge/cap compounds inside the footprint envelope
     size = Math.min(size, 2 * (halfAlong + 0.45 - Math.abs(along)));
@@ -119,8 +141,12 @@ export function makeWarehouseShell(spec: ShellSpec): THREE.Object3D {
       wallCube('x', gx.at(ix), y, -hz + st / 2, ix, iy, edge ? sWallX * 1.13 : sWallX, iy === rows.n - 1, hx);
     }
     for (let iz = 0; iz < gz.n; iz++) {
+      const z = gz.at(iz);
+      // door opening: skip cladding across the span below the lintel so the
+      // curtain sits in a real reveal, visible as a doorway from both sides
+      if (doorOpen && Math.abs(z) <= doorHalf && y - rows.sp / 2 < doorTop) continue;
       const edge = iz === 0 || iz === gz.n - 1;
-      wallCube('z', gz.at(iz), y, -hx + st / 2, iz, iy, edge ? sWallZ * 1.13 : sWallZ, iy === rows.n - 1, hz);
+      wallCube('z', z, y, -hx + st / 2, iz, iy, edge ? sWallZ * 1.13 : sWallZ, iy === rows.n - 1, hz);
     }
   }
 
@@ -132,6 +158,9 @@ export function makeWarehouseShell(spec: ShellSpec): THREE.Object3D {
   }
   for (let iz = 1; iz < gz.n; iz++) {
     const z = gz.at(iz);
+    // the curb run breaks at the door threshold — a curb across a dock
+    // opening would block the very forklift it exists to guide
+    if (doorOpen && Math.abs(z) < doorHalf + 3.4) continue;
     solid.push({ x: -hx + 1.4, y: 0.9, z, s: 2.1, color: T.concrete });
     solid.push({ x: -hx + 1.4, y: 2.3, z, s: 1.6, color: T.tape });
   }
@@ -224,36 +253,41 @@ export function makeWarehouseShell(spec: ShellSpec): THREE.Object3D {
       }
   }
 
-  // roll-up door on the far (-X) wall: ribbed slat curtain, safety-yellow
-  // frame posts + lintel, drum hood above, guide tracks, motor with a green
-  // power LED, bottom seal
-  const doorW = Math.max(6, Math.min(18, Math.round(dV * 0.26)));
-  const doorHalf = Math.min(doorW / 2, hz - 1.2);
-  const doorTop = Math.min(Math.round(H * 0.6), H - 4);
-  if (doorTop > 4 && Math.min(wV, dV) >= 12) {
+  // roll-up door on the far (-X) wall: the opening is cut into the cladding
+  // (see hoisted doorOpen), the ribbed slat curtain hangs through it down to
+  // a grounded bottom seal, guide tracks bolt to the reveal, and the
+  // safety-yellow frame posts + lintel WRAP the wall plane so the doorway is
+  // framed on the exterior face as well as the interior one
+  if (doorOpen) {
     let slat = 0;
-    for (let y = 3.5; y <= doorTop; y += 2.2, slat++)
-      for (let z = -doorHalf + 1; z <= doorHalf - 1; z += 1.9)
+    // curtain spans past the jamb line (edges tuck behind the guides) and
+    // rides up behind the lintel/hood so no daylight shows above the slats
+    for (let y = 2.2; y <= doorTop + rows.sp + 1; y += 2.2, slat++)
+      for (let z = -doorHalf - 0.2; z <= doorHalf + 0.2; z += 1.9)
         solid.push({
           x: -hx + 2.2 + (slat % 2) * 0.12, y, z, s: 1.95,
           color: slat % 2 === 0 ? PALETTE.metal : T.galvDark,
         });
-    for (let z = -doorHalf + 0.8; z <= doorHalf - 0.8; z += 1.6)
-      solid.push({ x: -hx + 2.4, y: 2.8, z, s: 1.7, color: T.panelSeam }); // bottom seal
+    for (let z = -doorHalf - 0.2; z <= doorHalf + 0.2; z += 1.6)
+      solid.push({ x: -hx + 2.4, y: 1.0, z, s: 1.6, color: T.panelSeam }); // grounded bottom seal
     for (const tz of [-doorHalf - 0.6, doorHalf + 0.6])
-      for (let y = 2; y <= doorTop + 2.5; y += 1.7)
+      for (let y = 0.9; y <= doorTop + 2.5; y += 1.7)
         solid.push({ x: -hx + 2.7, y, z: tz, s: 1.05, color: PALETTE.metalDark });
-    // safety-yellow frame posts + lintel beam
-    for (const fz of [-doorHalf - 1.7, doorHalf + 1.7])
+    // frame posts straddle the wall thickness, proud on the outer face
+    for (const fz of [-doorHalf - 0.9, doorHalf + 0.9])
       for (let y = 1.2; y <= doorTop + 1.2; y += 1.7)
-        solid.push({ x: -hx + 2.3, y, z: fz, s: 1.25, color: T.tape });
-    for (let z = -doorHalf - 1.7; z <= doorHalf + 1.7; z += 1.7)
-      solid.push({ x: -hx + 2.3, y: doorTop + 1.3, z, s: 1.3, color: T.tape });
-    // drum hood over the curtain
+        solid.push({ x: -hx + 0.85, y, z: fz, s: 2.6, color: T.tape });
+    for (let z = -doorHalf - 2; z <= doorHalf + 2; z += 1.7)
+      solid.push({ x: -hx + 1.15, y: doorTop + 1.3, z, s: 2.2, color: T.tape });
+    // drum hood over the curtain (interior mount, hidden above the opening)
     for (let z = -doorHalf - 0.5; z <= doorHalf + 0.5; z += 1.9)
       solid.push({ x: -hx + 2.4, y: doorTop + 2.6, z, s: 2, color: T.panelSeam });
     for (const ez of [-doorHalf - 0.8, doorHalf + 0.8])
       solid.push({ x: -hx + 2.4, y: doorTop + 2.6, z: ez, s: 2.4, color: whCap });
+    // dock bumpers flanking the opening, proud of the exterior face
+    for (const bz of [-doorHalf - 2.9, doorHalf + 2.9])
+      for (const by of [0.9, 2.2])
+        solid.push({ x: -hx + 0.2, y: by, z: bz, s: 1.2, color: PALETTE.black });
     // motor box + power LED beside the door
     const mz = Math.min(doorHalf + 3.4, hz - 1.5);
     solid.push({ x: -hx + 2.6, y: doorTop - 1.6, z: mz, s: 2.2, color: mixColor(PALETTE.ironDark, PALETTE.black, 0.2) });
@@ -262,29 +296,32 @@ export function makeWarehouseShell(spec: ShellSpec): THREE.Object3D {
     // hazard chevrons on the wall base beside the door opening
     for (let k = 0; k < 4; k++)
       for (const side of [-1, 1]) {
-        const cz = side * (doorHalf + 2.6 + k * 1.4);
+        const cz = side * (doorHalf + 4.2 + k * 1.4);
         if (Math.abs(cz) > hz - 1.5) continue;
         solid.push({ x: -hx + 1.9, y: 1.3, z: cz, s: 1.1, color: k % 2 === 0 ? T.tape : PALETTE.black });
       }
-    // dashed safety landing outline in front of the door
+    // dashed safety landing outline in front of the door — grounded flat so
+    // it reads as paint ON the slab, never a floating dotted line
     const landX0 = -hx + 4;
     const landX1 = Math.min(-hx + 13, -hx * 0.3);
     for (let z = -doorHalf - 2.5; z <= doorHalf + 2.5; z += 2.2) {
-      solid.push({ x: landX0, y: 1.9, z, s: 0.85, color: T.tape });
-      solid.push({ x: landX1, y: 1.9, z, s: 0.85, color: T.tape });
+      solid.push({ x: landX0, y: 0.85, z, s: 1.35, color: T.tape });
+      solid.push({ x: landX1, y: 0.85, z, s: 1.35, color: T.tape });
     }
     for (let x = landX0; x <= landX1; x += 2.2) {
-      solid.push({ x, y: 1.9, z: -doorHalf - 2.5, s: 0.85, color: T.tape });
-      solid.push({ x, y: 1.9, z: doorHalf + 2.5, s: 0.85, color: T.tape });
+      solid.push({ x, y: 0.85, z: -doorHalf - 2.5, s: 1.35, color: T.tape });
+      solid.push({ x, y: 0.85, z: doorHalf + 2.5, s: 1.35, color: T.tape });
     }
   }
 
   // floor dressing — oil stains, tire wear tracks from the door, dashed
   // aisle tape (line positions pinned by the warehouse diorama composition)
   if (Math.min(wV, dV) >= 24) {
+    // aisle tape lies in the grounded band (bottom ~2 cm over the slab) —
+    // the old y=1.9 center floated every dash ~15 cm off the floor
     for (let z = -hz + 4; z <= hz - 4; z += 2.2) {
-      solid.push({ x: -hx * 0.28, y: 1.9, z, s: 0.85, color: T.tape });
-      solid.push({ x: hx * 0.42, y: 1.9, z, s: 0.85, color: T.tape });
+      solid.push({ x: -hx * 0.28, y: 0.85, z, s: 1.35, color: T.tape });
+      solid.push({ x: hx * 0.42, y: 0.85, z, s: 1.35, color: T.tape });
     }
     // tire wear tracks rolling in from the roll-up door
     for (let x = -hx + 4; x <= -hx + 26; x += 1.3)
@@ -306,7 +343,9 @@ export function makeWarehouseShell(spec: ShellSpec): THREE.Object3D {
     solidMesh(solid),
     glowMesh(glow),
     paneMesh(cone, 0.09, mixColor(T.glowWarm, PALETTE.glass, 0.4)),
-    paneMesh(skylight, 0.45, mixColor(PALETTE.glass, PALETTE.white, 0.35)),
+    // skylights: cool translucent glazing (no white mix, low opacity) so the
+    // strips read as glass from the interior oblique, not cream boards
+    paneMesh(skylight, 0.32, mixColor(PALETTE.glass, PALETTE.glassDim, 0.45)),
   ]);
 }
 

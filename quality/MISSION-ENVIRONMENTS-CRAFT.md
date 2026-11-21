@@ -1,10 +1,27 @@
 # MISSION-ENVIRONMENTS-CRAFT.md — Flagship craft overhaul for the environments lane
 
-Status: in progress (2026-11-19). Branch `feat/env-flagship-craft` off
+Status: round 2 in progress (2026-11-20). Branch `feat/env-flagship-craft` off
 `feat/beta-readiness` @ `818bbaa`. Companion to `QUALITY_BAR.md` (general
 contract) and `MISSION-ENVIRONMENTS.md` (functional contract). This file owns
 the **visual craft bar, the piece decomposition, and the builder↔critic loop
 protocol** for the flagship overhaul of Lane E.
+
+## Loop log
+
+- **Round 1 verdicts** (9 fresh critics, renders-only, 2026-11-20): PASS —
+  `unit-shell-container`, `unit-dehumidifier`, `unit-fish-tank`,
+  `unit-dosing-barrels`. REVISE (defects in
+  `artifacts/env-craft/revisions/round2-defects.md`): hoophouse + cold frame
+  shells, tent + indoor shells, warehouse shell, bench + flood + NFT + DWC,
+  rack rows (warm/pink) + wire shelf, duct + controller + fabric pot, floor
+  styles (all 4) + tape lines, swirl filter + storage tank + CO2 tank,
+  glasshouse shell. Recurring round-1 themes: emissives constructed under
+  their own dark hardware; hue-only glow pools that desaturate instead of
+  luminance-lifting; unbounded walk loops (OOM — fixed with computed-count
+  fills); footprint overflows from oversized blocks with st-sized clamps.
+- **Round 2**: all 9 builders re-dispatched with defect lists (PASS pieces
+  untouched). Critic evidence crops per critic live under
+  `artifacts/env-craft/critic-shots/`.
 
 ## Goal
 
