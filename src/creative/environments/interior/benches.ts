@@ -193,16 +193,22 @@ export function makeBench({ wM = 1.8 }: { wM?: number } = {}): THREE.Object3D {
   // bulbs produced nothing but specks at cell scale, so the lamp is now a
   // 3×2-voxel glowing slab under a chunky charcoal head. Whole lamp stays
   // under the crop-seat reference (greenhouse test bounds the bench bbox).
-  solid.push({ x: xEnd - 1.6, y: 8.5, z: lampZ, s: 0.55, color: PALETTE.metalDark });
-  solid.push({ x: xEnd - 1.6, y: 8.85, z: lampZ, s: 0.55, color: PALETTE.metalDark });
-  solid.push({ x: xEnd - 2.5, y: 8.98, z: lampZ, s: 0.5, color: PALETTE.metalDark });
-  solid.push({ x: lampX, y: 8.98, z: lampZ, s: 0.8, color: PALETTE.charcoal });
-  // r6: the lit plate sits just under the head (its r5 deck-level position
-  // read as a raised mat); from the oblique it peeks under the head overhang
-  for (let lx = lampX - 0.75; lx <= lampX + 0.75; lx += 0.75)
-    for (const lz of [lampZ - 0.5, lampZ + 0.5])
-      glow.push({ x: lx, y: 8.45, z: lz, s: 0.78, color: lampGlow });
-  glow.push({ x: lampX, y: 8.5, z: lampZ, s: 0.8, color: lampGlowHot });
+  // fixture silhouette (r7): stand up the back post, arm reaching over the
+  // deck, chunky head with a dark shade rim — reads as a lamp, not a pot
+  solid.push({ x: xEnd - 1.5, y: 8.5, z: lampZ, s: 0.6, color: PALETTE.metalDark });
+  solid.push({ x: xEnd - 1.5, y: 8.75, z: lampZ, s: 0.55, color: PALETTE.metalDark });
+  solid.push({ x: xEnd - 2.2, y: 8.85, z: lampZ, s: 0.5, color: PALETTE.metalDark });
+  solid.push({ x: lampX + 0.5, y: 8.85, z: lampZ, s: 0.45, color: PALETTE.metalDark });
+  // shade tops at 9.37 voxels — under the 9.4 crop-seat pin (the registry
+  // test bounds the whole bench bbox and seats crops against its top)
+  solid.push({ x: lampX, y: 8.85, z: lampZ, s: 1.05, color: PALETTE.charcoal }); // shade cap
+  // r7c: glowing equator band — four cubes poking out of the shade's sides
+  // at mid height, laterally exposed from the oblique camera (the vertical
+  // air band between deck and shade is only 0.75 voxels — any plate there
+  // self-occludes)
+  for (const [lx, lz] of [[lampX - 0.62, lampZ], [lampX + 0.62, lampZ], [lampX, lampZ - 0.62], [lampX, lampZ + 0.62]] as Array<[number, number]>)
+    glow.push({ x: lx, y: 8.85, z: lz, s: 0.62, color: lampGlowHot });
+  glow.push({ x: lampX, y: 8.85, z: lampZ, s: 1.0, color: lampGlow });
 
   // --- working dressing, clustered at the camera corner ---
   // seed tray: 3×2 soil cells with fresh sprouts
@@ -239,12 +245,20 @@ export function makeBench({ wM = 1.8 }: { wM?: number } = {}): THREE.Object3D {
   solid.push({ x: xEnd - 6.6, y: 8.85, z: 2.25, s: 0.5, color: PALETTE.metal });
   solid.push({ x: xEnd - 7.25, y: 8.85, z: 2.25, s: 0.5, color: PALETTE.woodDark });
 
-  // under-story storage: stacked pots and a twine ball resting ON the shelf
-  for (const [bx2, bz2] of [[x0 + 4.5, -1.45], [x0 + 4.5, 1.45]] as Array<[number, number]>) {
+  // under-story storage (r7): tray stack, spare pot runs and a hose coil —
+  // the lower shelf is half the visible silhouette and reads as a dead zone
+  for (const [bx2, bz2] of [[x0 + 4.5, -1.45], [x0 + 4.5, 1.45], [x0 + 6.0, 0]] as Array<[number, number]>) {
     solid.push({ x: bx2, y: 3.35, z: bz2, s: 0.7, color: potBody });
     solid.push({ x: bx2, y: 3.6, z: bz2, s: 0.55, color: potRim });
   }
   solid.push({ x: x0 + 4.5, y: 4.05, z: -1.45, s: 0.6, color: potBody });
+  for (let sx2 = x0 + 8.5; sx2 <= x0 + 10.7; sx2 += 1.1)
+    solid.push({ x: sx2, y: 3.5, z: 0.8, s: 0.85, color: mixColor(T.pipeBlack, PALETTE.charcoal, 0.3) }); // tray stack
+  solid.push({ x: x0 + 9.6, y: 3.95, z: 0.8, s: 0.5, color: mixColor(T.pipeBlack, PALETTE.charcoal, 0.15) });
+  for (let a = 0; a < 10; a++) {
+    const ang = (a / 10) * Math.PI * 2;
+    solid.push({ x: x0 + 12.2 + Math.cos(ang) * 0.9, y: 3.45, z: -0.9 + Math.sin(ang) * 0.9, s: 0.4, color: mixColor(PALETTE.terracotta, PALETTE.black, 0.2) });
+  } // hose coil
   solid.push({ x: x0 + 4.5, y: 4.3, z: -1.45, s: 0.5, color: potRim });
   solid.push({ x: xEnd - 4.5, y: 3.55, z: 1.45, s: 0.5, color: PALETTE.straw }); // twine ball
 
@@ -357,7 +371,15 @@ export function makeFloodTable({ wM = 2.5 }: { wM?: number } = {}): THREE.Object
     for (let z = -wallZ + 1; z <= wallZ - 1 + 0.01; z += 0.9)
       solid.push({ x: ex, y: 7.75, z, s: 0.9, color: mixColor(T.trayWhite, PALETTE.waterDeep, 0.45) });
 
-  // crop in the flood: a seedling tray seated in the water + three net pots
+  // crop in the flood (r7): a planting-density gradient — a young row band
+  // toward the drain end tells the crop story; seedling tray + net pots stay
+  for (let tx = 2.2; tx <= 6.6; tx += 1.1)
+    for (const tz of [-2.2, -1.1, 0, 1.1, 2.2]) {
+      if (rand() < 0.15) continue;
+      solid.push({ x: tx, y: 7.55, z: tz, s: 0.55, color: mixColor(PALETTE.gravelDark, PALETTE.black, 0.3) });
+      solid.push({ x: tx, y: 7.8, z: tz, s: 0.5, color: weighted([[PALETTE.leafYoung, 0.5], [PALETTE.leaf, 0.3], [PALETTE.leafLight, 0.2]], rand()) });
+      if (rand() < 0.5) solid.push({ x: tx, y: 8.1, z: tz, s: 0.3, color: PALETTE.sprout });
+    }
   for (let tx = -4.4; tx <= -2.2; tx += 1.1)
     for (const tz of [-1.9, -0.8]) {
       solid.push({ x: tx, y: 7.55, z: tz, s: 0.85, color: mixColor(T.pipeBlack, PALETTE.charcoal, 0.2) });
@@ -533,10 +555,12 @@ export function makeNftBench({ wM = 2.4, rows = 3 }: { wM?: number; rows?: numbe
         if (rand() < 0.4) solid.push({ x, y: t + 1.4, z, s: 0.4, color: PALETTE.leaf });
         continue;
       }
-      // harvest-ready head: dark under-leaves, big pale body, tight heart
+      // harvest-ready head: dark under-leaves, big pale body, tight heart;
+      // r7: the last columns carry a pale-yellow ready accent
+      const ready = x > x0 + L * 0.82;
       for (const [ox, oz] of [[-0.45, 0], [0.45, 0], [0, -0.45], [0, 0.45]] as Array<[number, number]>)
         solid.push({ x: x + ox, y: t + 0.6, z: z + oz, s: 0.7, color: PALETTE.leafDark });
-      solid.push({ x, y: t + 0.95, z, s: 1.05, color: PALETTE.leafLight });
+      solid.push({ x, y: t + 0.95, z, s: 1.05, color: ready ? mixColor(PALETTE.leafLight, PALETTE.straw, 0.4) : PALETTE.leafLight });
       solid.push({ x, y: t + 1.4, z, s: 0.65, color: PALETTE.leafYoung });
       if (rand() < 0.6) solid.push({ x, y: t + 1.75, z, s: 0.35, color: PALETTE.sprout });
     }
@@ -782,9 +806,13 @@ export function makeDwcRaft({ wM = 2.4, dM = 1.2, showPlants = true }: { wM?: nu
           const bz2 = row.bz + j * 1.1;
           let c = boardTone;
           const r = rand();
+          // r7: break the uniform pale grid — 2-3 tone steps per board run,
+          // scuffs and water stains on every board (not just the veteran)
+          if (i % 3 === 1) c = mixColor(c, PALETTE.cream, 0.1);
           if (weathered && i === 2 && j === 2) c = mixColor(boardTone, PALETTE.black, 0.18); // stain patch
           else if (weathered && r < 0.18) c = mixColor(boardTone, PALETTE.gravel, 0.22);
           else if (r < 0.1) c = mixColor(boardTone, PALETTE.gravel, 0.12);
+          else if (r > 0.93) c = mixColor(c, PALETTE.waterDeep, 0.2); // water stain
           solid.push({ x: bx2, y: 2.3, z: bz2, s: 1.04, color: c });
           const edge = i === 0 || i === board.nC - 1 || j === 0 || j === row.nR - 1;
           if (edge)

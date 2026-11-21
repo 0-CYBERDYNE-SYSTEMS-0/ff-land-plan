@@ -568,6 +568,12 @@ export function makeTentShell(spec: ShellSpec): THREE.Object3D {
     }
   }
 
+  // r7: canvas boots wrap the two cut-wall corner poles low to grade —
+  // fabric, not bare steel, anchors the silhouette's feet
+  for (const [bx3, bz3] of [[hx - 1, hz - 2], [-hx + 1, hz - 2]] as Array<[number, number]>)
+    for (let y = 0.7; y <= 3.4; y += 1.05)
+      solid.push({ x: bx3, y, z: bz3, s: 1.3, color: rand() < 0.25 ? canvasDeep : canvasField });
+
   // frame poles at the two cut-wall mouth corners: contiguous segmented
   // tubes seated on the curb corner caps (grounded, merged in plan)
   for (const [px, pz] of [[hx - 1, -hz + 2], [-hx + 1, hz - 2]] as Array<[number, number]>) {
@@ -813,6 +819,25 @@ export function makeIndoorShell(spec: ShellSpec): THREE.Object3D {
     ] as Array<[number, number, number, number]>)
       glow.push({ x: sx, y: 0.4, z: sz, s: ss, color: mixColor(T.glowWarm, PALETTE.black, dk) });
   }
+
+  // r7: floor dressing row along the left wall — pot cluster, crate, tray
+  // stack, and a taped walk lane — the room stops being an empty disc.
+  // Diorama-sized canvases only: the hardcoded offsets assume a ≥30-voxel
+  // room and would blow past the tiny-canvas footprint clamp.
+  if (wV >= 30 && dV >= 30)
+  for (const [dx3, dz3, ds3, dc3] of [
+    [-hx + 5, -hz + 6, 1.3, 'pot'], [-hx + 6.6, -hz + 6.4, 1.0, 'pot'],
+    [-hx + 8.6, -hz + 5.8, 2.2, 'crate'], [-hx + 11, -hz + 6.2, 1.4, 'tray'],
+  ] as Array<[number, number, number, string]>) {
+    const tone = dc3 === 'pot' ? T.canvas : dc3 === 'crate' ? T.canvasBand : T.trayWhite;
+    void dc3;
+    solid.push({ x: dx3, y: 1.1, z: dz3, s: ds3, color: tone });
+    if (dc3 === 'pot') solid.push({ x: dx3, y: 1.75, z: dz3, s: 0.7, color: mixColor(T.canvas, PALETTE.sand, 0.25) });
+    if (dc3 === 'tray') solid.push({ x: dx3, y: 1.7, z: dz3, s: 1.0, color: T.trayWhite });
+  }
+  if (wV >= 30 && dV >= 30)
+    for (let tx3 = -hx + 6; tx3 <= hx - 6; tx3 += 1.4)
+      solid.push({ x: tx3, y: 0.42, z: -hz + 12, s: 0.85, color: rand() < 0.12 ? mixColor(T.tape, PALETTE.black, 0.3) : T.tape }); // walk lane
 
   // conduit circuit: a continuous thicker tube standing proud of both far
   // walls, clearly below the top plate, with regular proud saddle clips,

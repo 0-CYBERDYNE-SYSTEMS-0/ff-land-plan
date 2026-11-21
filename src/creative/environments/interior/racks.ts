@@ -446,7 +446,8 @@ export function makeRackRow({ wM = 2.4, tiers = 4, glow = 'warm', canopy = true 
     // pattern, spread along the row and alternating front/back).
     const nTray = Math.max(1, Math.floor((L - 4) / 6.6));
     const run = (nTray - 1) * 6.6 + 5.2;
-    const txStart = x0 + (L - run) / 2 + 2.6;
+    // r7: per-tier 1-pan offset so the vertical tray rhythm is not aligned
+    const txStart = x0 + (L - run) / 2 + 2.6 + (k % 2 === 0 ? 0 : 1.4);
     const frontZ = k % 2 === 0 ? 1.3 : -1.3;
     // r5: tier life-stage bias — the bottom tier skews mature/dense, the
     // top tier skews freshly seeded, so the rack reads as a lifecycle wall
