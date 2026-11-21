@@ -751,12 +751,11 @@ export function makeColdFrameShell(spec: ShellSpec): THREE.Object3D {
     const zAt = ((0.42 - ((x + hx) / Math.max(1, wV)) * 0.72) / 0.28) * 2 * hz - hz;
     for (let z = zAt - 0.4; z <= zAt + 0.4; z += 0.8) {
       if (z < -hz + 0.4 || z > hz - 0.4) continue;
-      // r6: UNLIT glow cubes — a Lambert ridge was face-shaded down to
-      // matte cream (side faces ~0.7×), dimmer than the backdrop; the
-      // specular catch must render at full vertex color from every angle
+      // r8: FLUSH thin streak (sub-voxel tall) sitting IN the pane plane —
+      // the full-voxel proud cubes read as dropped sugar cubes on the glass
       glowRidge.push({
-        x: fitX(x), y: q2(lidTop(x)) + 0.62, z: fitZ(z), s: st * 0.9,
-        color: mixColor(PALETTE.white, PALETTE.flowerYellow, 0.3),
+        x: fitX(x), y: q2(lidTop(x)) - 0.3, z: fitZ(z), s: 0.4,
+        color: mixColor(PALETTE.white, PALETTE.flowerYellow, 0.25),
       });
     }
   }

@@ -1,27 +1,58 @@
 # MISSION-ENVIRONMENTS-CRAFT.md — Flagship craft overhaul for the environments lane
 
-Status: round 2 in progress (2026-11-20). Branch `feat/env-flagship-craft` off
-`feat/beta-readiness` @ `818bbaa`. Companion to `QUALITY_BAR.md` (general
-contract) and `MISSION-ENVIRONMENTS.md` (functional contract). This file owns
-the **visual craft bar, the piece decomposition, and the builder↔critic loop
-protocol** for the flagship overhaul of Lane E.
+Status: 8 review rounds complete, 16 of 21 judged pieces hold PASS
+(2026-11-21). Branch `feat/env-flagship-craft`. Companion to `QUALITY_BAR.md`
+(general contract) and `MISSION-ENVIRONMENTS.md` (functional contract). This
+file owns the **visual craft bar, the piece decomposition, and the
+builder↔critic loop protocol** for the flagship overhaul of Lane E.
+
+## State of record (after CRIT-R8-CLOSING)
+
+**PASS (16):** container shell, warehouse shell, hoophouse, glasshouse,
+dehumidifier, fabric pot pair, fish tank, dosing barrels, storage tank, CO2
+tank, swirl filter, wire shelf, flood table, NFT bench, rack row (warm),
+rack row (pink).
+
+**REVISE (5, narrowing):** bench, DWC raft, tent shell, indoor room shell,
+cold frame — each carries round-over-round verified improvement and a short,
+named defect list in `artifacts/env-craft/critic-shots/CRIT-R8-CLOSING/`.
+
+**Hard-won loop lessons (binding for any future round):**
+1. Emissive voxels smaller than ~1 voxel or occluded by their own hardware
+   produce zero visible pixels — every light claim must be pixel-verified at
+   1x (count saturated-hue pixels in the asset bbox, background excluded)
+   before submission. The `glowMesh` unlit material is the only way to read
+   full vertex brightness; Lambert face-shading caps any cube geometry below
+   the page backdrop on side faces.
+2. Hue contrast carries light events where luminance cannot (amber sun-catch
+   on glass reads by warmth against cool panes, not by brightness).
+3. Glowing geometry must paint something (pools/tints on adjacent surfaces)
+   — "glow that paints nothing" was the top-line failure of rounds 4-7.
+4. Bounded loops only (an unbounded y-walk OOM'd the suite once); every block
+   center clamped so center ± s/2 stays inside footprint + 0.45 voxels at all
+   tested sizes (0.5×0.5 … 60×30).
 
 ## Loop log
 
-- **Round 1 verdicts** (9 fresh critics, renders-only, 2026-11-20): PASS —
-  `unit-shell-container`, `unit-dehumidifier`, `unit-fish-tank`,
-  `unit-dosing-barrels`. REVISE (defects in
-  `artifacts/env-craft/revisions/round2-defects.md`): hoophouse + cold frame
-  shells, tent + indoor shells, warehouse shell, bench + flood + NFT + DWC,
-  rack rows (warm/pink) + wire shelf, duct + controller + fabric pot, floor
-  styles (all 4) + tape lines, swirl filter + storage tank + CO2 tank,
-  glasshouse shell. Recurring round-1 themes: emissives constructed under
-  their own dark hardware; hue-only glow pools that desaturate instead of
-  luminance-lifting; unbounded walk loops (OOM — fixed with computed-count
-  fills); footprint overflows from oversized blocks with st-sized clamps.
-- **Round 2**: all 9 builders re-dispatched with defect lists (PASS pieces
-  untouched). Critic evidence crops per critic live under
-  `artifacts/env-craft/critic-shots/`.
+- **R1** (9 fresh critics): PASS ×4 (container, dehumidifier, fish tank,
+  dosing barrels); 15 REVISE with named defects.
+- **R2** (builders re-dispatched): OOM + footprint overflows rescued
+  (computed-count fills, size-aware clamps).
+- **R3**: coldframe leak fixes verified; new hinge-legibility defects.
+- **R4**: LED root causes fixed (proud fixtures, value-lifting pools);
+  pixel-diff discipline introduced after a claimed fix measured 0 changed px.
+- **R5**: glasshouse PASS (pane-tint no-op root cause found — `paneMesh`
+  lacked `vertexColors`, worked around per-piece with `tintedPaneMesh`);
+  storage/CO2 PASS; hoophouse PASS (film rebuilt as continuous pane sheet).
+- **R6**: emissive pattern overhaul — all point glows rebuilt as ≥1-voxel
+  lit plates/masts with pixel measurement per piece.
+- **R7**: fixture silhouettes, dressing rows, harvest-wave zoning; 4 more
+  PASS (flood, NFT, both racks).
+- **R8 (closing)**: under-plate/mast-plate/tide/roof-panel/flush-streak
+  fixes; bench warm px 42→121, DWC green px 123→354; tent roof closed.
+
+Wave 2 (scene-level composition passes over the composed dioramas in
+`scenes/`) is the next milestone and has not started.
 
 ## Goal
 
