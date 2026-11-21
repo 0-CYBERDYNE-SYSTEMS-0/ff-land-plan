@@ -250,9 +250,11 @@ function reflectorPanel(
         ? [mid + gx2 * 0.95, fixed + 2.3 + gz2 * 0.95]
         : [fixed + 2.3 + gx2 * 0.95, mid + gz2 * 0.95];
       glow.push({
-        x: px, y: 0.3, z: pz, s: 1.0,
-        color: d === 0 ? mixColor(T.glowWarm, PALETTE.white, 0.28)
-          : d === 1 ? T.glowWarm : mixColor(T.glowWarm, PALETTE.black, 0.3),
+        x: px, y: 0.42, z: pz, s: 1.0,
+        // r8: pools re-brightened — the r5 dimming measured DARKER than the
+        // ambient floor (AO only); the spill must sit 2 value steps above
+        color: d === 0 ? mixColor(T.glowWarm, PALETTE.white, 0.5)
+          : d === 1 ? mixColor(T.glowWarm, PALETTE.white, 0.2) : T.glowWarm,
       });
     }
   // broad faint warm bounce on the lower wall beneath the panel
@@ -370,23 +372,27 @@ export function makeTentShell(spec: ShellSpec): THREE.Object3D {
     for (const [jx, jz] of [[-hx + 1, -hz + 2], [hx - 1, -hz + 2], [-hx + 1, hz - 2], [hx - 1, hz - 2]])
       solid.push({ x: jx, y: py, z: jz, s: 1.2, color: PALETTE.metalDark });
 
-    // canvas roof patch draped over the far corner: seated INTO the wall-top
-    // band (bottom overlaps the hem — no gap) and tucked UNDER the frame
-    // pipes, which ride above it as ridges. Stays in the canvas family
-    // (lightened toward wool — sun-lit fabric, never stone), fold ROWS run
-    // across it and each row sags a step lower — draped cloth, not a slab
+    // r8: canvas roof PANELS span the full open top between the frame pipes
+    // (2-3 tone runs + a ridge seam) — the skeletal-beam silhouette was the
+    // piece's biggest squint failure. Panels sit just UNDER the pipe plane;
+    // the old far-corner patch becomes the panels' sun-side catch row.
     const roofField = mixColor(canvasField, PALETTE.wool, 0.3);
     const roofFold = mixColor(canvasFold, PALETTE.wool, 0.3);
-    const patchSpan = Math.min(10, Math.max(6, Math.min(hx, hz) * 0.5));
-    for (let px = 0; px <= patchSpan; px += 2)
-      for (let pz = 0; pz <= patchSpan; pz += 2) {
-        let c: number;
-        if (pz >= patchSpan - 1) c = mixColor(canvasSeam, PALETTE.wool, 0.45); // hem lip
-        else if (pz === 0) c = canvasDeep; // rear shadow edge
-        else if (px >= patchSpan - 1) c = mixColor(roofFold, canvasSeam, 0.4); // sun-side catch
-        else c = pz % 4 === 2 || rand() < 0.2 ? roofFold : roofField; // fold rows
+    const roofDeep = mixColor(canvasDeep, canvasField, 0.3);
+    const roofSpanX = Math.max(4, 2 * hx - 4);
+    const roofSpanZ = Math.max(4, 2 * hz - 6);
+    const roofStep = Math.max(2, Math.min(4, Math.floor(roofSpanZ / 5)));
+    for (let px = 0; px <= roofSpanX; px += roofStep)
+      for (let pz = 0; pz <= roofSpanZ; pz += roofStep) {
+        const run = Math.floor(pz / roofStep) % 3; // 2-3 tone runs across
+        let c = run === 0 ? roofDeep : run === 1 ? roofField : roofFold;
+        if (pz === 0) c = canvasDeep; // rear shadow edge
+        if (pz >= roofSpanZ - roofStep * 0.5) c = mixColor(canvasSeam, PALETTE.wool, 0.4); // ridge seam
         solid.push({
-          x: -hx + 1.1 + px, y: H - 0.55 - pz * 0.1, z: -hz + 1.1 + pz, s: 2.05, color: c,
+          // panels sit just under the pipe plane; size capped so the shell
+          // height stays inside the 2.2 m pin
+          x: -hx + 2 + px, y: H - 0.55, z: -hz + 3 + pz,
+          s: Math.min(roofStep * 1.02, 3.2), color: c,
         });
       }
 
@@ -487,9 +493,11 @@ export function makeTentShell(spec: ShellSpec): THREE.Object3D {
       const valley = fold < -0.25;
       const z = hz - 2.6 + (crest ? 0.4 : valley ? -0.4 : 0);
       for (let y = 1.4; y <= H - 2.4; y += 1.9) {
-        // r6: crests lift ≤15% inside the dark family — pale crest stripes
-        // out-popped the black panels and the mouth squinted as stripes
-        let c = crest ? mixColor(curField, curCrest, 0.45) : valley ? curValley : curField;
+        // r6 crests ≤15% lift + r8 per-panel gradation: darker toward the
+        // gather points, lighter mid-panel — the face reads as gathered
+        // fabric, not flat alternation
+        const panelPos = Math.abs(fold); // 0 mid-panel → 1 gather
+        let c = crest ? mixColor(curField, curCrest, 0.45) : valley ? curValley : mixColor(curField, valley ? curValley : curCrest, 0.22 + panelPos * 0.3);
         if (crest && y > H - 4.2) c = mixColor(curField, PALETTE.wool, 0.25); // subtle top edge
         else if (y > H - 3.4) c = mixColor(c, PALETTE.black, 0.28); // shadow under the rail
         if (y < 2.6) c = mixColor(c, PALETTE.black, 0.2); // hem shadow
@@ -836,8 +844,14 @@ export function makeIndoorShell(spec: ShellSpec): THREE.Object3D {
     if (dc3 === 'tray') solid.push({ x: dx3, y: 1.7, z: dz3, s: 1.0, color: T.trayWhite });
   }
   if (wV >= 30 && dV >= 30)
+    // r8: the walk lane is FLAT TAPE — two parallel sub-voxel runs with a
+    // worn gap (proud 0.5-cubes read as scattered debris)
     for (let tx3 = -hx + 6; tx3 <= hx - 6; tx3 += 1.4)
-      solid.push({ x: tx3, y: 0.42, z: -hz + 12, s: 0.85, color: rand() < 0.12 ? mixColor(T.tape, PALETTE.black, 0.3) : T.tape }); // walk lane
+      for (const tz3 of [-hz + 11.4, -hz + 12.8])
+        solid.push({
+          x: tx3, y: 0.28, z: tz3, s: 0.85,
+          color: rand() < 0.14 ? mixColor(T.tape, PALETTE.black, 0.35) : T.tape,
+        });
 
   // conduit circuit: a continuous thicker tube standing proud of both far
   // walls, clearly below the top plate, with regular proud saddle clips,

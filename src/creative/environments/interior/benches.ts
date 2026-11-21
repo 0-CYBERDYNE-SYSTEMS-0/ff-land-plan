@@ -209,6 +209,12 @@ export function makeBench({ wM = 1.8 }: { wM?: number } = {}): THREE.Object3D {
   for (const [lx, lz] of [[lampX - 0.62, lampZ], [lampX + 0.62, lampZ], [lampX, lampZ - 0.62], [lampX, lampZ + 0.62]] as Array<[number, number]>)
     glow.push({ x: lx, y: 8.85, z: lz, s: 0.62, color: lampGlowHot });
   glow.push({ x: lampX, y: 8.85, z: lampZ, s: 1.0, color: lampGlow });
+  // r8: LIT UNDER-PLATE projecting forward of the shade on the camera side
+  // (the equator band alone read as a 3px speck — a plate extending beyond
+  // the shade's +x/+z silhouette is directly exposed to the camera)
+  for (let lx = lampX + 0.3; lx <= lampX + 1.3; lx += 0.5)
+    for (const lz of [lampZ - 0.5, lampZ + 0.5])
+      glow.push({ x: lx, y: 8.72, z: lz, s: 0.52, color: lampGlowHot });
 
   // --- working dressing, clustered at the camera corner ---
   // seed tray: 3×2 soil cells with fresh sprouts
@@ -760,9 +766,8 @@ export function makeDwcRaft({ wM = 2.4, dM = 1.2, showPlants = true }: { wM?: nu
         if (r < 0.06) solid.push({ x, y: 2.3, z, s: 0.4, color: waterGlint }); // proud sparkle
       }
       // tide band: darker water shadow where the sheet meets the liner wall
-      // (r6: the 0.86-threshold ring maxed at a 0.2 mix — invisible at 1x;
-      // start earlier and go darker so both channels show the ring)
-      if (t > 0.8) c = mixColor(c, PALETTE.waterDeep, 0.55 * ((t - 0.8) / 0.2));
+      // (r8: footprint widened to t>0.72 so the interface stain survives 1x)
+      if (t > 0.72) c = mixColor(c, PALETTE.waterDeep, 0.5 * ((t - 0.72) / 0.28));
       solid.push({ x, y: 1.3, z, s: 1.55, color: c });
     }
 
@@ -897,7 +902,7 @@ export function makeDwcRaft({ wM = 2.4, dM = 1.2, showPlants = true }: { wM?: nu
       }
       // warm glint cluster in the camera-side pocket (hero light story):
       // hotter cores mixed through warm-white so it reads as lamplight
-      if (pi === pockets.length - 1 && si === stoneZs.length - 1)
+      if (pi === pockets.length - 1 && si === stoneZs.length - 1) {
         for (let b = 0; b < 9; b++)
           glow.push({
             x: pc + (rand() - 0.5) * 1.1,
@@ -906,6 +911,10 @@ export function makeDwcRaft({ wM = 2.4, dM = 1.2, showPlants = true }: { wM?: nu
             s: 0.4 + (b % 2) * 0.1,
             color: b % 3 === 0 ? T.glowWarmHot : warmGlint,
           });
+        // r8: two bright sparkle anchors so aeration draws the eye at 1x
+        glow.push({ x: pc - 0.4, y: 2.5, z: sz + 0.3, s: 0.45, color: PALETTE.white });
+        glow.push({ x: pc + 0.5, y: 2.44, z: sz - 0.3, s: 0.4, color: mixColor(PALETTE.white, warmGlint, 0.3) });
+      }
       // churn rings tint the water around the stone — small and subtle so
       // they stay inside the open pocket instead of sliding under boards
       for (const [ox, oz] of [[1.1, 0], [-1.1, 0], [0, 1.1], [0, -1.1], [0.8, 0.8], [-0.8, -0.8]] as Array<[number, number]>)
@@ -945,7 +954,10 @@ export function makeDwcRaft({ wM = 2.4, dM = 1.2, showPlants = true }: { wM?: nu
     for (let y = 2.7; y <= 5.4; y += 0.5)
       solid.push({ x: mastX, y, z: mastZ, s: 0.42, color: PALETTE.metalDark });
     solid.push({ x: mastX, y: 5.55, z: mastZ, s: 0.55, color: PALETTE.charcoal }); // head
-    glow.push({ x: mastX, y: 5.8, z: mastZ + 0.25, s: 0.66, color: PALETTE.leafLight }); // lit indicator — full saturation
+    // r8: 2x2 saturated plate on a longer mast — a lone cube is ~2px at 1x
+    for (const lx of [mastX - 0.35, mastX + 0.35])
+      for (const lz of [mastZ - 0.35, mastZ + 0.35])
+        glow.push({ x: lx, y: 5.85, z: lz, s: 0.72, color: PALETTE.leafLight });
   }
 
   // floating thermometer in the camera-side open-water pocket — large
