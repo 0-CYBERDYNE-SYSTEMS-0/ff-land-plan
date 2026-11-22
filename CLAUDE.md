@@ -1,9 +1,9 @@
 # CLAUDE.md
 
 This file provides guidance to Claude Code (claude.ai/code) when working with
-code in this repository. Last refreshed 2026-11-11 against `8202811` plus the
-uncommitted environment-readiness work — kept in sync with `AGENTS.md` (which
-has the fuller version).
+code in this repository. Last refreshed 2026-11-21 against `4345378` on
+`feat/env-flagship-craft` — kept in sync with `AGENTS.md` (which has the
+fuller version).
 
 ## Project
 
@@ -27,8 +27,8 @@ Caveats:
 
 - No linter configured; `npm run typecheck` is the gate. TS strict +
   `noUnusedLocals`/`noUnusedParameters`: an unused import fails the build.
-- `npm test` runs the Vitest unit suite (41 files / 227 tests as of
-  2026-11-11). Verification = tests + typecheck +
+- `npm test` runs the Vitest unit suite (42 files / 234 tests as of
+  2026-11-21). Verification = tests + typecheck +
   build; use the headless screenshot harness for UI smoke checks:
   `node tools/appshot.mjs "<url>" <out.png>
   [WxH] [--gate] [--expect "<text>"] [--vt <ms>]` (~40 s/shot; Chrome killed
@@ -79,11 +79,13 @@ Frontends:
    BEFORE the hash: `/?ffview=world&fftime=<0..1>&ffdebug=1#/farms/1/map`.
 3. **Creative library** (`src/creative/`): 170+ deterministic voxel builders
    in five registries (terrain / crops×6 stages / structures /
-   creatures+tools / environments incl. the surface-shell kit
-   `environments/shells.ts`), consumed by thin adapters in `src/three/`
+   creatures+tools / environments — the shell/interior monoliths are split
+   per-piece under `environments/shells/`, `interior/`, `scenes/` behind
+   API-stable barrels), consumed by thin adapters in `src/three/`
    (`plants/ground/structures/shell/animals/dressing.ts`). Seeded PRNG only —
    never `Math.random`. One voxel = 10 cm. Preview:
-   `showcase.html#lane=a|b|c|d|e` (`only=id`, `mode=sheet|big`).
+   `showcase.html#lane=a|b|c|d|e|u` (`only=id`, `mode=sheet|big`, `view=plan`
+   — lane `u` renders environment pieces as isolated unit cells).
 4. **Ops views**: Dashboard/Calendar/Weather/Simulations/Monitoring.
 
 **Sim engine** (`src/lib/sim/`, spec `quality/SPEC-SIM-ECOSYSTEM.md`): pure
@@ -152,10 +154,26 @@ sizing effect keyed on `isLoading`.
    from saved `layout.usableHeightM`, and `three/shell.ts` caches one shell
    keyed `archetype|widthM|depthM|heightKey`.
 
+## Flagship environments craft overhaul (IN PROGRESS)
+
+Lane E went through an 8-round builder↔critic craft program. **Read
+`quality/MISSION-ENVIRONMENTS-CRAFT.md` first** (rubric, per-piece file
+ownership, loop protocol, binding lessons — e.g. emissives < 1 voxel or
+occluded by their own hardware produce zero visible pixels: pixel-verify
+every light claim at 1x). Then `quality/QUALITY_BAR.md` +
+`quality/MISSION-ENVIRONMENTS.md`. Evidence + defect lists:
+`artifacts/env-craft/` (gitignored; curated subset tracked — force-add new
+evidence). **Resume at:** the 5 REVISE piece defect lists in
+`artifacts/env-craft/critic-shots/CRIT-R8-CLOSING/`, then wave 2 scene
+passes over `environments/scenes/`. Loop mechanics (dev server :5173,
+appshot incantation, FF_CHROME_BIN, orchestrator-commits) are in the
+"Flagship environments craft overhaul" section of `AGENTS.md`.
+
 ## Related docs
 
 `HANDOFF.md` (status/code map/traps) · `README.md` (endpoints + backend swap)
-· `SPEC.md` · `quality/SPEC-*.md` + `quality/MISSION-*.md` (contracts +
-verification logs) · `quality/ASSETS.md` · `quality/QUALITY_BAR.md` ·
+· `SPEC.md` · `quality/SPEC-*.md` + `quality/MISSION-*.md` (incl.
+`MISSION-ENVIRONMENTS-CRAFT.md` — craft program contract) ·
+`quality/ASSETS.md` · `quality/QUALITY_BAR.md` ·
 `implementation-notes.md` (decisions ledger — keep appending) ·
 `ROADMAP.md` (priorities and open gaps).

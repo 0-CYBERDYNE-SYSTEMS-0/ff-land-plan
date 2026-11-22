@@ -1,0 +1,13 @@
+# id|url-suffix — plan-view (top-down) shots for plan-readability audits
+unit-shell-greenhouse-plan|lane=u&only=unit-shell-greenhouse&mode=big&view=plan
+unit-shell-hoophouse-plan|lane=u&only=unit-shell-hoophouse&mode=big&view=plan
+unit-shell-tent-plan|lane=u&only=unit-shell-tent&mode=big&view=plan
+unit-shell-indoor-plan|lane=u&only=unit-shell-indoor&mode=big&view=plan
+unit-shell-warehouse-plan|lane=u&only=unit-shell-warehouse&mode=big&view=plan
+unit-shell-container-plan|lane=u&only=unit-shell-container&mode=big&view=plan
+unit-rack-row-plan|lane=u&only=unit-rack-row&mode=big&view=plan
+unit-dwc-raft-plan|lane=u&only=unit-dwc-raft&mode=big&view=plan
+unit-floor-styles-plan|lane=u&only=unit-floor-styles&mode=big&view=plan
+env-greenhouse-plan|lane=e&only=env-greenhouse&mode=big&view=plan
+env-warehouse-plan|lane=e&only=env-warehouse&mode=big&view=plan
+env-container-farm-plan|lane=e&only=env-container-farm&mode=big&view=plan

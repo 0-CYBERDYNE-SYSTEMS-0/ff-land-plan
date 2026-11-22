@@ -1,9 +1,9 @@
 # AGENTS.md
 
 This file provides guidance to AI coding agents (Codex / Claude Code / ZCode)
-when working with code in this repository. Last refreshed 2026-11-11 against
-`8202811` plus the uncommitted environment-readiness work on
-`feat/beta-readiness`.
+when working with code in this repository. Last refreshed 2026-11-21 against
+`4345378` on `feat/env-flagship-craft` (flagship environments craft overhaul,
+8 builder↔critic rounds; see the section below before touching Lane E).
 
 ## Project
 
@@ -125,11 +125,16 @@ Frontends consuming those seams:
    builders across five registries — terrain (14 tiles), crops (17
    archetypes × 6 growth stages covering ALL catalog crops via
    `crops/map.ts`), structures (33), creatures/tools/atmosphere (20),
-   environments (9 indoor-farm dioramas + the parametric surface-shell kit
-   `environments/shells.ts` consumed by `src/three/shell.ts`; makers build the
-   requested footprint from `ShellSpec {widthM, depthM, heightM?}`, and the
-   adapter caches one shell keyed `archetype|widthM|depthM|heightKey` where
-   `heightKey` comes from the saved `layout.usableHeightM`). Built on
+   environments (9 indoor-farm dioramas + the parametric surface-shell kit;
+   the former `environments/shells.ts` / `interior.ts` monoliths are split
+   per-piece under `environments/shells/{spec,glasshouse,tunnels,enclosed,
+   industrial}.ts`, `environments/interior/{benches,racks,tanks,climate,
+   ground}.ts` and `environments/scenes/*.ts`, behind API-stable barrels
+   `shells/index.ts` + `interior/index.ts` — consumed by `src/three/shell.ts`
+   and `structures/envEquipment.ts`; makers build the requested footprint
+   from `ShellSpec {widthM, depthM, heightM?}`, and the adapter caches one
+   shell keyed `archetype|widthM|depthM|heightKey` where `heightKey` comes
+   from the saved `layout.usableHeightM`). Built on
    `src/creative/voxel.ts` (palette, baked face shading, seeded PRNG — same
    seed ⇒ identical rebuilds; NEVER use `Math.random` there). Consumed by thin
    adapters: `src/three/plants.ts` (InstancedMesh per crop+stage,
@@ -141,7 +146,9 @@ Frontends consuming those seams:
    (coop→hens+rooster, beehive→bees, pond→ducks, barn→cow+pig+sheep, planted
    cells→butterflies), `dressing.ts` (tool props near sheds/taps/bed edges).
    One voxel = 10 cm world scale. Preview surface: `showcase.html`
-   (`#lane=a|b|c|d|e`, `only=id`, `mode=sheet|big`). Plan surfaces are
+   (`#lane=a|b|c|d|e|u`, `only=id`, `mode=sheet|big`, `view=plan` — lane `u`
+   renders every environment shell/equipment maker as an isolated unit cell
+   for craft review). Plan surfaces are
    `outdoor | greenhouse | hoophouse | tent | indoor | warehouse`
    (`PlanSurface`, per-canvas via Settings drawer); enclosed surfaces swap
    shell/floor/ambient and shelter the sim (see `quality/MISSION-ENVIRONMENTS.md`
@@ -196,6 +203,47 @@ column; canvas card `flex min-h-0 flex-col` absorbing toolbar wrap; below xl
 canvas is `h-[60dvh]` with panels on page scroll; canvas sizing effect keyed on
 `isLoading`.
 
+## Flagship environments craft overhaul (IN PROGRESS — read before touching Lane E)
+
+An 8-round builder↔critic program overhauled every environment piece toward
+a flagship voxel-craft bar. **Start here, in this order:**
+
+1. `quality/MISSION-ENVIRONMENTS-CRAFT.md` — the contract: benchmark,
+   8-axis rubric, per-piece file ownership, loop protocol, hard constraints,
+   binding lessons (READ THE LESSONS — they encode the failure classes that
+   cost rounds: sub-voxel/occluded emissives produce zero pixels; glow must
+   paint something; hue contrast carries light events where Lambert shading
+   caps luminance; bounded loops only; footprint clamps at all sizes).
+2. `quality/QUALITY_BAR.md` + `quality/MISSION-ENVIRONMENTS.md` — the general
+   craft contract and the functional (non-visual) contract.
+3. `artifacts/env-craft/` — the committed evidence chain (the dir is
+   gitignored; only the curated subset below is tracked — keep it that way
+   and `git add -f` new evidence):
+   - `BUILDER-BRIEF.md` / `CRITIC-BRIEF.md` — the two operating manuals
+     (rendering commands, verification loop, verdict format). Builders never
+     grade their own work; critics judge renders only, fresh context each round.
+   - `revisions/round2-defects.md` — the round-1 defect lists (historical).
+   - `critic-shots/CRIT-R8-CLOSING/` — **where to resume**: the remaining
+     5 REVISE pieces' named defect lists (bench, DWC raft, tent shell,
+     indoor room shell, cold frame) plus before/after crops.
+   - `baseline/` (pre-overhaul), `round1/` + `round1-plan/` (first verdicts),
+     `round5/`–`round8/` (later states), `final-sheet.png` (all 9 dioramas),
+     `lists/*.txt` + `render-batch.mjs` (the batch render harness).
+
+**Where to resume:** (a) close the 5 REVISE unit pieces from the
+CRIT-R8-CLOSING defect lists, then (b) wave 2 — scene-level composition
+passes over the composed dioramas (`environments/scenes/{protected,enclosed,
+industrial}.ts`), which are untouched by the program so far. Loop mechanics:
+dev server on :5173 (do not start a second one); render a piece with
+`FF_CHROME_BIN=<Chrome-for-Testing path> node tools/appshot.mjs
+"http://localhost:5173/showcase.html#lane=u&only=<cell>&mode=big&spin=0"
+<out.png> 1440x548 --expect "showcase-ready 1" --vt 9000` (add `&view=plan`
+for top-down; exit codes lie — trust EXPECT lines and PNG bytes); gate every
+light claim with a pixel count in the asset bbox (background excluded) before
+submitting; `npm run typecheck` + `npx vitest run src/creative/environments`
+must stay green; `registry.test.ts`/`shells.test.ts` pin composition bands —
+redesign within them, never edit tests; orchestrator commits, builders don't.
+
 ## Related docs (read before changing sensitive areas)
 
 - `HANDOFF.md` — current status, code map, traps, verification gates.
@@ -203,7 +251,8 @@ canvas is `h-[60dvh]` with panels on page scroll; canvas sizing effect keyed on
 - `SPEC.md` — product spec/scope (Amendments section binding for the designer).
 - `quality/SPEC-*.md` + `quality/MISSION-*.md` — specs, mission contracts
   and verification logs (e.g. `MISSION-ENVIRONMENTS.md`,
-  `SPEC-SIM-ECOSYSTEM.md`, `SPEC-GROWTH-VISUAL.md`).
+  `MISSION-ENVIRONMENTS-CRAFT.md`, `SPEC-SIM-ECOSYSTEM.md`,
+  `SPEC-GROWTH-VISUAL.md`).
 - `quality/ASSETS.md` + `quality/QUALITY_BAR.md` — asset inventory and the
   builder↔critic quality bar ("best Minecraft farm build" standard).
 - `implementation-notes.md` — incremental decisions ledger; keep appending.

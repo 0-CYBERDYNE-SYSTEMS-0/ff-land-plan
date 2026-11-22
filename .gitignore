@@ -59,3 +59,6 @@ videos/
 
 # Generated draft marketing-demo render; keep the source project visible for review
 marketing/farmfriend-demo/out/farmfriend-demo.mp4
+
+# Working evidence for craft programs (curated subsets are force-added)
+artifacts/

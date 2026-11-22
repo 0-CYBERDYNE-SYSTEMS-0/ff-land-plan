@@ -1,0 +1,20 @@
+# unit cells for pieces edited in wave 1 (critic round 1)
+unit-shell-hoophouse|lane=u&only=unit-shell-hoophouse&mode=big
+unit-shell-coldframe|lane=u&only=unit-shell-coldframe&mode=big
+unit-shell-tent|lane=u&only=unit-shell-tent&mode=big
+unit-shell-indoor|lane=u&only=unit-shell-indoor&mode=big
+unit-shell-warehouse|lane=u&only=unit-shell-warehouse&mode=big
+unit-shell-container|lane=u&only=unit-shell-container&mode=big
+unit-bench|lane=u&only=unit-bench&mode=big
+unit-flood-table|lane=u&only=unit-flood-table&mode=big
+unit-nft-bench|lane=u&only=unit-nft-bench&mode=big
+unit-dwc-raft|lane=u&only=unit-dwc-raft&mode=big
+unit-rack-row|lane=u&only=unit-rack-row&mode=big
+unit-rack-row-pink|lane=u&only=unit-rack-row-pink&mode=big
+unit-wire-shelf|lane=u&only=unit-wire-shelf&mode=big
+unit-duct-run|lane=u&only=unit-duct-run&mode=big
+unit-dehumidifier|lane=u&only=unit-dehumidifier&mode=big
+unit-controller-panel|lane=u&only=unit-controller-panel&mode=big
+unit-fabric-pot|lane=u&only=unit-fabric-pot&mode=big
+unit-floor-styles|lane=u&only=unit-floor-styles&mode=big
+unit-tape-lines|lane=u&only=unit-tape-lines&mode=big
