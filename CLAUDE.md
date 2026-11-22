@@ -163,10 +163,11 @@ occluded by their own hardware produce zero visible pixels: pixel-verify
 every light claim at 1x). Then `quality/QUALITY_BAR.md` +
 `quality/MISSION-ENVIRONMENTS.md`. Evidence + defect lists:
 `artifacts/env-craft/` (gitignored; curated subset tracked — force-add new
-evidence). **Resume at:** the 5 REVISE piece defect lists in
-`artifacts/env-craft/critic-shots/CRIT-R8-CLOSING/`, then wave 2 scene
-passes over `environments/scenes/`. Loop mechanics (dev server :5173,
-appshot incantation, FF_CHROME_BIN, orchestrator-commits) are in the
+evidence). **All 21 unit pieces now PASS** (the 5 REVISE pieces closed in
+rounds R9-R16; verdicts + closing renders in `artifacts/env-craft/rounds/
+r9-close5/` … `r15-close5/`). **Resume at: wave 2** — scene-level
+composition passes over `environments/scenes/`. Loop mechanics (dev server
+:5173, appshot incantation, FF_CHROME_BIN, orchestrator-commits) are in the
 "Flagship environments craft overhaul" section of `AGENTS.md`.
 
 ## Related docs

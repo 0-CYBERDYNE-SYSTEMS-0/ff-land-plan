@@ -528,6 +528,9 @@ export function makeColdFrameShell(spec: ShellSpec): THREE.Object3D {
   // rich two-tone timber, PALETTE-derived
   const wood = mixColor(PALETTE.wood, PALETTE.woodDark, 0.25);
   const woodCap = mixColor(wood, PALETTE.cream, 0.12);
+  // r10: wall cap course unified with the corner-post walnut (the cream-
+  // lifted cap read as a bleached band against the warm browns — CRIT-R9)
+  const capTone = mixColor(C.postWood, wood, 0.3);
   const woodDeep = mixColor(wood, PALETTE.black, 0.18);
   const slotShadow = mixColor(woodCap, PALETTE.black, 0.32); // AO band under the vent gap
   const lipLight = mixColor(PALETTE.plankLight, PALETTE.flowerYellow, 0.25); // sunlit inner lip
@@ -553,11 +556,13 @@ export function makeColdFrameShell(spec: ShellSpec): THREE.Object3D {
   for (let y = 0.8; y <= wallH + 0.01; y += st) {
     const capRow = y + st / 2 >= wallH - 0.3;
     const runTone = Math.round(y / st) % 2 === 0 ? wood : mixColor(wood, PALETTE.woodDark, 0.4);
-    const fieldF = y > wallH - st * 1.3 ? mixColor(runTone, PALETTE.sand, 0.16) : runTone;
+    // r9: calmer sun-field — the 0.16 sand lift bleached the front upper
+    // wall into a muddy band; keep just a hint of warmth
+    const fieldF = y > wallH - st * 1.3 ? mixColor(runTone, PALETTE.sand, 0.08) : runTone;
     for (let x = -hx + panelIn; x <= hx - panelIn + 0.01; x += st) {
       const end = x <= -hx + panelIn + st * 0.75 || x >= hx - panelIn - st * 0.75;
       const c = capRow
-        ? x > hx - st * 3.2 ? slotShadow : woodCap
+        ? x > hx - st * 2.4 ? slotShadow : rand() < 0.12 ? mixColor(capTone, PALETTE.black, 0.15) : capTone
         : end && rand() < 0.3 ? SAWN_END : runTone;
       solid.push({ x: fitX(x), y, z: fitZ(-(hz - panelIn)), s: st, color: c });
       solid.push({ x: fitX(x), y, z: fitZ(hz - panelIn), s: st, color: c });
@@ -566,7 +571,7 @@ export function makeColdFrameShell(spec: ShellSpec): THREE.Object3D {
       const end = z <= -hz + panelIn + st * 1.75 || z >= hz - panelIn - st * 1.75;
       solid.push({
         x: fitX(-(hx - panelIn)), y, z: fitZ(z), s: st,
-        color: capRow ? woodCap : end && rand() < 0.3 ? SAWN_END : runTone,
+        color: capRow ? (rand() < 0.12 ? mixColor(capTone, PALETTE.black, 0.15) : capTone) : end && rand() < 0.3 ? SAWN_END : runTone,
       });
       solid.push({
         x: fitX(hx - panelIn), y, z: fitZ(z), s: st,
@@ -613,6 +618,14 @@ export function makeColdFrameShell(spec: ShellSpec): THREE.Object3D {
     Math.max(-half - 0.45 + soilHalf, Math.min(v, half + 0.45 - soilHalf));
   const furrowLight = mixColor(PALETTE.soilLight, PALETTE.sand, 0.45);
   const furrowDark = mixColor(PALETTE.soilDark, PALETTE.soil, 0.25); // deeper shadow rows
+  // r12: the sun-pool's center and radii carry a one-shot rng offset so the
+  // pool's EDGES move — per-cube radius jitter alone left the ellipse
+  // footprint (and its ruler-straight quantized edge runs) byte-stable
+  // (CRIT-R11 polish)
+  const poolCx = hx * 0.72 + (rand() - 0.5) * 2.4;
+  const poolCz = (rand() - 0.5) * 1.6;
+  const poolRx = Math.max(1, hx * 0.38) * (0.85 + rand() * 0.35);
+  const poolRz = Math.max(1, hz * 0.7) * (0.85 + rand() * 0.35);
   for (let x = -hx + inset; x <= hx - inset + 0.01; x += soilSt)
     for (let z = -hz + inset; z <= hz - inset + 0.01; z += soilSt) {
       // furrow rows band along the bed length (x): alternating warm light /
@@ -621,12 +634,18 @@ export function makeColdFrameShell(spec: ShellSpec): THREE.Object3D {
         ? furrowLight
         : furrowDark;
       let c = rand() < 0.1 ? mixColor(band, PALETTE.mulch, 0.3) : band;
-      const poolD = Math.sqrt(
-        ((x - hx * 0.72) / Math.max(1, hx * 0.38)) ** 2 + (z / Math.max(1, hz * 0.7)) ** 2,
-      );
       // r5: the warm soil pool is the piece's value moment — pushed hard
-      // (bright sand core) so it reads THROUGH the 0.34 glass from above
-      if (poolD < 1) c = mixColor(mixColor(c, PALETTE.sand, 0.55 * (1 - poolD)), PALETTE.cream, 0.3 * (1 - poolD));
+      // (bright sand core) so it reads THROUGH the 0.34 glass from above.
+      // r10: rng-jittered radius and strength so the wash reads as sunlight
+      // falling on soil, not a grid-aligned decal (CRIT-R9 amber-wash defect)
+      const poolR = 1 + (rand() - 0.5) * 0.42;
+      const poolD = Math.sqrt(
+        ((x - poolCx) / poolRx) ** 2 + ((z - poolCz) / poolRz) ** 2,
+      ) / poolR;
+      if (poolD < 1) {
+        const strength = (1 - poolD) * (0.85 + rand() * 0.3);
+        c = mixColor(mixColor(c, PALETTE.sand, 0.55 * strength), PALETTE.cream, 0.3 * strength);
+      }
       solid.push({ x: soilFit(x, hx), y: soilTop, z: soilFit(z, hz), s: soilSt * 1.02, color: c });
     }
   // hardening-off seedlings pushing through
@@ -643,21 +662,27 @@ export function makeColdFrameShell(spec: ShellSpec): THREE.Object3D {
   // the gap, lit lip and prop stick face the showcase camera. Glass mood:
   // warm field growing toward the front (~0.3 at the front pane), cool deep
   // toward the hinge, plus one diagonal sun catch sweeping the lid.
-  const glassBase = mixColor(T.glassPane, PALETTE.white, 0.1);
+  const glassBase = mixColor(T.glassPane, PALETTE.white, 0.16);
   const glassTone = (x: number, z: number): number => {
     const t = (x + hx) / Math.max(1, wV); // 0 at the hinge → 1 at the front
-    let c = mixColor(glassBase, PALETTE.flowerYellow, 0.08 + 0.22 * t);
-    c = mixColor(c, PALETTE.glassDim, 0.16 * (1 - t));
-    const sweep = ((x + hx) / Math.max(1, wV)) * 0.72 + ((z + hz) / Math.max(1, 2 * hz)) * 0.28;
+    let c = mixColor(glassBase, PALETTE.flowerYellow, 0.08 + 0.16 * t);
+    c = mixColor(c, PALETTE.glassDim, 0.1 * (1 - t));
+    // r9: the sun-catch is QUANTIZED to the pane grid — computed from pane
+    // indices, so the amber band steps cleanly pane-to-pane instead of
+    // drifting a full band-width per row and dithering the lid into
+    // alternating muddy patches (CRIT-R8 front read)
+    const cq = Math.round((x + hx) / st);
+    const zq = Math.round((z + hz) / st);
+    const sweep = ((cq * st) / Math.max(1, wV)) * 0.72 + ((zq * st) / Math.max(1, 2 * hz)) * 0.28;
     // r6 sun-catch: a SATURATED AMBER band — geometry face-shading caps
     // luminance below the backdrop, so the catch works by HUE (warm gold
     // vs cool glass) instead of raw brightness
-    if (Math.abs(sweep - 0.42) < 0.045)
+    if (Math.abs(sweep - 0.42) < 0.05)
       c = mixColor(c, PALETTE.flowerYellow, 0.95);
-    else if (Math.abs(sweep - 0.42) < 0.1)
-      c = mixColor(c, PALETTE.flowerYellow, 0.45);
+    else if (Math.abs(sweep - 0.42) < 0.11)
+      c = mixColor(c, PALETTE.flowerYellow, 0.45 * (1 - (Math.abs(sweep - 0.42) - 0.05) / 0.06));
     // front pane rows carry extra warm bias so the oblique gets the glow
-    if (t > 0.8) c = mixColor(c, PALETTE.flowerYellow, 0.18);
+    if (t > 0.8) c = mixColor(c, PALETTE.flowerYellow, 0.12);
     if (x < -hx + st * 1.6) c = mixColor(c, PALETTE.white, 0.18);
     return c;
   };
@@ -687,13 +712,15 @@ export function makeColdFrameShell(spec: ShellSpec): THREE.Object3D {
       x: fitX(hx - 0.75), y: q2(lidFront) + 0.3, z: fitZ(z), s: beamS,
       color: mixColor(C.postWoodLight, PALETTE.plankLight, 0.35),
     });
-  // two cross glazing bars over the panes — slim but CONTINUOUS (step ≤ cube
-  // size, same recipe as the rails; round-1 read them as dotted bead chains)
+  // r10: ONE recessed ridge bar riding the pitch — the two proud full-width
+  // bars dominated ~50% of the lid so the top squinted as striped boards
+  // (CRIT-R9 bar:pane defect). The bar sits IN the pane plane; size still
+  // matches spacing (an under-sized recessed bar just re-creates the round-1
+  // bead chain).
   const crossStep = Math.max(1.1, st * 0.55);
   const crossS = crossStep * 1.06;
-  for (const bz of [-hz * 0.34, hz * 0.34])
-    for (let x = -hx + 0.8; x <= hx - 0.8 + 0.01; x += crossStep)
-      solid.push({ x: fitX(x), y: q2(lidTop(x)) + 0.45, z: fitZ(bz), s: crossS, color: woodCap });
+  for (let x = -hx + 0.8; x <= hx - 0.8 + 0.01; x += crossStep)
+    solid.push({ x: fitX(x), y: q2(lidTop(x)) - 0.2, z: 0, s: crossS, color: woodCap });
   // hinge hardware: strap-hinge knuckles ride the INNER face of the raised
   // back course — proud of the pane's camera-facing glass surface, so the
   // light-steel barrels silhouette against the translucent lid (round-4

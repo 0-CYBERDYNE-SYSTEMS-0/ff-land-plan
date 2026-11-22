@@ -46,11 +46,13 @@ const canvasDeep = mixColor(T.canvas, PALETTE.black, 0.45);
 const canvasSeam = mixColor(T.canvasBand, PALETTE.wool, 0.22);
 const canvasWeb = mixColor(canvasSeam, PALETTE.metalDark, 0.3);
 
-// curtain folds: crest lifted well clear of the near-black valley so the
-// sheet squints as fabric, not a hole
+// curtain folds: crest lifted well clear of the valley so the sheet squints
+// as fabric, not a hole (r10: valley lifted further — the near-black wide
+// bands read as holes on the tent mouth, CRIT-R9 face defect)
 const curCrest = mixColor(canvasSeam, PALETTE.wool, 0.8);
 const curField = mixColor(T.canvas, canvasFold, 0.5);
-const curValley = mixColor(PALETTE.black, T.canvas, 0.3);
+const curValley = mixColor(PALETTE.black, T.canvas, 0.5);
+const curCrease = mixColor(curField, curCrest, 0.55);
 
 // painted-room + door hardware tones
 const railTrim = mixColor(T.paintTrim, PALETTE.wool, 0.35);
@@ -239,29 +241,20 @@ function reflectorPanel(
       pushAt(glow, axis, fixed, along, streakY + ry * 1.9, proud + 0.2, sp * 1.04, T.glowWarm);
     }
   }
-  // warm floor spill under the panel — r5: reads as SPILL, not a card:
-  // dimmer than the panel insert (the insert is the brightest surface),
-  // soft overlapping edges, elongated toward the aisle
-  const mid = (c0 + c1) / 2;
-  for (let gx2 = -1; gx2 <= 1; gx2++)
-    for (let gz2 = -1; gz2 <= 1; gz2++) {
-      const d = Math.abs(gx2) + Math.abs(gz2);
-      const [px, pz] = axis === 'z'
-        ? [mid + gx2 * 0.95, fixed + 2.3 + gz2 * 0.95]
-        : [fixed + 2.3 + gx2 * 0.95, mid + gz2 * 0.95];
-      glow.push({
-        x: px, y: 0.42, z: pz, s: 1.0,
-        // r8: pools re-brightened — the r5 dimming measured DARKER than the
-        // ambient floor (AO only); the spill must sit 2 value steps above
-        color: d === 0 ? mixColor(T.glowWarm, PALETTE.white, 0.5)
-          : d === 1 ? mixColor(T.glowWarm, PALETTE.white, 0.2) : T.glowWarm,
-      });
-    }
-  // broad faint warm bounce on the lower wall beneath the panel
+  // broad warm bounce on the lower wall beneath the panel (r10: strengthened
+  // — the panel→wall→floor light chain must read as one story; the floor
+  // half is baked into the indoor shell's concrete slab, CRIT-R9)
   for (let by = 4.4; by <= 6.8; by += 1.2)
     for (let ba = c0 + 0.8; ba <= c1 - 0.8; ba += 1.5)
       pushAt(out, axis, fixed, ba, by, proud + 0.15, 1.6,
-        mixColor(T.paintUpper, T.glowWarm, 0.16));
+        mixColor(T.paintUpper, T.glowWarm, 0.22));
+  // r11: a CONTINUOUS warm band on the wall base across the panel's full
+  // width — the circuit's ground line, clearly cream at 1x (CRIT-R10:
+  // only a small patch under one panel registered)
+  for (let ba = c0 + 0.4; ba <= c1 - 0.4; ba += 1.2)
+    pushAt(out, axis, fixed, ba, 2.5, 0.12, 1.5, mixColor(T.paintLower, T.glowWarm, 0.34));
+  for (let ba = c0 + 0.8; ba <= c1 - 0.8; ba += 1.6)
+    pushAt(out, axis, fixed, ba, 1.5, 0.1, 1.4, mixColor(T.paintLower, T.glowWarm, 0.22));
   // slim bright-steel fixture bar above the panel — thin and luminous,
   // clearly distinct from the dark conduit run near the ceiling
   const barY = y1 + ry * 0.85;
@@ -349,6 +342,14 @@ export function makeTentShell(spec: ShellSpec): THREE.Object3D {
   if (wV >= 10 && dV >= 10) {
     foilWall(solid, glow, rand, 'z', -hz + st / 2 + 0.8, -hx + 3.5, hx - 3.5, 2.3, H - 1.4, 0, 1);
     foilWall(solid, glow, rand, 'x', -hx + st / 2 + 0.8, -hz + 3.5, hz - 3.5, 2.3, H - 1.4, hz * 0.2, 0.75);
+    // r11: the foil's lowest course near the slit catches the leak — warm
+    // patches proud of the lining base at the mouth end of the left wall
+    // (the slit's light must land on something INSIDE the room)
+    for (let az = hz - 6.5; az <= hz - 3.8; az += 1.0)
+      solid.push({
+        x: -hx + st / 2 + 1.15, y: 2.5, z: az, s: 1.15,
+        color: mixColor(foilField, T.glowWarm, 0.3 + (az > hz - 5 ? 0.12 : 0)),
+      });
   }
 
   if (wV >= 10 && dV >= 10) {
@@ -372,29 +373,57 @@ export function makeTentShell(spec: ShellSpec): THREE.Object3D {
     for (const [jx, jz] of [[-hx + 1, -hz + 2], [hx - 1, -hz + 2], [-hx + 1, hz - 2], [hx - 1, hz - 2]])
       solid.push({ x: jx, y: py, z: jz, s: 1.2, color: PALETTE.metalDark });
 
-    // r8: canvas roof PANELS span the full open top between the frame pipes
-    // (2-3 tone runs + a ridge seam) — the skeletal-beam silhouette was the
-    // piece's biggest squint failure. Panels sit just UNDER the pipe plane;
-    // the old far-corner patch becomes the panels' sun-side catch row.
+    // r9: canvas roof spans the full open top between the frame pipes, but
+    // as TAUT FABRIC, not the r8 3-tone row quilt: one calm field with
+    // subtle per-cube fold dither, two proportionally-placed seam lines, a
+    // shadowed rear edge and a bright front hem. Middle rows sag a touch so
+    // the sheet reads as stretched canvas, not a flat lid.
     const roofField = mixColor(canvasField, PALETTE.wool, 0.3);
-    const roofFold = mixColor(canvasFold, PALETTE.wool, 0.3);
-    const roofDeep = mixColor(canvasDeep, canvasField, 0.3);
+    // r15b: rear band lightened relative to the FIELD (not raw canvasField —
+    // canvasField itself is L≈30; the unmixed blend still read as a hole)
+    const roofDeep = mixColor(roofField, canvasDeep, 0.4);
+    const roofHem = mixColor(canvasSeam, PALETTE.wool, 0.4);
     const roofSpanX = Math.max(4, 2 * hx - 4);
     const roofSpanZ = Math.max(4, 2 * hz - 6);
     const roofStep = Math.max(2, Math.min(4, Math.floor(roofSpanZ / 5)));
-    for (let px = 0; px <= roofSpanX; px += roofStep)
-      for (let pz = 0; pz <= roofSpanZ; pz += roofStep) {
-        const run = Math.floor(pz / roofStep) % 3; // 2-3 tone runs across
-        let c = run === 0 ? roofDeep : run === 1 ? roofField : roofFold;
-        if (pz === 0) c = canvasDeep; // rear shadow edge
-        if (pz >= roofSpanZ - roofStep * 0.5) c = mixColor(canvasSeam, PALETTE.wool, 0.4); // ridge seam
+    // r15b: the crest must ride ON TOP of the fat field cubes (s 3.45 at
+    // step 3) — a smaller cube centered mid-cube vanished inside the field
+    // volume (measured: no crest pixels in plan). s ≤ 0.9 centered at the
+    // field top pokes ~0.45 voxel: a thin ridge line that catches light.
+    // Skipped on huge canvases (vertex budget; invisible there anyway).
+    const ribCrest = mixColor(roofField, PALETTE.wool, 0.6);
+    let roofRowIx = 0;
+    for (let pz = 0; pz <= roofSpanZ; pz += roofStep, roofRowIx++) {
+      const mid = roofSpanZ > 0 ? pz / roofSpanZ : 0; // 0 rear → 1 front
+      const sag = Math.sin(mid * Math.PI) * 0.1; // subtle dish, no grout slivers
+      const isRib = roofRowIx % 3 === 1 && pz > 0 && pz < roofSpanZ - roofStep * 0.5;
+      for (let px = 0; px <= roofSpanX; px += roofStep) {
+        let c: number;
+        if (pz === 0) c = roofDeep; // rear shadow edge
+        else if (pz >= roofSpanZ - roofStep * 0.5) c = roofHem; // front hem
+        else c = roofField;
+        const rowY = H - 0.7 - sag;
         solid.push({
-          // panels sit just under the pipe plane; size capped so the shell
-          // height stays inside the 2.2 m pin
-          x: -hx + 2 + px, y: H - 0.55, z: -hz + 3 + pz,
-          s: Math.min(roofStep * 1.02, 3.2), color: c,
+          // panels sit just under the pipe plane; cubes overlap 1.15× the
+          // pitch so no grout slivers. The plane sits at H-0.7: the mat's
+          // below-grade skirt eats into the 2.2 m absolute height pin, so
+          // the roof top must stay ≤ ~21.5 voxels.
+          x: -hx + 2 + px, y: rowY, z: -hz + 3 + pz,
+          s: Math.min(roofStep * 1.15, 4.2), color: c,
         });
+        if (isRib && wV * dV <= 20000) {
+          // CONTINUOUS thin crest run (pitch 0.5 ≤ s 0.55) — crest cubes at
+          // the field pitch rendered as spaced dots, not a ridge line
+          const fieldTop = rowY + Math.min(roofStep * 1.15, 4.2) / 2;
+          for (let cx = -hx + 2.2; cx <= hx - 2.2; cx += 0.5)
+            solid.push({
+              x: cx, y: fieldTop, z: -hz + 3 + pz,
+              // s 0.55: the crest top must clear the 2.2 m height pin
+              s: 0.55, color: ribCrest,
+            });
+        }
       }
+    }
 
     // light rail dropped from the rear frame pipe with a hanging lamp —
     // the bulb is the light source the graded foil wash already reflects.
@@ -425,13 +454,18 @@ export function makeTentShell(spec: ShellSpec): THREE.Object3D {
     // warm pool on the floor under the lamp: one CONTINUOUS flat plate
     // (overlapping blocks) that is ALWAYS brighter than the floor —
     // near-white warm core stepping out to faint warm, never darkened
-    for (let gx2 = -1; gx2 <= 1; gx2++)
-      for (let gz2 = -1; gz2 <= 1; gz2++) {
-        const d = Math.abs(gx2) + Math.abs(gz2);
+    // r9: flat light TILES hugging grade in a radial falloff — the r8 3x3
+    // s1.05 pads stood proud of the floor and read as white mats; light lies
+    // ON surfaces, not above them
+    for (let gx2 = -2; gx2 <= 2; gx2++)
+      for (let gz2 = -2; gz2 <= 2; gz2++) {
+        const d2 = gx2 * gx2 + gz2 * gz2;
+        if (d2 > 5.5) continue;
         glow.push({
-          x: gx2 * 0.95, y: 0.5, z: lampZ + gz2 * 0.95, s: 1.05,
-          color: d === 0 ? mixColor(T.glowWarm, PALETTE.white, 0.5)
-            : d === 1 ? mixColor(T.glowWarm, PALETTE.white, 0.18) : T.glowWarm,
+          x: gx2 * 0.85, y: 0.18, z: lampZ + gz2 * 0.85, s: 0.8,
+          color: d2 <= 0.5 ? mixColor(T.glowWarm, PALETTE.white, 0.7)
+            : d2 <= 2.5 ? mixColor(T.glowWarm, PALETTE.white, 0.35)
+              : mixColor(T.glowWarm, PALETTE.white, 0.12),
         });
       }
   }
@@ -502,11 +536,26 @@ export function makeTentShell(spec: ShellSpec): THREE.Object3D {
         else if (y > H - 3.4) c = mixColor(c, PALETTE.black, 0.28); // shadow under the rail
         if (y < 2.6) c = mixColor(c, PALETTE.black, 0.2); // hem shadow
         solid.push({ x, y, z, s: Math.min(1.7, mSp * 1.12), color: c });
+        // r10: crease catch inside each valley — a thin lighter line where
+        // the fold tips forward, so wide dark bands read as cloth, not holes
+        if (valley)
+          solid.push({ x, y: y + 0.45, z: z + 0.55, s: 0.42, color: curCrease });
       }
       solid.push({
         x, y: 0.8, z: hz - 2.6, s: 1.0,
         color: mixColor(T.galvDark, PALETTE.metal, 0.35), // hem weight
       });
+    }
+    // r10: horizontal stitch seams across the gathered fabric — sewn-panel
+    // anatomy so the mouth reads as a curtain, not a black cutout
+    for (const stitchY of [3.8, 6.8]) {
+      if (stitchY > H - 4.4) continue;
+      for (let i = 0; i < mCols; i++) {
+        const x = mX0 + (i + 0.5) * mSp;
+        const fold = Math.sin(i * 1.1);
+        const z = hz - 2.6 + (fold > 0.25 ? 0.4 : fold < -0.25 ? -0.4 : 0);
+        solid.push({ x, y: stitchY, z: z + 0.45, s: 0.42, color: curCrease });
+      }
     }
     const mRail = mixColor(PALETTE.metal, PALETTE.white, 0.3);
     for (let x = mX0 - 0.6; x <= mX1 + 0.6; x += 1.0)
@@ -518,6 +567,16 @@ export function makeTentShell(spec: ShellSpec): THREE.Object3D {
     // r6: the slit rides PROUD of the curtain's open edge (the r5 widened
     // curtain fully occluded the in-plane glow line — 0 warm pixels)
     const slitX = mX0 - 0.55;
+    // r9: anchor the slit — a dark canvas hem (the open leaf's edge) runs
+    // just behind the glow line, so the light reads as spilling along a door
+    // edge instead of a floating stick (CRIT-R8 slit defect). r10: the hem
+    // edge catches the light — alternating warm tints so the slit PAYS OFF
+    // on the fabric beside it (CRIT-R9: the slit painted nothing).
+    for (let y = 1.9; y <= H - 2.5; y += 0.75)
+      solid.push({
+        x: slitX - 0.12, y, z: hz - 2.05, s: 0.8,
+        color: y % 1.5 < 0.75 ? mixColor(canvasDeep, PALETTE.black, 0.25) : mixColor(canvasDeep, T.glowWarm, 0.22),
+      });
     for (let y = 2.0; y <= H - 2.6; y += 0.55)
       glow.push({
         x: slitX, y, z: hz - 1.7, s: 0.55,
@@ -527,7 +586,13 @@ export function makeTentShell(spec: ShellSpec): THREE.Object3D {
       [slitX + 0.4, hz - 2.0, 0.8], [slitX + 1.0, hz - 2.3, 0.7],
       [slitX - 0.2, hz - 2.6, 0.7],
     ] as Array<[number, number, number]>)
-      glow.push({ x: sx, y: 0.45, z: sz, s: ss, color: mixColor(T.glowWarm, PALETTE.white, 0.3) });
+      glow.push({ x: sx, y: 0.55, z: sz, s: ss, color: mixColor(T.glowWarm, PALETTE.white, 0.3) });
+    // r10: the slit's payoff INSIDE the room — a wedge of warm tiles on the
+    // floor mat just past the door edge, so the leak visibly enters
+    for (const [wx, wz, ws] of [
+      [slitX + 0.9, hz - 3.4, 0.85], [slitX + 1.7, hz - 4.0, 0.7], [slitX + 0.4, hz - 4.3, 0.65],
+    ] as Array<[number, number, number]>)
+      glow.push({ x: wx, y: 0.62, z: wz, s: ws, color: mixColor(T.glowWarm, PALETTE.white, 0.18) });
   }
 
   // door flap peeled open at the mouth's left end: UNIFORM column widths
@@ -553,6 +618,57 @@ export function makeTentShell(spec: ShellSpec): THREE.Object3D {
     }
   }
 
+  // r10: interior floor cloth — a dark woven mat just inside the curb. The
+  // bare stage disc read as a sterile slab and gave the lamp's warm pool
+  // nothing to land on (CRIT-R9 interior defect); the mat grounds the room
+  // and carries the light story. Pitch scales with sqrt(footprint) so the
+  // area fill stays inside the vertex budget at 60×30 m.
+  if (wV >= 10 && dV >= 10) {
+    const floorField = mixColor(canvasDeep, canvasField, 0.75);
+    // pitch scales with sqrt(footprint); cube size CAPS at 3.2 voxels so the
+    // mat never dips deep below grade (a giant cube centered at y 0.2 hangs
+    // ~9 voxels under the floor plane and balloons the bbox height test)
+    let pitch = Math.max(1.25, Math.sqrt(wV * dV) / 24);
+    let fs = pitch * 1.04;
+    if (fs > 3.2) {
+      fs = 3.2;
+      pitch = 3.2;
+    }
+    // fy keeps the mat's below-grade skirt shallow (-0.32): the 2.2 m
+    // absolute height pin measures size.y (max-min) and the roof top needs
+    // the headroom
+    const fy = Math.max(0.33, fs / 2 - 0.47);
+    const matTop = fy + fs / 2;
+    for (let fx = -hx + 3; fx <= hx - 2.2; fx += pitch)
+      for (let fz = -hz + 3; fz <= hz - 2.2; fz += pitch) {
+        const r = rand();
+        let matC = r < 0.1 ? canvasDeep : r < 0.2 ? mixColor(canvasField, canvasDeep, 0.4) : floorField;
+        // r13: the wash is BAKED INTO the mat cubes — stepped warm falloff
+        // from the east opening (the surface the showcase camera sees),
+        // indoor-piece pattern: strong on the first rows, dying over ~4
+        // rows, rng-dithered (CRIT-R12: glow tiles above the mat read as
+        // decals; the mat itself must carry the wash)
+        const eastD = Math.max(0, (hx - 2.2 - fx) / 6); // 0 at east edge → 1 six in
+        const slitD = Math.max(0, (fx + hx - 3) / 5); // 0 at west edge → 1 five in
+        const depthD = Math.max(0, (hz - 3.4 - fz) / 7); // 0 at mouth → deeper
+        const wEast = Math.max(0, 0.52 - eastD * 0.46) * Math.max(0.3, 1 - depthD * 0.75);
+        const wSlit = Math.max(0, 0.4 - slitD * 0.4) * Math.max(0.3, 1 - depthD * 0.85);
+        const wgt = Math.min(0.55, Math.max(wEast, wSlit)) * (0.7 + rand() * 0.6);
+        if (wgt > 0.05) matC = mixColor(matC, T.glowWarm, wgt);
+        solid.push({ x: fx, y: fy, z: fz, s: fs, color: matC });
+      }
+    // small bright pool core at the east opening's foot — GOLD, a step
+    // warmer than the curb cream so it reads as lamplight, not curb
+    // material (CRIT-R12: the cream pool was tone-identical to the curb)
+    for (const [gx2, gz2, ghot] of [
+      [0, 0, 1], [0.8, 0.4, 0], [0.8, -0.5, 0], [1.6, 0, 0],
+    ] as Array<[number, number, number]>)
+      glow.push({
+        x: hx - 3.4 - gx2 * 0.55, y: matTop + 0.14, z: hz - 5.2 + gz2, s: 0.85,
+        color: mixColor(PALETTE.flowerYellow, PALETTE.white, ghot ? 0.3 : 0.12),
+      });
+  }
+
   // white spill-tray lip just inside the walls: dithered tray plastic with
   // seam joints, corner caps and rare scuffs (never a regular white bead);
   // the frame poles stand exactly ON its corner caps so the plan outline is
@@ -564,7 +680,10 @@ export function makeTentShell(spec: ShellSpec): THREE.Object3D {
       if (corner) c = mixColor(T.trayWhite, PALETTE.white, 0.4);
       else if (r < 0.1) c = mixColor(T.trayWhite, PALETTE.metalDark, 0.14);
       else if (r < 0.22) c = T.mylar;
-      solid.push({ x, y: 0.65, z, s: corner ? 2.3 : 1.9, color: c });
+      // y 0.75 + slimmer corner caps: the skirt must stay shallower than
+      // -0.25 — the 2.2 m absolute height pin measures size.y against the
+      // roof + crest tops
+      solid.push({ x, y: 0.75, z, s: corner ? 2.0 : 1.9, color: c });
     };
     for (let ix = 0; ix < gx.n; ix++) {
       rim(gx.at(ix), -hz + 2, ix === 0 || ix === gx.n - 1);
@@ -617,6 +736,18 @@ export function makeIndoorShell(spec: ShellSpec): THREE.Object3D {
   const gz = spanBlocks(hz, st);
   const gy = riseBlocks(H, st);
   const wainscotY = Math.max(4, 9 * scale);
+  // r10: concrete floor slab geometry — pitch scales with sqrt(footprint),
+  // cube size caps at 3.2 voxels so the slab never hangs deep below grade;
+  // everything that stands on the room floor (tape, hem weights, dressing)
+  // seats against the slab's top face
+  let floorPitch = Math.max(gy.sp, Math.sqrt(wV * dV) / 24);
+  let floorS = floorPitch * 1.06;
+  if (floorS > 3.2) {
+    floorS = 3.2;
+    floorPitch = 3.2;
+  }
+  const floorY = Math.max(0.15, floorS / 2 - 0.5);
+  const floorTop = floorY + floorS / 2;
   // wainscot shifted warm (toward cream) so it reads as painted plaster,
   // never swampy olive
   const localPaintLower = mixColor(T.paintLower, PALETTE.cream, 0.28);
@@ -708,7 +839,10 @@ export function makeIndoorShell(spec: ShellSpec): THREE.Object3D {
   const cLeft = -hx + st + 2;
 
   // discrete taped reflector panels under slim fixture bars, hung proud of
-  // both far walls — continuous specular sheets with white-hot streaks
+  // both far walls — continuous specular sheets with white-hot streaks.
+  // Panel footprints are recorded so the floor slab can bake each panel's
+  // light pool (r10: pools are paint on the floor, never raised geometry).
+  const panelRects: Array<{ axis: 'x' | 'z'; c0: number; c1: number }> = [];
   if (wV >= 30) {
     const panelY0 = 5.2;
     const panelY1 = H - 6.8;
@@ -720,9 +854,11 @@ export function makeIndoorShell(spec: ShellSpec): THREE.Object3D {
     const n = Math.max(2, Math.min(4, Math.round(zone / 50)));
     const gap = zone * 0.1;
     const pw = (zone - (n - 1) * gap) / n;
-    for (let i = 0; i < n; i++)
+    for (let i = 0; i < n; i++) {
       reflectorPanel(solid, glow, rand, 'z', panelPlane,
         bx0 + i * (pw + gap), bx0 + i * (pw + gap) + pw, panelY0, panelY1);
+      panelRects.push({ axis: 'z', c0: bx0 + i * (pw + gap), c1: bx0 + i * (pw + gap) + pw });
+    }
     // left wall: even run spread down the wall
     const lz0 = hz * 0.08;
     const lz1 = hz - 3;
@@ -730,9 +866,43 @@ export function makeIndoorShell(spec: ShellSpec): THREE.Object3D {
     const ln = Math.max(2, Math.min(4, Math.round(lzone / 50)));
     const lgap = lzone * 0.1;
     const lpw = (lzone - (ln - 1) * lgap) / ln;
-    for (let i = 0; i < ln; i++)
+    for (let i = 0; i < ln; i++) {
       reflectorPanel(solid, glow, rand, 'x', -hx + st * 1.15,
         lz0 + i * (lpw + lgap), lz0 + i * (lpw + lgap) + lpw, panelY0, panelY1);
+      panelRects.push({ axis: 'x', c0: lz0 + i * (lpw + lgap), c1: lz0 + i * (lpw + lgap) + lpw });
+    }
+  }
+
+  // r10: concrete floor slab — grounds the room, carries expansion joints
+  // and the BAKED warm pool under each reflector panel (elongated to the
+  // panel width, saturated at the wall, dither falloff into the room —
+  // CRIT-R9: "cast light on concrete, not mats")
+  {
+    const concrete = mixColor(T.trayWhite, PALETTE.gravel, 0.22);
+    let jx = 0;
+    for (let fx = -hx + st; fx <= hx - st + 0.01; fx += floorPitch, jx++)
+      for (let fz = -hz + st; fz <= hz - st + 0.01; fz += floorPitch) {
+        let c = concrete;
+        if (jx % 5 === 2) c = mixColor(c, PALETTE.black, 0.1); // expansion joint
+        else {
+          const r = rand();
+          if (r > 0.93) c = mixColor(c, PALETTE.cream, 0.12);
+          else if (r < 0.07) c = mixColor(c, PALETTE.black, 0.09);
+        }
+        for (const pr of panelRects) {
+          const along = pr.axis === 'z' ? fx : fz;
+          const depth = pr.axis === 'z' ? fz : fx;
+          const wallFixed = pr.axis === 'z' ? -hz + st : -hx + st;
+          if (along < pr.c0 - 1 || along > pr.c1 + 1) continue;
+          const d = Math.min(1, Math.max(0, (depth - wallFixed) / 7));
+          // r11: pools voiced at 1x — the first rows beneath each panel are
+          // clearly cream (CRIT-R10: ~5% warmth registered as nothing)
+          const w = Math.max(0, 0.85 - d * 0.8) * (along >= pr.c0 && along <= pr.c1 ? 1 : 0.35);
+          if (w > 0.02) c = mixColor(c, T.glowWarm, w);
+          break;
+        }
+        solid.push({ x: fx, y: floorY, z: fz, s: floorS, color: c });
+      }
   }
 
   // blackout door curtain: hung proud of the plaster on a bright bracketed
@@ -774,9 +944,9 @@ export function makeIndoorShell(spec: ShellSpec): THREE.Object3D {
         if (y < botY + 1.2) c = mixColor(c, PALETTE.black, 0.2); // hem shadow
         solid.push({ x, y, z, s: Math.min(2.2, csp * 1.04), color: c });
       }
-      // metallic hem weight below the sheet, grounded on the skirting
+      // metallic hem weight below the sheet, seated on the floor slab (r10)
       solid.push({
-        x, y: 0.6, z: baseZ, s: 1.15,
+        x, y: floorTop + 0.45, z: baseZ, s: 1.15,
         color: mixColor(T.galvDark, PALETTE.metal, 0.35),
       });
     }
@@ -839,17 +1009,19 @@ export function makeIndoorShell(spec: ShellSpec): THREE.Object3D {
   ] as Array<[number, number, number, string]>) {
     const tone = dc3 === 'pot' ? T.canvas : dc3 === 'crate' ? T.canvasBand : T.trayWhite;
     void dc3;
-    solid.push({ x: dx3, y: 1.1, z: dz3, s: ds3, color: tone });
-    if (dc3 === 'pot') solid.push({ x: dx3, y: 1.75, z: dz3, s: 0.7, color: mixColor(T.canvas, PALETTE.sand, 0.25) });
-    if (dc3 === 'tray') solid.push({ x: dx3, y: 1.7, z: dz3, s: 1.0, color: T.trayWhite });
+    solid.push({ x: dx3, y: floorTop + 0.15, z: dz3, s: ds3, color: tone });
+    if (dc3 === 'pot') solid.push({ x: dx3, y: floorTop + 0.8, z: dz3, s: 0.7, color: mixColor(T.canvas, PALETTE.sand, 0.25) });
+    if (dc3 === 'tray') solid.push({ x: dx3, y: floorTop + 0.75, z: dz3, s: 1.0, color: T.trayWhite });
   }
   if (wV >= 30 && dV >= 30)
-    // r8: the walk lane is FLAT TAPE — two parallel sub-voxel runs with a
-    // worn gap (proud 0.5-cubes read as scattered debris)
-    for (let tx3 = -hx + 6; tx3 <= hx - 6; tx3 += 1.4)
+    // r9: the walk lane is CONTINUOUS FLAT TAPE — overlapping low cubes
+    // (pitch < size) hugging the floor. The r8 s0.85 cubes at 1.4 pitch were
+    // both dashed AND proud: they read as a line of gold nuggets. r10: rides
+    // on top of the concrete slab.
+    for (let tx3 = -hx + 6; tx3 <= hx - 6; tx3 += 0.5)
       for (const tz3 of [-hz + 11.4, -hz + 12.8])
         solid.push({
-          x: tx3, y: 0.28, z: tz3, s: 0.85,
+          x: tx3, y: floorTop + 0.14, z: tz3, s: 0.62,
           color: rand() < 0.14 ? mixColor(T.tape, PALETTE.black, 0.35) : T.tape,
         });
 

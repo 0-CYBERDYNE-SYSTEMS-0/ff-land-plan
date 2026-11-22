@@ -1,21 +1,21 @@
 # MISSION-ENVIRONMENTS-CRAFT.md — Flagship craft overhaul for the environments lane
 
-Status: 8 review rounds complete, 16 of 21 judged pieces hold PASS
+Status: 16 review rounds complete, **21 of 21 judged pieces hold PASS**
 (2026-11-21). Branch `feat/env-flagship-craft`. Companion to `QUALITY_BAR.md`
 (general contract) and `MISSION-ENVIRONMENTS.md` (functional contract). This
 file owns the **visual craft bar, the piece decomposition, and the
 builder↔critic loop protocol** for the flagship overhaul of Lane E.
 
-## State of record (after CRIT-R8-CLOSING)
+## State of record (after CRIT-R16)
 
-**PASS (16):** container shell, warehouse shell, hoophouse, glasshouse,
-dehumidifier, fabric pot pair, fish tank, dosing barrels, storage tank, CO2
-tank, swirl filter, wire shelf, flood table, NFT bench, rack row (warm),
-rack row (pink).
-
-**REVISE (5, narrowing):** bench, DWC raft, tent shell, indoor room shell,
-cold frame — each carries round-over-round verified improvement and a short,
-named defect list in `artifacts/env-craft/critic-shots/CRIT-R8-CLOSING/`.
+**PASS (21):** all nine dioramas' unit-piece inventory — container shell,
+warehouse shell, hoophouse, glasshouse, dehumidifier, fabric pot pair, fish
+tank, dosing barrels, storage tank, CO2 tank, swirl filter, wire shelf,
+flood table, NFT bench, rack row (warm), rack row (pink), **bench (R10),
+DWC raft (R10), cold frame (R10), indoor room shell (R11), tent shell
+(R16)**. The last five closed from the CRIT-R8-CLOSING defect lists through
+rounds R9-R16 (verdicts: `artifacts/env-craft/rounds/r9-close5/` …
+`r15-close5/`; final renders live beside each verdict).
 
 **Hard-won loop lessons (binding for any future round):**
 1. Emissive voxels smaller than ~1 voxel or occluded by their own hardware
@@ -31,6 +31,24 @@ named defect list in `artifacts/env-craft/critic-shots/CRIT-R8-CLOSING/`.
 4. Bounded loops only (an unbounded y-walk OOM'd the suite once); every block
    center clamped so center ± s/2 stays inside footprint + 0.45 voxels at all
    tested sizes (0.5×0.5 … 60×30).
+5. **Occluded light is no light (R9-R13, four rounds on the tent):** baked
+   light must be pixel-verified IN THE SHOWCASE CAMERA — a pool rendered
+   only in plan view, or painted on the half of the surface the hero camera
+   cannot see, is a failed claim. The indoor floor pools and the tent mat
+   wash are the reference patterns: light authored on the surfaces the
+   oblique actually sees, with stepped rng-dithered falloff.
+6. **Wash reads as paint unless it is baked into the surface (R12):** glow
+   tiles floating above a floor read as raised decals; the winning form is
+   flat vertex tints on the surface cubes themselves (concrete slab pools,
+   mat wash), with at most a small hot glow core where the source is.
+7. **Run changed-px diffs on the exact named region before asserting any
+   tone claim (R11-R14):** three rounds shipped "eased/merged" bay tones
+   with 0 changed pixels. Also: removing/adding rng draws mid-file re-rolls
+   every downstream dither — declare it, and use per-lobe inputs for
+   targeted fixes (rng-stream offsets are not targeted fixes).
+8. **Under-sized "recessed" details re-create bead chains:** a recessed bar
+   smaller than its pitch reads as dots (cold frame ridge, round 2 lesson
+   re-learned in R15); continuous reads need size ≥ pitch.
 
 ## Loop log
 
@@ -50,6 +68,20 @@ named defect list in `artifacts/env-craft/critic-shots/CRIT-R8-CLOSING/`.
   PASS (flood, NFT, both racks).
 - **R8 (closing)**: under-plate/mast-plate/tide/roof-panel/flush-streak
   fixes; bench warm px 42→121, DWC green px 123→354; tent roof closed.
+- **R9-R10**: the 5 REVISE pieces rebuilt against the CRIT-R8-CLOSING lists;
+  bench PASS (lamp arm gap + buried diffuser found and fixed, gold pool),
+  DWC mast/foam/thermometer still REVISE, tent/indoor/coldframe narrowing.
+- **R11**: indoor PASSES (concrete slab + baked panel pools + wall-base
+  bands); DWC pool + tent wash landed on camera-hidden halves — the
+  "occluded light" lesson is born.
+- **R12-R13**: DWC + coldframe PASS; tent wash re-keyed to the east opening
+  and finally BAKED into the mat cubes (dark-filter recipe: warm@15 0→351,
+  monotonic +15→0 ramp) — mat story closes; roof bay claims exposed as
+  0-pixel.
+- **R14-R16**: roof rebuilt from the critic's own diagnosis (uniform field,
+  sag 0.1 with 1.15× overlap kills grout slivers, thin raised crests as
+  tubes, rear hem lightened) — cadence bug, inverted tone mix and over-dark
+  band each verified fixed on pixels; **tent PASSES at R16**.
 
 Wave 2 (scene-level composition passes over the composed dioramas in
 `scenes/`) is the next milestone and has not started.

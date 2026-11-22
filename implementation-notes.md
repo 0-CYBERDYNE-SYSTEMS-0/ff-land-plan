@@ -2033,3 +2033,49 @@ single-bay shells.
   growing spaces (growing systems, targets, mounts, level crops) were exercised by the unit
   suite instead, and re-running the probes with environment records enabled is still worth one
   pass.
+
+## 2026-11-21 — Flagship environments craft overhaul: the 5 REVISE unit pieces close (R9-R16, 21/21 PASS)
+
+Resumed the builder↔critic loop at the CRIT-R8-CLOSING defect lists (bench, DWC raft, tent
+shell, indoor room shell, cold frame) and ran it to completion: **all 21 judged Lane-E unit
+pieces now hold PASS** (verdicts CRIT-R9 … CRIT-R16 with fresh-context critic subagents each
+round; evidence in `artifacts/env-craft/rounds/r9-close5/` … `r15-close5/`, force-added).
+
+What actually closed each piece (the short version — full defect/fix chains in the verdicts):
+- **Bench (R10)**: the R8 lamp had a 0.8-voxel ARM GAP (head floated); end head-boards were
+  beads reading as dropped items; the light story is now a saturated-gold pool baked as glow
+  tiles riding the slat tops + a lit shade mouth, hue-carried (flowerYellow family) because
+  cream-washed Lambert tints read as a dropped cloth.
+- **DWC raft (R10)**: the indicator "mast" was a lollipop (leafLight plate on a stick) —
+  rebuilt as mounting plate → post → bracket arm → hooded head with two adjacent green face
+  lamps + a gauge (pale face stripe, two adjacent red voxels); foam made flush (domes +
+  disturbance streaks) after standing cubes read as ice.
+- **Cold frame (R10)**: two proud cross bars dominated ~50% of the lid (striped boards at
+  squint) → one recessed continuous ridge bar; sun-pool got rng-jittered center/radii; kerb
+  cap unified with the corner-post walnut.
+- **Indoor room (R11)**: the r8 "floor pools" were raised cream mats — replaced by a concrete
+  floor slab (expansion joints, wear dither) with BAKED warm pools under each panel
+  (elongated, saturated at the wall, dithered falloff; zero raised geometry) + continuous
+  warm wall-base bands; tape/hem/dressing re-seated on the slab.
+- **Tent (R16, six rounds)**: the hard one. Roof: the r8 stripe quilt and four rounds of
+  bay-tone merges all failed on pixels — the real causes were the 0.25-voxel sag dish (grout
+  slivers at row boundaries) and in-field dither; fixed with a uniform field, sag ≤ 0.1,
+  1.15× overlap, and thin RAISED crest runs (0.55-voxel cubes ON the field top — the first
+  crest attempt vanished inside the 3.45-voxel field cubes) reading as tubes under tension.
+  Interior: the light story only closed when the wash was BAKED INTO the mat cubes (stepped
+  rng-dithered falloff from the east opening — the half the showcase oblique actually sees)
+  with a gold pool core at the foot; three earlier rounds painted glow where the camera
+  could not see it.
+
+New binding lessons added to `quality/MISSION-ENVIRONMENTS-CRAFT.md` (5-8): occluded light is
+no light (verify in the showcase camera, dark-filter recipe for dark surfaces); washes read
+as paint unless baked into the surface cubes; run changed-px diffs on the exact named region
+before asserting any tone claim (three rounds shipped 0-pixel "merges"); rng-stream offsets
+are not targeted fixes; under-sized "recessed" details re-create bead chains.
+
+Gates: `npm run typecheck`, `npx vitest run src/creative/environments` (20/20), `npm test`
+(42 files / 234 tests), `npm run build` — all green. Wave 2 (scene-level composition passes
+over `environments/scenes/{protected,enclosed,industrial}.ts`) is next and has not started.
+Open non-blocking polish notes carried for wave 2: bench lamp under-wash depth, DWC plinth
+hue + work-light pool visible only in plan + the featureless NW gray box, coldframe pool
+ruler-straight edge runs (critic restated a reproducible recipe at CRIT-R13).

@@ -223,17 +223,21 @@ a flagship voxel-craft bar. **Start here, in this order:**
      (rendering commands, verification loop, verdict format). Builders never
      grade their own work; critics judge renders only, fresh context each round.
    - `revisions/round2-defects.md` — the round-1 defect lists (historical).
-   - `critic-shots/CRIT-R8-CLOSING/` — **where to resume**: the remaining
-     5 REVISE pieces' named defect lists (bench, DWC raft, tent shell,
-     indoor room shell, cold frame) plus before/after crops.
+   - `critic-shots/CRIT-R8-CLOSING/` — the round-8 defect crops that seeded
+     rounds R9-R16 (historical; all 5 pieces now PASS).
+   - `rounds/r9-close5/` … `r15-close5/` — the R9-R16 verdicts
+     (CRIT-R9…CRIT-R16) + the closing renders per piece (bench/dwc/coldframe
+     in r10-r12, indoor r11, tent r15) — **the record of how the last 5
+     pieces closed**.
    - `baseline/` (pre-overhaul), `round1/` + `round1-plan/` (first verdicts),
      `round5/`–`round8/` (later states), `final-sheet.png` (all 9 dioramas),
      `lists/*.txt` + `render-batch.mjs` (the batch render harness).
 
-**Where to resume:** (a) close the 5 REVISE unit pieces from the
-CRIT-R8-CLOSING defect lists, then (b) wave 2 — scene-level composition
-passes over the composed dioramas (`environments/scenes/{protected,enclosed,
-industrial}.ts`), which are untouched by the program so far. Loop mechanics:
+**Where to resume:** the 5 REVISE unit pieces are CLOSED (R9-R16, 21/21
+PASS — see the "State of record" in `MISSION-ENVIRONMENTS-CRAFT.md`). Next:
+**wave 2** — scene-level composition passes over the composed dioramas
+(`environments/scenes/{protected,enclosed,industrial}.ts`), which are
+untouched by the program so far. Loop mechanics:
 dev server on :5173 (do not start a second one); render a piece with
 `FF_CHROME_BIN=<Chrome-for-Testing path> node tools/appshot.mjs
 "http://localhost:5173/showcase.html#lane=u&only=<cell>&mode=big&spin=0"

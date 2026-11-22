@@ -49,10 +49,12 @@ const potSoil = mixColor(PALETTE.soilDark, PALETTE.soil, 0.3);
 /** Warm-white foam glint for the DWC light story (unlit vertex tint). */
 const warmGlint = mixColor(T.glowWarm, PALETTE.white, 0.25);
 
-/** Hot lamp filament — saturated amber so the unlit bulb pops against tan. */
-const lampGlow = mixColor(PALETTE.flowerOrange, PALETTE.white, 0.52); // warm-white, not salmon (r-b ≤ 60)
-/** Hottest filament tone for the lamp's core bulb. */
-const lampGlowHot = mixColor(PALETTE.flowerOrange, PALETTE.white, 0.66);
+/** r9c: SATURATED gold pool tones — hue carries the lamplight read where
+ *  luminance cannot (the cream-washed pool tiles read as a dropped cloth;
+ *  gold against cedar reads as light, the coldframe sun-catch pattern). */
+const poolHot = mixColor(PALETTE.flowerYellow, PALETTE.white, 0.25);
+const poolMid = mixColor(PALETTE.flowerYellow, PALETTE.flowerOrange, 0.3);
+const poolEdge = mixColor(PALETTE.flowerOrange, PALETTE.charcoal, 0.35);
 
 /** HDPE liner tones — structured band system for the DWC pond walls. */
 const linerBase = mixColor(PALETTE.black, PALETTE.charcoal, 0.3);
@@ -172,49 +174,67 @@ export function makeBench({ wM = 1.8 }: { wM?: number } = {}): THREE.Object3D {
       if (r < 0.05) c = mixColor(rowTone, PALETTE.black, 0.22); // knot / weather pit
       else if (r > 0.95) c = mixColor(rowTone, PALETTE.cream, 0.14); // sun-bleached fleck
       if (x > workX0 && (z === 0 || z === 1.45) && r > 0.72 && r <= 0.95)
-        c = mixColor(c, PALETTE.cream, 0.16); // wear band along the working edge
+        c = mixColor(c, PALETTE.cream, 0.1); // wear band along the working edge
       const dx = x - lampX;
       const dz = z - lampZ;
-      // warm pool under the lamp — value-lifted toward warm-white (r4: the
-      // hue-only pool read as a faint tan blush; the pool must be the
-      // brightest surface on the deck to read as lamplight at 1x)
-      if (dx * dx + dz * dz < 5.8) c = mixColor(c, mixColor(T.glowWarm, PALETTE.white, 0.45), 0.5);
+      // warm pool under the lamp — r9c: the solid slats carry only a HUE
+      // warmth; the value story belongs to the gold glow tiles above them
+      // (a value-lifted cream tint on cedar read as a dropped cloth)
+      const lampD2 = dx * dx + dz * dz;
+      if (lampD2 < 10.5) c = mixColor(c, T.glowWarm, lampD2 < 2.6 ? 0.42 : 0.28);
       solid.push({ x, y: 8, z, s: 1.3, color: c });
     }
   }
 
-  // end head boards cap the slat ends proud — the seat line for crops
+  // end head boards cap the slat ends proud — the seat line for crops.
+  // r9: a CONTINUOUS rail — the old s1.0 cubes at 1.45 pitch left gaps, so
+  // the dark caps read as loose items dropped on the deck (CRIT-R8 left-item)
   for (const hx of [x0 + 0.35, xEnd - 0.35])
     for (let z = -(D / 2 - 0.6); z <= D / 2 - 0.6; z += 1.45)
-      solid.push({ x: hx, y: 8.45, z, s: 1.0, color: mixColor(cedarDeep, PALETTE.black, 0.06) });
+      solid.push({ x: hx, y: 8.4, z, s: 1.5, color: mixColor(cedarDeep, PALETTE.black, 0.06) });
 
-  // clamp task lamp on the +x end cap — rebuilt r5 as a CONTINUOUS LIT
-  // PLATE (the wire-shelf PASS pattern): three rounds of sub-voxel point
-  // bulbs produced nothing but specks at cell scale, so the lamp is now a
-  // 3×2-voxel glowing slab under a chunky charcoal head. Whole lamp stays
-  // under the crop-seat reference (greenhouse test bounds the bench bbox).
-  // fixture silhouette (r7): stand up the back post, arm reaching over the
-  // deck, chunky head with a dark shade rim — reads as a lamp, not a pot
-  solid.push({ x: xEnd - 1.5, y: 8.5, z: lampZ, s: 0.6, color: PALETTE.metalDark });
-  solid.push({ x: xEnd - 1.5, y: 8.75, z: lampZ, s: 0.55, color: PALETTE.metalDark });
-  solid.push({ x: xEnd - 2.2, y: 8.85, z: lampZ, s: 0.5, color: PALETTE.metalDark });
-  solid.push({ x: lampX + 0.5, y: 8.85, z: lampZ, s: 0.45, color: PALETTE.metalDark });
-  // shade tops at 9.37 voxels — under the 9.4 crop-seat pin (the registry
-  // test bounds the whole bench bbox and seats crops against its top)
+  // clamp task lamp on the +x end cap. Whole lamp stays under the crop-seat
+  // reference (the registry test bounds the bench bbox and seats crops
+  // against its top). r9 rebuild after CRIT-R8 (right-lamp / underplate):
+  // the old arm had a 0.8-voxel GAP between elbow and neck so the head
+  // floated, the sub-voxel glow band read as a speck, and the r8 underplate
+  // read as a floating paper scrap. Now: a clamp jaw gripping the +z apron,
+  // ONE continuous bent arm (pitch < cube size), a stepped shade (cap +
+  // wider rim), and the light story carried by an ATTACHED lit diffuser
+  // plate projecting forward of the rim on the camera side plus the
+  // value-lifted warm pool it paints on the deck.
+  solid.push({ x: xEnd - 1.5, y: 7.75, z: lampZ, s: 0.7, color: PALETTE.metalDark }); // clamp jaw on the apron
+  for (let py = 8.15; py <= 8.85; py += 0.35)
+    solid.push({ x: xEnd - 1.5, y: py, z: lampZ, s: 0.62, color: PALETTE.metalDark }); // post
+  for (let ax = xEnd - 1.5; ax >= lampX + 0.4; ax -= 0.5)
+    solid.push({ x: ax, y: 8.85, z: lampZ, s: 0.62, color: PALETTE.metalDark }); // continuous arm
+  // shade tops at 9.37 voxels — under the 9.4 crop-seat pin
   solid.push({ x: lampX, y: 8.85, z: lampZ, s: 1.05, color: PALETTE.charcoal }); // shade cap
-  // r7c: glowing equator band — four cubes poking out of the shade's sides
-  // at mid height, laterally exposed from the oblique camera (the vertical
-  // air band between deck and shade is only 0.75 voxels — any plate there
-  // self-occludes)
-  for (const [lx, lz] of [[lampX - 0.62, lampZ], [lampX + 0.62, lampZ], [lampX, lampZ - 0.62], [lampX, lampZ + 0.62]] as Array<[number, number]>)
-    glow.push({ x: lx, y: 8.85, z: lz, s: 0.62, color: lampGlowHot });
-  glow.push({ x: lampX, y: 8.85, z: lampZ, s: 1.0, color: lampGlow });
-  // r8: LIT UNDER-PLATE projecting forward of the shade on the camera side
-  // (the equator band alone read as a 3px speck — a plate extending beyond
-  // the shade's +x/+z silhouette is directly exposed to the camera)
-  for (let lx = lampX + 0.3; lx <= lampX + 1.3; lx += 0.5)
-    for (const lz of [lampZ - 0.5, lampZ + 0.5])
-      glow.push({ x: lx, y: 8.72, z: lz, s: 0.52, color: lampGlowHot });
+  solid.push({ x: lampX, y: 8.6, z: lampZ, s: 1.35, color: mixColor(PALETTE.charcoal, PALETTE.black, 0.25) }); // shade rim
+  // lit shade mouth: glow cubes project FORWARD of the rim face on the
+  // camera side, riding between deck top and shade top — reads as the hot
+  // front opening of the reflector (the r8 under-plate and the first r9
+  // plate both sat too low and buried inside the rim/deck volumes)
+  for (let lx = lampX + 0.85; lx <= lampX + 1.45; lx += 0.5)
+    glow.push({ x: lx, y: 8.9, z: lampZ, s: 0.7, color: poolHot });
+  glow.push({ x: lampX + 1.05, y: 8.9, z: lampZ - 0.5, s: 0.6, color: poolMid });
+  glow.push({ x: lampX + 1.05, y: 8.9, z: lampZ + 0.5, s: 0.6, color: poolMid });
+  // r9: the pool is GLOW lying ON the deck — unlit tiles riding the slat
+  // tops in a radial falloff, SATURATED gold (hue, not value — the washed-
+  // cream first pass read as a dropped cloth). Tiles dip into the deck
+  // volume so props standing in the pool punch through it.
+  for (const [gx, gz] of [
+    [-1.8, 0], [-0.9, -0.9], [-0.9, 0], [-0.9, 0.9],
+    [0, -0.9], [0, 0], [0, 0.9],
+    [0.9, -0.9], [0.9, 0], [0.9, 0.9],
+    [1.8, 0],
+  ] as Array<[number, number]>) {
+    const d2 = gx * gx + gz * gz;
+    glow.push({
+      x: lampX + gx, y: 8.62, z: lampZ + gz, s: 0.85,
+      color: d2 <= 0.5 ? poolHot : d2 <= 1.7 ? poolMid : poolEdge,
+    });
+  }
 
   // --- working dressing, clustered at the camera corner ---
   // seed tray: 3×2 soil cells with fresh sprouts
@@ -261,12 +281,15 @@ export function makeBench({ wM = 1.8 }: { wM?: number } = {}): THREE.Object3D {
   for (let sx2 = x0 + 8.5; sx2 <= x0 + 10.7; sx2 += 1.1)
     solid.push({ x: sx2, y: 3.5, z: 0.8, s: 0.85, color: mixColor(T.pipeBlack, PALETTE.charcoal, 0.3) }); // tray stack
   solid.push({ x: x0 + 9.6, y: 3.95, z: 0.8, s: 0.5, color: mixColor(T.pipeBlack, PALETTE.charcoal, 0.15) });
-  for (let a = 0; a < 10; a++) {
-    const ang = (a / 10) * Math.PI * 2;
-    solid.push({ x: x0 + 12.2 + Math.cos(ang) * 0.9, y: 3.45, z: -0.9 + Math.sin(ang) * 0.9, s: 0.4, color: mixColor(PALETTE.terracotta, PALETTE.black, 0.2) });
-  } // hose coil
+  for (let a = 0; a < 12; a++) {
+    const ang = (a / 12) * Math.PI * 2;
+    solid.push({ x: x0 + 12.2 + Math.cos(ang) * 0.85, y: 3.45, z: -0.9 + Math.sin(ang) * 0.85, s: 0.58, color: mixColor(PALETTE.charcoal, PALETTE.black, 0.2) });
+  } // hose coil (r9: dark rubber, overlapping segments — the terracotta ring read as a dropped pot rim)
   solid.push({ x: x0 + 4.5, y: 4.3, z: -1.45, s: 0.5, color: potRim });
-  solid.push({ x: xEnd - 4.5, y: 3.55, z: 1.45, s: 0.5, color: PALETTE.straw }); // twine ball
+  // twine ball tucked against the tray-stack end (CRIT-R9: a lone pale cube
+  // under the lamp's left edge read as a stray lump on the shelf)
+  solid.push({ x: x0 + 11.6, y: 3.5, z: 1.1, s: 0.45, color: PALETTE.straw });
+  solid.push({ x: x0 + 11.15, y: 3.35, z: 1.3, s: 0.3, color: mixColor(PALETTE.straw, PALETTE.black, 0.25) });
 
   return glow.length ? group2(solid, glow) : solidMesh(solid);
 }
@@ -889,31 +912,43 @@ export function makeDwcRaft({ wM = 2.4, dM = 1.2, showPlants = true }: { wM?: nu
     const pc = pockets[pi];
     for (let si = 0; si < stoneZs.length; si++) {
       const sz = stoneZs[si];
-      // roiling cluster: dense pale foam tumbling just above the waterline
-      for (let b = 0; b < 7; b++) {
-        const by = 2.3 + b * 0.06 + rand() * 0.15;
+      // r10: bubbles are FLUSH with the water plane — 1-2 half-voxel domes
+      // at the stone plus flat disturbance streaks spreading outward with a
+      // dither falloff (standing cubes in a flat water plane read as ice;
+      // CRIT-R9 foam defect)
+      for (let b = 0; b < 2; b++)
         solid.push({
-          x: pc + (rand() - 0.5) * 1.2,
-          y: Math.min(by, 2.62),
-          z: sz + (rand() - 0.5) * 1.2,
-          s: 0.3 + rand() * 0.3,
-          color: weighted([[waterGlint, 0.4], [PALETTE.waterLight, 0.4], [PALETTE.white, 0.2]], rand()),
+          x: pc + (rand() - 0.5) * 0.7,
+          y: 2.02,
+          z: sz + (rand() - 0.5) * 0.7,
+          s: 0.4,
+          color: waterGlint,
+        });
+      for (let b = 0; b < 4; b++) {
+        const dist = 0.7 + b * 0.55;
+        const ang = rand() * Math.PI * 2;
+        solid.push({
+          x: pc + Math.cos(ang) * dist,
+          y: 2.09,
+          z: sz + Math.sin(ang) * dist,
+          s: 0.55 - b * 0.06,
+          color: b < 2 ? waterGlint : mixColor(PALETTE.waterLight, PALETTE.water, 0.3),
         });
       }
       // warm glint cluster in the camera-side pocket (hero light story):
-      // hotter cores mixed through warm-white so it reads as lamplight
+      // FLUSH warm-white sparkle tiles on the water surface — hotter cores
+      // mixed through warm-white so it reads as lamplight on the pond
       if (pi === pockets.length - 1 && si === stoneZs.length - 1) {
-        for (let b = 0; b < 9; b++)
+        for (let b = 0; b < 7; b++)
           glow.push({
-            x: pc + (rand() - 0.5) * 1.1,
-            y: 2.34 + (b % 3) * 0.1,
-            z: sz + (rand() - 0.5) * 1.1,
-            s: 0.4 + (b % 2) * 0.1,
+            x: pc + (rand() - 0.5) * 1.3,
+            y: 2.11,
+            z: sz + (rand() - 0.5) * 1.3,
+            s: 0.4 + (b % 2) * 0.12,
             color: b % 3 === 0 ? T.glowWarmHot : warmGlint,
           });
-        // r8: two bright sparkle anchors so aeration draws the eye at 1x
-        glow.push({ x: pc - 0.4, y: 2.5, z: sz + 0.3, s: 0.45, color: PALETTE.white });
-        glow.push({ x: pc + 0.5, y: 2.44, z: sz - 0.3, s: 0.4, color: mixColor(PALETTE.white, warmGlint, 0.3) });
+        glow.push({ x: pc - 0.4, y: 2.16, z: sz + 0.3, s: 0.45, color: PALETTE.white });
+        glow.push({ x: pc + 0.5, y: 2.12, z: sz - 0.3, s: 0.4, color: mixColor(PALETTE.white, warmGlint, 0.3) });
       }
       // churn rings tint the water around the stone — small and subtle so
       // they stay inside the open pocket instead of sliding under boards
@@ -943,29 +978,47 @@ export function makeDwcRaft({ wM = 2.4, dM = 1.2, showPlants = true }: { wM?: nu
   for (const sz4 of stoneZs)
     solid.push({ x: stoneX, y: 0.55, z: sz4, s: 0.6, color: mixColor(PALETTE.gravel, PALETTE.charcoal, 0.4) }); // air stones
 
-  // camera-side indicator mast on the coping: sensor stub with a lit head,
-  // visible in the hero oblique. Planted views only — the planner-clean
+  // camera-side indicator fixture on the coping: a BRACKET-ARMED, HOODED
+  // indicator head reaching over the water (CRIT-R9: a free-standing stick
+  // with a bright cap squints as a sapling — instrument anatomy needs a
+  // mount, an arm and a hood). Planted views only — the planner-clean
   // fixture must keep its whole silhouette under the 0.3 m deck pin.
   if (showPlants) {
     const mastX = wallX - 0.3;
     const mastZ = wallZ - 0.3;
-    // mast stands 2 voxels proud of the coping with a VALUE-LIFTED LED
-    // topmost + camera-facing (r4: the mint stub read as foam, not a light)
-    for (let y = 2.7; y <= 5.4; y += 0.5)
-      solid.push({ x: mastX, y, z: mastZ, s: 0.42, color: PALETTE.metalDark });
-    solid.push({ x: mastX, y: 5.55, z: mastZ, s: 0.55, color: PALETTE.charcoal }); // head
-    // r8: 2x2 saturated plate on a longer mast — a lone cube is ~2px at 1x
-    for (const lx of [mastX - 0.35, mastX + 0.35])
-      for (const lz of [mastZ - 0.35, mastZ + 0.35])
-        glow.push({ x: lx, y: 5.85, z: lz, s: 0.72, color: PALETTE.leafLight });
+    // dedicated mounting plate planted INTO the coping, short post, then a
+    // continuous arm reaching inward over the pond
+    solid.push({ x: mastX, y: 3.0, z: mastZ, s: 0.8, color: T.galvDark }); // mount plate
+    for (const py of [3.55, 3.9])
+      solid.push({ x: mastX, y: py, z: mastZ, s: 0.45, color: PALETTE.metalDark }); // post
+    for (let ax = mastX; ax >= mastX - 1.6; ax -= 0.4)
+      solid.push({ x: ax, y: 4.15, z: mastZ, s: 0.45, color: PALETTE.metalDark }); // arm
+    // slim gauge ON the post: dark casing, pale face stripe, TWO adjacent
+    // red indicator voxels (a single red speck read as bait — CRIT-R9)
+    solid.push({ x: mastX, y: 4.75, z: mastZ, s: 0.6, color: PALETTE.metalDark }); // gauge casing
+    solid.push({ x: mastX + 0.26, y: 4.75, z: mastZ, s: 0.42, color: T.trayWhite }); // face stripe
+    solid.push({ x: mastX + 0.34, y: 4.88, z: mastZ, s: 0.3, color: PALETTE.flowerRed }); // red hi
+    solid.push({ x: mastX + 0.34, y: 4.6, z: mastZ, s: 0.3, color: PALETTE.flowerRed }); // red lo
+    // hooded head at the arm's end over the water: dark hood, TWO adjacent
+    // saturated green face lamps on its camera-facing cheek, and a warm
+    // work-light pool painted on the water beneath (glow paints something)
+    const headX = mastX - 1.6;
+    solid.push({ x: headX, y: 4.4, z: mastZ, s: 0.9, color: PALETTE.charcoal }); // hood
+    for (const fz of [mastZ - 0.24, mastZ + 0.24])
+      glow.push({ x: headX + 0.5, y: 4.4, z: fz, s: 0.48, color: PALETTE.leafLight }); // face lamps
+    // r11: the work-light pool shifts a tile INTO the pond — the coping lip
+    // occluded the wall-side tiles from the hero camera (CRIT-R10: 0 warm
+    // px on the water under the head; occluded light is no light). r12: the
+    // oblique still couldn't see the in-pond tiles, so the pool now runs
+    // deeper along the open lane the hero camera actually looks into.
+    for (const [ox, oz] of [
+      [-1.9, 0], [-2.5, 0], [-1.9, -0.8], [-3.1, 0.3],
+    ] as Array<[number, number]>)
+      glow.push({
+        x: headX + ox, y: 2.14, z: mastZ + oz, s: 0.62,
+        color: ox === -1.9 ? mixColor(T.glowWarm, PALETTE.white, 0.45) : mixColor(T.glowWarm, PALETTE.white, 0.12),
+      });
   }
-
-  // floating thermometer in the camera-side open-water pocket — large
-  // enough to read as an instrument, low enough to clear the clean pin
-  const thermoX = pockets[pockets.length - 1] + 0.8;
-  solid.push({ x: thermoX, y: 2.1, z: 0.8, s: 0.62, color: wetBand }); // float ring
-  solid.push({ x: thermoX, y: 2.4, z: 0.8, s: 0.48, color: T.trayWhite }); // stem
-  solid.push({ x: thermoX, y: 2.62, z: 0.8, s: 0.52, color: PALETTE.flowerRed }); // dial
 
   return glow.length ? group2(solid, glow) : solidMesh(solid);
 }
