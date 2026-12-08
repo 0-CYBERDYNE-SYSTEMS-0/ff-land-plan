@@ -1,0 +1,5 @@
+unit-bench|lane=u&only=unit-bench&mode=big
+unit-dwc-raft|lane=u&only=unit-dwc-raft&mode=big
+unit-shell-tent|lane=u&only=unit-shell-tent&mode=big
+unit-shell-indoor|lane=u&only=unit-shell-indoor&mode=big
+unit-shell-coldframe|lane=u&only=unit-shell-coldframe&mode=big

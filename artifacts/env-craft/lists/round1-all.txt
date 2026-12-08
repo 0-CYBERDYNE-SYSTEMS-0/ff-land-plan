@@ -1,0 +1,10 @@
+# all judged cells for round 1 (scenes oblique)
+env-greenhouse|lane=e&only=env-greenhouse&mode=big
+env-hoophouse|lane=e&only=env-hoophouse&mode=big
+env-grow-tent|lane=e&only=env-grow-tent&mode=big
+env-grow-room|lane=e&only=env-grow-room&mode=big
+env-grow-shelf|lane=e&only=env-grow-shelf&mode=big
+env-warehouse|lane=e&only=env-warehouse&mode=big
+env-container-farm|lane=e&only=env-container-farm&mode=big
+env-aquaponics|lane=e&only=env-aquaponics&mode=big
+env-nft-gully|lane=e&only=env-nft-gully&mode=big
