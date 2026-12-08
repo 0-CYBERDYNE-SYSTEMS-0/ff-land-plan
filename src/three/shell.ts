@@ -34,6 +34,7 @@ import {
   makeColdFrameShell,
   type ShellSpec,
 } from '@/creative/environments/shells';
+import { optimizeVoxelGeometry } from '@/three/voxelOptimize';
 
 export interface ShellGroup {
   root: THREE.Group;
@@ -150,7 +151,23 @@ export function buildShell(
   const root = new THREE.Group();
   root.name = `shell:${archetype}`;
   root.scale.setScalar(0.1);
-  root.add(maker({ widthM: plan.widthM, depthM: plan.heightM, heightM: context?.usableHeightM }));
+  const built = maker({ widthM: plan.widthM, depthM: plan.heightM, heightM: context?.usableHeightM });
+  // Lossless hidden-face culling + 2D greedy quad meshing on opaque shell walls
+  // cuts shell triangle count 3x-5x while keeping panes, glow strips, and exact
+  // bounding dimensions untouched.
+  built.traverse((obj) => {
+    const mesh = obj as THREE.Mesh;
+    if (!(mesh as unknown as { isMesh?: boolean }).isMesh) return;
+    const mat = mesh.material as THREE.Material;
+    if (mat && !mat.transparent && mesh.geometry.getAttribute('color')) {
+      const opt = optimizeVoxelGeometry(mesh.geometry);
+      if (opt !== mesh.geometry) {
+        mesh.geometry.dispose();
+        mesh.geometry = opt;
+      }
+    }
+  });
+  root.add(built);
   scene.add(root);
 
   const group: ShellGroup = {

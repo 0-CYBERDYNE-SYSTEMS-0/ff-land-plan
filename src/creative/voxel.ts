@@ -118,54 +118,93 @@ export const FACE_SHADE = {
   nz: 0.70, // -Z north
 } as const;
 
+const FACE_DEFS: ReadonlyArray<{
+  dx: number; dy: number; dz: number;
+  corners: ReadonlyArray<readonly [number, number, number]>;
+  shade: number;
+}> = [
+  { dx: 1, dy: 0, dz: 0, corners: [[1, -1, -1], [1, 1, -1], [1, 1, 1], [1, -1, 1]], shade: FACE_SHADE.px },
+  { dx: -1, dy: 0, dz: 0, corners: [[-1, -1, 1], [-1, 1, 1], [-1, 1, -1], [-1, -1, -1]], shade: FACE_SHADE.nx },
+  { dx: 0, dy: 1, dz: 0, corners: [[-1, 1, -1], [-1, 1, 1], [1, 1, 1], [1, 1, -1]], shade: FACE_SHADE.py },
+  { dx: 0, dy: -1, dz: 0, corners: [[-1, -1, 1], [-1, -1, -1], [1, -1, -1], [1, -1, 1]], shade: FACE_SHADE.ny },
+  { dx: 0, dy: 0, dz: 1, corners: [[-1, -1, 1], [1, -1, 1], [1, 1, 1], [-1, 1, 1]], shade: FACE_SHADE.pz },
+  { dx: 0, dy: 0, dz: -1, corners: [[1, -1, -1], [-1, -1, -1], [-1, 1, -1], [1, 1, -1]], shade: FACE_SHADE.nz },
+];
+
+const scratchBuildColor = new THREE.Color();
+
 /**
  * Build a merged BufferGeometry from voxels with baked per-face shading
  * (top brightest, north darkest) so assets read crisply even in flat light.
  * Returns geometry in voxel units — caller scales/positions the mesh.
+ *
+ * Pre-allocates exact typed arrays with zero per-face Color allocations.
  */
 export function buildVoxelGeometry(voxels: Voxel[]): THREE.BufferGeometry {
-  const positions: number[] = [];
-  const normals: number[] = [];
-  const colors: number[] = [];
-  const indices: number[] = [];
-  const c = new THREE.Color();
+  const count = voxels.length;
+  const vertCount = count * 24;
+  const positions = new Float32Array(vertCount * 3);
+  const normals = new Float32Array(vertCount * 3);
+  const colors = new Float32Array(vertCount * 3);
+  const indices = vertCount <= 65535
+    ? new Uint16Array(count * 36)
+    : new Uint32Array(count * 36);
 
-  const faceDefs: Array<{
-    dir: [number, number, number];
-    corners: Array<[number, number, number]>;
-    shade: number;
-  }> = [
-    { dir: [1, 0, 0], corners: [[1, -1, -1], [1, 1, -1], [1, 1, 1], [1, -1, 1]], shade: FACE_SHADE.px },
-    { dir: [-1, 0, 0], corners: [[-1, -1, 1], [-1, 1, 1], [-1, 1, -1], [-1, -1, -1]], shade: FACE_SHADE.nx },
-    { dir: [0, 1, 0], corners: [[-1, 1, -1], [-1, 1, 1], [1, 1, 1], [1, 1, -1]], shade: FACE_SHADE.py },
-    { dir: [0, -1, 0], corners: [[-1, -1, 1], [-1, -1, -1], [1, -1, -1], [1, -1, 1]], shade: FACE_SHADE.ny },
-    { dir: [0, 0, 1], corners: [[-1, -1, 1], [1, -1, 1], [1, 1, 1], [-1, 1, 1]], shade: FACE_SHADE.pz },
-    { dir: [0, 0, -1], corners: [[1, -1, -1], [-1, -1, -1], [-1, 1, -1], [1, 1, -1]], shade: FACE_SHADE.nz },
-  ];
+  let vCursor = 0;
+  let iCursor = 0;
 
-  for (const v of voxels) {
-    const sx = (v.s ?? 1) / 2;
-    const sy = (v.s ?? 1) / 2;
-    const sz = (v.s ?? 1) / 2;
-    c.set(v.color);
-    for (const f of faceDefs) {
-      const [dx, dy, dz] = f.dir;
-      const b = c.clone().multiplyScalar(f.shade);
-      const base = positions.length / 3;
-      for (const [cx, cy, cz] of f.corners) {
-        positions.push(v.x + cx * sx, v.y + cy * sy, v.z + cz * sz);
-        normals.push(dx, dy, dz);
-        colors.push(b.r, b.g, b.b);
+  for (let vi = 0; vi < count; vi++) {
+    const v = voxels[vi]!;
+    const half = (v.s ?? 1) * 0.5;
+    const vx = v.x;
+    const vy = v.y;
+    const vz = v.z;
+    scratchBuildColor.set(v.color);
+    const cr = scratchBuildColor.r;
+    const cg = scratchBuildColor.g;
+    const cb = scratchBuildColor.b;
+
+    for (let fi = 0; fi < 6; fi++) {
+      const f = FACE_DEFS[fi]!;
+      const dx = f.dx;
+      const dy = f.dy;
+      const dz = f.dz;
+      const shade = f.shade;
+      const br = cr * shade;
+      const bg = cg * shade;
+      const bb = cb * shade;
+      const base = vCursor;
+      const corners = f.corners;
+
+      for (let ci = 0; ci < 4; ci++) {
+        const corner = corners[ci]!;
+        const o = vCursor * 3;
+        positions[o] = vx + corner[0] * half;
+        positions[o + 1] = vy + corner[1] * half;
+        positions[o + 2] = vz + corner[2] * half;
+        normals[o] = dx;
+        normals[o + 1] = dy;
+        normals[o + 2] = dz;
+        colors[o] = br;
+        colors[o + 1] = bg;
+        colors[o + 2] = bb;
+        vCursor++;
       }
-      indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
+
+      indices[iCursor++] = base;
+      indices[iCursor++] = base + 1;
+      indices[iCursor++] = base + 2;
+      indices[iCursor++] = base;
+      indices[iCursor++] = base + 2;
+      indices[iCursor++] = base + 3;
     }
   }
 
   const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
-  geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
-  geo.setIndex(indices);
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  geo.setIndex(new THREE.BufferAttribute(indices, 1));
   return geo;
 }
 

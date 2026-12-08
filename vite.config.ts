@@ -7,15 +7,15 @@ export default defineConfig({
   plugins: [react()],
   resolve: {
     alias: {
-      '@': path.resolve(__dirname, './src'),
+      '@': path.resolve(import.meta.dirname, './src'),
     },
   },
   build: {
     rollupOptions: {
       input: {
-        main: path.resolve(__dirname, 'index.html'),
-        gallery: path.resolve(__dirname, 'gallery.html'),
-        showcase: path.resolve(__dirname, 'showcase.html'),
+        main: path.resolve(import.meta.dirname, 'index.html'),
+        gallery: path.resolve(import.meta.dirname, 'gallery.html'),
+        showcase: path.resolve(import.meta.dirname, 'showcase.html'),
       },
       output: {
         manualChunks(id) {

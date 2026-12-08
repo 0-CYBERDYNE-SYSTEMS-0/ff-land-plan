@@ -10,7 +10,7 @@ export interface CloudLayer {
 
 export interface Clouds {
   layers: CloudLayer[];
-  update: (dt: number, windSpeed: number, cloudCover: number) => void;
+  update: (dt: number, windSpeed: number, cloudCover: number, tint?: THREE.Color, visible?: boolean) => void;
   dispose: () => void;
 }
 
@@ -103,18 +103,22 @@ export function createClouds(scene: THREE.Scene): Clouds {
   scene.add(cumulusMesh);
   layers.push({ mesh: cumulusMesh, material: cumulusMat, speed: 0.6, altitude: 18, initialOffset: Math.random() * 100 });
 
-  function update(dt: number, windSpeed: number, cloudCover: number) {
+  function update(dt: number, windSpeed: number, cloudCover: number, tint?: THREE.Color, visible = true) {
     const coverFactor = cloudCover / 100; // 0-1
 
     for (const layer of layers) {
+      layer.mesh.visible = visible;
+      if (!visible) continue;
       // Drift clouds with wind
       layer.material.map!.offset.x += dt * layer.speed * (1 + windSpeed * 0.1) * 0.02;
       layer.material.map!.offset.x %= 1;
 
+      if (tint) layer.material.color.copy(tint);
+
       // Opacity scales with cloud cover
-      layer.material.opacity = layer.material === layers[0].material
-        ? 0.1 + coverFactor * 0.3 // cirrus: subtle
-        : 0.15 + coverFactor * 0.4; // cumulus: more visible
+      layer.material.opacity = layer.material === layers[0]!.material
+        ? 0.08 + coverFactor * 0.26 // cirrus: subtle
+        : 0.14 + coverFactor * 0.36; // cumulus: softly layered
     }
   }
 

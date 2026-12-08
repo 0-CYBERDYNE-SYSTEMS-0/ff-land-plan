@@ -1,6 +1,24 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import {
+  Activity,
+  Compass,
+  Footprints,
+  History,
+  Maximize2,
+  Moon,
+  Pause,
+  Plane,
+  Play,
+  RotateCcw,
+  SlidersHorizontal,
+  Sun,
+  Sunrise,
+  Sunset,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
 
 import type { PlanEditor } from '@/components/designer/usePlanEditor';
 import { createAchievementSystem } from '@/lib/achievements';
@@ -51,7 +69,8 @@ import {
 import { createFlightCamera, type FlightCamera, type FlightMode } from '@/three/flight';
 import { buildGhostPlants, disposeGhostPlants, type GhostBatch } from '@/three/historyViz';
 import { __padProbe, advancePlantGrowth, disposePlants, type PlantBatch, type PlantUpdateOptions, swayPlants, updatePlants } from '@/three/plants';
-import { buildGround, disposeGround, updateGround, type GroundBatch } from '@/three/ground';
+import { buildGround, disposeGround, releaseGroundCache, updateGround, type GroundBatch } from '@/three/ground';
+import { optimizeVoxelGeometry } from '@/three/voxelOptimize';
 import { buildShell, disposeShell, releaseShellCache, type ShellGroup } from '@/three/shell';
 import { World3DErrorBoundary } from './World3DErrorBoundary';
 import { createSky, type Sky } from '@/three/sky';
@@ -226,12 +245,14 @@ function getGhostTemplate(crop: Crop, stage: number, height: number): THREE.Buff
     parts.push(clone);
   });
   if (parts.length === 0) return null;
-  const merged = parts.length === 1 ? parts[0] : mergeGeometries(parts, false);
+  const merged = parts.length === 1 ? parts[0]! : mergeGeometries(parts, false);
   if (!merged) return null;
   for (let i = 1; i < parts.length; i++) parts[i]?.dispose();
+  const optimized = optimizeVoxelGeometry(merged);
+  if (optimized !== merged) merged.dispose();
 
-  ghostTemplateCache.set(key, merged);
-  return merged;
+  ghostTemplateCache.set(key, optimized);
+  return optimized;
 }
 
 /** Fresh transparent material for one ghost batch — a per-build CLONE in
@@ -681,17 +702,24 @@ function runPlantScale(record: RunRecord): number {
     ?? SURFACE_PLANT_SCALE[runSurface(record)];
 }
 
+/** Sealed opaque interiors hide the outdoor sky dome + cloud planes and sit
+ * against a deep architectural slate backdrop so cutaway ceilings never blow
+ * out into blinding white sky. Glazed shells (greenhouse / hoophouse) keep the
+ * live sky and sunlight streaming through. */
+const SEALED_INTERIOR_SURFACES: ReadonlySet<PlanSurface> = new Set(['tent', 'indoor', 'warehouse']);
+const STUDIO_INTERIOR_BG = new THREE.Color('#10151e');
+
 /** Ambient-light multiplier per surface — enclosed interiors read dimmer; the
  * shells' own glow reads (unlit strips in the creative shells) provide the
  * "artificial" light. Hoophouse is bright diffuse poly; warehouse is a dark
  * hall lit by glow stripes. */
 const SURFACE_AMBIENT: Record<PlanSurface, number> = {
   outdoor: 1,
-  greenhouse: 0.88,
-  hoophouse: 0.92,
-  tent: 0.55,
-  indoor: 0.6,
-  warehouse: 0.45,
+  greenhouse: 0.92,
+  hoophouse: 0.94,
+  tent: 0.72,
+  indoor: 0.78,
+  warehouse: 0.72,
 };
 
 /** Display names for the tools that claim left-drag for painting in here;
@@ -1287,9 +1315,15 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
     engine.scene.add(hoverMesh);
     hoverMeshRef.current = hoverMesh;
 
-    // Sky system
-    const sky = createSky(engine.scene);
+    // Sky system — fit directional shadow frustum tightly to the active plot
+    const sky = createSky(engine.scene, {
+      shadowMapSize: engine.isSoftwareRenderer ? 1024 : 2048,
+    });
+    sky.fitShadowToPlot(plan.widthM, plan.heightM);
     skyRef.current = sky;
+
+    // Subtle atmospheric horizon fog for open / glazed worlds (sealed interiors clear it)
+    const outdoorFog = new THREE.FogExp2(0xcbe4fa, 0.0038);
 
     // Clouds
     const clouds = createClouds(engine.scene);
@@ -1408,10 +1442,13 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
       },
     });
 
-    // Ambient light from sky
+    // Ambient + sky/earth hemisphere bounce from sky
     const ambientLight = engine.scene.children.find(
       (c) => c instanceof THREE.AmbientLight,
     ) as THREE.AmbientLight | undefined;
+    const hemiLight = engine.scene.children.find(
+      (c) => c instanceof THREE.HemisphereLight,
+    ) as THREE.HemisphereLight | undefined;
 
     // Main update function
     const update = (dt: number) => {
@@ -1464,21 +1501,42 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
           ? `ff-env-bridge ${runWeather.weatherDesc} c=${runWeather.cloudCover.toFixed(0)} h=${runWeather.humidity} w=${runWeather.windSpeedKmh.toFixed(1)}${stats ? ` ff-viscells n=${stats.n} wLo=${stats.wLo.toFixed(2)} wHi=${stats.wHi.toFixed(2)} mLo=${stats.mLo.toFixed(2)} mHi=${stats.mHi.toFixed(2)}` : ''}${padTxt}`
           : `ff-env-bridge off (live)${stats ? ` ff-viscells n=${stats.n} wLo=${stats.wLo.toFixed(2)} wHi=${stats.wHi.toFixed(2)} mLo=${stats.mLo.toFixed(2)} mHi=${stats.mHi.toFixed(2)}` : ''}${padTxt}`;
       }
+      const surface = surfaceRef.current;
+      const sealedInterior = SEALED_INTERIOR_SURFACES.has(surface);
+
+      // Sealed opaque shells (tent / indoor / warehouse) render against a clean
+      // architectural slate studio backdrop instead of letting outdoor clouds
+      // blast through cutaway roofs; skip shadow-map pass indoors where baked
+      // LED glow carries the mood.
+      sky.mesh.visible = !sealedInterior;
+      sky.sunLight.castShadow = !sealedInterior;
+      if (sealedInterior) {
+        if (engine.scene.background !== STUDIO_INTERIOR_BG) engine.scene.background = STUDIO_INTERIOR_BG;
+        if (engine.scene.fog !== null) engine.scene.fog = null;
+      } else {
+        if (engine.scene.background !== null) engine.scene.background = null;
+        if (engine.scene.fog !== outdoorFog) engine.scene.fog = outdoorFog;
+        outdoorFog.color.copy(sky.state.horizonColor);
+      }
+
       if (ambientLight) {
         // Sky owns the full lighting model: hue from the palette, strength
-        // with a legible night floor. The single sun directional is driven
-        // inside sky.update() itself (position/color/intensity). Enclosed
-        // surfaces dim the ambient so the shell's LED bars carry the light.
-        const surface = surfaceRef.current;
+        // with a legible night floor. Enclosed surfaces dim the ambient so the
+        // shell's LED bars carry the light.
         ambientLight.color.copy(sky.state.ambientColor);
         ambientLight.intensity = sky.state.ambientIntensity * SURFACE_AMBIENT[surface];
+      }
+      if (hemiLight) {
+        hemiLight.color.copy(sky.state.hemiSkyColor);
+        hemiLight.groundColor.copy(sky.state.hemiGroundColor);
+        hemiLight.intensity = sky.state.hemiIntensity * SURFACE_AMBIENT[surface];
       }
 
       // Clouds / weather FX / audio — live weather via ref, defaults until it
       // arrives (and forever when offline); a run's env day OVERRIDES it. No
       // per-frame allocations on either path.
       const w = runWeather ?? weatherRef.current ?? DEFAULT_WEATHER;
-      clouds.update(dt, w.windSpeedKmh, w.cloudCover);
+      clouds.update(dt, w.windSpeedKmh, w.cloudCover, sky.state.cloudColor, !sealedInterior);
 
       // Weather — rain/snow only outdoors; enclosed canvases are climate-controlled.
       if (surfaceRef.current === 'outdoor') {
@@ -1618,6 +1676,7 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
       (hoverMesh.material as THREE.Material).dispose();
       hoverMeshRef.current = null;
       disposeGround(groundBatchesRef.current);
+      releaseGroundCache();
       disposeStructures(structureBatchesRef.current);
       disposePlants(plantBatchesRef.current);
       for (const targetBatches of levelPlantBatchesRef.current.values()) disposePlants(targetBatches.batches);
@@ -1778,6 +1837,7 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
     // Keep the target clamp and navigation volume in sync with the built shell
     // (interior for enclosed worlds, plan-plus-margin outside).
     const interiorHeightM = shellInteriorHeightM(plan, shellRef.current, editor.archetype, editor.environment);
+    skyRef.current?.fitShadowToPlot(plan.widthM, plan.heightM);
     const nav = worldNavBounds(plan, shellRef.current, interiorHeightM);
     engine.setTargetBounds(nav.target);
 
@@ -2533,6 +2593,22 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
     engine.controls.update(0);
   };
 
+  // Quick time-of-day mood cycler so users can experience real-time dynamic sun
+  // shadows, golden-hour twilight, and starry night sky in a single click.
+  const cycleSunPreset = () => {
+    setAutoTime(false);
+    const presets = [0.28, 0.48, 0.80, 0.89, 0.05];
+    const next = presets.find((t) => t > timeOfDay + 0.04) ?? presets[0]!;
+    setTimeOfDay(next);
+  };
+  const SunMoodIcon = timeOfDay < 0.18 || timeOfDay > 0.93
+    ? Moon
+    : timeOfDay < 0.34
+      ? Sunrise
+      : timeOfDay > 0.76
+        ? Sunset
+        : Sun;
+
   return (
     // Crash net: render-time errors degrade to a panel, not a white screen.
     // (Tree left at its original indent to keep this diff minimal.)
@@ -2549,49 +2625,61 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
        * tell the user how to get rotation back instead of leaving the drag
        * feeling dead. Suppressed while a tour owns the top-center strip. */}
       {editor.tool !== 'select' && !tourActive && (
-        <div className="pointer-events-none absolute left-1/2 top-3 -translate-x-1/2 rounded-md bg-background/90 px-3 py-1.5 text-xs text-muted-foreground shadow-sm">
+        <div className="pointer-events-none absolute left-1/2 top-3 -translate-x-1/2 rounded-full border border-border/60 bg-background/85 px-3.5 py-1.5 text-xs text-muted-foreground shadow-md backdrop-blur-md">
           <span className="font-medium text-foreground">{TOOL_LABELS[editor.tool] ?? editor.tool}</span>
-          {' '}active — drag paints the plan · Right-drag to orbit · wheel to zoom. Press{' '}
-          <kbd className="rounded border border-border bg-muted px-1 font-sans">V</kbd>
-          {' '}or pick Select to orbit again.
+          {' '}active — drag paints · Right-drag to orbit · Press{' '}
+          <kbd className="rounded border border-border bg-muted px-1 font-mono text-[10px]">V</kbd>
+          {' '}for Select.
         </div>
       )}
 
       {/* Hover readout — fixed chip above the dock (never cursor-following);
        * content is written only on cell change by the onHoverCell callback. */}
       {hoverInfo && !dimmed && (
-        <div className="pointer-events-none absolute bottom-20 left-3 rounded-md bg-background/90 px-3 py-1.5 text-xs shadow-sm">
-          <div className="font-medium text-foreground">{hoverInfo.title}</div>
-          {hoverInfo.sub && <div className="text-muted-foreground">{hoverInfo.sub}</div>}
+        <div className="pointer-events-none absolute bottom-16 left-3 rounded-lg border border-border/60 bg-background/85 px-3 py-1.5 text-xs shadow-md backdrop-blur-md">
+          <div className="font-semibold text-foreground">{hoverInfo.title}</div>
+          {hoverInfo.sub && <div className="text-[11px] text-muted-foreground">{hoverInfo.sub}</div>}
         </div>
       )}
 
       {/* Navigation controls hint — centered card, auto-dismissed after 5 s. */}
       {navHint && (
-        <div className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-lg border border-border bg-background/90 px-4 py-3 text-center text-xs text-muted-foreground shadow-lg">
+        <div className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-xl border border-border/60 bg-background/90 px-4 py-3 text-center text-xs text-muted-foreground shadow-xl backdrop-blur-md">
           {navHint}
         </div>
       )}
 
-      {/* Top-left view cluster — top-right belongs to the perf HUD (z-100) */}
-      <div className={`pointer-events-none absolute left-3 top-3 flex flex-wrap gap-1.5 transition-opacity duration-300 ${dimCls}`}>
+      {/* Top-left frosted-glass utility pill — top-right belongs to Perf HUD */}
+      <div className={`pointer-events-none absolute left-3 top-3 flex items-center gap-1 rounded-lg border border-border/60 bg-background/80 p-1 shadow-md backdrop-blur-md transition-opacity duration-300 ${dimCls}`}>
         <button
           type="button"
           onClick={onToggleCinema}
           aria-pressed={cinema}
           title="Cinema mode — dim controls and hide editor chrome (H to exit)"
-          className="pointer-events-auto rounded-md bg-background/90 px-3 py-2 text-xs font-medium text-muted-foreground shadow-sm hover:bg-primary hover:text-primary-foreground"
+          className={`pointer-events-auto flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors ${cinema ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground'}`}
         >
-          ⛶ Cinema
+          <Maximize2 className="h-3.5 w-3.5" />
+          <span className="hidden sm:inline">Cinema</span>
+        </button>
+        <button
+          type="button"
+          onClick={cycleSunPreset}
+          title={`Cycle lighting (${formatTimeOfDay(timeOfDay)} — Morning · Noon · Golden Hour · Dusk · Night)`}
+          aria-label="Cycle time of day lighting"
+          className="pointer-events-auto flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+        >
+          <SunMoodIcon className="h-3.5 w-3.5 text-amber-500" />
+          <span className="hidden sm:inline tabular-nums">{formatTimeOfDay(timeOfDay)}</span>
         </button>
         <button
           type="button"
           onClick={() => setShowHistory((s) => !s)}
           aria-pressed={showHistory}
           title="Ghost overlays of the last undo/redo step"
-          className={`pointer-events-auto rounded-md px-3 py-2 text-xs font-medium shadow-sm ${showHistory ? 'bg-primary text-primary-foreground' : 'bg-background/90 text-muted-foreground'}`}
+          className={`pointer-events-auto flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors ${showHistory ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground'}`}
         >
-          {showHistory ? 'Hide History' : 'Show History'}
+          <History className="h-3.5 w-3.5" />
+          <span className="hidden md:inline">{showHistory ? 'Hide History' : 'Show History'}</span>
         </button>
         <button
           type="button"
@@ -2606,11 +2694,10 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
           aria-pressed={audioOn}
           aria-label={audioOn ? 'Mute ambience' : 'Unmute ambience'}
           title="Ambience sound"
-          className={`pointer-events-auto rounded-md px-3 py-2 text-xs font-medium shadow-sm ${audioOn ? 'bg-primary text-primary-foreground' : 'bg-background/90 text-muted-foreground'}`}
+          className={`pointer-events-auto flex items-center justify-center rounded-md p-1.5 text-xs font-medium transition-colors ${audioOn ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground'}`}
         >
-          {audioOn ? '🔊' : '🔇'}
+          {audioOn ? <Volume2 className="h-3.5 w-3.5" /> : <VolumeX className="h-3.5 w-3.5" />}
         </button>
-
         <button
           type="button"
           onClick={() => {
@@ -2619,27 +2706,27 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
           }}
           aria-pressed={showDebug}
           title="Performance HUD"
-          className={`pointer-events-auto rounded-md px-3 py-2 text-xs font-medium shadow-sm ${showDebug ? 'bg-primary text-primary-foreground' : 'bg-background/90 text-muted-foreground'}`}
+          aria-label="Debug"
+          className={`pointer-events-auto flex items-center gap-1 rounded-md px-2 py-1.5 text-xs font-medium transition-colors ${showDebug ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground'}`}
         >
-          Debug
+          <Activity className="h-3.5 w-3.5" />
+          <span className="hidden lg:inline">Debug</span>
         </button>
       </div>
 
-      {/* Bottom dock — status chip + actions. FIXED child set: labels swap in
-          place so sim state changes never reflow the controls. */}
-      <div className={`pointer-events-none absolute inset-x-3 bottom-3 flex flex-wrap items-end justify-center gap-2 transition-opacity duration-300 ${dimCls}`}>
+      {/* Bottom dock — unified frosted-glass control bar */}
+      <div className={`pointer-events-none absolute inset-x-3 bottom-3 flex flex-wrap items-center justify-center gap-2 transition-opacity duration-300 ${dimCls}`}>
         <button
           type="button"
           onClick={() => setDrawerOpen(true)}
           title="Season status — click for simulation controls"
-          className="pointer-events-auto flex items-center gap-1.5 rounded-md bg-background/90 px-3 py-2 text-xs font-medium text-muted-foreground shadow-sm hover:bg-primary hover:text-primary-foreground"
+          className="pointer-events-auto flex items-center gap-1.5 rounded-lg border border-border/60 bg-background/80 px-3 py-2 text-xs font-medium text-muted-foreground shadow-md backdrop-blur-md transition-colors hover:bg-accent hover:text-foreground"
         >
           <span aria-hidden className={`h-2 w-2 shrink-0 rounded-full ${runActive ? (runEnded ? 'bg-green-500' : 'bg-primary') : seasonComplete ? 'bg-amber-500' : 'bg-primary'}`} />
-          <span className="whitespace-nowrap">
+          <span className="whitespace-nowrap tabular-nums">
             {new Date(`${displayDate}T00:00:00`).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}
             {seasonDay !== null && !runActive && <> · Day {Math.min(seasonDay, 365)}</>}
-            {!runActive && <> · {formatTimeOfDay(timeOfDay)}</>}
-            {!runActive && weather && <> · {Math.round(weather.tempC)}°C 💨{Math.round(weather.windSpeedKmh)}</>}
+            {!runActive && weather && <> · {Math.round(weather.tempC)}°C</>}
             {runActive && <> · Day {Math.min(runDayIndex, runRecord?.envSeries.length ?? 0)}</>}
           </span>
           {weatherCached && (
@@ -2652,14 +2739,13 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
           )}
         </button>
 
-        <div className="pointer-events-auto flex flex-wrap items-center justify-center gap-1.5 rounded-md bg-background/90 px-2 py-1.5 shadow-sm">
+        <div className="pointer-events-auto flex flex-wrap items-center justify-center gap-1 rounded-lg border border-border/60 bg-background/80 p-1 shadow-md backdrop-blur-md">
           <button
             type="button"
             disabled={runReplayUnavailable}
             onClick={() => {
               if (runReplayUnavailable) return;
               if (runActive) {
-                // Run transport: the legacy season clock stays parked.
                 if (runPlaying) simRunRef.current?.pause();
                 else simRunRef.current?.play();
               } else {
@@ -2668,9 +2754,19 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
             }}
             aria-pressed={runReplayUnavailable ? false : runActive ? runPlaying : playing}
             title={runReplayUnavailable ? 'Replay unavailable: this run cannot replay its frozen inputs' : runActive ? 'Play/pause the simulation run' : 'Play the growing season forward'}
-            className={`min-w-[96px] rounded px-2 py-1 text-xs font-medium disabled:cursor-not-allowed disabled:opacity-60 ${runReplayUnavailable ? 'bg-muted text-muted-foreground' : runActive ? (runPlaying ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground') : playing ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground'}`}
+            className={`flex min-w-[92px] items-center justify-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${runReplayUnavailable ? 'bg-muted text-muted-foreground' : runActive ? (runPlaying ? 'bg-primary text-primary-foreground' : 'bg-primary/12 text-primary hover:bg-primary hover:text-primary-foreground') : playing ? 'bg-primary text-primary-foreground' : 'bg-primary/12 text-primary hover:bg-primary hover:text-primary-foreground'}`}
           >
-            {runReplayUnavailable ? 'Replay unavailable' : runActive ? (runPlaying ? '⏸ Pause' : '▶ Run') : playing ? '⏸ Pause' : '▶ Simulate'}
+            {runReplayUnavailable ? (
+              'Replay unavailable'
+            ) : (runActive ? runPlaying : playing) ? (
+              <>
+                <Pause className="h-3.5 w-3.5" /> Pause
+              </>
+            ) : (
+              <>
+                <Play className="h-3.5 w-3.5" /> {runActive ? 'Run' : 'Simulate'}
+              </>
+            )}
           </button>
           <button
             type="button"
@@ -2685,9 +2781,10 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
             }}
             aria-pressed={tourActive}
             title="Guided flight through the planted plan"
-            className={`rounded px-2 py-1 text-xs font-medium ${tourActive ? 'bg-destructive text-destructive-foreground' : 'bg-muted text-muted-foreground hover:bg-primary hover:text-primary-foreground'}`}
+            className={`flex items-center gap-1 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors ${tourActive ? 'bg-destructive text-destructive-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground'}`}
           >
-            {tourActive ? 'Stop Tour' : '▶ Tour'}
+            <Compass className="h-3.5 w-3.5" />
+            <span>{tourActive ? 'Stop Tour' : 'Tour'}</span>
           </button>
           <button
             type="button"
@@ -2700,9 +2797,10 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
             }}
             aria-pressed={navMode === 'fly'}
             title="WASD fly-over camera, confined to this world (Escape exits)"
-            className={`rounded px-2 py-1 text-xs font-medium ${navMode === 'fly' ? 'bg-destructive text-destructive-foreground' : 'bg-muted text-muted-foreground hover:bg-primary hover:text-primary-foreground'}`}
+            className={`flex items-center gap-1 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors ${navMode === 'fly' ? 'bg-destructive text-destructive-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground'}`}
           >
-            {navMode === 'fly' ? '✈ Exit Flight' : '✈ Fly'}
+            <Plane className="h-3.5 w-3.5" />
+            <span>{navMode === 'fly' ? 'Exit Flight' : 'Fly'}</span>
           </button>
           <button
             type="button"
@@ -2715,28 +2813,31 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
             }}
             aria-pressed={navMode === 'walk'}
             title="Eye-height interior walk — W/S/A/D, mouse look (Escape exits)"
-            className={`rounded px-2 py-1 text-xs font-medium ${navMode === 'walk' ? 'bg-destructive text-destructive-foreground' : 'bg-muted text-muted-foreground hover:bg-primary hover:text-primary-foreground'}`}
+            className={`flex items-center gap-1 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors ${navMode === 'walk' ? 'bg-destructive text-destructive-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground'}`}
           >
-            {navMode === 'walk' ? '🚶 Exit Walk' : '🚶 Walk'}
+            <Footprints className="h-3.5 w-3.5" />
+            <span>{navMode === 'walk' ? 'Exit Walk' : 'Walk'}</span>
           </button>
           <button
             type="button"
             onClick={resetToHomeView}
             title="Return the camera to the load-in view"
-            className="rounded px-2 py-1 text-xs font-medium text-muted-foreground hover:bg-primary hover:text-primary-foreground"
+            className="flex items-center gap-1 rounded-md px-2 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
           >
-            Reset view
+            <RotateCcw className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">Reset view</span>
           </button>
-          <span aria-hidden className="mx-0.5 h-5 w-px bg-border" />
+          <span aria-hidden className="mx-0.5 h-4 w-px bg-border" />
           <button
             type="button"
             onClick={() => setDrawerOpen(true)}
             aria-expanded={drawerOpen}
             aria-haspopup="dialog"
             title="Date, time, speed, scenario, and per-crop growth"
-            className="rounded px-2 py-1 text-xs font-medium text-muted-foreground hover:bg-primary hover:text-primary-foreground"
+            className="flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
           >
-            Sim ▸
+            <SlidersHorizontal className="h-3.5 w-3.5" />
+            <span>Sim</span>
           </button>
         </div>
       </div>

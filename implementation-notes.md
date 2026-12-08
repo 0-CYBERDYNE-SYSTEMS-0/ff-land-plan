@@ -2657,3 +2657,27 @@ over `environments/scenes/{protected,enclosed,industrial}.ts`) is next and has n
 Open non-blocking polish notes carried for wave 2: bench lamp under-wash depth, DWC plinth
 hue + work-light pool visible only in plan + the featureless NW gray box, coldframe pool
 ruler-straight edge runs (critic restated a reproducible recipe at CRIT-R13).
+
+## 2026-12-08 — Performance, rendering, simulation & studio UX overhaul (`feat/10x-overhaul`)
+
+Restore point tagged at `restore-point/pre-10x-20261207` (`a8b6900`, `feat/env-flagship-craft` untouched).
+
+- **3D voxel geometry pipeline (`src/three/voxelOptimize.ts`, `src/creative/voxel.ts`, `ground.ts`, `plants.ts`, `structures.ts`, `shell.ts`, `water.ts`)**:
+  - Pre-allocated typed arrays and eliminated per-face `THREE.Color.clone()` in `buildVoxelGeometry()` (bit-identical raw buffers, preserving `ground.test.ts` raw-count invariants).
+  - Added lossless integer-hashed hidden-face culling + 2D greedy quad meshing (`optimizeVoxelGeometry`), nearest-neighbor `DataTexture` bakers for interior floor slabs (`bakeFlatFloorTile`: 2 tris/tile, >1,500× fewer floor tris), hybrid relief terrain tiles (`bakeTerrainTileWithRelief`), and 3D furrowed heightfields (`bakeHeightfieldTerrainTile`: >10× fewer tris with full 3D furrow relief).
+  - Added a 12-triangle earthen diorama plinth under outdoor plots and made `ground.ts` template caches persist across `updateGround()` edits (`releaseGroundCache()` on World3D unmount; edit rebuild 57.2 ms → 1.7 ms on Farm 1).
+  - Instanced repeated `buildStructures()` placements per material part + greedy-meshed geometry (Market Field structures 819 draws → 13 draws; High Tunnel 774 draws → 5 draws), leaving `buildEnvironmentAssets()` untouched to preserve `structures.test.ts` vertex contracts.
+  - Added `optimizeVoxelGeometry` to plant templates + `padGeometries()` (soil pads 444 → ~106 tris/pad) and chunky voxel LOD (`buildChunkyVoxelLOD`) + shadow throttling for high-density (>300 instances) crop batches.
+  - Replaced per-cell CPU-mutated water meshes (`computeVertexNormals` per frame) with one GPU GLSL `ShaderMaterial` `InstancedMesh` (1 draw call, 0 ms CPU/frame).
+  - Real WebGL Chrome results: Market Field (40×24 m, 4,063 plants) dropped from `29.65M tris / 884 draws` → `3.61M tris / 94 draws`; Vertical Greens Warehouse (36×20 m, 2,416 plants) dropped from `31.80M tris / 127 draws` → `1.44M tris / 20 draws`.
+- **3D lighting & atmosphere (`src/three/engine.ts`, `src/three/sky.ts`, `src/three/clouds.ts`, `World3D.tsx`)**:
+  - Enabled `PCFSoftShadowMap`, `ACESFilmicToneMapping`, `SRGBColorSpace`, sky/earth `HemisphereLight` bounce, and tightly fitted directional sun shadow frustums (`fitShadowToPlot`; 2048² on hardware GPUs, 1024² on software WebGL).
+  - Upgraded the sky dome shader to a 3-band atmospheric gradient + sun halo/horizon glow + procedural night starfield, paired with horizon-matched `FogExp2` outdoors and a dark slate studio backdrop (`#10151e`) with elevated ambient fill for sealed interiors (`tent`, `indoor`, `warehouse`).
+- **Deterministic simulation engine (`src/lib/sim/{engine,ecosystem,rng,replay-cache}.ts`)**:
+  - Added `WeakMap<RunConfig, ConfigAccel>` caching crop/parameter/cell metadata, integer-packed neighbor grids in `buildNeighborCache()`, memoized `hashString()`, zero-JSON replay-cache keys with O(1) exact-hit fast path, monomorphic `CellState` updates, and an internal `simulateRun()` fast path eliminating O(D²) event array copying while keeping standalone `stepDay()` pure immutable.
+  - Market Field 120-day simulation (4,063 cells): `453 ms → 106.9 ms` (4.2× faster) with all golden snapshots bit-for-bit unchanged.
+- **2D Blueprint & Studio UX (`renderPlan.ts`, `usePlanEditor.ts`, `Dashboard.tsx`, `DesignerToolbar.tsx`, `PlotDesigner.tsx`, `World3D.tsx`)**:
+  - Split `drawPlan` into batched `drawPlanStatic` + `drawPlanInteractive` behind an offscreen `staticLayerRef` bitmap cache so pointer hover/ghost/rect-drag blits the static plan in one `drawImage` call; preserved all opt-in `RenderOptions` and PNG export cleanliness.
+  - Added live mini-blueprint `PlanThumbnail` previews, archetype badges, and 1-click "3D World" launch on `Dashboard.tsx`; collapsed `DesignerToolbar` to a single row with `Export` and `?` Shortcuts popovers; organized the `PlotDesigner` inspector into 3 tabs (`Build | Insights | Starters`); refreshed the `World3D` HUD into frosted-glass Lucide pills with a 1-click time-of-day mood cycler.
+
+Gates: `npm run typecheck`, `npm test` (56 files / 356 tests), `npm run build`, `npm run build:pages`, `npm run check:private`, `git diff --check`, and all 3 Playwright production Pages-path smoke tests in `tests/pages-smoke.spec.ts` (run against installed `chromium-1223`) — all PASS.

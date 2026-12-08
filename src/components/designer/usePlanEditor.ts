@@ -39,7 +39,7 @@ import {
   type PlanStats,
 } from '@/lib/plan';
 import { growingTargetKey, planForTarget, planWithTarget } from '@/lib/growingTargets';
-import { drawPlan, renderPlanToPng, type RenderOptions, type SimOverlayChannels } from '@/lib/renderPlan';
+import { drawPlanInteractive, drawPlanStatic, renderPlanToPng, type RenderOptions, type SimOverlayChannels } from '@/lib/renderPlan';
 import { parsePlanJson, serializePlanJson } from '@/lib/planTransfer';
 import { isInputCaptured } from '@/lib/inputArbiter';
 import { useFarm } from '@/hooks/useFarms';
@@ -828,6 +828,25 @@ export function usePlanEditor(farmId: number) {
     [companionHalos, ghost, showGround, showPlants, spacingViolations, showSimMoisture, showSimStress, showSimReady, simChannels],
   );
 
+  const staticLayerRef = useRef<{
+    canvas: HTMLCanvasElement;
+    planRef: PlanState | null;
+    planVersion: number;
+    viewportKey: string;
+    theme: 'light' | 'dark';
+    surface: PlanSurface;
+    archetype: string;
+    cropById: Map<number, Crop>;
+    conflictCells: Set<string>;
+    spacingViolations: Set<string> | null;
+    companionHalos: { good?: Set<string>; bad?: Set<string> } | null;
+    showGround: boolean;
+    showPlants: boolean;
+    simMoisture: Map<string, number> | null;
+    simStress: Map<string, number> | null;
+    simReady: Set<string> | null;
+  } | null>(null);
+
   const redraw = useCallback(() => {
     const canvas = canvasRef.current;
     const plan = planRef.current;
@@ -835,8 +854,8 @@ export function usePlanEditor(farmId: number) {
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
     const viewport = viewportRef.current;
-    // Ghost/overlays thread through the INTERACTIVE redraw only; PNG export
-    // builds its own options inside renderPlanToPng and never sees them.
+    const surface = environment?.archetype ? LEGACY_SURFACE_FOR_ARCHETYPE[environment.archetype] : plan.surface ?? 'outdoor';
+    const archetypeKey = environment?.archetype ?? '';
     const opts: RenderOptions = {
       ...viewport,
       cropById,
@@ -844,12 +863,77 @@ export function usePlanEditor(farmId: number) {
       hoverKey,
       rectPreview,
       theme,
-      surface: environment?.archetype ? LEGACY_SURFACE_FOR_ARCHETYPE[environment.archetype] : plan.surface ?? 'outdoor',
+      surface,
       ...(environment ? { background: archetypes[environment.archetype].bg } : {}),
       ...overlayOpts,
     };
-    drawPlan(ctx, plan, opts);
-  }, [conflictCells, cropById, environment, hoverKey, overlayOpts, rectPreview, theme]);
+
+    const viewportKey = `${viewport.cellPx}|${viewport.offsetX}|${viewport.offsetY}|${viewport.viewW}|${viewport.viewH}|${canvas.width}|${canvas.height}`;
+    let cache = staticLayerRef.current;
+    const cacheValid = cache !== null
+      && cache.planRef === plan
+      && cache.planVersion === planVersion
+      && cache.viewportKey === viewportKey
+      && cache.theme === theme
+      && cache.surface === surface
+      && cache.archetype === archetypeKey
+      && cache.cropById === cropById
+      && cache.conflictCells === conflictCells
+      && cache.spacingViolations === (overlayOpts.spacingViolations ?? null)
+      && cache.companionHalos === (overlayOpts.companionHalos ?? null)
+      && cache.showGround === (overlayOpts.layers?.ground !== false)
+      && cache.showPlants === (overlayOpts.layers?.plants !== false)
+      && cache.simMoisture === (overlayOpts.simMoisture ?? null)
+      && cache.simStress === (overlayOpts.simStress ?? null)
+      && cache.simReady === (overlayOpts.simReady ?? null);
+
+    if (!cacheValid) {
+      const offscreen = cache?.canvas ?? document.createElement('canvas');
+      if (offscreen.width !== canvas.width || offscreen.height !== canvas.height) {
+        offscreen.width = canvas.width;
+        offscreen.height = canvas.height;
+      }
+      const octx = offscreen.getContext('2d');
+      if (octx) {
+        const dpr = viewport.viewW > 0 ? canvas.width / viewport.viewW : 1;
+        octx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        drawPlanStatic(octx, plan, opts);
+        cache = {
+          canvas: offscreen,
+          planRef: plan,
+          planVersion,
+          viewportKey,
+          theme,
+          surface,
+          archetype: archetypeKey,
+          cropById,
+          conflictCells,
+          spacingViolations: overlayOpts.spacingViolations ?? null,
+          companionHalos: overlayOpts.companionHalos ?? null,
+          showGround: overlayOpts.layers?.ground !== false,
+          showPlants: overlayOpts.layers?.plants !== false,
+          simMoisture: overlayOpts.simMoisture ?? null,
+          simStress: overlayOpts.simStress ?? null,
+          simReady: overlayOpts.simReady ?? null,
+        };
+        staticLayerRef.current = cache;
+      }
+    }
+
+    if (cache) {
+      // Blit cached static plan at native backing resolution (0.1ms GPU copy),
+      // then draw only transient hover/rect/ghost overlays in CSS pixel space.
+      ctx.save();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(cache.canvas, 0, 0);
+      ctx.restore();
+      drawPlanInteractive(ctx, plan, opts);
+    } else {
+      drawPlanStatic(ctx, plan, opts);
+      drawPlanInteractive(ctx, plan, opts);
+    }
+  }, [conflictCells, cropById, environment, hoverKey, overlayOpts, planVersion, rectPreview, theme]);
 
   const fitToView = useCallback(() => {
     const plan = planRef.current;

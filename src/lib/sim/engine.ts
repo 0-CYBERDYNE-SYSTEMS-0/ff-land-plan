@@ -104,6 +104,117 @@ const r4 = (v: number) => Math.round(v * 10000) / 10000;
  * when the run has no interventions at all. */
 const EMPTY_TODAY: Intervention[] = [];
 const FLOOR_TARGET: GrowingTargetRef = { kind: 'floor' };
+const NO_HYDRO: Readonly<{ required: boolean; covered: boolean }> = { required: false, covered: false };
+
+/** Static library crop map built once and reused across every tick. */
+const STATIC_CROP_MAP: Map<number, Crop> = new Map(cropLibrary.map((c) => [c.id, c]));
+
+interface CellKeyMeta {
+  target: GrowingTargetRef;
+  targetKey: string;
+  localCellKey: string;
+  system: string;
+  hydro: Readonly<{ required: boolean; covered: boolean }>;
+}
+
+interface ConfigAccel {
+  modelCropMap?: Map<number, Crop>;
+  paramsByCropId?: Map<number, FrozenCropModelParametersV2 | FrozenCropModelParametersV3 | FrozenCropModelParametersV4>;
+  cellMeta: Map<string, CellKeyMeta>;
+  soillessSets?: Map<string, Set<string>>;
+  hydroRequiredSets?: Map<string, Set<string>>;
+  spaceById?: Map<string, NonNullable<NonNullable<RunConfig['environment']>['layout']>['growingSpaces'][number]>;
+  floorCarryKey?: string;
+}
+
+const configAccelCache = new WeakMap<RunConfig, ConfigAccel>();
+
+function accelForConfig(config: RunConfig): ConfigAccel {
+  let accel = configAccelCache.get(config);
+  if (accel) return accel;
+  accel = { cellMeta: new Map() };
+  if (config.modelInputs?.crops) {
+    const map = new Map<number, Crop>();
+    for (const c of config.modelInputs.crops) map.set(c.id, c);
+    accel.modelCropMap = map;
+  }
+  if (
+    config.modelInputs?.model === 'run-inputs-v2'
+    || config.modelInputs?.model === 'run-inputs-v3'
+    || config.modelInputs?.model === 'run-inputs-v4'
+  ) {
+    const map = new Map<number, FrozenCropModelParametersV2 | FrozenCropModelParametersV3 | FrozenCropModelParametersV4>();
+    for (const p of config.modelInputs.cropParameters) map.set(p.cropId, p);
+    accel.paramsByCropId = map;
+  }
+  if (config.assetPhysics) {
+    const soillessSets = new Map<string, Set<string>>();
+    for (const [tk, list] of Object.entries(config.assetPhysics.soillessCells)) {
+      if (list) soillessSets.set(tk, new Set(list));
+    }
+    const hydroRequiredSets = new Map<string, Set<string>>();
+    for (const [tk, list] of Object.entries(config.assetPhysics.hydroRequiredCells)) {
+      if (list) hydroRequiredSets.set(tk, new Set(list));
+    }
+    accel.soillessSets = soillessSets;
+    accel.hydroRequiredSets = hydroRequiredSets;
+  }
+  const spaces = config.environment?.layout?.growingSpaces;
+  if (spaces && spaces.length > 0) {
+    const map = new Map<string, typeof spaces[number]>();
+    for (const s of spaces) map.set(s.id, s);
+    accel.spaceById = map;
+  }
+  configAccelCache.set(config, accel);
+  return accel;
+}
+
+function cellMetaFor(config: RunConfig, key: string, accel = accelForConfig(config)): CellKeyMeta {
+  let meta = accel.cellMeta.get(key);
+  if (meta) return meta;
+  // Fast path: plain "x,y" floor key (no '|' target separator) avoids parseTargetCellKey overhead.
+  let target: GrowingTargetRef;
+  let localCellKey: string;
+  let targetKey: string;
+  if (!key.includes('|')) {
+    target = FLOOR_TARGET;
+    localCellKey = key;
+    targetKey = 'floor';
+  } else {
+    const parsed = parseTargetCellKey(key);
+    target = parsed.target;
+    localCellKey = parsed.localCellKey;
+    targetKey = growingTargetKey(target);
+  }
+  let hydro: Readonly<{ required: boolean; covered: boolean }> = NO_HYDRO;
+  if (accel.soillessSets || accel.hydroRequiredSets) {
+    const covered = accel.soillessSets?.get(targetKey)?.has(localCellKey) ?? false;
+    const required = covered || (accel.hydroRequiredSets?.get(targetKey)?.has(localCellKey) ?? false);
+    if (covered || required) hydro = { required, covered };
+  }
+  let system: string;
+  if (target.kind === 'floor') {
+    if (accel.soillessSets?.get('floor')?.has(localCellKey)) {
+      system = 'hydro';
+    } else {
+      const ground = config.basePlan.ground[localCellKey] ?? '';
+      if (ground.includes('hydro')) system = 'hydro';
+      else if (ground.includes('pot') || ground.includes('container')) system = 'containers';
+      else system = 'soil-beds';
+    }
+  } else {
+    const space = accel.spaceById?.get(target.growingSpaceId);
+    switch (space?.kind) {
+      case 'hydro': system = 'hydro'; break;
+      case 'rack': system = 'racks'; break;
+      case 'bench': system = 'containers'; break;
+      default: system = 'soil-beds'; break;
+    }
+  }
+  meta = { target, targetKey, localCellKey, system, hydro };
+  accel.cellMeta.set(key, meta);
+  return meta;
+}
 
 export interface SimRunCtx {
   /** Farm soil (only AWC + OM are read; both optional). */
@@ -260,9 +371,7 @@ function initialCell(
 }
 
 function cropModelParametersFor(config: RunConfig, cropId: number): FrozenCropModelParametersV2 | FrozenCropModelParametersV3 | FrozenCropModelParametersV4 | undefined {
-  return config.modelInputs?.model === 'run-inputs-v2' || config.modelInputs?.model === 'run-inputs-v3' || config.modelInputs?.model === 'run-inputs-v4'
-    ? config.modelInputs.cropParameters.find((parameter) => parameter.cropId === cropId)
-    : undefined;
+  return accelForConfig(config).paramsByCropId?.get(cropId);
 }
 
 function establishmentForCell(config: RunConfig, key: string): CropEstablishmentInput | CropCanopyEstablishmentInput | undefined {
@@ -302,9 +411,11 @@ function carryForTarget(
 }
 
 function cropMapOf(config: RunConfig, ctx: SimRunCtx): Map<number, Crop> {
+  const accel = accelForConfig(config);
+  if (accel.modelCropMap) return accel.modelCropMap;
+  if (!ctx.crops || ctx.crops === cropLibrary) return STATIC_CROP_MAP;
   const map = new Map<number, Crop>();
-  const crops = config.modelInputs?.crops ?? ctx.crops ?? cropLibrary;
-  for (const c of crops) map.set(c.id, c);
+  for (const c of ctx.crops) map.set(c.id, c);
   return map;
 }
 
@@ -314,27 +425,8 @@ interface HarvestPlantGroup {
   cells: number;
 }
 
-function growingSystemForCell(key: string, config: RunConfig): string {
-  const parsed = parseTargetCellKey(key);
-  const target = parsed.target;
-  if (target.kind === 'floor') {
-    if (config.assetPhysics?.soillessCells.floor?.includes(parsed.localCellKey)) return 'hydro';
-    const ground = config.basePlan.ground[parsed.localCellKey] ?? '';
-    if (ground.includes('hydro')) return 'hydro';
-    if (ground.includes('pot') || ground.includes('container')) return 'containers';
-    return 'soil-beds';
-  }
-  const space = config.environment?.layout?.growingSpaces.find((entry) => entry.id === target.growingSpaceId);
-  switch (space?.kind) {
-    case 'hydro': return 'hydro';
-    case 'rack': return 'racks';
-    case 'bench': return 'containers';
-    default: return 'soil-beds';
-  }
-}
-
 function harvestGroupKey(cropId: number, system: string): string {
-  return JSON.stringify([cropId, system]);
+  return `${cropId}\0${system}`;
 }
 
 function climateEnabledFor(config: RunConfig, archetype: ArchetypeId): boolean {
@@ -526,15 +618,9 @@ function climateInputsFor(
   return { env: withEnvironmentClimate(env, climate, modelArchetype), climate };
 }
 
-function hydroCellsForRun(config: RunConfig, key: string): { required: boolean; covered: boolean } {
-  const parsed = parseTargetCellKey(key);
-  const targetKey = growingTargetKey(parsed.target);
-  const model = config.assetPhysics;
-  if (!model) return { required: false, covered: false };
-  const localKey = parsed.localCellKey;
-  const covered = model.soillessCells[targetKey]?.includes(localKey) ?? false;
-  const required = covered || (model.hydroRequiredCells[targetKey]?.includes(localKey) ?? false);
-  return { required, covered };
+function hydroCellsForRun(config: RunConfig, key: string): Readonly<{ required: boolean; covered: boolean }> {
+  if (!config.assetPhysics) return NO_HYDRO;
+  return cellMetaFor(config, key).hydro;
 }
 
 function carryForCell(
@@ -778,7 +864,7 @@ function sameCell(a: CellState, b: CellState): boolean {
       a.harvested === b.harvested &&
       a.stressSum === b.stressSum &&
       a.stressDaysCount === b.stressDaysCount &&
-      growingTargetKey(a.target ?? FLOOR_TARGET) === growingTargetKey(b.target ?? FLOOR_TARGET) &&
+      (a.target === b.target || growingTargetKey(a.target ?? FLOOR_TARGET) === growingTargetKey(b.target ?? FLOOR_TARGET)) &&
       a.stress.water === b.stress.water &&
       a.stress.heat === b.stress.heat &&
       a.stress.cold === b.stress.cold &&
@@ -808,17 +894,25 @@ export function stepDay(
   config: RunConfig,
   ctx: SimRunCtx = {},
   observations: readonly Observation[] = [],
+  internalOpts?: { skipCumulativeEvents?: boolean; skipSupportCheck?: boolean; mutateInPlace?: boolean },
 ): { state: SimState; events: SimEvent[]; dayStats: DayStats; effectiveEnv: DailyEnvironment } {
-  if (isDryMatterModel(config)
-    || (config.climateModel !== undefined && config.climateModel !== 'environment-v1')) {
+  if (!internalOpts?.skipSupportCheck && (isDryMatterModel(config)
+    || (config.climateModel !== undefined && config.climateModel !== 'environment-v1'))) {
     const support = inspectRunModelSupport(config, false);
     if (!support.canReplay) throw new Error(support.reasons.join(' ') || 'This dry-matter run has unsupported frozen model inputs.');
   }
   const dayIndex = state.dayIndex;
   const date = env.date;
+  const accel = accelForConfig(config);
   const crops = cropMapOf(config, ctx);
-  const assimilation = assimilateObservations(state, config, observations, date, [...crops.values()]);
-  state = assimilation.state;
+  let events: SimEvent[];
+  if (observations.length > 0) {
+    const assimilation = assimilateObservations(state, config, observations, date, [...crops.values()]);
+    state = assimilation.state;
+    events = [...assimilation.events];
+  } else {
+    events = [];
+  }
   const soil = soilFor(config, ctx);
   const isDryMatter = isDryMatterModel(config);
   const isEstablishedModel = isEstablishmentModel(config);
@@ -826,7 +920,10 @@ export function stepDay(
   const modelQualificationReasons = new Set(state.modelQualificationReasons ?? []);
   const params = soilWaterParams(soil?.awcMmPerCm);
   const capacity = bucketCapacityMm(params);
-  const events: SimEvent[] = [...assimilation.events];
+  const defaultOmRef = initialNitrogenKgHa(soil?.organicMatterPct);
+  const hasSoilCarry = Boolean(config.soilCarryByTarget || ctx.carry);
+  const floorCarry = hasSoilCarry ? carryForTarget(config, ctx, FLOOR_TARGET) : undefined;
+  const floorOmRef = floorCarry ? initialNitrogenKgHa(floorCarry.organicMatterPct ?? soil?.organicMatterPct) : defaultOmRef;
 
   const todays = config.interventions.length
     ? config.interventions.filter((iv) => iv.kind !== 'weather' && iv.date === date)
@@ -847,28 +944,51 @@ export function stepDay(
   }
 
   let cells = state.cells;
-  // Yield uses actual area grouped by crop and growing system. Equivalent
-  // targets share one spacing floor; separately enumerated tiers are never
-  // multiplied by a rack factor again.
-  const harvestGroups = new Map<string, HarvestPlantGroup>();
+  // Lazy harvest-group cache: built ONLY if a harvest actually fires today.
+  // On non-harvest days (typically >95% of days), this saves scanning every
+  // cell in the grid and parsing thousands of keys.
+  let harvestGroups: Map<string, HarvestPlantGroup> | null = null;
+  const ensureHarvestGroups = (): Map<string, HarvestPlantGroup> => {
+    if (harvestGroups) return harvestGroups;
+    harvestGroups = new Map();
+    for (const key in cells) {
+      const cell = cells[key]!;
+      const system = cellMetaFor(config, key, accel).system;
+      const gk = harvestGroupKey(cell.cropId, system);
+      let g = harvestGroups.get(gk);
+      if (!g) {
+        g = { cropId: cell.cropId, system, cells: 0 };
+        harvestGroups.set(gk, g);
+      }
+      g.cells += 1;
+    }
+    return harvestGroups;
+  };
   const updateHarvestGroup = (cropId: number, key: string, delta: number) => {
-    const system = growingSystemForCell(key, config);
+    if (!harvestGroups) return;
+    const system = cellMetaFor(config, key, accel).system;
     const groupKey = harvestGroupKey(cropId, system);
     const group = harvestGroups.get(groupKey) ?? { cropId, system, cells: 0 };
     group.cells += delta;
     if (group.cells <= 0) harvestGroups.delete(groupKey);
     else harvestGroups.set(groupKey, group);
   };
-  for (const [key, cell] of Object.entries(cells)) updateHarvestGroup(cell.cropId, key, 1);
+  const plantsPerCellCache = new Map<string, number>();
   const plantsPerCell = (cropId: number, key: string): number => {
-    const group = harvestGroups.get(harvestGroupKey(cropId, growingSystemForCell(key, config)));
+    const system = cellMetaFor(config, key, accel).system;
+    const gk = harvestGroupKey(cropId, system);
+    const hit = plantsPerCellCache.get(gk);
+    if (hit !== undefined) return hit;
+    const group = ensureHarvestGroups().get(gk);
     const crop = crops.get(cropId);
     if (!crop || !group || group.cells <= 0) return 0;
     const cellM = Number.isFinite(config.basePlan.cellM) && config.basePlan.cellM > 0 ? config.basePlan.cellM : 0.25;
     const totalPlants = effectivePlantingArea(crop, [{ cells: group.cells, cellM, system: group.system }]);
-    return totalPlants / group.cells;
+    const val = totalPlants / group.cells;
+    plantsPerCellCache.set(gk, val);
+    return val;
   };
-  let cellsOwned = false;
+  let cellsOwned = Boolean(internalOpts?.mutateInPlace);
   const ownCells = () => {
     if (!cellsOwned) {
       cells = { ...cells };
@@ -945,6 +1065,7 @@ export function stepDay(
         }
         cells[cellKey] = nextCell;
         updateHarvestGroup(iv.cropId, cellKey, 1);
+        plantsPerCellCache.clear();
         neighbors = buildNeighborCache(cells, cropGet);
         events.push({
           dayIndex,
@@ -1159,7 +1280,20 @@ export function stepDay(
         }
       : env2;
 
-  for (const key of Object.keys(cells)) {
+  const tMeanC = (env2.tMinC + env2.tMaxC) / 2;
+  const hasIrrigationToday = irrigationByCell.size > 0;
+  const hasAssetPhysics = Boolean(config.assetPhysics);
+  const defaultMinKgHa = mineralizationKgHa(floorOmRef, tMeanC);
+  const pestEnvScratch = {
+    tMeanC,
+    tMinShelteredC: env2.tMinC,
+    precipMm: env2.precipMm,
+    moistureFrac: 0,
+    hostRatio: 0,
+  };
+  const cellKeys = Object.keys(cells);
+  for (let ki = 0; ki < cellKeys.length; ki++) {
+    const key = cellKeys[ki]!;
     const prev = cells[key]!;
     const crop = crops.get(prev.cropId);
     const inGround = crop !== undefined && dayIndex >= prev.plantedAtDay;
@@ -1167,13 +1301,22 @@ export function stepDay(
       && dayIndex >= (prev.physiologyStartDay ?? Number.POSITIVE_INFINITY);
     const established = inGround && (!isEstablishedModel || ((prev.establishmentApplied || establishmentDue) && !prev.dead));
     const growing = established && (!isDryMatter || (prev.biomassFrac < 1 && !prev.harvested));
-    const hydro = hydroCellsForRun(config, key);
-    const target = parseTargetCellKey(key).target;
-    const carry = hydro.required ? undefined : carryForTarget(config, ctx, target);
+    const meta = (hasAssetPhysics || hasSoilCarry || prev.target !== undefined)
+      ? cellMetaFor(config, key, accel)
+      : null;
+    const hydro = meta ? meta.hydro : NO_HYDRO;
+    const target = meta ? meta.target : FLOOR_TARGET;
+    const carry = !hasSoilCarry
+      ? undefined
+      : hydro.required
+        ? undefined
+        : target.kind === 'floor'
+          ? floorCarry
+          : carryForTarget(config, ctx, target);
     const hydroAvailable = hydro.required && hydro.covered
       && ((waterStoreL ?? 0) > 0 || waterSuppliedToday.has(key));
     const kc = kcForBiomass(prev.biomassFrac);
-    const modelParameters = isDryMatter ? cropModelParametersFor(config, prev.cropId) : undefined;
+    const modelParameters = isDryMatter ? accel.paramsByCropId?.get(prev.cropId) : undefined;
     let rootZoneWaterMm = prev.rootZoneWaterMm;
     let rootThermalCdays = prev.rootThermalCdays;
     let rootZoneDepthCm = prev.rootZoneDepthCm;
@@ -1294,9 +1437,10 @@ export function stepDay(
 
     // --- Nitrogen pool (Phase 3): mineralize always, uptake + stress while
     // the crop is growing, leach on heavy water-input days (rain + irrigation).
-    const tMeanC = (env2.tMinC + env2.tMaxC) / 2;
-    const omRef = initialNitrogenKgHa(carry?.organicMatterPct ?? soil?.organicMatterPct);
-    let nitrogenKgHa = r2(prev.nitrogenKgHa + mineralizationKgHa(omRef, tMeanC));
+    const minGain = carry === floorCarry
+      ? defaultMinKgHa
+      : mineralizationKgHa(initialNitrogenKgHa(carry?.organicMatterPct ?? soil?.organicMatterPct), tMeanC);
+    let nitrogenKgHa = r2(prev.nitrogenKgHa + minGain);
     let nitrogen = 0;
     let required = 0;
     if (growing && crop) {
@@ -1318,7 +1462,7 @@ export function stepDay(
         nitrogenKgHa = r2(nitrogenKgHa - Math.min(nitrogenKgHa, demand));
       }
     }
-    const waterInMm = env2.precipMm + (irrigationByCell.get(key) ?? 0);
+    const waterInMm = env2.precipMm + (hasIrrigationToday ? (irrigationByCell.get(key) ?? 0) : 0);
     if (waterInMm > N_LEACH_MM) {
       nitrogenKgHa = r2(nitrogenKgHa * (1 - N_LEACH_FRACTION));
     }
@@ -1483,22 +1627,20 @@ export function stepDay(
         stage = stageForBiomass(biomassFrac);
         floweringFrac = r4(floweringForBiomass(biomassFrac));
       }
+      pestEnvScratch.moistureFrac = moistureFrac;
+      pestEnvScratch.hostRatio = (nb?.sameCrop ?? 0) / NEIGHBOR_WINDOW;
       pestPressure = stepPestPressure(
         prev.pestPressure,
-        {
-          tMeanC: (env2.tMinC + env2.tMaxC) / 2,
-          tMinShelteredC: env2.tMinC,
-          precipMm: env2.precipMm,
-          moistureFrac,
-          hostRatio: (nb?.sameCrop ?? 0) / NEIGHBOR_WINDOW,
-        },
+        pestEnvScratch,
         config.seed,
         dayIndex,
         key,
       );
     }
 
-    const nextStress: CellStress = { water, heat, cold, nitrogen, ...(light !== undefined ? { light } : {}) };
+    const nextStress: CellStress = light !== undefined
+      ? { water, heat, cold, nitrogen, light }
+      : { water, heat, cold, nitrogen };
     const peakPestPressure = Math.max(prev.peakPestPressure ?? 0, pestPressure);
 
     // Season stress accumulation — the yield penalty reads this mean.
@@ -1553,25 +1695,6 @@ export function stepDay(
       nitrogenKgHa,
       gddAccumC,
       biomassFrac,
-      ...(dryMatterGPerM2 !== undefined ? { dryMatterGPerM2 } : {}),
-      ...(isV4 ? { canopyDryMatterGPerM2: canopyDryMatterGPerM2 ?? 0 } : {}),
-      ...(isV4 ? { harvestableDryMatterGPerM2: harvestableDryMatterGPerM2 ?? 0 } : {}),
-      ...(rootZoneWaterMm !== undefined ? { rootZoneWaterMm } : {}),
-      ...(prev.startEvent ? { startEvent: prev.startEvent } : {}),
-      ...(prev.physiologyStartDay !== undefined ? { physiologyStartDay: prev.physiologyStartDay } : {}),
-      ...(prev.establishmentDryMatterGPerM2 !== undefined
-        ? { establishmentDryMatterGPerM2: prev.establishmentDryMatterGPerM2 }
-        : {}),
-      ...(isEstablishedModel ? { establishmentApplied: !!establishmentApplied } : {}),
-      ...(isEstablishedModel ? { sourceThermalCdays: sourceThermalCdays ?? 0 } : {}),
-      ...(isEstablishedModel ? { stageEstimateAvailable: !!stageEstimateAvailable } : {}),
-      ...(dead ? { dead: true } : {}),
-      ...(rootThermalCdays !== undefined ? { rootThermalCdays } : {}),
-      ...(rootZoneDepthCm !== undefined ? { rootZoneDepthCm } : {}),
-      ...(rootZoneExpansionInflowMm !== undefined ? { rootZoneExpansionInflowMm } : {}),
-      ...(rootZoneResidualAccumulatedMm !== undefined ? { rootZoneResidualAccumulatedMm } : {}),
-      ...(rootZoneResidualMaxAbsMm !== undefined ? { rootZoneResidualMaxAbsMm } : {}),
-      ...(rootZoneReplantDrainageMm !== undefined ? { rootZoneReplantDrainageMm } : {}),
       stage,
       floweringFrac,
       pestPressure,
@@ -1580,9 +1703,34 @@ export function stepDay(
       harvested,
       stressSum: r4(stressSum),
       stressDaysCount,
-      ...(prev.target ? { target: prev.target } : {}),
       stress: nextStress,
     };
+    if (prev.target) next.target = prev.target;
+    if (dead) next.dead = true;
+    if (isDryMatter) {
+      if (dryMatterGPerM2 !== undefined) next.dryMatterGPerM2 = dryMatterGPerM2;
+      if (isV4) {
+        next.canopyDryMatterGPerM2 = canopyDryMatterGPerM2 ?? 0;
+        next.harvestableDryMatterGPerM2 = harvestableDryMatterGPerM2 ?? 0;
+      }
+      if (rootZoneWaterMm !== undefined) next.rootZoneWaterMm = rootZoneWaterMm;
+      if (prev.startEvent) next.startEvent = prev.startEvent;
+      if (prev.physiologyStartDay !== undefined) next.physiologyStartDay = prev.physiologyStartDay;
+      if (prev.establishmentDryMatterGPerM2 !== undefined) {
+        next.establishmentDryMatterGPerM2 = prev.establishmentDryMatterGPerM2;
+      }
+      if (isEstablishedModel) {
+        next.establishmentApplied = !!establishmentApplied;
+        next.sourceThermalCdays = sourceThermalCdays ?? 0;
+        next.stageEstimateAvailable = !!stageEstimateAvailable;
+      }
+      if (rootThermalCdays !== undefined) next.rootThermalCdays = rootThermalCdays;
+      if (rootZoneDepthCm !== undefined) next.rootZoneDepthCm = rootZoneDepthCm;
+      if (rootZoneExpansionInflowMm !== undefined) next.rootZoneExpansionInflowMm = rootZoneExpansionInflowMm;
+      if (rootZoneResidualAccumulatedMm !== undefined) next.rootZoneResidualAccumulatedMm = rootZoneResidualAccumulatedMm;
+      if (rootZoneResidualMaxAbsMm !== undefined) next.rootZoneResidualMaxAbsMm = rootZoneResidualMaxAbsMm;
+      if (rootZoneReplantDrainageMm !== undefined) next.rootZoneReplantDrainageMm = rootZoneReplantDrainageMm;
+    }
 
     const name = crop?.name ?? `crop ${prev.cropId}`;
     if (stage > prev.stage) {
@@ -1653,7 +1801,9 @@ export function stepDay(
       pushStressTermEvents(events, prevStress, nextStress, dayIndex, date, key, prev.cropId, name);
     }
 
-    if (!sameCell(prev, next)) {
+    if (internalOpts?.mutateInPlace) {
+      cells[key] = next;
+    } else if (!sameCell(prev, next)) {
       ownCells();
       cells[key] = next;
     }
@@ -1708,7 +1858,9 @@ export function stepDay(
     ...(modelQualificationReasons.size > 0 ? { modelQualificationReasons: [...modelQualificationReasons] } : {}),
     neighbors,
     creatures: creaturesEqual ? state.creatures : nextCreatures,
-    events: events.length > 0 ? [...state.events, ...events] : state.events,
+    events: internalOpts?.skipCumulativeEvents
+      ? state.events
+      : events.length > 0 ? [...state.events, ...events] : state.events,
   };
   return { state: nextState, events, dayStats, effectiveEnv: env2 };
 }
@@ -1774,8 +1926,11 @@ export function simulateRun(
   const yieldByCrop = new Map<number, number>();
   const eventCounts = new Map<string, number>();
 
+  const allEvents: SimEvent[] = [];
+  const stepOpts = { skipCumulativeEvents: true, skipSupportCheck: true, mutateInPlace: true } as const;
+
   for (const env of envSeries) {
-    const res = stepDay(st, env, config, ctx, frozenObservations);
+    const res = stepDay(st, env, config, ctx, frozenObservations, stepOpts);
     st = res.state;
     // Summary rain/ET reflect the world the run lives in: the effective env
     // (an enclosed run reports 0 rain, attenuated ET0).
@@ -1797,6 +1952,7 @@ export function simulateRun(
       }
     }
     for (const ev of res.events) {
+      allEvents.push(ev);
       eventCounts.set(ev.kind, (eventCounts.get(ev.kind) ?? 0) + 1);
       if (ev.kind === 'harvest-ready' && harvestReadyDay === null) harvestReadyDay = ev.dayIndex;
       if (ev.kind === 'harvested' && ev.cropId !== undefined && ev.data) {
@@ -1805,6 +1961,7 @@ export function simulateRun(
       if (ev.kind === 'irrigated' && ev.data) irrigatedMm += ev.data.totalMm ?? 0;
     }
   }
+  st = { ...st, events: allEvents };
 
   const yieldKgByCrop: Record<string, number> = {};
   let totalYieldKg = 0;

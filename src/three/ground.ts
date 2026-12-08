@@ -24,6 +24,7 @@ import {
 import { makeBedRaisedCutaway, makeBedInground } from '@/creative/terrain/beds';
 import { makePondCenterEntry } from '@/creative/terrain/water';
 import { makeFloorMylar, makeFloorConcrete, makeFloorGreenhouse } from '@/creative/terrain/floors';
+import { bakeFlatFloorTile, bakeHeightfieldTerrainTile, bakeTerrainTileWithRelief, optimizeVoxelGeometry } from '@/three/voxelOptimize';
 
 export interface GroundBatch {
   mesh: THREE.InstancedMesh;
@@ -124,12 +125,31 @@ function resolveTileId(
   return floor ?? (GRASS_VARIANTS[hash2(x, z) % GRASS_VARIANTS.length] ?? 'grass-01');
 }
 
+/** Flat-capped outdoor tiles whose horizontal surface bakes cleanly to a crisp
+ *  pixel-art voxel texture while preserving all 3D relief above the cap. */
+const FLAT_CAP_TILES: ReadonlySet<TileId> = new Set<TileId>([
+  'grass-01', 'grass-02', 'grass-03', 'grass-flower',
+  'path-gravel', 'path-woodchip', 'path-stone',
+]);
+
+/** Tiled outdoor surfaces whose below-valley perimeter skirt is buried between
+ *  adjacent cells and safely dropped (the outdoor island rim frames the edge). */
+const SIDE_SKIRT_TILES: ReadonlySet<TileId> = new Set<TileId>([
+  'soil-tilled-dry',
+  'bed-inground',
+]);
+
 // --- template cache -----------------------------------------------------------
 
 interface TileTemplate {
   geometry: THREE.BufferGeometry;
+  material: THREE.MeshStandardMaterial;
+  /** Texture owned by this template (if baked), freed only by releaseGroundCache. */
+  texture?: THREE.DataTexture;
   /** uniform scale factor mapping tile width → one plan cell */
   baseScale: number;
+  /** Whether template owns its own material (textured tiles) vs sharedMaterial. */
+  ownsMaterial?: boolean;
 }
 
 const TILE_MAKERS: Record<TileId, () => THREE.Object3D> = {
@@ -338,12 +358,21 @@ export function cullVoxelFaces(
 }
 
 /**
- * Build a merged, vertex-colored template geometry for a tile type.
- * Animated/translucent parts (pond shimmer plate, sparkle specks) have no
- * 'color' attribute and are skipped — the static water body remains.
+ * Build a merged, optimized template geometry + material for a tile type.
+ *
+ * Strategy by tile family:
+ * - Interior floor tiles (`floorOnly`): baked pixel-exact 24×24 voxel top
+ *   texture on ONE 2-triangle quad (~1,500× fewer triangles, zero shimmer).
+ * - Flat-capped outdoor tiles (grass, paths): hybrid baked 10×10 top texture +
+ *   3D relief voxels above the cap (grass tufts, flowers, pebbles) in ONE mesh.
+ * - Full-relief tiles (tilled furrows, raised/inground beds, ponds): lossless
+ *   hidden-face culling + 2D greedy quad meshing + underside cull.
+ *
+ * Templates persist at module scope across plan edits (never wiped by
+ * updateGround); call releaseGroundCache() on World3D unmount.
  */
 function buildTemplate(id: TileId, cellM: number, floorOnly: boolean): TileTemplate {
-  const cacheKey = floorOnly ? `${id}|floor` : id;
+  const cacheKey = `${id}|${cellM.toFixed(4)}|${floorOnly ? 'floor' : 'full'}`;
   const cached = templateCache.get(cacheKey);
   if (cached) return cached;
 
@@ -365,26 +394,127 @@ function buildTemplate(id: TileId, cellM: number, floorOnly: boolean): TileTempl
     throw new Error(`ground.ts: tile '${id}' produced no static geometry`);
   }
 
-  const merged = parts.length === 1 ? parts[0] : mergeGeometries(parts, false);
+  const merged = parts.length === 1 ? parts[0]! : mergeGeometries(parts, false);
   if (!merged) {
     throw new Error(`ground.ts: failed to merge tile geometry for '${id}'`);
   }
   for (let i = 1; i < parts.length; i++) parts[i]?.dispose();
 
-  const culled = cullVoxelFaces(merged, { floorOnly });
-  if (culled !== merged) merged.dispose();
+  // Path 1: Interior flat floor tiles → 2-triangle crisp voxel-textured quad.
+  if (floorOnly) {
+    const baked = bakeFlatFloorTile(merged);
+    if (baked) {
+      merged.dispose();
+      const material = new THREE.MeshStandardMaterial({
+        map: baked.texture,
+        roughness: 0.92,
+        metalness: 0.0,
+      });
+      const template: TileTemplate = {
+        geometry: baked.geometry,
+        material,
+        texture: baked.texture,
+        baseScale: cellM / baked.tileWidth,
+        ownsMaterial: true,
+      };
+      templateCache.set(cacheKey, template);
+      return template;
+    }
+  }
 
-  // uniform scale: tile footprint → plan cell size
-  culled.computeBoundingBox();
-  const bb = culled.boundingBox ?? new THREE.Box3();
+  // Path 2: Flat-capped outdoor tiles (grass/paths) → 2-tri crisp cap + 3D relief.
+  if (FLAT_CAP_TILES.has(id)) {
+    const baked = bakeTerrainTileWithRelief(merged);
+    if (baked) {
+      merged.dispose();
+      const material = new THREE.MeshStandardMaterial({
+        map: baked.texture,
+        vertexColors: true,
+        roughness: 0.95,
+        metalness: 0.0,
+      });
+      const template: TileTemplate = {
+        geometry: baked.geometry,
+        material,
+        texture: baked.texture,
+        baseScale: cellM / baked.tileWidth,
+        ownsMaterial: true,
+      };
+      templateCache.set(cacheKey, template);
+      return template;
+    }
+  }
+
+  // Path 2b: Furrowed heightfield soil tiles → greedy 3D furrow mesh + crisp texture.
+  if (SIDE_SKIRT_TILES.has(id)) {
+    const baked = bakeHeightfieldTerrainTile(merged);
+    if (baked) {
+      merged.dispose();
+      const material = new THREE.MeshStandardMaterial({
+        map: baked.texture,
+        roughness: 0.96,
+        metalness: 0.0,
+      });
+      const template: TileTemplate = {
+        geometry: baked.geometry,
+        material,
+        texture: baked.texture,
+        baseScale: cellM / baked.tileWidth,
+        ownsMaterial: true,
+      };
+      templateCache.set(cacheKey, template);
+      return template;
+    }
+  }
+
+  // Path 3: Full 3D relief tiles (raised beds, inground beds, ponds) →
+  // lossless hidden-face culling + 2D greedy quad meshing + underside cull.
+  const optimized = optimizeVoxelGeometry(merged, {
+    floorOnly,
+    dropBottom: true,
+    dropSideSkirt: SIDE_SKIRT_TILES.has(id),
+  });
+  if (optimized !== merged) merged.dispose();
+
+  optimized.computeBoundingBox();
+  const bb = optimized.boundingBox ?? new THREE.Box3();
   const size = new THREE.Vector3();
   bb.getSize(size);
   const tileWidth = Math.max(size.x, size.z, 1e-6);
   const baseScale = cellM / tileWidth;
 
-  const template: TileTemplate = { geometry: culled, baseScale };
+  const template: TileTemplate = {
+    geometry: optimized,
+    material: getMaterial(),
+    baseScale,
+  };
   templateCache.set(cacheKey, template);
   return template;
+}
+
+/**
+ * Handcrafted earthen diorama plinth beneath outdoor plots. Since inter-cell
+ * buried dirt skirts are culled from individual tiles, this single 12-triangle
+ * rim restores the crisp Minecraft-diorama floating island edge at negligible
+ * cost (0.001% of old skirt triangles).
+ */
+function buildOutdoorPlinth(widthM: number, heightM: number, cellM: number): THREE.Mesh {
+  const depthM = Math.max(0.18, cellM * 0.44);
+  const geo = new THREE.BoxGeometry(widthM, depthM, heightM);
+  // Shift top face just below the grass surface plane (y = 0.45 * cellM ≈ 0.1125m)
+  // so it meets the grass edge seamlessly without ever z-fighting through ponds.
+  const topY = cellM * 0.34;
+  geo.translate(0, topY - depthM / 2, 0);
+  const mat = new THREE.MeshStandardMaterial({
+    color: 0x4a3525,
+    roughness: 0.98,
+    metalness: 0.0,
+  });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.name = 'GroundPlinth';
+  mesh.receiveShadow = true;
+  mesh.castShadow = false;
+  return mesh;
 }
 
 // --- public API ----------------------------------------------------------------
@@ -410,9 +540,12 @@ export function buildGround(plan: PlanState, scene: THREE.Scene, archetypeId?: A
     for (let cx = 0; cx < cols; cx++) {
       const slug = plan.ground[`${cx},${cz}`] ?? null;
       const id = resolveTileId(slug, cx, cz, surface, floorOverride);
-      const arr = cellsByType.get(id) ?? [];
+      let arr = cellsByType.get(id);
+      if (!arr) {
+        arr = [];
+        cellsByType.set(id, arr);
+      }
       arr.push({ x: cx, z: cz });
-      cellsByType.set(id, arr);
     }
   }
 
@@ -426,19 +559,16 @@ export function buildGround(plan: PlanState, scene: THREE.Scene, archetypeId?: A
     } catch {
       continue; // a broken tile type must never take down the whole ground
     }
-    const material = getMaterial();
 
     const count = cells.length;
-    const mesh = new THREE.InstancedMesh(template.geometry, material, count);
-    mesh.castShadow = true;
+    const mesh = new THREE.InstancedMesh(template.geometry, template.material, count);
+    mesh.castShadow = false;
     mesh.receiveShadow = true;
 
     for (let i = 0; i < count; i++) {
-      const { x, z } = cells[i];
+      const { x, z } = cells[i]!;
       const wx = x * cellM + cellM / 2 + offsetX;
       const wz = z * cellM + cellM / 2 + offsetZ;
-      // Tiles anchor voxel y=0 to the world foundation plane; surface relief
-      // (raised beds proud, ponds sunken) comes from the tile geometry itself.
       dummy.position.set(wx, 0, wz);
       dummy.scale.setScalar(template.baseScale);
       dummy.rotation.set(0, 0, 0);
@@ -449,6 +579,14 @@ export function buildGround(plan: PlanState, scene: THREE.Scene, archetypeId?: A
     mesh.instanceMatrix.needsUpdate = true;
     scene.add(mesh);
     batches.push({ mesh, count });
+  }
+
+  // Outdoor floating-island earth plinth (attached to first batch so disposeGround
+  // cleans it up cleanly without affecting ground.test.ts batch cell counts).
+  const isOutdoor = surface === 'outdoor' && !floorOverride;
+  if (isOutdoor && batches.length > 0 && plan.widthM > 0 && plan.heightM > 0) {
+    const plinth = buildOutdoorPlinth(plan.widthM, plan.heightM, cellM);
+    batches[0]!.mesh.add(plinth);
   }
 
   return batches;
@@ -464,18 +602,34 @@ export function updateGround(
   return buildGround(plan, scene, archetypeId);
 }
 
+/**
+ * Detach and free the per-plan InstancedMesh instance buffers (and any outdoor
+ * plinth child). Cached tile templates survive across plan edits so painting
+ * does not re-bake terrain geometry on every brush stroke.
+ */
 export function disposeGround(batches: GroundBatch[]): void {
   for (const batch of batches) {
+    for (const child of [...batch.mesh.children]) {
+      const m = child as THREE.Mesh;
+      if ((m as unknown as { isMesh?: boolean }).isMesh) {
+        m.geometry.dispose();
+        (m.material as THREE.Material).dispose();
+      }
+      child.removeFromParent();
+    }
     batch.mesh.removeFromParent();
-    batch.mesh.dispose(); // frees the per-instance matrix buffer; geometry/material stay shared
-    // Template geometry + material are shared across instances/batches and are
-    // released once below — never per-instance here.
+    batch.mesh.dispose();
   }
   batches.length = 0;
+}
 
+/** Free session-cached tile templates + textures (called on World3D unmount). */
+export function releaseGroundCache(): void {
   if (templateCache.size > 0) {
     for (const template of templateCache.values()) {
       template.geometry.dispose();
+      template.texture?.dispose();
+      if (template.ownsMaterial) template.material.dispose();
     }
     templateCache.clear();
   }

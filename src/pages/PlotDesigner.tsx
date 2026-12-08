@@ -1,4 +1,4 @@
-import { ArrowLeft, Check, Map as MapIcon, Redo2, Undo2 } from 'lucide-react';
+import { ArrowLeft, BarChart3, Check, LayoutGrid, Map as MapIcon, Palette, Redo2, Undo2 } from 'lucide-react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
@@ -443,6 +443,7 @@ export function PlotDesigner({ farmId }: { farmId: number }) {
   });
 
   const [cinema, setCinema] = useState(false);
+  const [railTab, setRailTab] = useState<'build' | 'insights' | 'starters'>('build');
   const [setupOpen, setSetupOpen] = useState(false);
   const [setupArchetype, setSetupArchetype] = useState<ArchetypeId>('open-field');
   const [creatingWorld, setCreatingWorld] = useState(false);
@@ -628,7 +629,7 @@ export function PlotDesigner({ farmId }: { farmId: number }) {
 
       <div className={`grid gap-4 xl:flex-1 xl:min-h-0${cinemaOn ? '' : ' xl:grid-cols-[minmax(0,1fr)_360px]'}`}>
         <div className="flex min-h-0 flex-col overflow-hidden rounded-lg border border-border bg-card">
-          {!cinemaOn && <DesignerToolbar editor={editor} />}
+          {!cinemaOn && <DesignerToolbar editor={editor} viewMode={viewMode} />}
           {viewMode === 'blueprint' ? (
             <BlueprintCanvas editor={editor} />
           ) : (
@@ -658,23 +659,90 @@ export function PlotDesigner({ farmId }: { farmId: number }) {
         </div>
 
         {!cinemaOn && (
-          <div className="min-h-0 space-y-4 overflow-y-auto pr-1">
-            <TemplatesCard editor={editor} />
-            <CropPalette editor={editor} />
-            <AssetPalette editor={editor} />
-            <GrowingSystemsPanel editor={editor} />
-            <CampaignPanel
-              runs={allRuns}
-              seasons={seasons}
-              rotationHint={currentRotationHint}
-              rotationWarnings={rotationWarnings}
-              onPreview={previewSeason}
-              onSaveSeason={saveSeason}
-              onStartNextPlan={startNextPlan}
-            />
-            <SelectionPanel editor={editor} />
-            <StatsPanel editor={editor} />
-            <PairingsPanel editor={editor} />
+          <div className="flex min-h-0 flex-col gap-3">
+            {/* Compact 3-tab inspector rail: keeps Crops + Assets immediately visible
+                above the fold without burying them beneath starter templates or
+                forcing endless vertical scroll. */}
+            <div
+              className="grid grid-cols-3 gap-1 rounded-lg border border-border bg-muted/40 p-1"
+              role="tablist"
+              aria-label="Designer panels"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={railTab === 'build'}
+                onClick={() => setRailTab('build')}
+                className={`flex items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-medium transition-colors ${
+                  railTab === 'build'
+                    ? 'bg-background text-foreground shadow-sm'
+                    : 'text-muted-foreground hover:text-foreground'
+                }`}
+              >
+                <Palette className="h-3.5 w-3.5" /> Build
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={railTab === 'insights'}
+                onClick={() => setRailTab('insights')}
+                className={`flex items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-medium transition-colors ${
+                  railTab === 'insights'
+                    ? 'bg-background text-foreground shadow-sm'
+                    : 'text-muted-foreground hover:text-foreground'
+                }`}
+              >
+                <BarChart3 className="h-3.5 w-3.5" />
+                <span>Insights</span>
+                {editor.stats && editor.stats.perCrop.length > 0 && (
+                  <span className="rounded-full bg-primary/15 px-1.5 text-[10px] font-semibold tabular-nums text-primary">
+                    {editor.stats.perCrop.length}
+                  </span>
+                )}
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={railTab === 'starters'}
+                onClick={() => setRailTab('starters')}
+                className={`flex items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-medium transition-colors ${
+                  railTab === 'starters'
+                    ? 'bg-background text-foreground shadow-sm'
+                    : 'text-muted-foreground hover:text-foreground'
+                }`}
+              >
+                <LayoutGrid className="h-3.5 w-3.5" /> Starters
+              </button>
+            </div>
+
+            <div className="min-h-0 flex-1 space-y-3 overflow-y-auto pr-1">
+              {railTab === 'build' && (
+                <>
+                  <CropPalette editor={editor} />
+                  <AssetPalette editor={editor} />
+                  <SelectionPanel editor={editor} />
+                </>
+              )}
+              {railTab === 'insights' && (
+                <>
+                  <StatsPanel editor={editor} />
+                  <PairingsPanel editor={editor} />
+                  <GrowingSystemsPanel editor={editor} />
+                  <CampaignPanel
+                    runs={allRuns}
+                    seasons={seasons}
+                    rotationHint={currentRotationHint}
+                    rotationWarnings={rotationWarnings}
+                    onPreview={previewSeason}
+                    onSaveSeason={saveSeason}
+                    onStartNextPlan={startNextPlan}
+                  />
+                </>
+              )}
+              {railTab === 'starters' && (
+                <TemplatesCard editor={editor} />
+              )}
+            </div>
           </div>
         )}
       </div>

@@ -7,6 +7,8 @@ export interface Engine {
   camera: THREE.PerspectiveCamera;
   controls: CameraControls;
   canvas: HTMLCanvasElement;
+  /** True when backed by a software WebGL rasterizer (e.g. SwiftShader/llvmpipe). */
+  isSoftwareRenderer: boolean;
   addUpdate: (fn: (dt: number) => void) => void;
   removeUpdate: (fn: (dt: number) => void) => void;
   dispose: () => void;
@@ -52,8 +54,28 @@ export function createEngine(canvas: HTMLCanvasElement, theme: 'light' | 'dark')
     canvas,
     antialias: true,
     alpha: false,
+    powerPreference: 'high-performance',
   });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.04;
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+
+  let isSoftwareRenderer = false;
+  try {
+    const gl = renderer.getContext();
+    let rendererStr = String(gl.getParameter(gl.RENDERER) ?? '');
+    const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+    if (dbg) {
+      const unmasked = gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL);
+      if (unmasked) rendererStr += ` ${String(unmasked)}`;
+    }
+    isSoftwareRenderer = /swiftshader|llvmpipe|mesa offscreen|software/i.test(rendererStr);
+  } catch {
+    // non-fatal — assume hardware GPU
+  }
 
   // Initial size (caller should resize immediately after creation).
   const width = canvas.clientWidth || 1;
@@ -68,11 +90,14 @@ export function createEngine(canvas: HTMLCanvasElement, theme: 'light' | 'dark')
   scene.background = new THREE.Color(theme === 'dark' ? '#1a1f2e' : '#e8f4f8');
 
   // --- Lights -------------------------------------------------------------
-  // Ambient only. THE directional sun is owned by createSky() (time-driven);
-  // engine deliberately adds NO static directional so there is exactly one
-  // sun in the scene (night used to be blasted by a fixed white light here).
-  const ambientLight = new THREE.AmbientLight(0xffffff, 0.6);
+  // Ambient + subtle sky/earth hemisphere bounce only. THE directional sun is
+  // owned by createSky() (time-driven); engine deliberately adds NO static
+  // directional so there is exactly one sun in the scene.
+  const ambientLight = new THREE.AmbientLight(0xffffff, 0.45);
   scene.add(ambientLight);
+  const hemiLight = new THREE.HemisphereLight(0xcfe8ff, 0x6b563c, 0.35);
+  hemiLight.name = 'HemiBounce';
+  scene.add(hemiLight);
 
   // --- Controls -----------------------------------------------------------
   CameraControls.install({ THREE });
@@ -196,6 +221,7 @@ export function createEngine(canvas: HTMLCanvasElement, theme: 'light' | 'dark')
     camera,
     controls,
     canvas,
+    isSoftwareRenderer,
     addUpdate: (fn) => { updateFns.add(fn); },
     removeUpdate: (fn) => { updateFns.delete(fn); },
     dispose,

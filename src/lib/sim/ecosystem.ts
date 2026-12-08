@@ -10,7 +10,7 @@
 
 import type { Crop } from '@/types';
 import { uniform01 } from './rng';
-import { parseTargetCellKey, targetCellKey } from '@/lib/growingTargets';
+import { parseTargetCellKey } from '@/lib/growingTargets';
 import type { CellState, NeighborContext } from './types';
 
 const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
@@ -140,16 +140,6 @@ function parseCellKey(key: string): { x: number; y: number } | null {
   return Number.isSafeInteger(x) && Number.isSafeInteger(y) ? { x, y } : null;
 }
 
-const cellKey = (x: number, y: number) => `${x},${y}`;
-
-function relates(
-  crop: Crop | undefined,
-  other: Crop | undefined,
-  list: string[] | undefined,
-): boolean {
-  return !!(crop && other && other.slug && list?.includes(other.slug));
-}
-
 /** One O(cells × 24) pass over the planted grid. Matches on catalog slug
  * (the companions/antagonists lists hold slugs); crops without a slug
  * (custom) never relate. Asymmetric by design: A's lists decide — A liking
@@ -159,27 +149,75 @@ export function buildNeighborCache(
   cropOf: (id: number) => Crop | undefined,
 ): Record<string, NeighborContext> {
   const out: Record<string, NeighborContext> = {};
-  const positions = new Map<string, { x: number; y: number; cropId: number; target: ReturnType<typeof parseTargetCellKey>['target'] }>();
-  for (const key of Object.keys(cells)) {
-    const parsed = parseTargetCellKey(key);
-    const p = parseCellKey(parsed.localCellKey);
-    if (p) positions.set(key, { ...p, cropId: cells[key]!.cropId, target: parsed.target });
+  // Pre-build per-crop companion / antagonist Sets so each of the 24 neighbor
+  // checks is O(1) hash lookup instead of Array.includes linear scan.
+  const companionSets = new Map<number, Set<string>>();
+  const antagonistSets = new Map<number, Set<string>>();
+  const getCompanions = (crop: Crop | undefined): Set<string> | undefined => {
+    if (!crop?.companions?.length) return undefined;
+    let s = companionSets.get(crop.id);
+    if (!s) { s = new Set(crop.companions); companionSets.set(crop.id, s); }
+    return s;
+  };
+  const getAntagonists = (crop: Crop | undefined): Set<string> | undefined => {
+    if (!crop?.antagonists?.length) return undefined;
+    let s = antagonistSets.get(crop.id);
+    if (!s) { s = new Set(crop.antagonists); antagonistSets.set(crop.id, s); }
+    return s;
+  };
+
+  // Bucket positions by targetKey using integer-packed (x, y) coords so the
+  // 24-neighbor inner loop does ZERO string concatenation per neighbor!
+  interface PosEntry { key: string; x: number; y: number; cropId: number; targetKey: string }
+  const entries: PosEntry[] = [];
+  const gridsByTarget = new Map<string, Map<number, number>>();
+  const packXY = (x: number, y: number) => ((x + 32768) << 16) | ((y + 32768) & 0xffff);
+
+  for (const key in cells) {
+    const cell = cells[key]!;
+    let targetKey = 'floor';
+    let local = key;
+    if (key.includes('|')) {
+      const parsed = parseTargetCellKey(key);
+      targetKey = parsed.target.kind === 'floor' ? 'floor' : `${parsed.target.growingSpaceId}:${parsed.target.levelId}`;
+      local = parsed.localCellKey;
+    }
+    const p = parseCellKey(local);
+    if (!p) continue;
+    entries.push({ key, x: p.x, y: p.y, cropId: cell.cropId, targetKey });
+    let grid = gridsByTarget.get(targetKey);
+    if (!grid) {
+      grid = new Map();
+      gridsByTarget.set(targetKey, grid);
+    }
+    grid.set(packXY(p.x, p.y), cell.cropId);
   }
-  for (const [key, pos] of positions) {
+
+  for (let i = 0; i < entries.length; i++) {
+    const pos = entries[i]!;
+    const grid = gridsByTarget.get(pos.targetKey)!;
     const crop = cropOf(pos.cropId);
-    const ctx: NeighborContext = { companions: 0, antagonists: 0, sameCrop: 0 };
+    const compSet = getCompanions(crop);
+    const antSet = getAntagonists(crop);
+    let companions = 0;
+    let antagonists = 0;
+    let sameCrop = 0;
     for (let dx = -NEIGHBOR_RADIUS; dx <= NEIGHBOR_RADIUS; dx++) {
       for (let dy = -NEIGHBOR_RADIUS; dy <= NEIGHBOR_RADIUS; dy++) {
         if (dx === 0 && dy === 0) continue;
-        const other = positions.get(targetCellKey(pos.target, cellKey(pos.x + dx, pos.y + dy)));
-        if (!other) continue;
-        if (other.cropId === pos.cropId) ctx.sameCrop++;
-        const otherCrop = cropOf(other.cropId);
-        if (relates(crop, otherCrop, crop?.companions)) ctx.companions++;
-        if (relates(crop, otherCrop, crop?.antagonists)) ctx.antagonists++;
+        const otherCropId = grid.get(packXY(pos.x + dx, pos.y + dy));
+        if (otherCropId === undefined) continue;
+        if (otherCropId === pos.cropId) sameCrop++;
+        if (compSet || antSet) {
+          const otherSlug = cropOf(otherCropId)?.slug;
+          if (otherSlug) {
+            if (compSet?.has(otherSlug)) companions++;
+            if (antSet?.has(otherSlug)) antagonists++;
+          }
+        }
       }
     }
-    out[key] = ctx;
+    out[pos.key] = { companions, antagonists, sameCrop };
   }
   return out;
 }

@@ -37,12 +37,14 @@
  *    only cluttered the shoreline. `fruit-tree` renders a dedicated orchard tree.
  */
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { Environment, PlanState } from '@/types';
 import { parseKey } from '@/lib/plan';
 import { assetBySlug } from '@/data/assets';
 import { entries as structureEntries } from '@/creative/structures/registry';
 import { makeGrowLightTierMount, makeGrowBench, makeHydroChannel, makePlantRack } from '@/creative/structures/equipment';
 import { makeHydroRaftAsset } from '@/creative/structures/envEquipment';
+import { optimizeVoxelGeometry } from '@/three/voxelOptimize';
 
 export interface StructureGroup {
   /** Root objects added to the scene (one per linear cell / merged region). */
@@ -179,12 +181,99 @@ function contiguousRegions(keys: string[]): string[][] {
 // Template cache (shared geometry/materials)
 // ---------------------------------------------------------------------------
 
+interface InstancedTemplatePart {
+  geometry: THREE.BufferGeometry;
+  material: THREE.Material;
+  castShadow: boolean;
+  receiveShadow: boolean;
+}
+
 interface Template {
   obj: THREE.Object3D;
   /** Per-axis bbox size of the un-scaled template, in metres. */
   size: THREE.Vector3;
   /** Largest horizontal dimension of the un-scaled template, in metres. */
   sizeM: number;
+  /** Lazily built lossless greedy-meshed parts grouped by material for instancing. */
+  instancedParts?: InstancedTemplatePart[];
+}
+
+function materialSignature(mat: THREE.Material): string {
+  const m = mat as THREE.MeshLambertMaterial;
+  const col = m.color ? m.color.getHexString() : 'none';
+  return `${mat.type}|vc:${m.vertexColors ? 1 : 0}|tr:${mat.transparent ? 1 : 0}|op:${(m.opacity ?? 1).toFixed(2)}|dw:${m.depthWrite ? 1 : 0}|col:${col}|side:${m.side}`;
+}
+
+/**
+ * Flatten a cached structure template into one greedy-meshed BufferGeometry
+ * per distinct material so repeated structures (fences, trellises, irrigation
+ * lines, grow lights, trees, beds) render in 1-2 draw calls via InstancedMesh
+ * instead of hundreds of individual Object3D clones.
+ */
+function getInstancedParts(tpl: Template): InstancedTemplatePart[] {
+  if (tpl.instancedParts) return tpl.instancedParts;
+
+  tpl.obj.updateMatrixWorld(true);
+  const buckets = new Map<string, { material: THREE.Material; geos: THREE.BufferGeometry[]; opaque: boolean }>();
+
+  tpl.obj.traverse((child) => {
+    const mesh = child as THREE.Mesh;
+    if (!(mesh as unknown as { isMesh?: boolean }).isMesh) return;
+    const mat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+    if (!mat || !mesh.geometry) return;
+    const sig = materialSignature(mat);
+    let bucket = buckets.get(sig);
+    if (!bucket) {
+      bucket = { material: mat, geos: [], opaque: !mat.transparent };
+      buckets.set(sig, bucket);
+    }
+    const clone = mesh.geometry.clone();
+    clone.applyMatrix4(mesh.matrixWorld);
+    // Ensure consistent indexed form for safe mergeGeometries.
+    bucket.geos.push(clone);
+  });
+
+  const parts: InstancedTemplatePart[] = [];
+  for (const bucket of buckets.values()) {
+    if (bucket.geos.length === 0) continue;
+    // Separate indexed vs non-indexed cleanly before merging.
+    const indexed: THREE.BufferGeometry[] = [];
+    const nonIndexed: THREE.BufferGeometry[] = [];
+    for (const g of bucket.geos) {
+      if (g.getIndex()) indexed.push(g);
+      else nonIndexed.push(g);
+    }
+    for (const group of [indexed, nonIndexed]) {
+      if (group.length === 0) continue;
+      let merged = group.length === 1 ? group[0]! : mergeGeometries(group, false);
+      if (!merged) {
+        // Fallback: keep parts individually if attributes mismatch.
+        for (const g of group) {
+          const opt = bucket.opaque && g.getAttribute('color') ? optimizeVoxelGeometry(g) : g;
+          if (opt !== g) g.dispose();
+          parts.push({ geometry: opt, material: bucket.material, castShadow: bucket.opaque, receiveShadow: bucket.opaque });
+        }
+        continue;
+      }
+      for (let i = 1; i < group.length; i++) group[i]?.dispose();
+      if (bucket.opaque && merged.getAttribute('color')) {
+        const opt = optimizeVoxelGeometry(merged);
+        if (opt !== merged) {
+          merged.dispose();
+          merged = opt;
+        }
+      }
+      parts.push({
+        geometry: merged,
+        material: bucket.material,
+        castShadow: bucket.opaque,
+        receiveShadow: bucket.opaque,
+      });
+    }
+  }
+
+  tpl.instancedParts = parts;
+  return parts;
 }
 
 const templateCache = new Map<string, Template>();
@@ -251,13 +340,8 @@ export function buildStructures(plan: PlanState, scene: THREE.Scene): StructureG
   const cellM = plan.cellM;
   const offsetX = -(plan.widthM / 2);
   const offsetZ = -(plan.heightM / 2);
-  const roots: THREE.Group[] = [];
-
-  const placeRoot = (root: THREE.Object3D, cxWorld: number, czWorld: number, yWorld = 0): void => {
-    root.position.set(cxWorld, yWorld, czWorld);
-    scene.add(root);
-    roots.push(root as THREE.Group);
-  };
+  const roots: THREE.Object3D[] = [];
+  const dummy = new THREE.Object3D();
 
   // Index ground cells by mapped slug in ONE pass (order-independent).
   const keysBySlug = new Map<string, string[]>();
@@ -278,6 +362,7 @@ export function buildStructures(plan: PlanState, scene: THREE.Scene): StructureG
     if (!tpl) continue;
 
     const scaleBase = resolveTargetSizeM(slug, mapping) / tpl.sizeM;
+    const placements: Array<{ x: number; y: number; z: number; rotY: number; scale: number }> = [];
 
     if (mapping.linear) {
       // Connective per-cell placement — segments must visually tile.
@@ -285,13 +370,10 @@ export function buildStructures(plan: PlanState, scene: THREE.Scene): StructureG
         const [cx, cz] = parseKey(key);
         const wx = cx * cellM + cellM / 2 + offsetX;
         const wz = cz * cellM + cellM / 2 + offsetZ;
-        const inst = tpl.obj.clone();
-        inst.scale.setScalar(scaleBase);
-        if (ROTATED_SLUGS.has(slug) && slug !== 'gate') {
-          // Deterministic quarter-turn variety; gates stay aligned to paths.
-          inst.rotation.y = (hashCell(cx, cz) % 4) * (Math.PI / 2);
-        }
-        placeRoot(inst, wx, wz, mapping.yOffsetM);
+        const rotY = ROTATED_SLUGS.has(slug) && slug !== 'gate'
+          ? (hashCell(cx, cz) % 4) * (Math.PI / 2)
+          : 0;
+        placements.push({ x: wx, y: mapping.yOffsetM ?? 0, z: wz, rotY, scale: scaleBase });
       }
     } else {
       // ONE instance per contiguous region, centred on the region's bbox.
@@ -306,22 +388,14 @@ export function buildStructures(plan: PlanState, scene: THREE.Scene): StructureG
         }
         const wx = ((minCx + maxCx + 1) / 2) * cellM + offsetX;
         const wz = ((minCz + maxCz + 1) / 2) * cellM + offsetZ;
-        const inst = tpl.obj.clone();
-        // Shrink-to-fit: scaleBase ignores the painted region's actual size,
-        // so a small painting of a big structure would overflow. Shrink only
-        // (never grow above the record-derived size — keeps voxel density
-        // crisp), floored at MIN_FIT_SCALE.
         const regionW = (maxCx - minCx + 1) * cellM;
         const regionH = (maxCz - minCz + 1) * cellM;
         const fit = Math.min(
           1,
           regionW / (tpl.size.x * scaleBase),
-          regionH / (tpl.size.z * scaleBase)
+          regionH / (tpl.size.z * scaleBase),
         );
         const scale = scaleBase * Math.max(fit, MIN_FIT_SCALE);
-        inst.scale.setScalar(scale);
-        // Clamp the centre so the scaled bbox stays on the platform. If the
-        // instance is wider than the plot itself, centre it instead.
         const halfX = (tpl.size.x * scale) / 2;
         const halfZ = (tpl.size.z * scale) / 2;
         const px = 2 * halfX >= plan.widthM
@@ -330,9 +404,37 @@ export function buildStructures(plan: PlanState, scene: THREE.Scene): StructureG
         const pz = 2 * halfZ >= plan.heightM
           ? offsetZ + plan.heightM / 2
           : Math.min(Math.max(wz, offsetZ + halfZ), -offsetZ - halfZ);
-        placeRoot(inst, px, pz, mapping.yOffsetM);
+        placements.push({ x: px, y: mapping.yOffsetM ?? 0, z: pz, rotY: 0, scale });
       }
     }
+
+    if (placements.length === 0) continue;
+
+    // Emit ONE InstancedMesh per material part for all placements of this slug:
+    // collapses 800+ fence/trellis/irrigation draw calls down to 1 draw call per slug,
+    // and uses lossless greedy-meshed geometry even for single structures!
+    const parts = getInstancedParts(tpl);
+    const holder = new THREE.Group();
+    holder.name = `struct-inst:${slug}`;
+    const castShadow = !(mapping.linear && slug === 'irrigation-line') && placements.length < 400;
+    for (const part of parts) {
+      const im = new THREE.InstancedMesh(part.geometry, part.material, placements.length);
+      im.castShadow = part.castShadow && castShadow;
+      im.receiveShadow = part.receiveShadow;
+      im.frustumCulled = false;
+      for (let i = 0; i < placements.length; i++) {
+        const p = placements[i]!;
+        dummy.position.set(p.x, p.y, p.z);
+        dummy.rotation.set(0, p.rotY, 0);
+        dummy.scale.setScalar(p.scale);
+        dummy.updateMatrix();
+        im.setMatrixAt(i, dummy.matrix);
+      }
+      im.instanceMatrix.needsUpdate = true;
+      holder.add(im);
+    }
+    scene.add(holder);
+    roots.push(holder);
   }
 
   // 'pond' is intentionally not placed here — the terrain pond tile from
@@ -437,8 +539,13 @@ export function updateStructures(batches: StructureGroup[], plan: PlanState, sce
 export function disposeStructures(batches: StructureGroup[]): void {
   for (const batch of batches) {
     for (const root of batch.roots) {
-      // Clones share geometry/materials with the cached templates, so we only
-      // detach them from the scene.
+      // Detach from scene; free GPU instance buffers on InstancedMesh wrappers
+      // while keeping cached template geometries/materials alive.
+      root.traverse((child) => {
+        if ((child as THREE.InstancedMesh).isInstancedMesh) {
+          (child as THREE.InstancedMesh).dispose();
+        }
+      });
       root.removeFromParent();
     }
     batch.roots.length = 0;
