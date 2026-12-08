@@ -57,7 +57,9 @@ const curCrease = mixColor(curField, curCrest, 0.55);
 // painted-room + door hardware tones
 const railTrim = mixColor(T.paintTrim, PALETTE.wool, 0.35);
 const outletPlate = mixColor(PALETTE.woolWhite, PALETTE.cream, 0.35);
-const zipperTrack = mixColor(PALETTE.metal, PALETTE.white, 0.45);
+// W2-R8: the zipper column was the loudest object in the widened mouth —
+// two palette steps down so the light event frames it, not the reverse
+const zipperTrack = mixColor(PALETTE.metal, PALETTE.white, 0.08);
 const pipeBright = mixColor(PALETTE.metal, PALETTE.white, 0.2);
 
 /** Push one block on a wall sheet: `axis` is the fixed wall normal, `off`
@@ -395,7 +397,9 @@ export function makeTentShell(spec: ShellSpec): THREE.Object3D {
     let roofRowIx = 0;
     for (let pz = 0; pz <= roofSpanZ; pz += roofStep, roofRowIx++) {
       const mid = roofSpanZ > 0 ? pz / roofSpanZ : 0; // 0 rear → 1 front
-      const sag = Math.sin(mid * Math.PI) * 0.1; // subtle dish, no grout slivers
+      // W2-R7: real sag between the rails — the flat-lid mass read persisted
+      // through three rounds of marks; a 0.7-voxel dish breaks the top third
+      const sag = Math.sin(mid * Math.PI) * 0.7;
       const isRib = roofRowIx % 3 === 1 && pz > 0 && pz < roofSpanZ - roofStep * 0.5;
       for (let px = 0; px <= roofSpanX; px += roofStep) {
         let c: number;
@@ -517,7 +521,11 @@ export function makeTentShell(spec: ShellSpec): THREE.Object3D {
     // family on a bright steel rail segment, grounded hem weights, and a
     // warm glowing slit at its open edge.
     const mX0 = -hx + 3.4;
-    const mX1 = hx - 2.6;
+    // W2-R7: the curtain owned 80% of the mouth — the diorama camera could
+    // see only a 1.6-voxel sliver of floor (a center probe cube rendered
+    // 4 px). 65% keeps the fabric-first silhouette while opening the east
+    // half where the grow story lives.
+    const mX1 = hx - 6.5;
     const mCols = Math.max(3, Math.round((mX1 - mX0) / 1.5));
     const mSp = (mX1 - mX0) / mCols;
     for (let i = 0; i < mCols; i++) {
@@ -750,7 +758,10 @@ export function makeIndoorShell(spec: ShellSpec): THREE.Object3D {
   const floorTop = floorY + floorS / 2;
   // wainscot shifted warm (toward cream) so it reads as painted plaster,
   // never swampy olive
-  const localPaintLower = mixColor(T.paintLower, PALETTE.cream, 0.28);
+  // W2-R8: the room walls 2 palette steps darker at the shell source — the
+  // mood lives in the walls (60% of the frame); five rounds of floor dims
+  // never touched them (W2-CRIT-R7 class V)
+  const localPaintLower = mixColor(mixColor(T.paintLower, PALETTE.cream, 0.28), PALETTE.black, 0.45);
   // wall face ≈ st*1.03..1.10 out from the wall centerline (proud rows);
   // hung hardware multiplies st so it stands clearly proud at every size
   const faceZ = -hz + st * 1.1; // back wall plaster face
@@ -776,7 +787,7 @@ export function makeIndoorShell(spec: ShellSpec): THREE.Object3D {
       c = railTrim; // chair rail
       proud = 1.14;
     } else {
-      c = T.paintUpper;
+      c = mixColor(T.paintUpper, PALETTE.black, 0.3); // W2-R8/R9 wall step
       const joint = Math.abs(along - Math.round(along / 8) * 8) < 0.75;
       if (joint) c = mixColor(c, PALETTE.black, 0.09); // plaster board joint
     }

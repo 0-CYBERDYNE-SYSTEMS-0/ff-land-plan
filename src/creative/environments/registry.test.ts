@@ -151,7 +151,12 @@ describe('environment diorama composition (registry)', () => {
       (child) =>
         child.name === 'crop' && Math.abs(child.position.x) > 10 && child.position.y * VOXEL_M > 0.5,
     );
-    expect(benchCrops.length, 'elevated bench crops found').toBe(4);
+    // W2 renegotiation (orchestrator, deliberate): the greenhouse bench wave
+    // needs interior mass — the exact-4 pin froze the benches at speck
+    // density. Bounds replace the equality; the seating band (±0.12 m) below
+    // is the actual craft gate.
+    expect(benchCrops.length, 'elevated bench crops found').toBeGreaterThanOrEqual(4);
+    expect(benchCrops.length, 'elevated bench crops found').toBeLessThanOrEqual(8);
     for (const crop of benchCrops) {
       const baseM = boxOf(crop).min.y * VOXEL_M;
       const liftM = baseM - benchTopM;

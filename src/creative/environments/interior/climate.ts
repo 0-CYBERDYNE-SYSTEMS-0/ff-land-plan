@@ -477,13 +477,17 @@ export function makeFabricPot({ size = 1 }: { size?: number } = {}): THREE.Objec
   const feltTone = (ang: number, y: number): number => {
     const l = Math.sin(ang);
     let c: number;
-    if (l > 0.22) c = rand() < 0.06 ? feltMid : feltLit;
-    else if (l < -0.22) c = rand() < 0.06 ? feltMid : feltDark;
+    // W2: speckle lives ONLY in the upper-body transition band — below
+    // mid-body the full-body dither read as dithered rubble at diorama
+    // scale (W2-CRIT-R2, tent hero pot + hoophouse anchor pot)
+    const dither = y > H * 0.45;
+    if (l > 0.22) c = dither && rand() < 0.06 ? feltMid : feltLit;
+    else if (l < -0.22) c = dither && rand() < 0.06 ? feltMid : feltDark;
     else {
       // smooth lit→shaded gradient across the transition band (sparse
       // speckle, never a checkerboard)
       c = mixColor(feltLit, feltDark, ((0.22 - l) / 0.44) * 0.85);
-      if (rand() < 0.18) c = feltMid;
+      if (dither && rand() < 0.18) c = feltMid;
     }
     if (y < 1.0) {
       // base darkening is angularly weighted: deepest under the drip

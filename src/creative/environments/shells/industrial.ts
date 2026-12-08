@@ -43,9 +43,12 @@ const plywoodDark = mixColor(PALETTE.woodDark, PALETTE.potato, 0.35);
 // Field tones sit ~10% lighter than the old panelDark-centered mixes (which
 // crushed to black at distance) and every 5th row breaks lighter so the
 // cladding reads as metal panels with girt seams, not voids.
-const whFieldA = mixColor(T.panelDark, PALETTE.metal, 0.32);
-const whFieldB = mixColor(T.panelDark, PALETTE.iron, 0.42);
-const whFieldC = mixColor(T.panelDark, PALETTE.black, 0.05);
+// W2-R8: the wall field 2 palette steps darker — five rounds of scene-side
+// dims never moved the shell walls (the mood lives in the walls); unit
+// re-judged with the family
+const whFieldA = mixColor(mixColor(T.panelDark, PALETTE.metal, 0.32), PALETTE.black, 0.45);
+const whFieldB = mixColor(mixColor(T.panelDark, PALETTE.iron, 0.42), PALETTE.black, 0.45);
+const whFieldC = mixColor(mixColor(T.panelDark, PALETTE.black, 0.05), PALETTE.black, 0.45);
 const whGirt = mixColor(PALETTE.iron, PALETTE.metal, 0.5);
 const whWainscot = mixColor(PALETTE.ironDark, PALETTE.black, 0.12);
 const whWainscotRib = mixColor(PALETTE.iron, PALETTE.ironDark, 0.45);
@@ -187,11 +190,14 @@ export function makeWarehouseShell(spec: ShellSpec): THREE.Object3D {
   }
 
   // roof trusses spanning X at intervals — bottom tie + top chord + king
-  // posts + alternating diagonal web members, NO ceiling
-  const trussStep = Math.max(14, Math.round(dV / 5));
+  // posts + alternating diagonal web members, NO ceiling. W2: FEWER members,
+  // one tone lighter, tight to the ceiling — the old chunky two-tone grid
+  // caged the rack canyons from the hero angle (W2-CRIT-R2 shell item)
+  const trussStep = Math.max(18, Math.round(dV / 4));
+  const tieTone = mixColor(T.galvDark, PALETTE.metal, 0.3);
   for (let z = -hz + trussStep; z < hz - 4; z += trussStep) {
     for (let x = -hx + 3; x <= hx - 3; x += 2.4)
-      solid.push({ x, y: tieY, z, s: 2.4, color: T.galvDark }); // bottom tie
+      solid.push({ x, y: tieY, z, s: 2.0, color: tieTone }); // bottom tie
     for (let x = -hx + 6; x <= hx - 6; x += 3)
       solid.push({ x, y: chordY, z, s: 1.8, color: mixColor(PALETTE.metal, PALETTE.metalDark, 0.4) }); // top chord
     for (const px of [-hx * 0.5, 0, hx * 0.5])
@@ -209,11 +215,24 @@ export function makeWarehouseShell(spec: ShellSpec): THREE.Object3D {
     }
   }
 
-  // purlins across the trusses (Z runs) carry the skylight strips
+  // purlins across the trusses (Z runs) carry the skylight strips —
+  // W2: two lines, lighter, so the racks own the silhouette
   if (Math.min(wV, dV) >= 12)
-    for (const px of [-hx * 0.62, -hx * 0.21, hx * 0.21, hx * 0.62])
+    for (const px of [-hx * 0.45, hx * 0.45])
       for (let z = -hz + 3; z <= hz - 3; z += 2.2)
-        solid.push({ x: px, y: chordY + 1, z, s: 1.5, color: T.galvDark });
+        solid.push({ x: px, y: chordY + 1, z, s: 1.3, color: tieTone });
+
+  // W2: ONE identified main trunk over the canyons with diffuser stubs —
+  // the services read as a system instead of unexplained beams
+  if (Math.min(wV, dV) >= 24) {
+    const trunkY = tieY + (chordY - tieY) * 0.55;
+    const trunkTone = mixColor(T.galvDark, PALETTE.metal, 0.25);
+    for (let x = -hx + 6; x <= hx - 6; x += 1.6)
+      solid.push({ x, y: trunkY, z: 0, s: 1.7, color: trunkTone });
+    for (let dx = -hx * 0.55; dx <= hx * 0.55 + 0.01; dx += hx * 0.36)
+      for (let y = trunkY - 0.9; y >= trunkY - 2.3; y -= 0.7)
+        solid.push({ x: dx, y, z: 0, s: 1.1, color: T.pipeBlack });
+  }
 
   // translucent skylight strips in the truss bays — continuous sheets (sizes
   // overlap the step) so the roof reads glazed, not perforated
@@ -449,10 +468,14 @@ export function makeContainerShell(spec: ShellSpec): THREE.Object3D {
   // plane as the rail cubes — a replacement tone, never coplanar geometry)
   const isPocket = (along: number, iy: number): boolean =>
     iy < 2 && (along >= -hx + 4 && along <= -hx + 9 || along >= -hx + 12 && along <= -hx + 17);
+  // W2-R7: pure-black pockets read as holes — every 3rd row picks up a
+  // steel tone so the slots read as recessed steel, not holes
+  const pocketTone = (iy: number): number =>
+    iy % 2 === 0 ? PALETTE.metalDark : PALETTE.black;
   const wallTone = (c: CorrCol, iy: number, along: number): number =>
-    isPocket(along, iy) ? PALETTE.black : sheetTone(c, iy);
+    isPocket(along, iy) ? pocketTone(iy) : sheetTone(c, iy);
   const pocketRailTone = (_c: CorrCol, iy: number, along: number): number =>
-    isPocket(along, iy) ? PALETTE.black : cortenRail;
+    isPocket(along, iy) ? pocketTone(iy) : cortenRail;
 
   // far (-Z) long wall (carries the pockets) + far (-X) short end
   corrWall(wallCols, 'x', -hz + st / 2, -1, wallTone, pocketRailTone);

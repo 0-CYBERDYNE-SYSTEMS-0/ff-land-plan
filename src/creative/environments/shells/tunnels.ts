@@ -119,7 +119,12 @@ export function makeHoophouseShell(spec: ShellSpec): THREE.Object3D {
   const filmTint = (x: number, foldW: number): number => {
     let c = filmBase;
     const u = x / Math.max(1, hx);
-    if (u > 0) c = mixColor(c, PALETTE.sand, 0.05 + 0.17 * u);
+    if (u > 0) {
+      // W2: visible amber catch on the low-sun flank — the 0.17 sand cap
+      // read as overcast-grey at diorama distance (W2-CRIT-R2 hoophouse)
+      c = mixColor(c, PALETTE.sand, 0.08 + 0.24 * u);
+      if (u > 0.6) c = mixColor(c, PALETTE.flowerYellow, (u - 0.6) * 0.5);
+    }
     else c = mixColor(c, PALETTE.glassDim, 0.05 + 0.14 * -u);
     if (Math.abs(x) < 3) c = mixColor(c, PALETTE.white, 0.18 * (1 - Math.abs(x) / 3));
     if (foldW > 0) c = mixColor(c, T.filmRoll, foldW);

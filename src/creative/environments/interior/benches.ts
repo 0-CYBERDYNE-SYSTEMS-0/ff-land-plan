@@ -64,11 +64,14 @@ const linerLip = mixColor(PALETTE.charcoal, PALETTE.stoneLight, 0.42);
 const linerRib = mixColor(PALETTE.charcoal, PALETTE.stoneLight, 0.24);
 const linerRecess = mixColor(PALETTE.black, PALETTE.charcoal, 0.28);
 
-/** Ebb-and-flood water ramp stops — deep centre → rim, smooth and spatial. */
-const fwDeep = mixColor(PALETTE.waterDeep, PALETTE.black, 0.3);
-const fwMid = mixColor(PALETTE.waterDeep, PALETTE.water, 0.45);
-const fwEdge = PALETTE.water;
-const fwRim = mixColor(PALETTE.water, T.waterEdge, 0.6);
+/** Ebb-and-flood water ramp stops — deep centre → rim, smooth and spatial.
+ *  W2: desaturated ~30% toward a neutral gray-green — the saturated azure
+ *  popped harder than any light source in the rooms it furnished
+ *  (W2-CRIT-R1/R2/R3, three-round ask). */
+const fwDeep = mixColor(mixColor(PALETTE.waterDeep, PALETTE.black, 0.3), PALETTE.gravel, 0.3);
+const fwMid = mixColor(mixColor(PALETTE.waterDeep, PALETTE.water, 0.45), PALETTE.gravel, 0.3);
+const fwEdge = mixColor(PALETTE.water, PALETTE.gravel, 0.3);
+const fwRim = mixColor(mixColor(PALETTE.water, T.waterEdge, 0.6), PALETTE.gravel, 0.3);
 
 /** Continuous multi-stop colour ramp (smoothstep between stops). */
 function rampColor(t: number, stops: Array<[number, number]>): number {

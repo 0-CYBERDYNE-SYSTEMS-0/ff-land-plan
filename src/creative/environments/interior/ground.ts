@@ -721,7 +721,9 @@ function mylarPlate({ rand, solid, wV, dV, st, topY }: PlateCtx): void {
 
 export type FloorStyle = 'soil' | 'concrete' | 'gravel' | 'mylar';
 
-export function makeFloorPlate({ wM, dM, style }: { wM: number; dM: number; style: FloorStyle }): THREE.Object3D {
+export function makeFloorPlate(
+  { wM, dM, style, dim = 0 }: { wM: number; dM: number; style: FloorStyle; dim?: number },
+): THREE.Object3D {
   const seeds: Record<FloorStyle, number> = { soil: 7101, concrete: 7102, gravel: 7103, mylar: 7104 };
   const rand = rng(seeds[style]);
   const solid: Voxel[] = [];
@@ -743,6 +745,10 @@ export function makeFloorPlate({ wM, dM, style }: { wM: number; dM: number; styl
       mylarPlate(ctx);
       break;
   }
+  // W2: optional ambient dim — baked INTO the plate tones (plates-on-plates
+  // read as stains; the tone itself must carry the shadow, W2-CRIT-R5)
+  if (dim > 0)
+    for (const v of solid) v.color = mixColor(v.color, PALETTE.black, Math.min(0.5, dim));
   return solidMesh(solid);
 }
 

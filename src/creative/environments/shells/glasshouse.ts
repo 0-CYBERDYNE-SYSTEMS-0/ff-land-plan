@@ -339,7 +339,10 @@ export function makeGreenhouseShell(spec: ShellSpec): THREE.Object3D {
     const flapX1 = Math.max(flapX0 + st, hx * 0.45);
     const flapCols = Math.max(2, Math.ceil((flapX1 - flapX0) / st));
     const flapDx = (flapX1 - flapX0) / flapCols;
-    const flapLift = 2.2;
+    // W2: 0.9 not 2.2 — a 2.2-voxel propped plane read as grey slabs lying
+    // ON the ridge at diorama distance (W2-CRIT-R1/R2 shell item); a 0.9
+    // crack keeps the vent read without the hovering slab
+    const flapLift = 0.9;
     // the flap plane tilts up toward the lifted (eave-side) edge; its
     // ridge-side edge slots into the opening line just above the glazing bar
     const flapY = (x: number): number => barMid(x) + 0.8 + flapLift * ((x - flapX0) / (flapX1 - flapX0));
@@ -362,7 +365,9 @@ export function makeGreenhouseShell(spec: ShellSpec): THREE.Object3D {
           });
       }
       // flap panes carry ONE flat tone: no per-column jitter inside the bays
-      const flapTone = mixColor(T.glassPane, PALETTE.glassDim, 0.15);
+      // W2-R8: the light-light multiply never moved a pixel (three zero-px
+      // claims) — re-keyed toward IRON, 2+ dark palette steps
+      const flapTone = mixColor(T.glassPane, PALETTE.ironDark, 0.55);
       for (let ic = 0; ic < flapCols; ic++) {
         const x = flapX0 + (ic + 0.5) * flapDx;
         for (let izb = 0; izb < nzb; izb++) {
@@ -619,7 +624,9 @@ export function makeGreenhouseShell(spec: ShellSpec): THREE.Object3D {
 
   return group([
     solidMesh(solid),
-    tintedPaneMesh(glass, 0.4), // vertex colors carry hue (sheen + warm halo)
+    // W2-R5: 0.4 -> 0.3 — the through-glass fog buried three interiors
+    // (W2-CRIT-R2/R3 class G); unit re-checked with the family
+    tintedPaneMesh(glass, 0.3), // vertex colors carry hue (sheen + warm halo)
     tintedPaneMesh(veil, 0.42), // visible cool glazing on the open bays
     glowMesh(glow),
   ]);
