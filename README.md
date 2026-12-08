@@ -4,7 +4,7 @@
 
 # FarmFriend Land Plan
 
-Draw the beds the way they sit on the ground. The plan stays on your computer.
+FarmFriend is a farm planner and simulator for gardens and small farms. Draw the beds the way they sit on the ground. The plan stays on your computer.
 
 ![Plot Designer, with North Meadow open. The header says 18 m by 12 m, 25 cm cells.](docs/readme/plot-designer.png)
 
@@ -29,7 +29,7 @@ You need [Node.js](https://nodejs.org) 20 or newer.
 ```sh
 git clone https://github.com/0-CYBERDYNE-SYSTEMS-0/ff-land-plan.git
 cd ff-land-plan
-npm install
+npm ci
 npm run dev
 ```
 
@@ -54,7 +54,7 @@ The notes below are the developer contract. They are not the farmer guide.
 ## Stack
 
 
-- **React 18** + **TypeScript** + **Vite 5**
+- **React 19** + **TypeScript** + **Vite 8**
 - **Tailwind CSS 3** (Plus Jakarta Sans + JetBrains Mono)
 - **Wouter** — lightweight client-side router (hash mode)
 - **TanStack Query v5** — data fetching & cache
@@ -172,11 +172,39 @@ assumption: assigning a cell's crop posts to `/api/farms/:id/cells` with
 `{ id, cropId }`, since the table defines only GET/POST on that collection.
 Sim runs (`src/lib/sim/`) are deterministic engine runs over a forked plan:
 `POST /sim-runs` takes a `CreateSimRunInput` (farm, dates, scenario,
-interventions — never a full plan) and the server composes + replays the run,
+interventions, optional `cropModelVersion` — never a full plan) and the server
+composes + replays the run,
 returning a `RunRecord` (config + frozen daily env series + summary; per-tick
 state is never stored — replay rebuilds it). `PUT /sim-runs/:id` accepts the
 complete frozen record to persist a management fork or its small cached
 ensemble result without recomposing weather or reading the current plan.
+The returned and persisted `RunRecord.config` must round-trip `cropModelVersion`
+and `modelInputs` without dropping or rewriting them. `cropModelVersion` names
+the crop equations (`crop-model-v1` or `crop-model-v2`; it is absent on older
+records). `modelInputs.model` is a separate schema tag: `run-inputs-v1` freezes
+the crop records and soil fields used by v1, while `run-inputs-v2` also carries
+`parameterSetVersion`, per-crop parameters and explicit qualification status.
+Current v2 replay requires `parameterSetVersion: 'crop-parameters-v3'`, which
+freezes source-supported sowing/transplant event choices and initial above-ground
+dry matter. `RunConfig.cropStartEvents` is keyed by canonical `targetCellKey`;
+its event is associated with the date in `basePlan.plantedAt`, and v2 plant
+interventions carry their own `startEvent`. A `crop-parameters-v2` record is
+unsupported and preserves its stored summary because it lacks those frozen
+inputs. Direct-sown v2 crops currently begin thermal accumulation, light-driven
+production, and root-zone transpiration on the sowing date; emergence delay,
+seed reserves, and emergence-dependent canopy are not modeled, so this behavior
+is qualified and unvalidated. The shape tag does not choose the equations. Complete v1 inputs on an older
+record with no `cropModelVersion` retain v1 replay semantics; a missing model
+version plus missing frozen inputs, or an unknown version, must preserve the
+stored summary and must not be replayed from the current catalog or caller
+context. `CreateSimRunInput.cropModelVersion` accepts `crop-model-v1` and
+`crop-model-v2`; omission keeps ordinary local run creation on v1, while an
+explicit v2 request freezes `run-inputs-v2` with
+`parameterSetVersion: 'crop-parameters-v3'`. Selecting v2 does not qualify a
+crop run: incomplete or out-of-domain v2 inputs are
+unsupported and preserve their stored summary; complete v2 inputs remain
+qualified and expose their assumptions rather than being represented as
+zero-valued estimates.
 Campaign mode stores season summaries separately: `GET /farms/:id/seasons` lists a farm's seasons,
 `PUT /seasons/:id` upserts a complete `SeasonRecord`, and `DELETE /seasons/:id` removes it.
 Local-first remains the default — with the variable unset or empty, the local store plus live
@@ -187,7 +215,7 @@ Open-Meteo weather (`src/lib/localApi.ts`) stays exactly as before.
 Requires Node 20+.
 
 ```bash
-npm install
+npm ci
 npm run dev
 ```
 
@@ -207,6 +235,20 @@ npm run preview
 ```
 
 Build artifacts land in `dist/`. The legacy build drop is preserved at `../ff-voxel-twin-legacy/` for reference.
+
+### GitHub Pages
+
+The repository-project deployment uses `/ff-land-plan/` as Vite's base path:
+
+```bash
+npm run build:pages
+npm run preview:pages
+```
+
+`npm run test:e2e` builds that production variant, serves it under the project path,
+and runs the Playwright smoke check. The Pages workflow is manual-only; its
+`deploy_to_pages` input defaults to false. Pages must be enabled separately in
+repository settings, and deployment requires an explicit approved workflow run.
 
 ## Smoke-testing (headless)
 

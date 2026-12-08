@@ -1,9 +1,11 @@
 import { X } from 'lucide-react';
-import { SCENARIOS } from '@/lib/growth';
+import { SCENARIOS } from '@/lib/scenario-params';
 import { TIMELINE_ENABLED } from '@/lib/featureFlags';
 import type { ScenarioType, WeatherCurrent } from '@/types';
 import type { ComparisonMetric, DailyEnvironment, EnsembleBand, EnvSourceTag, Intervention, RunComparison, RunEnsembleResult } from '@/lib/sim';
+import { yieldMassUnit } from '@/lib/sim';
 import type { ApplyInterventionResult, CellDiagnosticRow, SimRunTimeline } from '@/hooks/useSimRun';
+import type { RunModelSupport } from '@/lib/sim/model-inputs';
 import { cn } from '@/lib/utils';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Slider } from '@/components/ui/slider';
@@ -18,6 +20,8 @@ export interface CropProgressRow {
   targetKey?: string;
   targetLabel?: string;
   stage: number;
+  /** False when the run has only an endpoint and no sourced intermediate stage map. */
+  stageAvailable?: boolean;
   pct: number;
   stress: number;
 }
@@ -58,7 +62,8 @@ const TAG_TITLE: Record<EnvSourceTag, string> = {
   default: 'Built-in documented fallback (no site data)',
 };
 
-function SourceTag({ tag }: { tag: EnvSourceTag }) {
+function SourceTag({ tag }: { tag: EnvSourceTag | null }) {
+  if (tag === null) return null;
   return (
     <span
       title={TAG_TITLE[tag]}
@@ -263,6 +268,7 @@ export interface SimDrawerProps {
   cropProgress: CropProgressRow[];
   // --- Run transport (RunInspector, spec §3.3) — all presentational ---
   runLabel?: string;
+  runModelSupport?: RunModelSupport;
   runTimeline?: SimRunTimeline;
   runPlaying?: boolean;
   runEnded?: boolean;
@@ -322,16 +328,18 @@ function DiagnosticsPanel({ diag }: { diag: CellDiagnosticRow }) {
       <div className="font-medium text-foreground">{diag.cropName} · {diag.targetLabel} — drivers today</div>
       <ul className="mt-1 space-y-0.5 text-muted-foreground">
         <li>
-          GDD {r1(diag.gddAccumC)} / {r1(diag.gddRequiredC)} °C·day ({gddPct}%)
-          · +{r1(diag.todayGddC)} today
+          {diag.gddLabel} {r1(diag.gddAccumC)} / {r1(diag.gddRequiredC)} °C·day ({gddPct}%)
+          · +{diag.todayGddC === null ? '—' : r1(diag.todayGddC)} today
           <SourceTag tag={diag.sources.temp} />
         </li>
         <li>
-          bucket {r1(diag.bucketMm)} / {r1(diag.awcCapMm)} mm
-          · AWC {diag.awcMmPerCm} mm/cm × {diag.rootDepthCm} cm ({Math.round(diag.moistureFrac * 100)}%)
+          {diag.bucketMm === null || diag.awcCapMm === null || diag.awcMmPerCm === null
+            || diag.rootDepthCm === null || diag.moistureFrac === null
+            ? 'root-zone storage unavailable'
+            : <>bucket {r1(diag.bucketMm)} / {r1(diag.awcCapMm)} mm · AWC {diag.awcMmPerCm} mm/cm × {diag.rootDepthCm} cm ({Math.round(diag.moistureFrac * 100)}%)</>}
         </li>
         <li>
-          ET0 {r1(diag.todayEtMm)} mm
+          ET0 {diag.todayEtMm === null ? '—' : r1(diag.todayEtMm)} mm
           <SourceTag tag={diag.sources.eto} />
           · rain source
           <SourceTag tag={diag.sources.precip} />
@@ -339,17 +347,17 @@ function DiagnosticsPanel({ diag }: { diag: CellDiagnosticRow }) {
         <li>nitrogen {r1(diag.nitrogenKgHa)} kg/ha</li>
         {s.heat > 0 && (
           <li className="text-amber-600">
-            heat stress {r1(s.heat)} · tMax {r1(diag.todayTMaxC)} °C &gt; max {diag.cropMaxTempC} °C
+            heat stress {r1(s.heat)} · tMax {diag.todayTMaxC === null ? '—' : r1(diag.todayTMaxC)} °C &gt; max {diag.cropMaxTempC} °C
           </li>
         )}
         {s.cold > 0 && (
           <li className="text-sky-600">
-            cold stress {r1(s.cold)} · tMin {r1(diag.todayTMinC)} °C &lt; min {diag.cropMinTempC} °C
+            cold stress {r1(s.cold)} · tMin {diag.todayTMinC === null ? '—' : r1(diag.todayTMinC)} °C &lt; min {diag.cropMinTempC} °C
           </li>
         )}
         {s.water > 0 && (
           <li className="text-amber-600">
-            water stress {r1(s.water)} · bucket {Math.round(diag.moistureFrac * 100)}% full
+            water stress {r1(s.water)} · bucket {diag.moistureFrac === null ? 'unavailable' : `${Math.round(diag.moistureFrac * 100)}% full`}
           </li>
         )}
         {s.nitrogen > 0 && <li className="text-amber-600">nitrogen stress {r1(s.nitrogen)}</li>}
@@ -382,6 +390,7 @@ export function SimDrawer({
   climateBaseline,
   cropProgress,
   runLabel,
+  runModelSupport,
   runTimeline,
   runPlaying,
   runEnded,
@@ -417,6 +426,12 @@ export function SimDrawer({
   };
 
   const days = Math.max(1, runTimeline?.days ?? 1);
+  const runTransportAvailable = runModelSupport?.canReplay !== false;
+  const comparisonYieldUnit = yieldMassUnit(runComparison?.yieldBasis);
+  const comparisonYieldLabel = comparisonYieldUnit === 'kg DM' ? 'Harvestable dry matter' : 'Yield';
+  const cropModelLabel = runModelSupport?.model === 'crop-model-v2' ? 'v2'
+    : runModelSupport?.model === 'crop-model-v3' ? 'v3'
+      : runModelSupport?.model === 'crop-model-v4' ? 'v4' : undefined;
   const eventDots = (runTimeline?.events ?? []).filter(
     (e) => e.kind === 'stress-onset' || e.kind === 'harvest-ready',
   );
@@ -458,6 +473,29 @@ export function SimDrawer({
             : 'pointer-events-none translate-x-full max-xl:translate-x-0 max-xl:translate-y-full',
         )}
       >
+        {runModelSupport && (!runModelSupport.canReplay || runModelSupport.status === 'qualified') && (
+          <div role="status" className="shrink-0 border-b border-amber-500/30 bg-amber-500/10 px-4 py-2 text-[11px] text-amber-900 dark:text-amber-100">
+            <div className="font-semibold">
+              {cropModelLabel && runModelSupport.canReplay
+                ? `Qualified ${cropModelLabel} estimate`
+                : cropModelLabel
+                  ? 'Crop estimate unavailable'
+                  : 'Saved summary preserved'}
+            </div>
+            <p className="mt-0.5">
+              {cropModelLabel && runModelSupport.canReplay
+                ? `This ${cropModelLabel} dry-matter estimate is qualified; independent measured accuracy remains UNVERIFIED.`
+                : cropModelLabel
+                  ? 'This model version cannot replay these frozen inputs; its saved summary is left unchanged.'
+                : 'This saved record has no supported frozen model version or complete inputs; its stored summary is unchanged.'}
+            </p>
+            {runModelSupport.reasons.length > 0 && (
+              <ul className="mt-1 list-disc space-y-0.5 pl-4">
+                {runModelSupport.reasons.map((reason) => <li key={reason}>{reason}</li>)}
+              </ul>
+            )}
+          </div>
+        )}
         <div className="flex shrink-0 items-center justify-between border-b border-border px-4 py-3">
           <h2 className="text-sm font-semibold">Simulation</h2>
           <button
@@ -510,22 +548,24 @@ export function SimDrawer({
                 )}
               </div>
               <div className="mt-2 flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={runPlaying ? onRunPause : onRunPlay}
-                  disabled={runEnded}
-                  title={runEnded ? 'Run complete' : runPlaying ? 'Pause the run' : 'Play the run'}
-                  className={cn(
-                    'min-w-[72px] rounded px-2 py-1 text-xs font-medium',
-                    runEnded
-                      ? 'bg-muted text-muted-foreground/60'
-                      : runPlaying
-                        ? 'bg-primary text-primary-foreground'
-                        : 'bg-muted text-muted-foreground hover:bg-primary hover:text-primary-foreground',
-                  )}
-                >
-                  {runPlaying ? '⏸ Pause' : '▶ Play'}
-                </button>
+                {runTransportAvailable && (
+                  <button
+                    type="button"
+                    onClick={runPlaying ? onRunPause : onRunPlay}
+                    disabled={runEnded}
+                    title={runEnded ? 'Run complete' : runPlaying ? 'Pause the run' : 'Play the run'}
+                    className={cn(
+                      'min-w-[72px] rounded px-2 py-1 text-xs font-medium',
+                      runEnded
+                        ? 'bg-muted text-muted-foreground/60'
+                        : runPlaying
+                          ? 'bg-primary text-primary-foreground'
+                          : 'bg-muted text-muted-foreground hover:bg-primary hover:text-primary-foreground',
+                    )}
+                  >
+                    {runPlaying ? '⏸ Pause' : '▶ Play'}
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={onRunStop}
@@ -539,14 +579,16 @@ export function SimDrawer({
                 </span>
               </div>
               <div className="relative mt-3">
-                <Slider
-                  aria-label="Seek to run day"
-                  value={[Math.min(runTimeline.dayIndex, runTimeline.days)]}
-                  min={0}
-                  max={runTimeline.days}
-                  step={1}
-                  onValueChange={(v) => onRunSeek?.(v[0] ?? 0)}
-                />
+                {runTransportAvailable && (
+                  <Slider
+                    aria-label="Seek to run day"
+                    value={[Math.min(runTimeline.dayIndex, runTimeline.days)]}
+                    min={0}
+                    max={runTimeline.days}
+                    step={1}
+                    onValueChange={(v) => onRunSeek?.(v[0] ?? 0)}
+                  />
+                )}
                 <div className="pointer-events-none absolute inset-x-2 top-1/2 h-0 -translate-y-1/2">
                   {runTimeline.interventions.map((m, i) => (
                     <span
@@ -586,29 +628,31 @@ export function SimDrawer({
                   </ul>
                 </details>
               )}
-              <div className="mt-1.5 flex items-center gap-2">
-                <span id="ff-run-speed-label" className="shrink-0 text-xs text-muted-foreground">
-                  Speed
-                </span>
-                <Select
-                  value={String(runSpeed != null && runSpeed >= 15 ? 30 : runSpeed != null && runSpeed >= 4 ? 7 : 1)}
-                  onValueChange={(v) => onRunSpeed?.(Number(v))}
-                >
-                  <SelectTrigger
-                    aria-labelledby="ff-run-speed-label"
-                    title="Simulated days per real second"
-                    className="h-7 min-w-0 flex-1 text-xs"
+              {runTransportAvailable && (
+                <div className="mt-1.5 flex items-center gap-2">
+                  <span id="ff-run-speed-label" className="shrink-0 text-xs text-muted-foreground">
+                    Speed
+                  </span>
+                  <Select
+                    value={String(runSpeed != null && runSpeed >= 15 ? 30 : runSpeed != null && runSpeed >= 4 ? 7 : 1)}
+                    onValueChange={(v) => onRunSpeed?.(Number(v))}
                   >
-                    <SelectValue />
-                  </SelectTrigger>
-                  {/* Portal renders at body level: lift above the z-[150] drawer */}
-                  <SelectContent className="z-[200]">
-                    <SelectItem value="1">1 day/s</SelectItem>
-                    <SelectItem value="7">1 week/s</SelectItem>
-                    <SelectItem value="30">1 month/s</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
+                    <SelectTrigger
+                      aria-labelledby="ff-run-speed-label"
+                      title="Simulated days per real second"
+                      className="h-7 min-w-0 flex-1 text-xs"
+                    >
+                      <SelectValue />
+                    </SelectTrigger>
+                    {/* Portal renders at body level: lift above the z-[150] drawer */}
+                    <SelectContent className="z-[200]">
+                      <SelectItem value="1">1 day/s</SelectItem>
+                      <SelectItem value="7">1 week/s</SelectItem>
+                      <SelectItem value="30">1 month/s</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+              )}
               {onToggleMoisture && (
                 <div className="mt-2">
                   <div className="flex items-center justify-between">
@@ -668,7 +712,7 @@ export function SimDrawer({
                         <div className="mt-2 rounded-md bg-muted/50 p-2" title={`${runComparison.b.label} minus ${runComparison.a.label}`}>
                           <div className="mb-1 text-[10px] font-medium text-foreground/80">Delta · B − A ({runComparison.b.label} − {runComparison.a.label})</div>
                           <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-[10px]">
-                            <span className="text-muted-foreground">Yield</span><span className="text-right tabular-nums">{signedDelta(runComparison.totalYieldKg, 'kg')}</span>
+                            <span className="text-muted-foreground">{comparisonYieldUnit ? `${comparisonYieldLabel} (${comparisonYieldUnit})` : 'Yield (not comparable)'}</span><span className="text-right tabular-nums">{signedDelta(runComparison.totalYieldKg, comparisonYieldUnit ?? '')}</span>
                             <span className="text-muted-foreground">Water</span><span className="text-right tabular-nums">{signedDelta(runComparison.waterUseMm, 'mm')}</span>
                             <span className="text-muted-foreground">Stress cell-days</span><span className="text-right tabular-nums">{signedDelta(runComparison.stressCellDays, 'days', 0)}</span>
                             <span className="text-muted-foreground">Harvest-ready day</span><span className="text-right tabular-nums">{signedDelta(runComparison.harvestReadyDay, 'days', 0)}</span>
@@ -711,7 +755,7 @@ export function SimDrawer({
                     </select>
                   ) : (
                     <p className="mt-1 text-[10px] leading-snug text-muted-foreground">
-                      No other runs of this farm to compare against yet — create one on the Simulations page.
+                      No replayable comparison runs are available. Saved runs without compatible frozen model inputs cannot be loaded as ghosts.
                     </p>
                   )}
                 </div>
@@ -1018,10 +1062,14 @@ export function SimDrawer({
                           <span className="min-w-0 flex-1 truncate">
                             {row.label ?? row.name}
                           </span>
-                          <span className="tracking-tighter text-foreground">
-                            {'●'.repeat(row.stage)}{'○'.repeat(5 - row.stage)}
-                          </span>
-                          <span className="tabular-nums">{row.pct}%</span>
+                          {row.stageAvailable === false ? (
+                            <span className="text-[10px] text-muted-foreground" title="No source-supported intermediate crop-stage map is available.">stage —</span>
+                          ) : (
+                            <span className="tracking-tighter text-foreground">
+                              {'●'.repeat(row.stage)}{'○'.repeat(5 - row.stage)}
+                            </span>
+                          )}
+                          <span className="tabular-nums">{row.stageAvailable === false ? '—' : `${row.pct}%`}</span>
                           {row.stress > 0.2 && <span className="text-amber-500">stress</span>}
                         </button>
                         {selected && diag && <DiagnosticsPanel diag={diag} />}

@@ -19,8 +19,9 @@ import { CAMPAIGN_ENABLED, ENV_RECORDS_ENABLED, TWIN_ENABLED } from '@/lib/featu
 import { archetypes, ARCHETYPE_FOR_SURFACE } from '@/creative/archetypes';
 import { useFarm } from '@/hooks/useFarms';
 import { useNavigation } from '@/hooks/useNavigation';
-import { SCENARIOS } from '@/lib/growth';
-import { isoDayNumber, isoFromDayNumber } from '@/lib/sim';
+import { SCENARIOS } from '@/lib/scenario-params';
+import { isoDayNumber, isoFromDayNumber, runSummaryHasAvailableEstimates } from '@/lib/sim';
+import { yieldMassUnit } from '@/lib/sim';
 import { growingTargetKey } from '@/lib/growingTargets';
 import { createTwinRunRecord } from '@/lib/sim/twin';
 import type { RunRecord, RunSummary } from '@/lib/sim/types';
@@ -61,16 +62,19 @@ function runWorldContext(run: RunRecord): string {
 
 /** Honest summary tiles — raw RunSummary numbers, no arbitrary scaling. */
 function SummaryTiles({ summary }: { summary: RunSummary }) {
+  const unavailable = !runSummaryHasAvailableEstimates(summary);
+  const yieldUnit = yieldMassUnit(summary.yieldBasis) ?? '';
+  const dryMatterYield = summary.yieldBasis === 'dry-matter';
   const tiles: { icon: typeof Sprout; label: string; val: string }[] = [
-    { icon: Sprout, label: 'Yield', val: `${summary.totalYieldKg} kg` },
-    { icon: CloudRain, label: 'Rain', val: `${summary.rainMm} mm` },
-    { icon: Droplets, label: 'Irrigated', val: `${summary.irrigatedMm} mm` },
-    { icon: Sun, label: 'ET0', val: `${summary.etoMmTotal} mm` },
-    { icon: AlertTriangle, label: 'Stress', val: `${summary.stressCellDays} cell-days` },
+    { icon: Sprout, label: dryMatterYield ? 'Harvestable dry matter' : 'Yield', val: unavailable ? '—' : `${summary.totalYieldKg} ${yieldUnit}` },
+    { icon: CloudRain, label: 'Rain', val: unavailable ? '—' : `${summary.rainMm} mm` },
+    { icon: Droplets, label: 'Irrigated', val: unavailable ? '—' : `${summary.irrigatedMm} mm` },
+    { icon: Sun, label: 'ET0', val: unavailable ? '—' : `${summary.etoMmTotal} mm` },
+    { icon: AlertTriangle, label: 'Stress', val: unavailable ? '—' : `${summary.stressCellDays} cell-days` },
     {
       icon: FlaskConical,
       label: 'Mature',
-      val: `${summary.matureCells} / ${summary.cellCount} cells`,
+      val: unavailable ? '—' : `${summary.matureCells} / ${summary.cellCount} cells`,
     },
   ];
   return (
@@ -119,6 +123,10 @@ function RunCard({
     window.location.href = openInWorldUrl(run);
   };
 
+  const noEstimates = !runSummaryHasAvailableEstimates(run.summary);
+  const unavailableReasons = Array.isArray(run.summary.modelQualification?.reasons)
+    ? run.summary.modelQualification.reasons
+    : ['Saved estimate status is unknown; numeric estimates are hidden.'];
   const ready =
     run.summary.harvestReadyDay !== null
       ? `day ${run.summary.harvestReadyDay}`
@@ -192,9 +200,28 @@ function RunCard({
         </div>
       </CardHeader>
       <CardContent className="space-y-3">
+        {noEstimates && (
+          <div role="status" className="rounded-md border border-amber-500/30 bg-amber-500/10 p-2 text-xs text-amber-900 dark:text-amber-100">
+            <div className="font-semibold">Crop estimates are unavailable</div>
+            <ul className="mt-1 list-disc space-y-0.5 pl-4">
+              {(unavailableReasons.length ? unavailableReasons : ['Saved estimate status is unknown; numeric estimates are hidden.'])
+                .map((reason) => <li key={reason}>{reason}</li>)}
+            </ul>
+          </div>
+        )}
+        {run.summary.modelQualification?.status === 'qualified' && (
+          <div role="status" className="rounded-md border border-amber-500/30 bg-amber-500/10 p-2 text-xs text-amber-900 dark:text-amber-100">
+            <div className="font-semibold">Qualified crop-model estimate</div>
+            <ul className="mt-1 list-disc space-y-0.5 pl-4">
+              {run.summary.modelQualification.reasons.map((reason) => <li key={reason}>{reason}</li>)}
+            </ul>
+          </div>
+        )}
         <SummaryTiles summary={run.summary} />
         <p className="text-xs italic text-muted-foreground">
-          First harvest-ready: {ready} · {run.summary.daysSimulated} days simulated · seed {run.config.seed}
+          {noEstimates
+            ? `No crop estimates · seed ${run.config.seed}`
+            : `First harvest-ready: ${ready} · ${run.summary.daysSimulated} days simulated · seed ${run.config.seed}`}
         </p>
         <div className={TWIN_ENABLED && run.status === 'complete' && !(run.observations?.length) ? 'grid grid-cols-2 gap-2' : ''}>
           <Button size="sm" variant="outline" className="w-full gap-1.5" onClick={openInWorld}>
@@ -216,7 +243,7 @@ const MAX_COMPARE = 6;
 
 function openInWorldUrl(run: RunRecord): string {
   // Query params BEFORE the hash (wouter hash routing — see HANDOFF trap 9).
-  return `/?ffrun=${encodeURIComponent(run.id)}#/farms/${run.farmId}/map`;
+  return `${import.meta.env.BASE_URL}?ffrun=${encodeURIComponent(run.id)}&ffview=world#/farms/${run.farmId}/map`;
 }
 
 /** A/B launch: primary = first selected, ghost = second (Phase 4). */
@@ -277,6 +304,11 @@ function MetricCell({ value, baseline, better, digits }: {
 
 function ComparePanel({ runs }: { runs: RunRecord[] }) {
   const baseline = runs[0]!;
+  const baselineAvailable = runSummaryHasAvailableEstimates(baseline.summary);
+  const unavailableRuns = runs.filter((run) => !runSummaryHasAvailableEstimates(run.summary));
+  const yieldBases = new Set(runs.map((run) => run.summary.yieldBasis ?? 'fresh-matter'));
+  const yieldBasisCompatible = yieldBases.size === 1;
+  const yieldUnit = yieldBasisCompatible && baseline.summary.yieldBasis === 'dry-matter' ? 'kg DM' : 'kg';
   return (
     <Card className="border-primary/30 bg-primary/5" data-testid="compare-panel">
       <CardHeader className="pb-2">
@@ -303,6 +335,16 @@ function ComparePanel({ runs }: { runs: RunRecord[] }) {
         </p>
       </CardHeader>
       <CardContent className="overflow-x-auto">
+        {unavailableRuns.length > 0 && (
+          <p role="status" className="mb-2 text-[10px] text-muted-foreground">
+            Comparison values are unavailable for {unavailableRuns.map((run) => run.label).join(', ')}; no numeric comparison is shown for an unavailable baseline.
+          </p>
+        )}
+        {!yieldBasisCompatible && (
+          <p role="status" className="mb-2 text-[10px] text-muted-foreground">
+            Yield values use different mass bases and are not compared.
+          </p>
+        )}
         <table className="w-full text-left text-xs">
           <thead className="text-muted-foreground">
             <tr className="border-b border-border">
@@ -328,12 +370,22 @@ function ComparePanel({ runs }: { runs: RunRecord[] }) {
               const baseVal = m.get(baseline.summary);
               return (
                 <tr key={m.key} className="border-b border-border/60 last:border-0">
-                  <td className="py-1.5 pr-3" title={m.unit || undefined}>
-                    {m.label}
-                    {m.unit && <span className="ml-1 text-[10px] text-muted-foreground">{m.unit}</span>}
+                  <td className="py-1.5 pr-3" title={m.key === 'yield' ? yieldUnit : m.unit || undefined}>
+                    {m.key === 'yield' && yieldBasisCompatible && yieldUnit === 'kg DM' ? 'Harvestable dry matter' : m.label}
+                    {m.unit && <span className="ml-1 text-[10px] text-muted-foreground">{m.key === 'yield' ? yieldUnit : m.unit}</span>}
                   </td>
-                  {runs.map((r, i) =>
-                    i === 0 ? (
+                  {runs.map((r, i) => {
+                    const unavailable = !baselineAvailable
+                      || !runSummaryHasAvailableEstimates(r.summary)
+                      || (m.key === 'yield' && !yieldBasisCompatible);
+                    if (unavailable) {
+                      return (
+                        <td key={r.id} className="py-1.5 pr-3 text-right text-muted-foreground" title="No comparable estimate is available.">
+                          —
+                        </td>
+                      );
+                    }
+                    return i === 0 ? (
                       <td key={r.id} className="py-1.5 pr-3 text-right tabular-nums">
                         {baseVal.toFixed(m.digits)}
                       </td>
@@ -345,8 +397,8 @@ function ComparePanel({ runs }: { runs: RunRecord[] }) {
                         better={m.better}
                         digits={m.digits}
                       />
-                    ),
-                  )}
+                    );
+                  })}
                 </tr>
               );
             })}
@@ -755,7 +807,7 @@ export function Simulations({ farmId }: { farmId: number }) {
                   <th className="py-1.5 pr-3 font-medium">Growing world</th>
                   <th className="py-1.5 pr-3 font-medium">Scenario</th>
                   <th className="py-1.5 pr-3 font-medium text-right">Days</th>
-                  <th className="py-1.5 pr-3 font-medium text-right">Yield (kg)</th>
+                  <th className="py-1.5 pr-3 font-medium text-right">Harvest output</th>
                   <th className="py-1.5 pr-3 font-medium text-right">Rain (mm)</th>
                   <th className="py-1.5 pr-3 font-medium text-right">Irrigated (mm)</th>
                   <th className="py-1.5 pr-3 font-medium text-right">Stress (cell-days)</th>
@@ -773,11 +825,11 @@ export function Simulations({ farmId }: { farmId: number }) {
                     <td className={`py-1.5 pr-3 ${SCENARIO_COLOR[r.config.scenario] ?? ''}`}>
                       {r.config.scenario.replace('_', ' ')}
                     </td>
-                    <td className="py-1.5 pr-3 text-right">{r.summary.daysSimulated}</td>
-                    <td className="py-1.5 pr-3 text-right">{r.summary.totalYieldKg}</td>
-                    <td className="py-1.5 pr-3 text-right">{r.summary.rainMm}</td>
-                    <td className="py-1.5 pr-3 text-right">{r.summary.irrigatedMm}</td>
-                    <td className="py-1.5 pr-3 text-right">{r.summary.stressCellDays}</td>
+                    <td className="py-1.5 pr-3 text-right">{runSummaryHasAvailableEstimates(r.summary) ? r.summary.daysSimulated : '—'}</td>
+                    <td className="py-1.5 pr-3 text-right">{runSummaryHasAvailableEstimates(r.summary) ? `${r.summary.totalYieldKg} ${yieldMassUnit(r.summary.yieldBasis)}` : '—'}</td>
+                    <td className="py-1.5 pr-3 text-right">{runSummaryHasAvailableEstimates(r.summary) ? r.summary.rainMm : '—'}</td>
+                    <td className="py-1.5 pr-3 text-right">{runSummaryHasAvailableEstimates(r.summary) ? r.summary.irrigatedMm : '—'}</td>
+                    <td className="py-1.5 pr-3 text-right">{runSummaryHasAvailableEstimates(r.summary) ? r.summary.stressCellDays : '—'}</td>
                   </tr>
                 ))}
               </tbody>

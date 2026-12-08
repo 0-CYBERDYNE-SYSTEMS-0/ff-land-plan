@@ -9,7 +9,7 @@
 //      rewrites).
 //   2. Every environment number traces to a source via EnvSourceTag.
 
-import type { ArchetypeId, Crop, EnvironmentSnapshot, GrowingTargetKey, GrowingTargetRef, Observation, ObservationMetric, PlanState, PlanSurface, ScenarioType, SoilCarry } from '@/types';
+import type { ArchetypeId, Crop, CropStartEvent, EnvironmentArchetype, EnvironmentSnapshot, GrowingTargetKey, GrowingTargetRef, Observation, ObservationMetric, PlanState, PlanSurface, ScenarioType, SoilCarry } from '@/types';
 import type { EnvironmentClimateDay } from './environment-climate';
 import type { ClimateEquipmentInput } from './environment-climate';
 import type { EquipmentTerms } from './equipment';
@@ -24,13 +24,189 @@ export interface RunAssetPhysicsSnapshot {
   hydroRequiredCells: Partial<Record<GrowingTargetKey, string[]>>;
 }
 
-/** Minimum crop/soil inputs needed to replay new runs independently of later data refreshes. */
-export interface RunModelInputs {
+/** Complete environment-v2 climate context, copied at run creation for replay. */
+export interface EnvironmentModelInputsV2 {
+  model: 'environment-inputs-v2';
+  archetypeId: ArchetypeId;
+  legacySurface: PlanSurface;
+  archetype: EnvironmentArchetype;
+  noEquipment: ClimateEquipmentInput;
+  climateEquipment: ClimateEquipmentInput;
+  climateTargetEquipment: Partial<Record<GrowingTargetKey, ClimateEquipmentInput>>;
+  outdoorDefaults: { rhPct: number; co2Ppm: number };
+  modelOverrides: { coverTransmission: number | null; uValueWm2K: number | null };
+  initialClimateState: Pick<EnvironmentClimateDay, 'tMinC' | 'tMaxC' | 'rhPct' | 'co2Ppm' | 'etFactor'> | null;
+}
+
+export type CropModelVersion = 'crop-model-v1' | 'crop-model-v2' | 'crop-model-v3' | 'crop-model-v4';
+
+/** Minimum crop/soil inputs frozen by the legacy reducer. */
+export interface RunModelInputsV1 {
   model: 'run-inputs-v1';
   soil: { awcMmPerCm: number | null; organicMatterPct: number | null } | null;
   /** Only crops referenced by the frozen plan or its planting interventions. */
   crops: Crop[];
 }
+
+export interface FrozenCropModelParametersV2 {
+  cropId: number;
+  /** Source-specific thermal reference; cultivar selection may still be required. */
+  thermal: {
+    tBaseC: number;
+    tUpperC?: number;
+    gddToMaturityCdays: readonly [number, number];
+    startEvents: readonly CropStartEvent[];
+    accumulationStart: string;
+    maturityEndpoint: string;
+    accumulationMethod: string;
+    sourceCitation: string;
+    sourceUrl: string;
+  } | null;
+  production: {
+    equationFamily: 'LINTUL-net-RUE';
+    rueGPerMjInterceptedPar: number | null;
+    /** Frozen initial above-ground dry matter; zero is an explicit assumption. */
+    initialDryMatterGPerM2: number | null;
+    interceptedParFraction: number | null;
+    harvestIndex: number | null;
+    status: 'unsupported' | 'qualified' | 'supported';
+    missing: string[];
+    /** Explicit domain/measurement assumptions; these qualify, but do not prevent replay. */
+    limitations?: string[];
+    evidence: { evidenceId: string | null; sourceCitation: string | null; sourceUrl: string | null; validDomain: string | null };
+  };
+  rootZone: {
+    method: 'FAO-56';
+    /** Maximum effective depth for static profiles; cap for rootDevelopment profiles. */
+    effectiveRootDepthCm: number | null;
+    depletionFraction: number | null;
+    cropCoefficient: number | null;
+    initialStorageFraction: number | null;
+    /** Optional versioned root-depth trajectory; absent on historical static v2 inputs. */
+    rootDevelopment?: {
+      methodVersion: 'thermal-linear-root-depth-v1';
+      storageExpansionMethod: 'uniform-initial-awc-fraction-v1';
+      startEvent: CropStartEvent;
+      initialRootDepthCm: number;
+      growthStartsAfterCdays: number;
+      growthMmPerCday: number;
+      thermalBaseC: number;
+      thermalUpperC?: number;
+      thermalAccumulationMethod: string;
+      evidence: { evidenceId: string; sourceCitation: string; sourceUrl: string; validDomain: string };
+    };
+    /** Explicit assumptions are retained and surfaced when replayed. */
+    limitations?: string[];
+    status: 'unsupported' | 'qualified' | 'supported';
+    missing: string[];
+    evidence: { evidenceId: string | null; sourceCitation: string | null; sourceUrl: string | null; validDomain: string | null };
+  };
+  lifecycle: 'plant' | 'fungus' | 'unsupported';
+}
+
+/** V3 keeps crop-level production parameters separate from the per-cell
+ * establishment state; initial above-ground DM is supplied for each cell. */
+export type FrozenCropModelParametersV3 = Omit<FrozenCropModelParametersV2, 'production'> & {
+  production: Omit<FrozenCropModelParametersV2['production'], 'initialDryMatterGPerM2'>;
+};
+
+type FrozenCropModelProductionV4Common = {
+  status: 'unsupported' | 'qualified' | 'supported';
+  missing: string[];
+  limitations?: string[];
+  evidence: FrozenCropModelParametersV2['production']['evidence'];
+  canopy: {
+    specificLeafAreaM2PerKg: number | null;
+    leafStemPartitionParameterM2PerKg: number | null;
+    evidence: FrozenCropModelParametersV2['production']['evidence'];
+  };
+  allocation: {
+    canopyShare: number | null;
+    harvestableShare: number | null;
+    classification: 'measured' | 'explicit-assumption' | 'synthetic';
+    evidenceId: string;
+    validDomain: string;
+  };
+};
+
+export type FrozenCropModelProductionV4 = FrozenCropModelProductionV4Common & (
+  | {
+    equationFamily: 'LINTUL-net-RUE';
+    rueGPerMjInterceptedPar: number | null;
+    canopy: FrozenCropModelProductionV4Common['canopy'] & { kPar: number | null };
+  }
+  | {
+    equationFamily: 'OHAYOU-SPRING-CONTROL-TOTAL-SOLAR-RUE-V1';
+    rueGPerMjInterceptedTotalSolar: number | null;
+    stressFactor: number | null;
+    stressFactorClassification: 'synthetic';
+    canopy: FrozenCropModelProductionV4Common['canopy'] & {
+      kTotalSolar: number | null;
+      laiMappingClassification: 'synthetic';
+    };
+  }
+);
+
+export type FrozenCropModelParametersV4 = Omit<FrozenCropModelParametersV3, 'production'> & {
+  production: FrozenCropModelProductionV4;
+};
+
+export interface CropEstablishmentInput {
+  startEvent: CropStartEvent;
+  /** Emergence date for direct-sowing; transplant date for transplanting. */
+  establishedAtDate: string;
+  initialAboveGroundDryMatterGPerM2: number;
+  evidence: {
+    classification: 'measured' | 'explicit-assumption' | 'synthetic';
+    evidenceId: string;
+    validDomain: string;
+  };
+}
+
+/** V4 freezes canopy and harvestable dry matter as separate establishment pools. */
+export interface CropCanopyEstablishmentInput {
+  startEvent: CropStartEvent;
+  establishedAtDate: string;
+  initialCanopyDryMatterGPerM2: number;
+  initialHarvestableDryMatterGPerM2: number;
+  evidence: CropEstablishmentInput['evidence'];
+}
+
+/** Complete v2 snapshot shape, including explicit missing-parameter status. */
+export interface RunModelInputsV2 {
+  model: 'run-inputs-v2';
+  parameterSetVersion: 'crop-parameters-v3';
+  soil: { awcMmPerCm: number | null; organicMatterPct: number | null; source?: 'usda-sda' | 'soilgrids' | 'unknown' } | null;
+  crops: Crop[];
+  cropParameters: FrozenCropModelParametersV2[];
+  qualification: { status: 'supported' | 'qualified' | 'unsupported'; reasons: string[] };
+}
+
+/** V3 freezes per-cell post-emergence state and uses a separate establishment
+ * event date; older v2 inputs retain their historical sowing-day behavior. */
+export interface RunModelInputsV3 {
+  model: 'run-inputs-v3';
+  parameterSetVersion: 'crop-parameters-v4';
+  soil: RunModelInputsV2['soil'];
+  crops: Crop[];
+  cropParameters: FrozenCropModelParametersV3[];
+  establishmentByCell: Record<string, CropEstablishmentInput>;
+  qualification: { status: 'supported' | 'qualified' | 'unsupported'; reasons: string[] };
+}
+
+/** V4 adds canopy-derived interception and a single-pass two-pool DM balance. */
+export interface RunModelInputsV4 {
+  model: 'run-inputs-v4';
+  /** Keep unknown persisted versions representable so replay/freezing can fail closed without rewriting them. */
+  parameterSetVersion: string;
+  soil: RunModelInputsV2['soil'];
+  crops: Crop[];
+  cropParameters: FrozenCropModelParametersV4[];
+  establishmentByCell: Record<string, CropCanopyEstablishmentInput>;
+  qualification: { status: 'supported' | 'qualified' | 'unsupported'; reasons: string[] };
+}
+
+export type RunModelInputs = RunModelInputsV1 | RunModelInputsV2 | RunModelInputsV3 | RunModelInputsV4;
 
 export interface FarmCalibration {
   version: 'farm-calibration-v1';
@@ -69,6 +245,8 @@ export type EnvSourceTag =
   | 'scenario-delta' // = raw source value + run scenario perturbation (see `raw`)
   | 'default'; // documented built-in fallback (no site data at all)
 
+export type SolarRadiationSourceTag = EnvSourceTag | 'synthetic';
+
 /** One composed day. Effective values include the run scenario; when the
  * scenario perturbed a field, that field's tag becomes 'scenario-delta' and
  * the pre-scenario value + its source tag move into `raw`. */
@@ -82,6 +260,8 @@ export interface DailyEnvironment {
   etoMm: number;
   /** Outdoor monthly-mean DLI input, frozen when light data is available. */
   dliNaturalMol?: number;
+  /** Total solar radiation in MJ/m²/day; never inferred from DLI. */
+  solarRadiationMJm2Day?: number | null;
   /** max(0, (tMin + tMax)/2 − 10), °C·day — computed from EFFECTIVE temps so
    * climate scenarios actually move the GDD clock. */
   gddBase10C: number;
@@ -91,6 +271,7 @@ export interface DailyEnvironment {
     precipMm: EnvSourceTag;
     etoMm: EnvSourceTag;
     dliNaturalMol?: EnvSourceTag;
+    solarRadiationMJm2Day?: SolarRadiationSourceTag;
   };
   /** Derived interior values attached only to the current effective day. */
   climate?: EnvironmentClimateDay;
@@ -111,7 +292,7 @@ export type Intervention =
   | { kind: 'irrigate'; date: string; cells?: string[]; target?: GrowingTargetRef; allTargets?: boolean; zone?: string; mm: number }
   | { kind: 'fertilize'; date: string; cells?: string[]; target?: GrowingTargetRef; allTargets?: boolean; zone?: string; nKgHa: number }
   | { kind: 'refill-water'; date: string; litres: number }
-  | { kind: 'plant'; date: string; cell: string; target?: GrowingTargetRef; cropId: number }
+  | { kind: 'plant'; date: string; cell: string; target?: GrowingTargetRef; cropId: number; startEvent?: CropStartEvent; establishment?: CropEstablishmentInput | CropCanopyEstablishmentInput }
   | { kind: 'harvest'; date: string; cell: string; target?: GrowingTargetRef }
   | { kind: 'surface'; date: string; surface: PlanSurface } // greenhouse/tent/etc.
   | { kind: 'weather'; fromDate: string; tempDeltaC?: number; precipMultiplier?: number };
@@ -151,9 +332,40 @@ export interface CellState {
   /** Plant-available N, kg/ha. OM-derived start + daily mineralization −
    * uptake − leaching (ecosystem.ts). */
   nitrogenKgHa: number;
+  /** V1/v2 development clock; in v3 this is establishment-relative physiology, not source maturity time. */
   gddAccumC: number;
-  biomassFrac: number; // 0..1 = gddAccum / gddRequired
-  stage: number; // 0..5 = round(biomass × 5)
+  biomassFrac: number; // v1/v2 thermal progress; v3 source-maturity endpoint latch, not mass fraction
+  /** v2-v4 total above-ground dry matter, g DM/m² of planted cell area. */
+  dryMatterGPerM2?: number;
+  /** V4 pools; total dryMatterGPerM2 is their exact sum. */
+  canopyDryMatterGPerM2?: number;
+  harvestableDryMatterGPerM2?: number;
+  /** v2 FAO-56 effective root-zone storage and accumulated closure residual, mm. */
+  rootZoneWaterMm?: number;
+  /** Frozen establishment event whose date is represented by plantedAtDay. */
+  startEvent?: CropStartEvent;
+  /** V3 day at which the emerged/transplanted above-ground state activates. */
+  physiologyStartDay?: number;
+  /** V3 initial above-ground DM applied once at physiologyStartDay. */
+  establishmentDryMatterGPerM2?: number;
+  /** V3 latch prevents the initial state from being applied twice. */
+  establishmentApplied?: boolean;
+  /** V3 source-event thermal clock; starts at sowing/transplant per frozen thermal evidence. */
+  sourceThermalCdays?: number;
+  /** V3 has no source-supported stage map; remains false even when maturity is known. */
+  stageEstimateAvailable?: boolean;
+  /** V3 terminal crop mortality; v1/v2 visual mortality remains projected. */
+  dead?: boolean;
+  /** v2 root-growth thermal clock and effective rooting depth. */
+  rootThermalCdays?: number;
+  rootZoneDepthCm?: number;
+  /** Cumulative storage entering as newly rooted subsoil is added to the bucket, mm. */
+  rootZoneExpansionInflowMm?: number;
+  rootZoneResidualAccumulatedMm?: number;
+  rootZoneResidualMaxAbsMm?: number;
+  /** v2 water removed when a replant shrinks effective root-zone capacity, mm. */
+  rootZoneReplantDrainageMm?: number;
+  stage: number; // v1/v2: 0..5 from progress; v3: endpoint-only without sourced intermediate mapping
   floweringFrac: number; // 0..1 bump across the stage 3–4 band
   pestPressure: number; // 0..1, daily dynamics in ecosystem.ts
   /** Season-high pestPressure — the yield penalty reads the peak, not today. */
@@ -184,6 +396,8 @@ export interface SimState {
   /** Remaining shared physical water storage, present for ASSET_PHYSICS runs. */
   waterStoreL?: number;
   cells: Record<string, CellState>; // sparse, planted cells only
+  /** Runtime qualifications from explicitly unknown daily model inputs. */
+  modelQualificationReasons?: string[];
   /** Neighbor context per cell key — cached (built at createRun, rebuilt on
    * 'plant'); drivers read it, nothing rescans the grid per day. */
   neighbors?: Record<string, NeighborContext>;
@@ -220,7 +434,7 @@ export type SimEventKind =
   | 'outbreak' // pestPressure crossed 0.6 upward (hysteresis: ends below 0.3)
   | 'outbreak-end'
   | 'assimilated'
-  | 'harvest-too-early' // manual harvest below the 0.8 biomass minimum
+  | 'harvest-too-early' // manual harvest before the model-specific maturity threshold
   | 'water-short'
   | 'water-refilled';
 
@@ -255,7 +469,7 @@ interface SimEventBase {
   dayIndex: number;
   date: string;
   cell?: string;
-  /** Omitted only for historic floor events; elevated cell keys are also qualified. */
+  /** Omitted for floor events to preserve the legacy x,y event payload; elevated cell keys are target-qualified. */
   target?: GrowingTargetRef;
   cropId?: number;
   message: string;
@@ -303,19 +517,25 @@ export type SimEvent = {
 
 export interface RunConfig {
   farmId: number;
+  /** Missing on historical records, which retain the v1 equations. */
+  cropModelVersion?: CropModelVersion;
   /** Forked at create time (deep copy) — runs never mutate the live plan. */
   basePlan: PlanState;
   /** Frozen world metadata/layout. Absent only on historical v1 RunRecords;
    * basePlan is the sole plan snapshot and is never duplicated here. */
   environment?: EnvironmentSnapshot;
   /** Missing means the pre-environment legacy surface model. */
-  climateModel?: 'environment-v1';
+  climateModel?: 'environment-v1' | 'environment-v2';
+  /** Frozen archetype, equipment, calibration and climate defaults for v2 replay. */
+  environmentModelInputs?: EnvironmentModelInputsV2;
   /** User-approved, per-world model calibration frozen for deterministic replay. */
   calibration?: FarmCalibration;
   /** Frozen placed-asset contributions used by replay; absent means legacy semantics. */
   assetPhysics?: RunAssetPhysicsSnapshot;
   /** New records freeze model-driving soil values and the crops they use; absent on legacy runs. */
   modelInputs?: RunModelInputs;
+  /** v2-v4 event keyed by canonical targetCellKey; basePlan.plantedAt supplies its date. */
+  cropStartEvents?: Record<string, CropStartEvent>;
   /** Frozen equipment contribution used by the climate solver during replay. */
   climateEquipment?: ClimateEquipmentInput;
   /** Frozen light/air terms per growing target; keys use growingTargetKey(). */
@@ -350,6 +570,8 @@ export interface RunSummary {
   irrigatedMm: number;
   etoMmTotal: number;
   totalYieldKg: number;
+  /** v1 catalog yields are fresh-mass estimates; v2/v3/v4 outputs are dry mass. */
+  yieldBasis?: 'fresh-matter' | 'dry-matter';
   /** cropId → kg (JSON keys are strings). */
   yieldKgByCrop: Record<string, number>;
   /** Cell-days with max stress ≥ 0.4 (drivers.STRESS_ONSET). */
@@ -368,6 +590,15 @@ export interface RunSummary {
   matureCells: number; // cells at biomass ≥ 1.0 at the end (harvest keeps them standing)
   cellCount: number; // cells alive at the end (harvests mark, not remove)
   eventCounts: Record<string, number>;
+  /** Missing on historical summaries; explicit on newly generated v2 records. */
+  modelQualification?: { status: 'supported' | 'qualified' | 'unsupported'; reasons: string[] };
+  /** v2 unrounded per-cell FAO-56 closure totals across the run. */
+  rootZoneBalanceResidualAccumulatedMm?: number;
+  rootZoneBalanceResidualMaxAbsMm?: number;
+  /** v2 water counted as drainage when replanting shrinks root-zone capacity, mm. */
+  rootZoneReplantDrainageMm?: number;
+  /** v2 water brought into the moving root-zone control volume, mm. */
+  rootZoneExpansionInflowMm?: number;
 }
 
 /** Persist run inputs (config, frozen envSeries, optional observations) + summary.
@@ -396,6 +627,8 @@ export interface RunRecord {
  * (localApi) / by the backend (rest) — callers never ship a PlanState. */
 export interface CreateSimRunInput {
   farmId: number;
+  /** Omission preserves the ordinary v1 default; v2 is an explicit opt-in. */
+  cropModelVersion?: 'crop-model-v1' | 'crop-model-v2';
   /** New callers name the environment. Omission is a legacy one-world adapter. */
   environmentId?: string;
   label?: string;

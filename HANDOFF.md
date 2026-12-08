@@ -1,7 +1,103 @@
-# HANDOFF — FarmFriend voxel-3D upgrade (`pro-upgrade` branch)
+# HANDOFF — FarmFriend Land Plan
 
-> **Current priorities and open gaps (2026-09-25): see [`ROADMAP.md`](ROADMAP.md).**
-> This file is the historical build log.
+> Current checkout (2026-10-17): FarmFriend is a local-first farm planner and
+> simulator built with React 19, TypeScript, and Vite 8. This document preserves
+> dated implementation logs; where their dependency or CI notes conflict with
+> the current checkout, use `package.json` and `README.md` as the source of truth.
+> Current priorities and open gaps: see [`ROADMAP.md`](ROADMAP.md).
+
+## Current pause checkpoint — 2026-10-28
+
+Development is paused. The app is locally runnable for exploratory plan and
+simulation workflows; this is not a qualified full-simulator beta and does not
+imply deployment.
+
+- **Integration checkout:** `/Users/scrimwiggins/Dev/ff-land-plan-beta-integration`,
+  branch `integration/beta-readiness-main-20261027`, HEAD
+  `18d54f4548ee5e12837479d3aba583b66b7388d8`. Draft PR [#82](https://github.com/0-CYBERDYNE-SYSTEMS-0/ff-land-plan/pull/82)
+  is open to `main` at base `59a93ee6ee26e98b728f84420bba7750f04ab5fe`.
+- **Uncommitted A-05 preregistration files:** `implementation-notes.md`,
+  `quality/beta/02A-MODEL-DECISION.md`,
+  `quality/beta/evidence/model-coverage.json`, and
+  `quality/beta/evidence/fao56-v2-yuma-lettuce-root-drydown-production-synthetic.json`.
+  Fixture `FAO56-V2-YUMA-LETTUCE-ROOT-DRYDOWN-PRODUCTION-SYNTHETIC-01` records
+  initial-water arms 0.25 and 1.0. Its worker-calculated setup digest
+  `e19501fa67e5cb8346da44475799fdaf7308d7a364eaadc9c2c8fd03f289c68c` is not
+  independently verified. S3’s hand calculation used an earlier 0.5 versus 1.0
+  arm and is stale; review the registered 0.25 arm before candidate execution.
+  The source PDF hash was independently verified; study data are available on
+  request and are not included. No A-05 candidate test, commit, push, or candidate
+  PR CI has occurred. Treat this as a draft pending independent review of the
+  actual 0.25/1.0 setup and digest, then preregistration commit and exact-head PR
+  CI; candidate execution remains prohibited until those gates pass. A-05 and
+  overall 02A remain **UNVERIFIED**.
+- **Local app probe (not a verified workflow):** from the integration checkout,
+  run `npm run dev` (run `npm ci` first only if dependencies are absent), then
+  open the documented map route `http://localhost:5173/#/farms/1/map`. Use the
+  app's navigation to probe Simulations run/save/reopen/seek/replay, then probe
+  Blueprint and World playback/comparison. Do not assume those navigation steps
+  or actions work: record any missing step as a product gap. This probe does not
+  qualify the simulator or imply deployment.
+- **Resume sequence:** prioritize one independent grow end to end: probe plan
+  setup → run → save/reopen/replay → Blueprint/3D playback, and unblock missing
+  steps. Treat each link as unverified until observed; record gaps. Then have the
+  actual A-05 0.25/1.0 preregistration independently reviewed, commit the
+  preregistration/docs, and pass exact-head PR CI before its candidate test.
+  Finish all 02A acceptance before advancing through
+  `02A → 02B → 02C → 02D → 02E → BETA-02 integration → 03 → 04 → 05`.
+  Prefer thin end-to-end slices; avoid isolated evidence work unless it closes a
+  specific acceptance blocker.
+- **Binding full-simulator scope:** all nine worlds—open field, garden beds, glass
+  greenhouse, hoophouse, cold frame, grow tent, grow room, vertical-farm
+  warehouse, and container farm; species defaults and supported sourced
+  cultivars with uncertainty and measured-confidence boundaries; independent
+  runs and coordinated site runs with shared resources; crop/date, equipment,
+  and management experiments before and during growth, with immutable scenarios
+  and dated events; harvest and resource consequences; Blueprint setup and
+  interactive 3D playback/comparison; single and multiple seasons, rotations,
+  repeat harvests, and perennials; and manual, generic CSV, and explicitly
+  synthetic observation input. Do not narrow this to a planner-only release.
+- **Separate root worktree:** `/Users/scrimwiggins/Dev/ff-land-plan`, branch
+  `feat/beta-readiness`, HEAD `820281142fd8fa85cd157cdbd8167b39fab8dbdb`, one
+  commit ahead, with untracked `marketing/farmfriend-demo/`. Preserve it and
+  keep marketing captures out of release inputs.
+- **Herdr handoff:** use `HERDR_ENV=1`; current workspace is `wS` (`ff-land-plan`).
+  p2 `a04-candidate-worker` and p4 `a04-candidate-validator` are done and ready
+  for input. Their pane headings identify GPT-6 Luna max; those model names come
+  from pane headings, not workspace inventory. Rebrief fully with
+  `herdr agent prompt`; keep validators read-only. p3 `a04-auth-blocked`, p6
+  `a04-contract-reader`, and p7 `a04-source-validator` are idle; their pane
+  transcripts show logout/token-refresh warnings, so recheck authentication
+  before assigning. Collaboration fallback
+  `/root/a04_source_provenance_validator` passed its source audit and is on
+  standby.
+  Inventory with `herdr status`, `herdr workspace list`, and `herdr agent list`
+  after confirming `HERDR_ENV=1`.
+
+## Open-source quickstart
+
+Requires Node.js 20 or newer.
+
+```sh
+git clone https://github.com/0-CYBERDYNE-SYSTEMS-0/ff-land-plan.git
+cd ff-land-plan
+npm ci
+npm run dev
+```
+
+Verify changes with `npm test`, `npm run typecheck`, and `npm run build`. The
+GitHub Pages production build uses `npm run build:pages`; `npm run test:e2e`
+checks the build under `/ff-land-plan/`. Pages deployment is manual and requires
+an approved workflow run after Pages is enabled separately in repository settings.
+
+Weather, soil, and climate data come from public providers. Open-Meteo's free API
+is for non-commercial use; commercial deployments need an appropriate
+[Open-Meteo plan](https://open-meteo.com/en/pricing).
+
+## Historical handoff (2026-08-25)
+
+> The notes below document the historical voxel-3D upgrade and later missions;
+> dates and branch names in this section are archival, not the current checkout.
 
 **Status at handoff (2026-08-25): pro-upgrade phases 1–7 and all 3D phases 0–5 are
 complete; the fun-UX/game layer is shipped; the `src/creative/` voxel asset library
@@ -102,7 +198,7 @@ logs in `implementation-notes.md`. Branch never merged by agents.
 
 ### How to run
 
-- `npm install`, then `npm run dev`. Vite's default URL is
+- `npm ci`, then `npm run dev`. Vite's default URL is
   http://localhost:5173 (the current beta session runs at http://localhost:5177).
   Verification gate: `npm run typecheck` (`npx tsc --noEmit`).
 - Routing is hash-based: `#/` (dashboard), `#/crops`, `#/farms/1/map`,
@@ -336,12 +432,13 @@ re-verified, three.js still its own lazy chunk.
 
 Full reasoning lives in this branch's planning session; the decisions:
 
-1. **Vanilla three.js in a React island — NOT react-three-fiber.** The app is
-   React 18; R3F v9+ requires React 19, so R3F would pin us to its legacy v8
-   maintenance branch. One `<World3D>` component owns a canvas, builds the
-   scene imperatively in an effect, runs its own rAF loop, and receives plain
-   props (`PlanState`, date, weather, lat/lng). Only revisit if React 19
-   upgrade happens first. Use `camera-controls` (yomotsu) for orbit/pinch.
+1. **Vanilla three.js in a React island — not react-three-fiber.** The current
+   application uses React 19. Keeping the existing imperative three.js island is
+   an architectural choice, not a React-version constraint. One `<World3D>`
+   component owns a canvas, builds the scene imperatively in an effect, runs its
+   own rAF loop, and receives plain props (`PlanState`, date, weather, lat/lng).
+   Only revisit if a new design decision calls for it. Use `camera-controls`
+   (yomotsu) for orbit/pinch.
 2. **Draw-call budget < 80 worst case.** Ground layer = ONE plane with a baked
    `CanvasTexture` (reuse `renderPlan.drawPlan` onto an offscreen canvas —
    do not write a second ground renderer). Plants = one `InstancedMesh` per
@@ -478,8 +575,9 @@ Monitoring and Dashboard. Don't migrate or delete; the designer uses
 6. **TS strict + noUnusedLocals/noUnusedParameters**: unused imports fail the
    build. `npm run lint` is broken repo-wide (no ESLint installed);
    `npm run typecheck` is the gate.
-7. **React 18, not 19** — this is why R3F is off the table (decision 1).
-   A React 19 bump is a separate, deliberate project.
+7. **React 19** — this is the current dependency version (see `package.json`).
+   The 3D renderer remains vanilla three.js by architectural choice, not because
+   of a React compatibility restriction.
 8. **`drawPlan` has three consumers** (interactive canvas, PNG export, 3D
    ground tiles path): any new visual layer MUST be an opt-in `RenderOptions`
    flag defaulting OFF or it leaks into exports/world. Overlays shipped this
@@ -508,21 +606,22 @@ Monitoring and Dashboard. Don't migrate or delete; the designer uses
 
 ## Verification gates (run before calling anything done)
 
-1. `npm run typecheck` and `npm test` — both clean as of 2026-11-11
-   (41 files / 227 tests); add `git diff --check` for whitespace and conflict
-   markers.
-2. `npm run build` — clean as of 2026-11-11 (entry chunk ~1.02 MB / ~307 kB
-   gzip; the chunk-size warning is expected. `three-*.js` (797 kB) and
-   `World3D-*.js` (336 kB) must stay their own lazy chunks, never merged into
-   the entry).
-3. Automated smoke (replaces ad-hoc Playwright): dev server up, then
+1. `npm test`, `npm run typecheck`, and `npm run build` — unit tests, type check,
+   and the standard production build. Add `git diff --check` for whitespace and
+   conflict markers. `three-*.js` and `World3D-*.js` must stay their own lazy
+   chunks, never merged into the entry (the chunk-size warning is expected).
+2. `npm run build:pages` — production static build with `/ff-land-plan/` as the
+   Vite base path.
+3. `npm run test:e2e` — Playwright smoke against that Pages-path production
+   build; this check also runs in GitHub Actions CI.
+4. For other local route checks, use
    `node tools/appshot.mjs "<url>" <out.png> [WxH] --gate [--expect "<text>"]`
-   per route (~40 s/shot; Chrome killed on timeout BY DESIGN — trust the
-   GATE/EXPECT lines + PNG bytes, not exit codes). Showcase pages assert
-   `--expect "showcase-ready N"` (boot probe not mounted there). Scratch
-   PNGs go in `$TMPDIR/<dir>/` (never `/tmp`, never the repo unless archiving
-   evidence); create target dirs first — Chrome won't mkdir. On a machine with
-   no Chrome bundle (this one), point `FF_CHROME_BIN` at Playwright's
+   (~40 s/shot; Chrome killed on timeout BY DESIGN — trust the GATE/EXPECT lines
+   + PNG bytes, not exit codes). Showcase pages assert
+   `--expect "showcase-ready N"` (boot probe not mounted there). Scratch PNGs go
+   in `$TMPDIR/<dir>/` (never `/tmp`, never the repo unless archiving evidence);
+   create target dirs first — Chrome won't mkdir. On a machine with no Chrome
+   bundle (this one), point `FF_CHROME_BIN` at Playwright's
    `chrome-headless-shell` and pass `--vt <ms>` (or `--vt 0` with a raised
    `FF_SHOT_TIMEOUT_MS`): several SPA routes serialize the DOM before boot
    without virtual time, so `--expect`/`--gate` fail on a page that renders.
@@ -535,7 +634,7 @@ Monitoring and Dashboard. Don't migrate or delete; the designer uses
    `Emulation.setFocusEmulationEnabled` + `Page.bringToFront` before dispatching
    `Input.dispatchMouseEvent`/`Input.dispatchKeyEvent` — that combination is
    what makes trusted clicks and keyboard input work headlessly.
-4. Dashboard network tab must show NO three.js chunk until the World toggle
+5. Dashboard network tab should show NO three.js chunk until the World toggle
    is clicked.
 
 ## Suggested skills for the next session
