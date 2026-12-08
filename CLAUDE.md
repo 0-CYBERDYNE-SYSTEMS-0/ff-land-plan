@@ -1,8 +1,9 @@
 # CLAUDE.md
 
 This file provides guidance to Claude Code (claude.ai/code) when working with
-code in this repository. Last refreshed 2026-09-30 against `7a7640d` — kept in
-sync with `AGENTS.md` (which has the fuller version).
+code in this repository. Last refreshed 2026-11-21 against `4345378` on
+`feat/env-flagship-craft` — kept in sync with `AGENTS.md` (which has the
+fuller version).
 
 ## Project
 
@@ -27,7 +28,8 @@ Caveats:
 
 - No linter configured; `npm run typecheck` is the gate. TS strict +
   `noUnusedLocals`/`noUnusedParameters`: an unused import fails the build.
-- `npm test` runs the Vitest unit suite. Verification = tests + typecheck +
+- `npm test` runs the Vitest unit suite (42 files / 234 tests as of
+  2026-11-21). Verification = tests + typecheck +
   build; use the headless screenshot harness for UI smoke checks:
   `node tools/appshot.mjs "<url>" <out.png>
   [WxH] [--gate] [--expect "<text>"] [--vt <ms>]` (~40 s/shot; Chrome killed
@@ -36,6 +38,10 @@ Caveats:
   caught by the DEV-only boot probe (`src/dev/bootProbe.ts`); always pair it
   with `--expect` (CI uses `"25 cm cells"`) so a NotFound page can't pass.
   Showcase pages have no boot probe — assert `--expect "showcase-ready"`.
+  With no Chrome bundle installed, point `FF_CHROME_BIN` at Playwright's
+  `chrome-headless-shell`, and pass `--vt <ms>` on SPA routes: with `--vt 0`
+  several routes serialize the DOM before boot, so `--expect` fails on a page
+  that renders fine.
 
 ## CI
 
@@ -74,11 +80,13 @@ Frontends:
    BEFORE the hash: `/?ffview=world&fftime=<0..1>&ffdebug=1#/farms/1/map`.
 3. **Creative library** (`src/creative/`): 170+ deterministic voxel builders
    in five registries (terrain / crops×6 stages / structures /
-   creatures+tools / environments incl. the surface-shell kit
-   `environments/shells.ts`), consumed by thin adapters in `src/three/`
+   creatures+tools / environments — the shell/interior monoliths are split
+   per-piece under `environments/shells/`, `interior/`, `scenes/` behind
+   API-stable barrels), consumed by thin adapters in `src/three/`
    (`plants/ground/structures/shell/animals/dressing.ts`). Seeded PRNG only —
    never `Math.random`. One voxel = 10 cm. Preview:
-   `showcase.html#lane=a|b|c|d|e` (`only=id`, `mode=sheet|big`).
+   `showcase.html#lane=a|b|c|d|e|u` (`only=id`, `mode=sheet|big`, `view=plan`
+   — lane `u` renders environment pieces as isolated unit cells).
 4. **Ops views**: Dashboard/Calendar/Weather/Simulations/Monitoring.
 
 **Sim engine** (`src/lib/sim/`, spec `quality/SPEC-SIM-ECOSYSTEM.md`): pure
@@ -98,14 +106,29 @@ GDD approximation. Observation assimilation and scorecards exist with model-
 specific limits. Consult `model-inputs.ts` and tests for supported combinations.
 Never change existing versioned replay behavior in place: introduce a new
 version and regression-test old persisted runs before changing climate physics.
-The dehumidifier exchange calculation remains a known limitation; PR #85 is a
-draft containing only a clip-fan catalog correction. Generic CSV observations
-are supported; vendor polling and a Growlink adapter are not implemented.
+The dehumidifier exchange calculation remains a known limitation that still
+needs a versioned replacement. Generic CSV observations are supported; vendor
+polling and a Growlink adapter are not implemented.
 
 **Plan surfaces**: `outdoor | greenhouse | hoophouse | tent | indoor |
 warehouse` (`PlanSurface`, per canvas via Settings drawer). Enclosed surfaces
 swap shell/floor/ambient and shelter the sim — see
 `quality/MISSION-ENVIRONMENTS.md`.
+
+**Environment readiness** (2026-11-11): nine archetypes
+(`src/creative/archetypes.ts`) drive shells, spaces and equipment through
+`src/three/{shell,structures,plants}.ts`. Shell makers take an additive
+`ShellSpec.heightM`, and `src/three/shell.ts` caches one shell keyed
+`archetype|widthM|depthM|heightKey` where `heightKey` comes from the saved
+`layout.usableHeightM`; an absent height keeps the old defaults. Environment
+mounts carry an explicit `elevationM` (`ENV_MOUNT_DEFAULT_ELEVATION_M`), racks
+render their real saved level elevations, and `SUPPORT_ELEVATIONS_M` pins the
+support ladders. The pure `auditEnvironmentGeometry` in
+`src/lib/environmentPhysics.ts` is the readiness check (surfaced as "Layout
+readiness" in the Growing systems panel): run it after moving a growing space,
+target, level, mount or access record. Shells own no lights — glow reads are
+unlit `MeshBasicMaterial`. Access openings are still authored per maker, not
+derived from saved `layout.access`.
 
 Layout invariants of PlotDesigner (don't regress): `xl:h-full` flex column;
 canvas card absorbs toolbar wrap; below-xl `h-[60dvh]` + page scroll;
@@ -130,10 +153,33 @@ sizing effect keyed on `isLoading`.
    `--vt`, `--vt 0` = real-time dump, override via `FF_SHOT_TIMEOUT_MS`).
    DEV `?ffvis2d=drought|baseline[&ffvis2dDay=N]` loads a real sim run into
    the Blueprint for headless gates.
+9. Environment geometry has a pure audit: `auditEnvironmentGeometry`
+   (`src/lib/environmentPhysics.ts`, panel "Layout readiness") — run it after
+   moving a growing space, level, mount or access record. Shell height comes
+   from saved `layout.usableHeightM`, and `three/shell.ts` caches one shell
+   keyed `archetype|widthM|depthM|heightKey`.
+
+## Flagship environments craft overhaul (IN PROGRESS)
+
+Lane E went through an 8-round builder↔critic craft program. **Read
+`quality/MISSION-ENVIRONMENTS-CRAFT.md` first** (rubric, per-piece file
+ownership, loop protocol, binding lessons — e.g. emissives < 1 voxel or
+occluded by their own hardware produce zero visible pixels: pixel-verify
+every light claim at 1x). Then `quality/QUALITY_BAR.md` +
+`quality/MISSION-ENVIRONMENTS.md`. Evidence + defect lists:
+`artifacts/env-craft/` (gitignored; curated subset tracked — force-add new
+evidence). **All 21 unit pieces now PASS** (the 5 REVISE pieces closed in
+rounds R9-R16; verdicts + closing renders in `artifacts/env-craft/rounds/
+r9-close5/` … `r15-close5/`). **Resume at: wave 2** — scene-level
+composition passes over `environments/scenes/`. Loop mechanics (dev server
+:5173, appshot incantation, FF_CHROME_BIN, orchestrator-commits) are in the
+"Flagship environments craft overhaul" section of `AGENTS.md`.
 
 ## Related docs
 
 `HANDOFF.md` (status/code map/traps) · `README.md` (endpoints + backend swap)
-· `SPEC.md` · `quality/SPEC-*.md` + `quality/MISSION-*.md` (contracts +
-verification logs) · `quality/ASSETS.md` · `quality/QUALITY_BAR.md` ·
-`implementation-notes.md` (decisions ledger — keep appending).
+· `SPEC.md` · `quality/SPEC-*.md` + `quality/MISSION-*.md` (incl.
+`MISSION-ENVIRONMENTS-CRAFT.md` — craft program contract) ·
+`quality/ASSETS.md` · `quality/QUALITY_BAR.md` ·
+`implementation-notes.md` (decisions ledger — keep appending) ·
+`ROADMAP.md` (priorities and open gaps).
