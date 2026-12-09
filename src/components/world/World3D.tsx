@@ -78,6 +78,8 @@ import { buildEnvironmentAssets, buildStructures, disposeStructures, type Struct
 import { createTour, generateTourWaypoints, type Tour } from '@/three/tour';
 import { use3DEditor } from '@/three/use3DEditor';
 import { buildWaterPlanes, disposeWaterPlanes, updateWaterPlanes, type WaterPlane } from '@/three/water';
+import { buildAtmosphere, type WorldAtmosphere } from '@/three/atmosphere';
+import { updateWorldShaderUniforms } from '@/three/materials';
 import { createGrowthFX, type GrowthFX } from '@/three/growth-fx';
 import { createPerfHUD, type PerfHUD } from '@/three/perf';
 import { createWeatherFX, type WeatherFX } from '@/three/weather-fx';
@@ -778,6 +780,7 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
   const weatherFXRef = useRef<WeatherFX | null>(null);
   const animalsRef = useRef<AnimalSystem | null>(null);
   const dressingRef = useRef<DressingSystem | null>(null);
+  const atmosphereRef = useRef<WorldAtmosphere | null>(null);
   const tourRef = useRef<Tour | null>(null);
   const flightRef = useRef<FlightCamera | null>(null);
   // Framing identity of the current view; a change (surface switch, canvas
@@ -1323,7 +1326,8 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
     skyRef.current = sky;
 
     // Subtle atmospheric horizon fog for open / glazed worlds (sealed interiors clear it)
-    const outdoorFog = new THREE.FogExp2(0xcbe4fa, 0.0038);
+    const outdoorFog = new THREE.FogExp2(0xcbe4fa, 0.0056);
+    const moodOpts = { environmentIntensity: 0.3, bloomStrength: 0.24, vignetteStrength: 0.12 };
     // Hoisted foliage shader env record — updated in place per frame (zero rAF allocations)
     const foliageEnv: FoliageEnvParams = {
       sunDirection: sky.state.sunDirection,
@@ -1369,6 +1373,11 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
 
     // Auto-dressing props (static tools near shed/tap/barrel/bed anchors)
     dressingRef.current = buildDressing(plan, engine.scene);
+
+    // Living atmosphere: countryside valley + trees (open/glazed), volumetric
+    // LED light shafts + floor pools (sealed interiors), dusk lanterns, particles
+    const initCeilingM = shellInteriorHeightM(plan, shellRef.current, editor.archetype, editor.environment) ?? 3.2;
+    atmosphereRef.current = buildAtmosphere(plan, engine.scene, initCeilingM);
 
     // Growth FX
     growthFXRef.current = createGrowthFX(engine.scene);
@@ -1520,11 +1529,22 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
       if (sealedInterior) {
         if (engine.scene.background !== STUDIO_INTERIOR_BG) engine.scene.background = STUDIO_INTERIOR_BG;
         if (engine.scene.fog !== null) engine.scene.fog = null;
+        moodOpts.environmentIntensity = 0.52;
+        moodOpts.bloomStrength = 0.34;
+        moodOpts.vignetteStrength = 0.22;
       } else {
         if (engine.scene.background !== null) engine.scene.background = null;
         if (engine.scene.fog !== outdoorFog) engine.scene.fog = outdoorFog;
         outdoorFog.color.copy(sky.state.horizonColor);
+        // Scale PBR IBL environment reflection with live sun elevation so noon
+        // stays lush and rich (never washed out) and midnight plunges cleanly
+        // into deep moonlit blue where glowing lanterns & fireflies shine!
+        const day01 = Math.max(0, Math.min(1, (sky.state.sunDirection.y + 0.04) / 0.45));
+        moodOpts.environmentIntensity = 0.03 + day01 * 0.24;
+        moodOpts.bloomStrength = 0.22 + (1 - day01) * 0.18;
+        moodOpts.vignetteStrength = 0.11 + (1 - day01) * 0.09;
       }
+      engine.setVisualMood(moodOpts);
 
       if (ambientLight) {
         // Sky owns the full lighting model: hue from the palette, strength
@@ -1550,8 +1570,14 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
         weatherFX.update(dt, w);
       }
 
-      // Water planes
-      updateWaterPlanes(waterPlanesRef.current, t);
+      // Drifting world-space cloud shadows (outdoors only)
+      updateWorldShaderUniforms(t, w.windSpeedKmh, w.cloudCover, sky.state.sunDirection.y, surface === 'outdoor');
+
+      // Water planes (live sky reflection + sun glint)
+      updateWaterPlanes(waterPlanesRef.current, t, sky.state);
+
+      // Living atmosphere (dusk lanterns + pollen/fireflies/dust motes)
+      atmosphereRef.current?.update(t, sky.state, surface);
 
       // Animals
       if (animalsRef.current) updateAnimals(animalsRef.current, dt);
@@ -1701,6 +1727,10 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
       disposeGhostRunBatches(ghostRunBatchesRef.current); // Phase 4 ghost-run plants
       disposeAnimals(animalsRef.current!);
       if (dressingRef.current) disposeDressing(dressingRef.current);
+      if (atmosphereRef.current) {
+        atmosphereRef.current.dispose();
+        atmosphereRef.current = null;
+      }
       sky.dispose();
       clouds.dispose();
       weatherFX.dispose();
@@ -1909,9 +1939,11 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
       animalsRef.current = buildAnimals(plan, engine.scene);
     }
 
-    // Auto-dressing props rebuild alongside animals on plan changes
+    // Auto-dressing props & living atmosphere rebuild on plan/surface changes
     if (dressingRef.current) disposeDressing(dressingRef.current);
     dressingRef.current = buildDressing(plan, engine.scene);
+    if (atmosphereRef.current) atmosphereRef.current.dispose();
+    atmosphereRef.current = buildAtmosphere(plan, engine.scene, interiorHeightM ?? 3.2);
 
     // Ghosts
     disposeGhostPlants(undoGhostsRef.current);

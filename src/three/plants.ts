@@ -8,6 +8,7 @@ import { variationForCell, type PlantViewParams } from '@/lib/sim/view';
 import { STATE_HEIGHT_FACTOR, unitPadGeometry, type PlantStateVisual } from '@/creative/crops/shared';
 import { hasStateBuilder } from '@/creative/crops/states';
 import { optimizeVoxelGeometry, buildChunkyVoxelLOD, enhanceFoliageGeometry } from '@/three/voxelOptimize';
+import { CLOUD_SHADOW_GLSL_PARS, WORLD_SHADER_UNIFORMS } from '@/three/materials';
 
 /**
  * Plant rendering — one THREE.InstancedMesh per (crop, stage) template.
@@ -78,13 +79,15 @@ const FOLIAGE_UNIFORMS = {
  *  compiled WebGL program (`ff-foliage-lambert-v1`) across all crops. */
 function createFoliageMaterial(swayAmp: number): THREE.MeshLambertMaterial {
   const mat = new THREE.MeshLambertMaterial({ vertexColors: true });
-  mat.customProgramCacheKey = () => 'ff-foliage-lambert-v1';
+  mat.customProgramCacheKey = () => 'ff-foliage-lambert-v2';
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uFoliageTime = FOLIAGE_UNIFORMS.uFoliageTime;
     shader.uniforms.uFoliageWind = FOLIAGE_UNIFORMS.uFoliageWind;
     shader.uniforms.uSunDir = FOLIAGE_UNIFORMS.uSunDir;
     shader.uniforms.uSunColor = FOLIAGE_UNIFORMS.uSunColor;
     shader.uniforms.uSunTranslucency = FOLIAGE_UNIFORMS.uSunTranslucency;
+    shader.uniforms.uCloudTime = WORLD_SHADER_UNIFORMS.uCloudTime;
+    shader.uniforms.uCloudShadowStrength = WORLD_SHADER_UNIFORMS.uCloudShadowStrength;
     shader.uniforms.uSwayAmp = { value: swayAmp };
 
     shader.vertexShader = shader.vertexShader
@@ -95,6 +98,7 @@ uniform float uFoliageWind;
 uniform float uSwayAmp;
 varying vec3 vFoliageWorldPos;
 varying float vCanopyHeight;
+varying vec2 vCloudXZ;
 void main() {`,
       )
       .replace(
@@ -118,6 +122,7 @@ void main() {`,
   #endif
   ffWPos = modelMatrix * ffWPos;
   vFoliageWorldPos = ffWPos.xyz;
+  vCloudXZ = ffWPos.xz;
   vCanopyHeight = clamp(transformed.y * 1.15, 0.0, 1.0);`,
       );
 
@@ -129,7 +134,14 @@ uniform vec3 uSunColor;
 uniform float uSunTranslucency;
 varying vec3 vFoliageWorldPos;
 varying float vCanopyHeight;
+${CLOUD_SHADOW_GLSL_PARS}
 void main() {`,
+      )
+      .replace(
+        '#include <lights_fragment_end>',
+        `#include <lights_fragment_end>
+  float ffCloudMod = ffCloudFactor(vCloudXZ);
+  reflectedLight.directDiffuse *= ffCloudMod;`,
       )
       .replace(
         '#include <opaque_fragment>',
@@ -137,7 +149,7 @@ void main() {`,
   float ffBack = pow(clamp(dot(ffViewDir, -uSunDir), 0.0, 1.0), 3.0);
   float ffTop = smoothstep(0.12, 0.92, vCanopyHeight);
   float ffSunUp = smoothstep(-0.02, 0.25, uSunDir.y);
-  outgoingLight += diffuseColor.rgb * uSunColor * (ffBack * 0.48 + 0.09) * ffTop * ffSunUp * uSunTranslucency;
+  outgoingLight += diffuseColor.rgb * uSunColor * (ffBack * 0.48 + 0.09) * ffTop * ffSunUp * uSunTranslucency * ffCloudMod;
   #include <opaque_fragment>`,
       );
   };

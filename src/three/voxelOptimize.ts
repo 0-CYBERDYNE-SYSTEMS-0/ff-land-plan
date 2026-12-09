@@ -96,6 +96,9 @@ export interface OptimizeVoxelOptions {
   floorOnly?: boolean;
   /** Drop outer perimeter side faces below the top layer (for tiled ground). */
   dropSideSkirt?: boolean;
+  /** Bake 3-neighbor smooth Minecraft/MagicaVoxel corner ambient occlusion into
+   *  concave joints while keeping open flat surfaces fully greedy-meshed. */
+  bakeAO?: boolean;
 }
 
 /**
@@ -314,8 +317,10 @@ export function optimizeVoxelGeometry(
     const sliceMin = mins[sliceAxis];
     const sliceLen = dims[sliceAxis];
 
-    // Bucket exposed faces by slice index.
+    // Bucket exposed faces by slice index (plus optional 4-corner AO mask per cell).
     const slices = new Map<number, Int32Array>();
+    const aoSlices = options.bakeAO ? new Map<number, Uint8Array>() : null;
+    const nCoord: [number, number, number] = [0, 0, 0];
 
     for (let b = 0; b < boxCount; b++) {
       if (!kept[b] || !isGrid[b]) continue;
@@ -329,7 +334,10 @@ export function optimizeVoxelGeometry(
         continue;
       }
 
-      if (occupied.has(packCoord(ix + dir[0], iy + dir[1], iz + dir[2]))) {
+      const ox = ix + dir[0];
+      const oy = iy + dir[1];
+      const oz = iz + dir[2];
+      if (occupied.has(packCoord(ox, oy, oz))) {
         continue; // hidden internal face!
       }
 
@@ -352,29 +360,67 @@ export function optimizeVoxelGeometry(
 
       const u = coords[uAxis] - uMin;
       const v = coords[vAxis] - vMin;
-      grid[v * uLen + u] = cKey;
+      const cellIdx = v * uLen + u;
+      grid[cellIdx] = cKey;
+
+      if (aoSlices) {
+        let aoGrid = aoSlices.get(sIdx);
+        if (!aoGrid) {
+          aoGrid = new Uint8Array(uLen * vLen);
+          aoSlices.set(sIdx, aoGrid);
+        }
+        let aoPack = 0;
+        for (let q = 0; q < 4; q++) {
+          const [qu, qv] = plane.quad[q]!;
+          const su = qu === 0 ? -1 : 1;
+          const sv = qv === 0 ? -1 : 1;
+          nCoord[0] = ox; nCoord[1] = oy; nCoord[2] = oz;
+          nCoord[uAxis] = nCoord[uAxis]! + su;
+          const s1 = occupied.has(packCoord(nCoord[0], nCoord[1], nCoord[2]));
+          nCoord[uAxis] = nCoord[uAxis]! - su;
+          nCoord[vAxis] = nCoord[vAxis]! + sv;
+          const s2 = occupied.has(packCoord(nCoord[0], nCoord[1], nCoord[2]));
+          nCoord[uAxis] = nCoord[uAxis]! + su;
+          const diag = occupied.has(packCoord(nCoord[0], nCoord[1], nCoord[2]));
+          const occ = s1 && s2 ? 3 : (s1 ? 1 : 0) + (s2 ? 1 : 0) + (diag ? 1 : 0);
+          aoPack |= occ << (q * 2);
+        }
+        aoGrid[cellIdx] = aoPack;
+      }
     }
 
     // Run greedy 2D rectangle merge on each populated slice.
+    const aoMul = [1.0, 0.88, 0.78, 0.68] as const;
     for (const [sIdx, grid] of slices) {
+      const aoGrid = aoSlices?.get(sIdx);
       const sliceCoord = sliceMin + sIdx + (plane.sign > 0 ? 1 : 0);
       for (let v = 0; v < vLen; v++) {
         for (let u = 0; u < uLen; u++) {
-          const cKey = grid[v * uLen + u]!;
+          const cellIdx = v * uLen + u;
+          const cKey = grid[cellIdx]!;
           if (cKey < 0) continue;
+          const aoPack = aoGrid ? aoGrid[cellIdx]! : 0;
 
-          // Expand width along u
           let w = 1;
-          while (u + w < uLen && grid[v * uLen + (u + w)] === cKey) w++;
-
-          // Expand height along v while entire span [u, u+w) matches cKey
           let h = 1;
-          outer: while (v + h < vLen) {
-            const rowOff = (v + h) * uLen;
-            for (let k = 0; k < w; k++) {
-              if (grid[rowOff + u + k] !== cKey) break outer;
+          if (aoPack === 0) {
+            // Unoccluded open surface: greedy-merge full rectangles cleanly.
+            while (
+              u + w < uLen &&
+              grid[v * uLen + (u + w)] === cKey &&
+              (!aoGrid || aoGrid[v * uLen + (u + w)] === 0)
+            ) {
+              w++;
             }
-            h++;
+            outer: while (v + h < vLen) {
+              const rowOff = (v + h) * uLen;
+              for (let k = 0; k < w; k++) {
+                if (grid[rowOff + u + k] !== cKey || (aoGrid && aoGrid[rowOff + u + k] !== 0)) {
+                  break outer;
+                }
+              }
+              h++;
+            }
           }
 
           // Clear merged rectangle
@@ -391,6 +437,12 @@ export function optimizeVoxelGeometry(
           const u0 = uMin + u;
           const v0 = vMin + v;
           const p = [0, 0, 0];
+          const ao0 = aoMul[(aoPack >> 0) & 3]!;
+          const ao1 = aoMul[(aoPack >> 2) & 3]!;
+          const ao2 = aoMul[(aoPack >> 4) & 3]!;
+          const ao3 = aoMul[(aoPack >> 6) & 3]!;
+          const quadAo = [ao0, ao1, ao2, ao3] as const;
+
           for (let q = 0; q < 4; q++) {
             const [qu, qv] = plane.quad[q]!;
             p[sliceAxis] = sliceCoord;
@@ -402,12 +454,20 @@ export function optimizeVoxelGeometry(
               originZ + p[2]! * step,
             );
             outNormals.push(plane.nx, plane.ny, plane.nz);
-            outColors.push(rgb[0], rgb[1], rgb[2]);
+            const k = quadAo[q]!;
+            outColors.push(rgb[0] * k, rgb[1] * k, rgb[2] * k);
           }
-          outIndices.push(
-            baseVert, baseVert + 1, baseVert + 2,
-            baseVert, baseVert + 2, baseVert + 3,
-          );
+          if (aoPack !== 0 && ao0 + ao2 < ao1 + ao3) {
+            outIndices.push(
+              baseVert, baseVert + 1, baseVert + 3,
+              baseVert + 1, baseVert + 2, baseVert + 3,
+            );
+          } else {
+            outIndices.push(
+              baseVert, baseVert + 1, baseVert + 2,
+              baseVert, baseVert + 2, baseVert + 3,
+            );
+          }
         }
       }
     }

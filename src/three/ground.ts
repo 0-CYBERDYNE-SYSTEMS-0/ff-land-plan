@@ -25,6 +25,7 @@ import { makeBedRaisedCutaway, makeBedInground } from '@/creative/terrain/beds';
 import { makePondCenterEntry } from '@/creative/terrain/water';
 import { makeFloorMylar, makeFloorConcrete, makeFloorGreenhouse } from '@/creative/terrain/floors';
 import { bakeFlatFloorTile, bakeHeightfieldTerrainTile, bakeTerrainTileWithRelief, optimizeVoxelGeometry } from '@/three/voxelOptimize';
+import { attachCloudShadows } from '@/three/materials';
 
 export interface GroundBatch {
   mesh: THREE.InstancedMesh;
@@ -174,11 +175,12 @@ const templateCache = new Map<string, TileTemplate>();
 
 function getMaterial(): THREE.MeshStandardMaterial {
   if (!sharedMaterial) {
-    sharedMaterial = new THREE.MeshStandardMaterial({
+    sharedMaterial = attachCloudShadows(new THREE.MeshStandardMaterial({
       vertexColors: true,
-      roughness: 0.95,
+      roughness: 0.92,
       metalness: 0.0,
-    });
+      envMapIntensity: 0.45,
+    }));
   }
   return sharedMaterial;
 }
@@ -400,15 +402,22 @@ function buildTemplate(id: TileId, cellM: number, floorOnly: boolean): TileTempl
   }
   for (let i = 1; i < parts.length; i++) parts[i]?.dispose();
 
-  // Path 1: Interior flat floor tiles → 2-triangle crisp voxel-textured quad.
+  // Path 1: Interior flat floor tiles → 2-triangle crisp voxel-textured quad
+  // with calibrated PBR sheen (reflective mylar, satin concrete, greenhouse tile).
   if (floorOnly) {
     const baked = bakeFlatFloorTile(merged);
     if (baked) {
       merged.dispose();
+      const floorPbr = id === 'floor-mylar'
+        ? { roughness: 0.28, metalness: 0.50, envMapIntensity: 1.2 }
+        : id === 'floor-concrete'
+          ? { roughness: 0.62, metalness: 0.08, envMapIntensity: 0.85 }
+          : { roughness: 0.72, metalness: 0.05, envMapIntensity: 0.65 };
       const material = new THREE.MeshStandardMaterial({
         map: baked.texture,
-        roughness: 0.92,
-        metalness: 0.0,
+        roughness: floorPbr.roughness,
+        metalness: floorPbr.metalness,
+        envMapIntensity: floorPbr.envMapIntensity,
       });
       const template: TileTemplate = {
         geometry: baked.geometry,
@@ -422,17 +431,19 @@ function buildTemplate(id: TileId, cellM: number, floorOnly: boolean): TileTempl
     }
   }
 
-  // Path 2: Flat-capped outdoor tiles (grass/paths) → 2-tri crisp cap + 3D relief.
+  // Path 2: Flat-capped outdoor tiles (grass/paths) → 2-tri crisp cap + 3D relief
+  // + live world-space drifting cloud shadows.
   if (FLAT_CAP_TILES.has(id)) {
     const baked = bakeTerrainTileWithRelief(merged);
     if (baked) {
       merged.dispose();
-      const material = new THREE.MeshStandardMaterial({
+      const material = attachCloudShadows(new THREE.MeshStandardMaterial({
         map: baked.texture,
         vertexColors: true,
-        roughness: 0.95,
+        roughness: id.startsWith('path-stone') ? 0.78 : 0.94,
         metalness: 0.0,
-      });
+        envMapIntensity: 0.45,
+      }));
       const template: TileTemplate = {
         geometry: baked.geometry,
         material,
@@ -445,16 +456,18 @@ function buildTemplate(id: TileId, cellM: number, floorOnly: boolean): TileTempl
     }
   }
 
-  // Path 2b: Furrowed heightfield soil tiles → greedy 3D furrow mesh + crisp texture.
+  // Path 2b: Furrowed heightfield soil tiles → greedy 3D furrow mesh + crisp texture
+  // + drifting cloud shadows.
   if (SIDE_SKIRT_TILES.has(id)) {
     const baked = bakeHeightfieldTerrainTile(merged);
     if (baked) {
       merged.dispose();
-      const material = new THREE.MeshStandardMaterial({
+      const material = attachCloudShadows(new THREE.MeshStandardMaterial({
         map: baked.texture,
-        roughness: 0.96,
+        roughness: 0.92,
         metalness: 0.0,
-      });
+        envMapIntensity: 0.35,
+      }));
       const template: TileTemplate = {
         geometry: baked.geometry,
         material,
@@ -468,11 +481,12 @@ function buildTemplate(id: TileId, cellM: number, floorOnly: boolean): TileTempl
   }
 
   // Path 3: Full 3D relief tiles (raised beds, inground beds, ponds) →
-  // lossless hidden-face culling + 2D greedy quad meshing + underside cull.
+  // lossless hidden-face culling + 2D greedy quad meshing + baked corner AO.
   const optimized = optimizeVoxelGeometry(merged, {
     floorOnly,
     dropBottom: true,
     dropSideSkirt: SIDE_SKIRT_TILES.has(id),
+    bakeAO: !floorOnly,
   });
   if (optimized !== merged) merged.dispose();
 

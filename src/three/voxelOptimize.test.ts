@@ -16,6 +16,9 @@ import {
 } from '@/three/voxelOptimize';
 import { buildStructures, disposeStructures } from '@/three/structures';
 import { disposePlants, updatePlantLOD, updatePlants } from '@/three/plants';
+import { buildAtmosphere } from '@/three/atmosphere';
+import { upgradeVoxelMaterial } from '@/three/materials';
+import { createSky } from '@/three/sky';
 import { seedPlans } from '@/data/seed';
 import { cropLibrary } from '@/data/crops';
 
@@ -209,6 +212,83 @@ describe('voxel geometry optimization pipeline', () => {
     expect(countHeroInstances()).toBe(0);
 
     disposePlants(batches);
+  });
+
+  it('bakes 3-neighbor corner AO on concave joints while keeping flat cubes fully greedy-meshed', () => {
+    // Convex 3×3×3 cube: zero occluded corners -> still 12 triangles even with bakeAO
+    const cube = [];
+    for (let x = 0; x < 3; x++)
+      for (let y = 0; y < 3; y++)
+        for (let z = 0; z < 3; z++) cube.push({ x, y, z, color: 0x808080 });
+    const cubeOpt = optimizeVoxelGeometry(buildVoxelGeometry(cube), { bakeAO: true });
+    expect(triangles(cubeOpt)).toBe(12);
+
+    // Concave L-corner (base slab + vertical wall): inner floor corner must darken
+    const lShape = [
+      { x: 0, y: 0, z: 0, color: 0xffffff },
+      { x: 1, y: 0, z: 0, color: 0xffffff },
+      { x: 0, y: 1, z: 0, color: 0xffffff },
+    ];
+    const lOpt = optimizeVoxelGeometry(buildVoxelGeometry(lShape), { bakeAO: true });
+    const col = lOpt.getAttribute('color');
+    let minLuma = Infinity;
+    let maxLuma = -Infinity;
+    for (let i = 0; i < col.count; i++) {
+      const l = col.getX(i);
+      if (l < minLuma) minLuma = l;
+      if (l > maxLuma) maxLuma = l;
+    }
+    expect(minLuma).toBeLessThan(maxLuma * 0.92);
+  });
+
+  it('upgrades matte voxel materials to PBR and boosts HDR glow on opaque LED strips', () => {
+    const matte = new THREE.MeshLambertMaterial({ vertexColors: true });
+    const metal = upgradeVoxelMaterial(matte, 'metal') as THREE.MeshStandardMaterial;
+    expect(metal.isMeshStandardMaterial).toBe(true);
+    expect(metal.metalness).toBeGreaterThan(0.3);
+    expect(metal.roughness).toBeLessThan(0.5);
+
+    const glassSrc = new THREE.MeshLambertMaterial({ color: 0xaad8f0, transparent: true, opacity: 0.4 });
+    const glass = upgradeVoxelMaterial(glassSrc, 'glass') as THREE.MeshStandardMaterial;
+    expect(glass.isMeshStandardMaterial).toBe(true);
+    expect(glass.roughness).toBeLessThan(0.2);
+
+    const ledSrc = new THREE.MeshBasicMaterial({ color: 0xffffff });
+    const led = upgradeVoxelMaterial(ledSrc, 'shell') as THREE.MeshBasicMaterial;
+    expect(led.isMeshBasicMaterial).toBe(true);
+    expect(led.color.r).toBeGreaterThan(1.1);
+    expect(led.toneMapped).toBe(false);
+  });
+
+  it('builds and disposes living atmosphere cleanly for both outdoor and sealed warehouse worlds', () => {
+    for (const farmId of [1, 9]) {
+      const scene = new THREE.Scene();
+      const sky = createSky(scene);
+      const plan = seedPlans[farmId]!;
+      const atm = buildAtmosphere(plan, scene, 3.6);
+      const names = new Set<string>();
+      atm.root.traverse((o) => { if (o.name) names.add(o.name); });
+      if (farmId === 1) {
+        expect(names.has('CountrysideTerrain')).toBe(true);
+        expect(names.has('CountrysideTrees')).toBe(true);
+        expect(names.has('DuskLanterns')).toBe(true);
+        // Verify CountrysideTerrain faces strictly upward (+Y normals, never back-face culled)
+        const terrain = atm.root.getObjectByName('CountrysideTerrain') as THREE.Mesh;
+        const norm = terrain.geometry.getAttribute('normal');
+        let avgNy = 0;
+        for (let i = 0; i < norm.count; i++) avgNy += norm.getY(i);
+        expect(avgNy / norm.count).toBeGreaterThan(0.8);
+      } else {
+        expect(names.has('InteriorLightShafts')).toBe(true);
+        expect(names.has('InteriorFloorPools')).toBe(true);
+      }
+      expect(names.has('AtmosphereParticles')).toBe(true);
+      sky.update(0.92); // dusk/night
+      atm.update(12.3, sky.state, plan.surface ?? 'outdoor');
+      atm.dispose();
+      sky.dispose();
+      expect(atm.root.parent).toBeNull();
+    }
   });
 
   it('instances repeated structures in Market Field down to <=25 draw calls', () => {

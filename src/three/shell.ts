@@ -35,6 +35,7 @@ import {
   type ShellSpec,
 } from '@/creative/environments/shells';
 import { optimizeVoxelGeometry } from '@/three/voxelOptimize';
+import { upgradeVoxelMaterial } from '@/three/materials';
 
 export interface ShellGroup {
   root: THREE.Group;
@@ -152,18 +153,26 @@ export function buildShell(
   root.name = `shell:${archetype}`;
   root.scale.setScalar(0.1);
   const built = maker({ widthM: plan.widthM, depthM: plan.heightM, heightM: context?.usableHeightM });
-  // Lossless hidden-face culling + 2D greedy quad meshing on opaque shell walls
-  // cuts shell triangle count 3x-5x while keeping panes, glow strips, and exact
-  // bounding dimensions untouched.
+  // Lossless hidden-face culling + 2D greedy quad meshing + baked corner AO on
+  // opaque shell walls, plus PBR material contrast (gleaming glass panes,
+  // brushed steel/concrete structure, HDR-boosted glowing LED bars for Bloom).
+  const shellRole = shell === 'tent' ? 'mylar' : 'shell';
   built.traverse((obj) => {
     const mesh = obj as THREE.Mesh;
     if (!(mesh as unknown as { isMesh?: boolean }).isMesh) return;
     const mat = mesh.material as THREE.Material;
-    if (mat && !mat.transparent && mesh.geometry.getAttribute('color')) {
-      const opt = optimizeVoxelGeometry(mesh.geometry);
+    if (mat && !mat.transparent && !(mat instanceof THREE.MeshBasicMaterial) && mesh.geometry.getAttribute('color')) {
+      const opt = optimizeVoxelGeometry(mesh.geometry, { bakeAO: true });
       if (opt !== mesh.geometry) {
         mesh.geometry.dispose();
         mesh.geometry = opt;
+      }
+    }
+    if (mat && !Array.isArray(mat)) {
+      const upgraded = upgradeVoxelMaterial(mat, shellRole);
+      if (upgraded !== mat) {
+        mat.dispose();
+        mesh.material = upgraded;
       }
     }
   });

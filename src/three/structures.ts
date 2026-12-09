@@ -45,6 +45,7 @@ import { entries as structureEntries } from '@/creative/structures/registry';
 import { makeGrowLightTierMount, makeGrowBench, makeHydroChannel, makePlantRack } from '@/creative/structures/equipment';
 import { makeHydroRaftAsset } from '@/creative/structures/envEquipment';
 import { optimizeVoxelGeometry } from '@/three/voxelOptimize';
+import { materialRoleForSlug, upgradeVoxelMaterial } from '@/three/materials';
 
 export interface StructureGroup {
   /** Root objects added to the scene (one per linear cell / merged region). */
@@ -210,9 +211,10 @@ function materialSignature(mat: THREE.Material): string {
  * lines, grow lights, trees, beds) render in 1-2 draw calls via InstancedMesh
  * instead of hundreds of individual Object3D clones.
  */
-function getInstancedParts(tpl: Template): InstancedTemplatePart[] {
+function getInstancedParts(tpl: Template, slug: string): InstancedTemplatePart[] {
   if (tpl.instancedParts) return tpl.instancedParts;
 
+  const role = materialRoleForSlug(slug);
   tpl.obj.updateMatrixWorld(true);
   const buckets = new Map<string, { material: THREE.Material; geos: THREE.BufferGeometry[]; opaque: boolean }>();
 
@@ -224,7 +226,7 @@ function getInstancedParts(tpl: Template): InstancedTemplatePart[] {
     const sig = materialSignature(mat);
     let bucket = buckets.get(sig);
     if (!bucket) {
-      bucket = { material: mat, geos: [], opaque: !mat.transparent };
+      bucket = { material: upgradeVoxelMaterial(mat, role), geos: [], opaque: !mat.transparent };
       buckets.set(sig, bucket);
     }
     const clone = mesh.geometry.clone();
@@ -249,7 +251,9 @@ function getInstancedParts(tpl: Template): InstancedTemplatePart[] {
       if (!merged) {
         // Fallback: keep parts individually if attributes mismatch.
         for (const g of group) {
-          const opt = bucket.opaque && g.getAttribute('color') ? optimizeVoxelGeometry(g) : g;
+          const opt = bucket.opaque && g.getAttribute('color')
+            ? optimizeVoxelGeometry(g, { bakeAO: true })
+            : g;
           if (opt !== g) g.dispose();
           parts.push({ geometry: opt, material: bucket.material, castShadow: bucket.opaque, receiveShadow: bucket.opaque });
         }
@@ -257,7 +261,7 @@ function getInstancedParts(tpl: Template): InstancedTemplatePart[] {
       }
       for (let i = 1; i < group.length; i++) group[i]?.dispose();
       if (bucket.opaque && merged.getAttribute('color')) {
-        const opt = optimizeVoxelGeometry(merged);
+        const opt = optimizeVoxelGeometry(merged, { bakeAO: true });
         if (opt !== merged) {
           merged.dispose();
           merged = opt;
@@ -413,7 +417,7 @@ export function buildStructures(plan: PlanState, scene: THREE.Scene): StructureG
     // Emit ONE InstancedMesh per material part for all placements of this slug:
     // collapses 800+ fence/trellis/irrigation draw calls down to 1 draw call per slug,
     // and uses lossless greedy-meshed geometry even for single structures!
-    const parts = getInstancedParts(tpl);
+    const parts = getInstancedParts(tpl, slug);
     const holder = new THREE.Group();
     holder.name = `struct-inst:${slug}`;
     const castShadow = !(mapping.linear && slug === 'irrigation-line') && placements.length < 400;

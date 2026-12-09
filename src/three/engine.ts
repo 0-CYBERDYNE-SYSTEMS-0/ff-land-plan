@@ -1,5 +1,17 @@
 import * as THREE from 'three';
 import CameraControls from 'camera-controls';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
+
+export interface VisualMoodOptions {
+  environmentIntensity?: number;
+  bloomStrength?: number;
+  vignetteStrength?: number;
+}
 
 export interface Engine {
   renderer: THREE.WebGLRenderer;
@@ -16,8 +28,42 @@ export interface Engine {
   setBounds: (options: { minDistance?: number; maxDistance?: number; maxPolarAngle?: number }) => void;
   setClip: (options: { near?: number; far?: number }) => void;
   setTargetBounds: (bounds: { minX: number; maxX: number; minZ: number; maxZ: number } | null) => void;
+  setVisualMood: (options: VisualMoodOptions) => void;
   resetView: (opts?: { distance?: number }) => void;
 }
+
+/** Subtle display-space finishing pass: soft edge vignette + gentle vibrance polish. */
+const CinemaGradeShader = {
+  uniforms: {
+    tDiffuse: { value: null },
+    uVignette: { value: 0.13 },
+  },
+  vertexShader: /* glsl */ `
+    varying vec2 vUv;
+    void main() {
+      vUv = uv;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }
+  `,
+  fragmentShader: /* glsl */ `
+    uniform sampler2D tDiffuse;
+    uniform float uVignette;
+    varying vec2 vUv;
+    void main() {
+      vec4 tex = texture2D(tDiffuse, vUv);
+      vec3 col = tex.rgb;
+      // Gentle vibrance boost (lifts muted midtones slightly without clipping saturated hues)
+      float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
+      float sat = max(col.r, max(col.g, col.b)) - min(col.r, min(col.g, col.b));
+      col = mix(vec3(luma), col, 1.0 + 0.06 * (1.0 - sat));
+      // Soft photographic lens vignette
+      vec2 centered = (vUv - 0.5) * vec2(1.15, 1.0);
+      float vig = smoothstep(0.42, 1.06, length(centered));
+      col *= 1.0 - vig * uVignette;
+      gl_FragColor = vec4(col, tex.a);
+    }
+  `,
+};
 
 interface TargetBounds {
   minX: number;
@@ -89,6 +135,64 @@ export function createEngine(canvas: HTMLCanvasElement, theme: 'light' | 'dark')
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(theme === 'dark' ? '#1a1f2e' : '#e8f4f8');
 
+  // --- Procedural PBR Reflection Environment (PMREM) ----------------------
+  // Gives greenhouse glass, brushed steel grow racks, reflective mylar, and
+  // concrete warehouse floors believable ambient reflections at zero runtime cost.
+  let envRT: THREE.WebGLRenderTarget | null = null;
+  try {
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    const roomEnv = new RoomEnvironment();
+    envRT = pmrem.fromScene(roomEnv, 0.04);
+    scene.environment = envRT.texture;
+    scene.environmentIntensity = 0.42;
+    roomEnv.dispose();
+    pmrem.dispose();
+  } catch {
+    // Non-fatal fallback on constrained contexts
+  }
+
+  // --- HDR Post-Processing (Selective UnrealBloom + ACES + Subtle Vignette)
+  let composer: EffectComposer | null = null;
+  let composerRT: THREE.WebGLRenderTarget | null = null;
+  let bloomPass: UnrealBloomPass | null = null;
+  let gradePass: ShaderPass | null = null;
+  try {
+    const pr = renderer.getPixelRatio();
+    composerRT = new THREE.WebGLRenderTarget(
+      Math.max(1, Math.floor(width * pr)),
+      Math.max(1, Math.floor(height * pr)),
+      {
+        type: THREE.HalfFloatType,
+        samples: isSoftwareRenderer ? 0 : 4,
+      },
+    );
+    composer = new EffectComposer(renderer, composerRT);
+    composer.setPixelRatio(pr);
+    composer.setSize(width, height);
+    composer.addPass(new RenderPass(scene, camera));
+    // Threshold > 0.96 in linear HDR space: diffuse grass/walls never bloom;
+    // ONLY HDR LED bars, golden sun glints, water sparkles & dusk lanterns glow!
+    bloomPass = new UnrealBloomPass(
+      new THREE.Vector2(Math.max(1, width), Math.max(1, height)),
+      0.26,
+      0.48,
+      0.96,
+    );
+    composer.addPass(bloomPass);
+    composer.addPass(new OutputPass());
+    gradePass = new ShaderPass(CinemaGradeShader);
+    composer.addPass(gradePass);
+    renderer.info.autoReset = false;
+  } catch {
+    composer?.dispose();
+    composerRT?.dispose();
+    composer = null;
+    composerRT = null;
+    bloomPass = null;
+    gradePass = null;
+    renderer.info.autoReset = true;
+  }
+
   // --- Lights -------------------------------------------------------------
   // Ambient + subtle sky/earth hemisphere bounce only. THE directional sun is
   // owned by createSky() (time-driven); engine deliberately adds NO static
@@ -149,7 +253,12 @@ export function createEngine(canvas: HTMLCanvasElement, theme: 'light' | 'dark')
       // minDistance in World3D's setBounds.
     }
     for (const fn of updateFns) fn(delta);
-    renderer.render(scene, camera);
+    if (composer) {
+      renderer.info.reset();
+      composer.render();
+    } else {
+      renderer.render(scene, camera);
+    }
   }
 
   animate();
@@ -159,6 +268,22 @@ export function createEngine(canvas: HTMLCanvasElement, theme: 'light' | 'dark')
     renderer.setSize(newWidth, newHeight);
     camera.aspect = newWidth / newHeight;
     camera.updateProjectionMatrix();
+    if (composer) {
+      composer.setSize(newWidth, newHeight);
+      bloomPass?.resolution.set(Math.max(1, newWidth), Math.max(1, newHeight));
+    }
+  }
+
+  function setVisualMood(options: VisualMoodOptions) {
+    if (options.environmentIntensity !== undefined) {
+      scene.environmentIntensity = options.environmentIntensity;
+    }
+    if (options.bloomStrength !== undefined && bloomPass) {
+      bloomPass.strength = options.bloomStrength;
+    }
+    if (options.vignetteStrength !== undefined && gradePass) {
+      gradePass.uniforms.uVignette!.value = options.vignetteStrength;
+    }
   }
 
   // --- Camera bounds ------------------------------------------------------
@@ -207,6 +332,16 @@ export function createEngine(canvas: HTMLCanvasElement, theme: 'light' | 'dark')
     disposed = true;
     cancelAnimationFrame(rafId);
     controls.dispose();
+    if (composer) {
+      bloomPass?.dispose();
+      gradePass?.dispose();
+      composer.dispose();
+      composerRT?.dispose();
+    }
+    if (envRT) {
+      scene.environment = null;
+      envRT.dispose();
+    }
     renderer.dispose();
 
     // Remove any remaining event listeners camera-controls may have attached.
@@ -229,6 +364,7 @@ export function createEngine(canvas: HTMLCanvasElement, theme: 'light' | 'dark')
     setBounds,
     setClip,
     setTargetBounds,
+    setVisualMood,
     resetView,
   };
 }
