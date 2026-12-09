@@ -7,7 +7,7 @@ import { cropAssetMap, hasVoxelPathFor, makeCropFor, makeCropForCustom } from '@
 import { variationForCell, type PlantViewParams } from '@/lib/sim/view';
 import { STATE_HEIGHT_FACTOR, unitPadGeometry, type PlantStateVisual } from '@/creative/crops/shared';
 import { hasStateBuilder } from '@/creative/crops/states';
-import { optimizeVoxelGeometry, buildChunkyVoxelLOD } from '@/three/voxelOptimize';
+import { optimizeVoxelGeometry, buildChunkyVoxelLOD, enhanceFoliageGeometry } from '@/three/voxelOptimize';
 
 /**
  * Plant rendering — one THREE.InstancedMesh per (crop, stage) template.
@@ -54,9 +54,95 @@ import { optimizeVoxelGeometry, buildChunkyVoxelLOD } from '@/three/voxelOptimiz
 // ---------------------------------------------------------------------------
 
 /** Batches exceeding this instance count use the crisp chunky voxel LOD
- *  (e.g. 4,000-cell Market Field / 2,400-cell Vertical Warehouse) and skip
- *  individual plant shadow-casting so large worlds hold smooth 60 FPS. */
+ *  (e.g. 4,000-cell Market Field / 2,400-cell Vertical Warehouse) for distant
+ *  instances while promoting nearby plants within NEAR_HERO_RADIUS_M to full
+ *  handcrafted hero geometry + shadows. */
 const HIGH_DENSITY_LOD_THRESHOLD = 300;
+const NEAR_HERO_RADIUS_M = 11;
+const NEAR_HERO_RADIUS_SQ = NEAR_HERO_RADIUS_M * NEAR_HERO_RADIUS_M;
+const NEAR_HERO_BUDGET = 120;
+const LOD_MOVE_THRESHOLD_SQ = 0.75 * 0.75;
+
+/** Shared GPU uniforms driving per-instance vertex-shader foliage wind waves
+ *  and backlit leaf translucency across every voxel crop material. */
+const FOLIAGE_UNIFORMS = {
+  uFoliageTime: { value: 0 },
+  uFoliageWind: { value: 0.45 },
+  uSunDir: { value: new THREE.Vector3(0.5, 0.7, 0.3) },
+  uSunColor: { value: new THREE.Color('#fff8e3') },
+  uSunTranslucency: { value: 0.35 },
+};
+
+/** Create a vertex-colored MeshLambertMaterial enhanced with GPU per-instance
+ *  traveling wind sway + golden-hour backlit leaf translucency. Shares one
+ *  compiled WebGL program (`ff-foliage-lambert-v1`) across all crops. */
+function createFoliageMaterial(swayAmp: number): THREE.MeshLambertMaterial {
+  const mat = new THREE.MeshLambertMaterial({ vertexColors: true });
+  mat.customProgramCacheKey = () => 'ff-foliage-lambert-v1';
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uFoliageTime = FOLIAGE_UNIFORMS.uFoliageTime;
+    shader.uniforms.uFoliageWind = FOLIAGE_UNIFORMS.uFoliageWind;
+    shader.uniforms.uSunDir = FOLIAGE_UNIFORMS.uSunDir;
+    shader.uniforms.uSunColor = FOLIAGE_UNIFORMS.uSunColor;
+    shader.uniforms.uSunTranslucency = FOLIAGE_UNIFORMS.uSunTranslucency;
+    shader.uniforms.uSwayAmp = { value: swayAmp };
+
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        'void main() {',
+        `uniform float uFoliageTime;
+uniform float uFoliageWind;
+uniform float uSwayAmp;
+varying vec3 vFoliageWorldPos;
+varying float vCanopyHeight;
+void main() {`,
+      )
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+  vec2 ffInstXZ = vec2(0.0);
+  #ifdef USE_INSTANCING
+    ffInstXZ = instanceMatrix[3].xz;
+  #else
+    ffInstXZ = vec2(modelMatrix[3].x, modelMatrix[3].z);
+  #endif
+  float ffH = clamp(transformed.y, 0.0, 2.5);
+  float ffBend = ffH * ffH * uSwayAmp * uFoliageWind;
+  float ffPhase = uFoliageTime * 1.9 + ffInstXZ.x * 0.52 + ffInstXZ.y * 0.37;
+  float ffGust = sin(ffPhase) + 0.42 * sin(ffPhase * 2.13 + ffInstXZ.y * 0.85);
+  transformed.x += ffGust * ffBend;
+  transformed.z += cos(ffPhase * 0.87 + ffInstXZ.x * 0.41) * ffBend * 0.55;
+  vec4 ffWPos = vec4(transformed, 1.0);
+  #ifdef USE_INSTANCING
+    ffWPos = instanceMatrix * ffWPos;
+  #endif
+  ffWPos = modelMatrix * ffWPos;
+  vFoliageWorldPos = ffWPos.xyz;
+  vCanopyHeight = clamp(transformed.y * 1.15, 0.0, 1.0);`,
+      );
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        'void main() {',
+        `uniform vec3 uSunDir;
+uniform vec3 uSunColor;
+uniform float uSunTranslucency;
+varying vec3 vFoliageWorldPos;
+varying float vCanopyHeight;
+void main() {`,
+      )
+      .replace(
+        '#include <opaque_fragment>',
+        `vec3 ffViewDir = normalize(cameraPosition - vFoliageWorldPos);
+  float ffBack = pow(clamp(dot(ffViewDir, -uSunDir), 0.0, 1.0), 3.0);
+  float ffTop = smoothstep(0.12, 0.92, vCanopyHeight);
+  float ffSunUp = smoothstep(-0.02, 0.25, uSunDir.y);
+  outgoingLight += diffuseColor.rgb * uSunColor * (ffBack * 0.48 + 0.09) * ffTop * ffSunUp * uSunTranslucency;
+  #include <opaque_fragment>`,
+      );
+  };
+  return mat;
+}
 
 interface VoxelTemplate {
   /** Merged, base-anchored lossless greedy-meshed geometry. */
@@ -92,6 +178,20 @@ interface StageMesh {
   /** True when the geometry is batch-owned (procedural fallback instances)
    * and must be freed with the batch rather than living in the cache. */
   ownsGeometry?: boolean;
+  /** Hero template geometry kept for camera-distance near-ring promotion on
+   *  high-density chunky-LOD stages (undefined on non-LOD stages). */
+  heroGeometry?: THREE.BufferGeometry;
+  /** Lazily allocated InstancedMesh holding up to NEAR_HERO_BUDGET close-up
+   *  hero plants with full detail + shadows when camera approaches the field. */
+  nearMesh?: THREE.InstancedMesh;
+  /** Live cellKeys currently promoted into nearMesh[0..nearCount-1]. */
+  nearKeys?: string[];
+  /** True after reconcile adds/removes/grows instances so updatePlantLOD refreshes. */
+  lodDirty?: boolean;
+  /** Last camera position evaluated for this stage's near-hero ring. */
+  lodLastCamX?: number;
+  lodLastCamY?: number;
+  lodLastCamZ?: number;
 }
 
 /** Per-cell reconcile record (assigned slot + placement + growth progress). */
@@ -99,8 +199,10 @@ interface CellSlot {
   stage: number;
   /** Lifecycle state template axis (undefined = alive stage geometry). */
   state?: PlantStateVisual;
-  /** Instance index inside the stage's InstancedMesh. */
+  /** Instance index inside the stage's primary InstancedMesh. */
   slot: number;
+  /** Instance index inside `sm.nearMesh` when promoted to near hero ring (-1/undefined = bulk mesh). */
+  nearSlot?: number;
   x: number;
   y: number;
   z: number;
@@ -473,10 +575,11 @@ function mergeTemplateGeometry(root: THREE.Object3D): THREE.BufferGeometry | nul
   for (let i = 1; i < parts.length; i++) parts[i]?.dispose();
 
   // Lossless hidden-face culling + 2D greedy quad meshing cuts dense foliage
-  // triangle count 3x-5x with zero visual change.
+  // triangle count 3x-5x, then Nanite-inspired canopy AO & soft outward normal
+  // blending add sculpted lighting depth with zero extra vertices.
   const optimized = optimizeVoxelGeometry(merged);
   if (optimized !== merged) merged.dispose();
-  return optimized;
+  return enhanceFoliageGeometry(optimized);
 }
 
 /**
@@ -499,7 +602,7 @@ function getVoxelTemplate(
   const geometry = mergeTemplateGeometry(voxelRoot);
   if (!geometry) return null; // asset existed but had no mergeable static geometry
 
-  const material = new THREE.MeshLambertMaterial({ vertexColors: true });
+  const material = createFoliageMaterial(swayAmountFor(crop) * 1.6);
   const padMeta = (voxelRoot.userData as { pad?: { rx: number; rz: number; hilled: boolean } }).pad;
   const tpl: VoxelTemplate = {
     geometry,
@@ -557,6 +660,7 @@ function batchTintStress(
 
 const scratchObj = new THREE.Object3D();
 const scratchMatrix = new THREE.Matrix4();
+const ZERO_MATRIX = new THREE.Matrix4().makeScale(0, 0, 0);
 
 /**
  * Compose one cell's instance matrix. Growth interpolation: the template is
@@ -577,7 +681,13 @@ function writeCellMatrix(stageMesh: StageMesh, cell: CellSlot): void {
   scratchObj.rotation.set(wilt * 0.1, cell.rotY, wilt * 0.3);
   scratchObj.scale.set(growthBase, growthBase * (1 - wilt * 0.18), growthBase);
   scratchObj.updateMatrix();
-  stageMesh.mesh.setMatrixAt(cell.slot, scratchObj.matrix);
+  if (cell.nearSlot !== undefined && cell.nearSlot >= 0 && stageMesh.nearMesh) {
+    stageMesh.nearMesh.setMatrixAt(cell.nearSlot, scratchObj.matrix);
+    stageMesh.nearMesh.instanceMatrix.needsUpdate = true;
+    stageMesh.mesh.setMatrixAt(cell.slot, ZERO_MATRIX);
+  } else {
+    stageMesh.mesh.setMatrixAt(cell.slot, scratchObj.matrix);
+  }
 }
 
 const scratchColor = new THREE.Color();
@@ -602,6 +712,10 @@ function writeCellColor(stageMesh: StageMesh, cell: CellSlot): void {
   scratchColor.setRGB(cell.tintR, cell.tintG, cell.tintB);
   stageMesh.mesh.setColorAt(cell.slot, scratchColor);
   if (stageMesh.mesh.instanceColor) stageMesh.mesh.instanceColor.needsUpdate = true;
+  if (cell.nearSlot !== undefined && cell.nearSlot >= 0 && stageMesh.nearMesh) {
+    stageMesh.nearMesh.setColorAt(cell.nearSlot, scratchColor);
+    if (stageMesh.nearMesh.instanceColor) stageMesh.nearMesh.instanceColor.needsUpdate = true;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -675,10 +789,12 @@ function ensureStageMesh(
     let material: THREE.Material;
     let ownsGeometry = false;
     const highDensity = needed > HIGH_DENSITY_LOD_THRESHOLD;
+    let heroGeometry: THREE.BufferGeometry | undefined;
     if (tpl) {
       if (highDensity) {
         if (!tpl.lodGeometry) tpl.lodGeometry = buildChunkyVoxelLOD(tpl.geometry, 7);
         geometry = tpl.lodGeometry;
+        if (tpl.lodGeometry !== tpl.geometry) heroGeometry = tpl.geometry;
       } else {
         geometry = tpl.geometry;
       }
@@ -698,7 +814,14 @@ function ensureStageMesh(
     mesh.count = 0;
     mesh.frustumCulled = false; // instances span the whole plan
     batch.group.add(mesh);
-    sm = { mesh, capacity, count: 0, slotKeys: new Array<string | undefined>(capacity), ...(ownsGeometry ? { ownsGeometry } : {}) };
+    sm = {
+      mesh,
+      capacity,
+      count: 0,
+      slotKeys: new Array<string | undefined>(capacity),
+      ...(ownsGeometry ? { ownsGeometry } : {}),
+      ...(heroGeometry ? { heroGeometry, lodDirty: true } : {}),
+    };
     batch.stages.set(stageKey(stage, state), sm);
     return sm;
   }
@@ -716,6 +839,10 @@ function ensureStageMesh(
       if (tpl) {
         if (!tpl.lodGeometry) tpl.lodGeometry = buildChunkyVoxelLOD(tpl.geometry, 7);
         nextGeo = tpl.lodGeometry;
+        if (tpl.lodGeometry !== tpl.geometry) {
+          sm.heroGeometry = tpl.geometry;
+          sm.lodDirty = true;
+        }
       }
     }
     const mesh = new THREE.InstancedMesh(nextGeo, sm.mesh.material, newCap);
@@ -754,6 +881,12 @@ function ensureStageMesh(
 function removeInstance(batch: PlantBatch, cell: CellSlot): void {
   const sm = batch.stages.get(stageKey(cell.stage, cell.state));
   if (!sm) return;
+  if (cell.nearSlot !== undefined && cell.nearSlot >= 0 && sm.nearMesh) {
+    sm.nearMesh.setMatrixAt(cell.nearSlot, ZERO_MATRIX);
+    sm.nearMesh.instanceMatrix.needsUpdate = true;
+    cell.nearSlot = -1;
+    sm.lodDirty = true;
+  }
   const last = sm.count - 1;
   if (cell.slot < 0 || cell.slot > last) return;
   if (cell.slot !== last) {
@@ -1008,6 +1141,7 @@ function reconcileVoxelBatch(
   for (const sm of batch.stages.values()) {
     sm.mesh.count = sm.count;
     sm.mesh.instanceMatrix.needsUpdate = true;
+    if (sm.heroGeometry) sm.lodDirty = true;
   }
   batch.count = keys.length;
 }
@@ -1400,20 +1534,168 @@ export function advancePlantGrowth(batches: PlantBatch[], dt: number, easeRate =
   }
 }
 
+export interface FoliageEnvParams {
+  sunDirection?: THREE.Vector3;
+  sunColor?: THREE.Color;
+  sunIntensity?: number;
+  indoor?: boolean;
+}
+
 /**
- * Apply gentle batch-level wind motion. Per-cell 'sway' child groups no longer
- * exist under instancing (dropped for beta), so this tilts each batch group
- * slightly — enough that gusts still read across a field.
+ * Drive per-instance GPU foliage wind waves and backlit leaf translucency
+ * across every voxel plant batch (zero CPU per-cell cost). Procedural fallback
+ * batches retain gentle whole-group tilt.
  */
-export function swayPlants(batches: PlantBatch[], _crops: Map<number, Crop>, time: number, windStrength: number): void {
+export function swayPlants(
+  batches: PlantBatch[],
+  _crops: Map<number, Crop>,
+  time: number,
+  windStrength: number,
+  env?: FoliageEnvParams,
+): void {
+  const indoor = env?.indoor === true;
+  FOLIAGE_UNIFORMS.uFoliageTime.value = time;
+  FOLIAGE_UNIFORMS.uFoliageWind.value = indoor ? 0 : Math.min(2.2, Math.max(0.15, windStrength));
+  if (env?.sunDirection) FOLIAGE_UNIFORMS.uSunDir.value.copy(env.sunDirection);
+  if (env?.sunColor) FOLIAGE_UNIFORMS.uSunColor.value.copy(env.sunColor);
+  if (env?.sunIntensity !== undefined) {
+    FOLIAGE_UNIFORMS.uSunTranslucency.value = Math.min(1, Math.max(0, env.sunIntensity * 0.72));
+  }
+
   for (let b = 0; b < batches.length; b++) {
     const batch = batches[b]!;
-    const amp = batch.swayAmount * windStrength;
-    if (amp <= 0) continue;
-
+    if (!batch.fallback) continue;
+    const amp = batch.swayAmount * (indoor ? 0 : windStrength);
+    if (amp <= 0) {
+      batch.group.rotation.set(0, 0, 0);
+      continue;
+    }
     const phase = time * 1.5 + batch.cropId;
     batch.group.rotation.z = Math.sin(phase) * amp;
     batch.group.rotation.x = Math.cos(time * 1.3 + batch.cropId * 0.7) * amp * 0.6;
+  }
+}
+
+// Reusable scratch collections for zero-allocation camera-distance LOD updates.
+const lodCandidates: Array<{ key: string; cell: CellSlot; distSq: number }> = [];
+const lodChosen = new Set<string>();
+
+/**
+ * Camera-distance Hero ↔ Chunky Voxel LOD ring for high-density plant batches.
+ * Promotes up to NEAR_HERO_BUDGET closest instances within NEAR_HERO_RADIUS_M
+ * into full handcrafted hero geometry + cast shadows, while keeping distant
+ * instances on ultra-fast chunky voxel LOD. At overview distance (>11 m) the
+ * near ring holds 0 instances (0 extra draw calls / 0 extra triangles).
+ */
+export function updatePlantLOD(
+  batches: PlantBatch[],
+  cameraPos: THREE.Vector3,
+  force = false,
+): void {
+  const cx = cameraPos.x;
+  const cy = cameraPos.y;
+  const cz = cameraPos.z;
+
+  for (let b = 0; b < batches.length; b++) {
+    const batch = batches[b]!;
+    if (batch.fallback || batch.cells.size === 0) continue;
+
+    for (const sm of batch.stages.values()) {
+      if (!sm.heroGeometry) continue;
+      if (!force && !sm.lodDirty && sm.lodLastCamX !== undefined) {
+        const mdx = cx - sm.lodLastCamX;
+        const mdy = cy - sm.lodLastCamY!;
+        const mdz = cz - sm.lodLastCamZ!;
+        if (mdx * mdx + mdy * mdy + mdz * mdz < LOD_MOVE_THRESHOLD_SQ) continue;
+      }
+      sm.lodDirty = false;
+      sm.lodLastCamX = cx;
+      sm.lodLastCamY = cy;
+      sm.lodLastCamZ = cz;
+
+      // Gather live cells inside the hero detail radius.
+      lodCandidates.length = 0;
+      for (let i = 0; i < sm.count; i++) {
+        const key = sm.slotKeys[i];
+        if (!key) continue;
+        const cell = batch.cells.get(key);
+        if (!cell) continue;
+        const dx = cell.x - cx;
+        const dy = cell.y - cy;
+        const dz = cell.z - cz;
+        const d2 = dx * dx + dy * dy + dz * dz;
+        if (d2 <= NEAR_HERO_RADIUS_SQ) {
+          lodCandidates.push({ key, cell, distSq: d2 });
+        }
+      }
+
+      // Overview fast path: nothing close enough for hero promotion.
+      if (lodCandidates.length === 0) {
+        if (sm.nearMesh && sm.nearKeys && sm.nearKeys.length > 0) {
+          for (let i = 0; i < sm.nearKeys.length; i++) {
+            const cell = batch.cells.get(sm.nearKeys[i]!);
+            if (cell && cell.nearSlot !== undefined && cell.nearSlot >= 0) {
+              cell.nearSlot = -1;
+              writeCellMatrix(sm, cell);
+            }
+          }
+          sm.nearKeys.length = 0;
+          sm.nearMesh.count = 0;
+          sm.nearMesh.visible = false;
+          sm.mesh.instanceMatrix.needsUpdate = true;
+        }
+        continue;
+      }
+
+      if (lodCandidates.length > NEAR_HERO_BUDGET) {
+        lodCandidates.sort((a, z) => a.distSq - z.distSq);
+        lodCandidates.length = NEAR_HERO_BUDGET;
+      }
+
+      // Lazily allocate the near hero InstancedMesh on first close-up visit.
+      if (!sm.nearMesh) {
+        const nearMesh = new THREE.InstancedMesh(sm.heroGeometry, sm.mesh.material, NEAR_HERO_BUDGET);
+        nearMesh.name = `${sm.mesh.name}:hero`;
+        nearMesh.castShadow = true;
+        nearMesh.receiveShadow = true;
+        nearMesh.count = 0;
+        nearMesh.frustumCulled = false;
+        batch.group.add(nearMesh);
+        sm.nearMesh = nearMesh;
+        sm.nearKeys = [];
+      }
+
+      lodChosen.clear();
+      for (let i = 0; i < lodCandidates.length; i++) lodChosen.add(lodCandidates[i]!.key);
+
+      // Demote previously promoted cells that moved out of the near ring.
+      const prevKeys = sm.nearKeys!;
+      for (let i = 0; i < prevKeys.length; i++) {
+        const key = prevKeys[i]!;
+        if (lodChosen.has(key)) continue;
+        const cell = batch.cells.get(key);
+        if (cell && cell.nearSlot !== undefined && cell.nearSlot >= 0) {
+          cell.nearSlot = -1;
+          writeCellMatrix(sm, cell);
+        }
+      }
+
+      // Pack active near-ring cells into nearMesh[0..nearCount-1].
+      prevKeys.length = 0;
+      for (let i = 0; i < lodCandidates.length; i++) {
+        const { key, cell } = lodCandidates[i]!;
+        cell.nearSlot = i;
+        prevKeys.push(key);
+        writeCellMatrix(sm, cell);
+        writeCellColor(sm, cell);
+      }
+
+      sm.nearMesh.count = lodCandidates.length;
+      sm.nearMesh.visible = true;
+      sm.nearMesh.instanceMatrix.needsUpdate = true;
+      if (sm.nearMesh.instanceColor) sm.nearMesh.instanceColor.needsUpdate = true;
+      sm.mesh.instanceMatrix.needsUpdate = true;
+    }
   }
 }
 
@@ -1427,6 +1709,7 @@ function disposeBatch(batch: PlantBatch): void {
     // material live in voxelTemplateCache and persist. Batch-owned procedural
     // geometry (ownsGeometry) is freed here too.
     sm.mesh.dispose();
+    if (sm.nearMesh) sm.nearMesh.dispose();
     if (sm.ownsGeometry) {
       sm.mesh.geometry.dispose();
       (sm.mesh.material as THREE.Material).dispose();

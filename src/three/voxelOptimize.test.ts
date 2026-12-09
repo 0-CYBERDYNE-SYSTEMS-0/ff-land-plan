@@ -11,10 +11,13 @@ import {
   bakeHeightfieldTerrainTile,
   bakeTerrainTileWithRelief,
   buildChunkyVoxelLOD,
+  enhanceFoliageGeometry,
   optimizeVoxelGeometry,
 } from '@/three/voxelOptimize';
 import { buildStructures, disposeStructures } from '@/three/structures';
+import { disposePlants, updatePlantLOD, updatePlants } from '@/three/plants';
 import { seedPlans } from '@/data/seed';
+import { cropLibrary } from '@/data/crops';
 
 function triangles(geo: THREE.BufferGeometry): number {
   const idx = geo.getIndex();
@@ -132,6 +135,80 @@ describe('voxel geometry optimization pipeline', () => {
       raw.dispose();
       opt.dispose();
     }
+  });
+
+  it('enhances hero foliage with unit-length wrapped normals and subtle canopy AO', () => {
+    const raw = extractFirstVoxelGeo(makeCropFor('Tomato', 5)!);
+    const beforeBox = box3(raw);
+    const beforeTris = triangles(raw);
+    enhanceFoliageGeometry(raw);
+
+    expect(triangles(raw)).toBe(beforeTris);
+    expect(box3(raw)).toEqual(beforeBox);
+    const norm = raw.getAttribute('normal');
+    let blendedCount = 0;
+    for (let i = 0; i < norm.count; i++) {
+      const nx = norm.getX(i);
+      const ny = norm.getY(i);
+      const nz = norm.getZ(i);
+      expect(Math.hypot(nx, ny, nz)).toBeCloseTo(1, 3);
+      if (Math.abs(nx) < 0.99 && Math.abs(ny) < 0.99 && Math.abs(nz) < 0.99) blendedCount++;
+    }
+    expect(blendedCount).toBeGreaterThan(0);
+    raw.dispose();
+  });
+
+  it('preserves bright fruit chroma and smooth corner AO inside buildChunkyVoxelLOD', () => {
+    const raw = extractFirstVoxelGeo(makeCropFor('Tomato', 5)!);
+    const lod = buildChunkyVoxelLOD(raw, 7);
+    expect(triangles(lod)).toBeLessThan(triangles(raw));
+    const col = lod.getAttribute('color');
+    let redDominantVerts = 0;
+    for (let i = 0; i < col.count; i++) {
+      const r = col.getX(i);
+      const g = col.getY(i);
+      const b = col.getZ(i);
+      if (r > g * 1.25 && r > b * 1.25) redDominantVerts++;
+    }
+    // Red tomatoes must survive voxelization rather than muddying into olive
+    expect(redDominantVerts).toBeGreaterThan(0);
+    raw.dispose();
+    lod.dispose();
+  });
+
+  it('promotes nearby plants to hero detail and demotes them back at overview distance', () => {
+    const scene = new THREE.Scene();
+    const cropById = new Map(cropLibrary.map((c) => [c.id, c]));
+    // Omitting currentDate renders all crops at full mature stage (stage 5) so dense
+    // canopies exceed the chunky-LOD threshold and activate the near-hero ring.
+    const batches = updatePlants([], seedPlans[4]!, cropById, scene, undefined, 'baseline');
+
+    const countHeroInstances = (): number => {
+      let total = 0;
+      scene.traverse((obj) => {
+        const im = obj as THREE.InstancedMesh;
+        if (im.isInstancedMesh && obj.name.endsWith(':hero') && obj.visible) total += im.count;
+      });
+      return total;
+    };
+
+    // High overview camera (>11 m above all crops): 0 hero ring instances (0 extra draw cost)
+    updatePlantLOD(batches, new THREE.Vector3(0, 45, 45), true);
+    expect(countHeroInstances()).toBe(0);
+
+    // Move camera right into a high-density mature crop block: hero ring promotes nearby plants
+    const denseBatch = batches.find((b) => b.count > 300)!;
+    const sampleCell = denseBatch.cells.values().next().value!;
+    updatePlantLOD(batches, new THREE.Vector3(sampleCell.x, sampleCell.y + 1.5, sampleCell.z), true);
+    const nearCount = countHeroInstances();
+    expect(nearCount).toBeGreaterThan(0);
+    expect(nearCount).toBeLessThanOrEqual(120 * batches.length);
+
+    // Pull back to overview again: cleanly demotes all near-ring hero instances
+    updatePlantLOD(batches, new THREE.Vector3(0, 50, 50), true);
+    expect(countHeroInstances()).toBe(0);
+
+    disposePlants(batches);
   });
 
   it('instances repeated structures in Market Field down to <=25 draw calls', () => {

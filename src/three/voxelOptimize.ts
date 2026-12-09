@@ -1104,14 +1104,89 @@ export function bakeHeightfieldTerrainTile(source: THREE.BufferGeometry): BakedF
 }
 
 /**
+ * Apply Nanite-Foliage-inspired directional shading to a voxel plant hero mesh:
+ *   1. Soft canopy-outward normal blending (30%) so directional sun + sky/earth
+ *      hemisphere bounce wrap organically around foliage silhouettes while
+ *      keeping crisp voxel facets.
+ *   2. Height + core self-shadowing (canopy AO) darkening deep inner/lower
+ *      foliage gently (~0.78) and lifting exposed crown tips (~1.05).
+ *
+ * Zero extra vertices, zero extra triangles, exact bounding box preserved.
+ */
+export function enhanceFoliageGeometry(geometry: THREE.BufferGeometry): THREE.BufferGeometry {
+  const position = geometry.getAttribute('position');
+  const normal = geometry.getAttribute('normal');
+  const color = geometry.getAttribute('color');
+  if (!position || !normal || !color) return geometry;
+
+  geometry.computeBoundingBox();
+  const bb = geometry.boundingBox;
+  if (!bb) return geometry;
+
+  const sx = bb.max.x - bb.min.x;
+  const sy = bb.max.y - bb.min.y;
+  const sz = bb.max.z - bb.min.z;
+  if (sy < 1e-5) return geometry;
+
+  const cx = (bb.min.x + bb.max.x) * 0.5;
+  const cy = bb.min.y + sy * 0.42;
+  const cz = (bb.min.z + bb.max.z) * 0.5;
+  const maxR = Math.max(1e-4, Math.hypot(sx * 0.5, sy * 0.58, sz * 0.5));
+
+  const posArr = position.array as Float32Array;
+  const normArr = normal.array as Float32Array;
+  const colArr = color.array as Float32Array;
+  const count = position.count;
+
+  for (let i = 0; i < count; i++) {
+    const o = i * 3;
+    const px = posArr[o]!;
+    const py = posArr[o + 1]!;
+    const pz = posArr[o + 2]!;
+
+    const dx = px - cx;
+    const dy = py - cy;
+    const dz = pz - cz;
+    const dist = Math.hypot(dx, dy, dz);
+
+    // 1. Soft outward canopy normal wrap (preserves voxel crispness while removing flatness)
+    if (dist > 1e-5) {
+      const invD = 1 / dist;
+      const nx = normArr[o]! * 0.70 + dx * invD * 0.30;
+      const ny = normArr[o + 1]! * 0.70 + dy * invD * 0.30;
+      const nz = normArr[o + 2]! * 0.70 + dz * invD * 0.30;
+      const nLen = Math.hypot(nx, ny, nz);
+      if (nLen > 1e-5) {
+        normArr[o] = nx / nLen;
+        normArr[o + 1] = ny / nLen;
+        normArr[o + 2] = nz / nLen;
+      }
+    }
+
+    // 2. Subtle height + radial core canopy AO (deep lower core shaded, sunlit outer crown lifted)
+    const h01 = Math.max(0, Math.min(1, (py - bb.min.y) / sy));
+    const r01 = Math.max(0, Math.min(1, dist / maxR));
+    const ao = 0.78 + h01 * 0.16 + r01 * 0.11;
+    colArr[o] = Math.min(1, colArr[o]! * ao);
+    colArr[o + 1] = Math.min(1, colArr[o + 1]! * ao);
+    colArr[o + 2] = Math.min(1, colArr[o + 2]! * ao);
+  }
+
+  normal.needsUpdate = true;
+  color.needsUpdate = true;
+  return geometry;
+}
+
+const VOXEL_AO_CURVE = [1.0, 0.87, 0.76, 0.65] as const;
+
+/**
  * Chunky voxel LOD baker for high-density crop batches (e.g. >300 identical
  * plants in Market Field / Vertical Warehouse).
  *
  * Re-voxelizes a dense multi-scale voxel plant onto a clean, crisp `gridRes`
- * voxel grid (preserving exact bounding box, silhouette, and rich baked face
- * shading) and runs lossless internal-face culling + 2D greedy quad meshing.
- * Keeps the authentic blocky Minecraft-voxel aesthetic while cutting dense
- * 1,000–2,500-tri foliage down to ~40–100 triangles (20x-40x reduction!).
+ * voxel grid (preserving exact bounding box, silhouette, vivid fruit/flower
+ * accents via chroma-weighted aggregation, per-voxel 3-neighbor corner AO,
+ * and soft canopy-outward normal blending matching `enhanceFoliageGeometry`).
  */
 export function buildChunkyVoxelLOD(
   source: THREE.BufferGeometry,
@@ -1142,27 +1217,34 @@ export function buildChunkyVoxelLOD(
   const rSum = new Float32Array(totalCells);
   const gSum = new Float32Array(totalCells);
   const bSum = new Float32Array(totalCells);
-  const counts = new Uint32Array(totalCells);
+  const wSum = new Float32Array(totalCells);
 
   const posArr = position.array as Float32Array;
   const colArr = color.array as Float32Array;
   const vCount = position.count;
 
-  // Rasterize source vertices into the chunky voxel grid, averaging linear RGB.
+  // Rasterize source vertices with chroma-preserving weighting so red fruit and
+  // bright flowers pop cleanly instead of washing into muddy olive averages.
   for (let i = 0; i < vCount; i++) {
     const o = i * 3;
     const gx = Math.min(nx - 1, Math.max(0, Math.floor((posArr[o]! - bb.min.x) / step)));
     const gy = Math.min(ny - 1, Math.max(0, Math.floor((posArr[o + 1]! - bb.min.y) / step)));
     const gz = Math.min(nz - 1, Math.max(0, Math.floor((posArr[o + 2]! - bb.min.z) / step)));
     const idx = (gy * nz + gz) * nx + gx;
-    rSum[idx]! += colArr[o]!;
-    gSum[idx]! += colArr[o + 1]!;
-    bSum[idx]! += colArr[o + 2]!;
-    counts[idx]! += 1;
+    const r = colArr[o]!;
+    const g = colArr[o + 1]!;
+    const b = colArr[o + 2]!;
+    const sat = Math.max(r, g, b) - Math.min(r, g, b);
+    const weight = 1.0 + sat * sat * 16.0;
+    rSum[idx]! += r * weight;
+    gSum[idx]! += g * weight;
+    bSum[idx]! += b * weight;
+    wSum[idx]! += weight;
   }
 
-  // Emit face-culled chunky voxels with baked directional face shading.
-  const faceShades = [0.85, 0.85, 1.08, 0.60, 0.96, 0.76] as const;
+  // Emit face-culled chunky voxels with baked directional shade, 3-neighbor
+  // smooth corner AO, and soft canopy-outward normal blending.
+  const faceShades = [0.86, 0.86, 1.08, 0.60, 0.96, 0.77] as const;
   const outPos: number[] = [];
   const outNorm: number[] = [];
   const outCol: number[] = [];
@@ -1170,32 +1252,41 @@ export function buildChunkyVoxelLOD(
 
   const cellFilled = (x: number, y: number, z: number): boolean => {
     if (x < 0 || x >= nx || y < 0 || y >= ny || z < 0 || z >= nz) return false;
-    return counts[(y * nz + z) * nx + x]! > 0;
+    return wSum[(y * nz + z) * nx + x]! > 0;
   };
+
+  const cx = (bb.min.x + bb.max.x) * 0.5;
+  const cy = bb.min.y + sy * 0.42;
+  const cz = (bb.min.z + bb.max.z) * 0.5;
+  const invSy = sy > 1e-5 ? 1 / sy : 0;
+
+  const cornerAos = [1, 1, 1, 1];
+  const nCoord = [0, 0, 0];
 
   for (let y = 0; y < ny; y++) {
     for (let z = 0; z < nz; z++) {
       for (let x = 0; x < nx; x++) {
         const idx = (y * nz + z) * nx + x;
-        const cnt = counts[idx]!;
-        if (cnt === 0) continue;
-        // Source colors already had average face shade (~0.83) baked in; normalize
-        // lightly before applying per-face shade so brightness matches the hero mesh.
-        const inv = 1.12 / cnt;
+        const weight = wSum[idx]!;
+        if (weight <= 0) continue;
+        // Source colors already had average face shade (~0.83) and hero AO baked in;
+        // normalize gently before applying per-face shade + voxel corner AO so
+        // LOD brightness matches hero templates seamlessly across swaps.
+        const inv = 1.15 / weight;
         const baseR = Math.min(1, rSum[idx]! * inv);
         const baseG = Math.min(1, gSum[idx]! * inv);
         const baseB = Math.min(1, bSum[idx]! * inv);
 
         for (let face = 0; face < 6; face++) {
           const dir = FACE_DIRS[face]!;
-          if (cellFilled(x + dir[0], y + dir[1], z + dir[2])) continue;
+          const ox = x + dir[0];
+          const oy = y + dir[1];
+          const oz = z + dir[2];
+          if (cellFilled(ox, oy, oz)) continue;
           if (face === 3 && y === 0) continue; // bottom of plant rests on soil
 
           const plane = FACE_PLANES[face]!;
           const shade = faceShades[face]!;
-          const cr = Math.min(1, baseR * shade);
-          const cg = Math.min(1, baseG * shade);
-          const cb = Math.min(1, baseB * shade);
           const baseVert = outPos.length / 3;
           const coords = [x, y, z];
           const sliceCoord = coords[plane.axis]! + (plane.sign > 0 ? 1 : 0);
@@ -1206,15 +1297,58 @@ export function buildChunkyVoxelLOD(
             p[plane.axis] = sliceCoord;
             p[plane.uAxis] = coords[plane.uAxis]! + qu;
             p[plane.vAxis] = coords[plane.vAxis]! + qv;
-            outPos.push(
-              bb.min.x + p[0]! * step,
-              bb.min.y + p[1]! * step,
-              bb.min.z + p[2]! * step,
+
+            // Classic 3-neighbor Minecraft voxel corner AO in the outward plane.
+            const su = qu === 0 ? -1 : 1;
+            const sv = qv === 0 ? -1 : 1;
+            nCoord[0] = ox; nCoord[1] = oy; nCoord[2] = oz;
+            nCoord[plane.uAxis] = nCoord[plane.uAxis]! + su;
+            const side1 = cellFilled(nCoord[0]!, nCoord[1]!, nCoord[2]!);
+            nCoord[plane.uAxis] = nCoord[plane.uAxis]! - su;
+            nCoord[plane.vAxis] = nCoord[plane.vAxis]! + sv;
+            const side2 = cellFilled(nCoord[0]!, nCoord[1]!, nCoord[2]!);
+            nCoord[plane.uAxis] = nCoord[plane.uAxis]! + su;
+            const diag = cellFilled(nCoord[0]!, nCoord[1]!, nCoord[2]!);
+            const occ = side1 && side2 ? 3 : (side1 ? 1 : 0) + (side2 ? 1 : 0) + (diag ? 1 : 0);
+            const cornerAo = VOXEL_AO_CURVE[occ]!;
+            cornerAos[q] = cornerAo;
+
+            const vx = bb.min.x + p[0]! * step;
+            const vy = bb.min.y + p[1]! * step;
+            const vz = bb.min.z + p[2]! * step;
+            outPos.push(vx, vy, vz);
+
+            // Soft outward canopy normal blending (matches hero foliage wrap)
+            const dx = vx - cx;
+            const dy = vy - cy;
+            const dz = vz - cz;
+            const dLen = Math.hypot(dx, dy, dz);
+            if (dLen > 1e-5) {
+              const bnx = plane.nx * 0.70 + (dx / dLen) * 0.30;
+              const bny = plane.ny * 0.70 + (dy / dLen) * 0.30;
+              const bnz = plane.nz * 0.70 + (dz / dLen) * 0.30;
+              const nLen = Math.hypot(bnx, bny, bnz);
+              outNorm.push(bnx / nLen, bny / nLen, bnz / nLen);
+            } else {
+              outNorm.push(plane.nx, plane.ny, plane.nz);
+            }
+
+            const hLift = 0.93 + Math.max(0, Math.min(1, (vy - bb.min.y) * invSy)) * 0.11;
+            const factor = shade * cornerAo * hLift;
+            outCol.push(
+              Math.min(1, baseR * factor),
+              Math.min(1, baseG * factor),
+              Math.min(1, baseB * factor),
             );
-            outNorm.push(plane.nx, plane.ny, plane.nz);
-            outCol.push(cr, cg, cb);
           }
-          outIdx.push(baseVert, baseVert + 1, baseVert + 2, baseVert, baseVert + 2, baseVert + 3);
+
+          // Flip quad diagonal when opposing AO corners disagree to avoid
+          // interpolation anisotropy creases.
+          if (cornerAos[0]! + cornerAos[2]! < cornerAos[1]! + cornerAos[3]!) {
+            outIdx.push(baseVert, baseVert + 1, baseVert + 3, baseVert + 1, baseVert + 2, baseVert + 3);
+          } else {
+            outIdx.push(baseVert, baseVert + 1, baseVert + 2, baseVert, baseVert + 2, baseVert + 3);
+          }
         }
       }
     }

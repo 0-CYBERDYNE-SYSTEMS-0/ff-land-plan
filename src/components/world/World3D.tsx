@@ -68,7 +68,7 @@ import {
 } from '@/three/cameraFrame';
 import { createFlightCamera, type FlightCamera, type FlightMode } from '@/three/flight';
 import { buildGhostPlants, disposeGhostPlants, type GhostBatch } from '@/three/historyViz';
-import { __padProbe, advancePlantGrowth, disposePlants, type PlantBatch, type PlantUpdateOptions, swayPlants, updatePlants } from '@/three/plants';
+import { __padProbe, advancePlantGrowth, disposePlants, type FoliageEnvParams, type PlantBatch, type PlantUpdateOptions, swayPlants, updatePlantLOD, updatePlants } from '@/three/plants';
 import { buildGround, disposeGround, releaseGroundCache, updateGround, type GroundBatch } from '@/three/ground';
 import { optimizeVoxelGeometry } from '@/three/voxelOptimize';
 import { buildShell, disposeShell, releaseShellCache, type ShellGroup } from '@/three/shell';
@@ -1324,6 +1324,13 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
 
     // Subtle atmospheric horizon fog for open / glazed worlds (sealed interiors clear it)
     const outdoorFog = new THREE.FogExp2(0xcbe4fa, 0.0038);
+    // Hoisted foliage shader env record — updated in place per frame (zero rAF allocations)
+    const foliageEnv: FoliageEnvParams = {
+      sunDirection: sky.state.sunDirection,
+      sunColor: sky.state.sunColor,
+      sunIntensity: sky.state.sunIntensity,
+      indoor: false,
+    };
 
     // Clouds
     const clouds = createClouds(engine.scene);
@@ -1549,11 +1556,15 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
       // Animals
       if (animalsRef.current) updateAnimals(animalsRef.current, dt);
 
-      // Plant sway
+      // Plant sway + GPU backlit leaf translucency + camera-distance Hero↔Voxel LOD
       const windStr = w.windSpeedKmh / 20;
-      swayPlants(plantBatchesRef.current, cropByIdRef.current, t, windStr);
+      foliageEnv.sunIntensity = sealedInterior ? 0 : sky.state.sunIntensity;
+      foliageEnv.indoor = surface !== 'outdoor';
+      swayPlants(plantBatchesRef.current, cropByIdRef.current, t, windStr, foliageEnv);
+      updatePlantLOD(plantBatchesRef.current, engine.camera.position);
       for (const targetBatches of levelPlantBatchesRef.current.values()) {
-        swayPlants(targetBatches.batches, cropByIdRef.current, t, windStr);
+        swayPlants(targetBatches.batches, cropByIdRef.current, t, windStr, foliageEnv);
+        updatePlantLOD(targetBatches.batches, engine.camera.position);
       }
 
       // Smooth growth — ease each planted cell's visual progress toward the
