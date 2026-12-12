@@ -5,8 +5,8 @@ import type { EquipmentTerms } from './equipment';
 import type { DailyEnvironment, RunConfig } from './types';
 
 const CELL_KEYS = Array.from({ length: 100 }, (_, i) => `${i % 10},${Math.floor(i / 10)}`);
-const DAYS = 50;
-const HARVEST_DAY = '2026-06-15';
+const DAYS = 220;
+const HARVEST_DAY = '2026-12-01';
 const PROVENANCE = {
   tMinC: 'default',
   tMaxC: 'default',
@@ -55,7 +55,7 @@ function config(cropId: number, automatic: boolean): RunConfig {
     precipMultiplier: 1,
     interventions,
     autoHarvest: automatic,
-    meanDailyGddC: 1,
+    meanDailyGddC: 4,
   };
 }
 

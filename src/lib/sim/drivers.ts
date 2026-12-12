@@ -2,6 +2,7 @@
 // mapping (SPEC-SIM-ECOSYSTEM §3.1 drivers.ts). All pure functions of their
 // inputs — determinism is what makes replay-as-storage work.
 
+import { cropThermalParams, type CropThermalParam } from '@/data/cropThermalParams';
 import { DLI_MIN_MOL, LIGHT_STRESS_WEIGHT } from '@/lib/sim/constants';
 import { SURFACE_SHELTER } from '@/lib/scenario-params';
 import type { Crop, PlanSurface } from '@/types';
@@ -11,10 +12,47 @@ const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
 // Same 2dp idiom as environment.ts round2 / engine.ts r2.
 const round2 = (v: number) => Math.round(v * 100) / 100;
 
-/** Fallback mean daily GDD when no climate normals exist: 10 °C·day is what a
- * 20 °C mean day accumulates at base 10 — the DEFAULT_BASELINE_TEMP_C baseline
- * in scenario-params.ts. */
+/** Fallback mean daily GDD when no climate normals exist or during winter
+ * windows (< 4 °C·day): 10 °C·day is what a 20 °C mean day accumulates at
+ * base 10 — the DEFAULT_BASELINE_TEMP_C baseline in scenario-params.ts. */
 export const FALLBACK_MEAN_DAILY_GDD_C = 10;
+
+/** Minimum climatological base-10 daily GDD accepted before falling back to
+ * FALLBACK_MEAN_DAILY_GDD_C so winter runs never collapse gddRequiredC to 1. */
+export const MIN_MEAN_DAILY_GDD_C = 4;
+
+const THERMAL_BY_SLUG = new Map<string, CropThermalParam>(
+  cropThermalParams.map((entry) => [entry.cropSlug, entry]),
+);
+const THERMAL_BY_ID = new Map<number, CropThermalParam>(
+  cropThermalParams.map((entry) => [entry.cropId, entry]),
+);
+
+function thermalParamFor(crop: Crop) {
+  if (crop.isCustom) return undefined;
+  return (crop.slug ? THERMAL_BY_SLUG.get(crop.slug) : undefined) ?? THERMAL_BY_ID.get(crop.id);
+}
+
+/** Lower development threshold (°C) per crop: cited cropThermalParams first,
+ * then agronomic category / frost-tolerance defaults (fungus 5, hardy 4,
+ * half-hardy 6, tender 10). */
+export function cropBaseTempC(crop: Crop): number {
+  const param = thermalParamFor(crop);
+  if (param) return param.tBaseC;
+  if (crop.category === 'fungus') return 5;
+  if (crop.frostTolerance === 'hardy') return 4;
+  if (crop.frostTolerance === 'half-hardy') return 6;
+  return 10;
+}
+
+/** Daily GDD (°C·day) accumulated by `crop` from the day's tMinC/tMaxC at its
+ * own base temperature; falls back to `env.gddBase10C` if temps are missing. */
+export function dailyGddForCrop(env: DailyEnvironment, crop: Crop): number {
+  if (Number.isFinite(env.tMinC) && Number.isFinite(env.tMaxC)) {
+    return round2(Math.max(0, (env.tMinC + env.tMaxC) / 2 - cropBaseTempC(crop)));
+  }
+  return env.gddBase10C;
+}
 
 /** GDD gain multiplier loss at max stress: gain ×(1 − 0.6·maxStress). */
 export const STRESS_RATE_FACTOR = 0.6;
@@ -30,12 +68,21 @@ export const DEAD_FROST_COLD = 0.95;
 export const DEAD_CHRONIC_DAYS = 21;
 export const DEAD_CHRONIC_STRESS = 0.85;
 
-/** GDD needed for full biomass: catalog growthDays × climatological mean
- * daily GDD over the run window, floored at 1 °C·day so cold windows keep
- * downstream growth and nitrogen calculations finite. */
+/** GDD needed for full biomass: cited thermal-time midpoint when present in
+ * cropThermalParams, else catalog growthDays × base-adjusted climatological
+ * pace. Winter windows (meanDailyGddC < 4) fall back to
+ * FALLBACK_MEAN_DAILY_GDD_C so crops never collapse to ripening in one day. */
 export function gddRequiredC(crop: Crop, meanDailyGddC: number | undefined): number {
-  const pace = meanDailyGddC ?? FALLBACK_MEAN_DAILY_GDD_C;
-  return Math.max(1, Math.max(1, crop.growthDays) * pace);
+  const param = thermalParamFor(crop);
+  if (param) {
+    return Math.max(1, (param.gddToMaturityCdays[0] + param.gddToMaturityCdays[1]) / 2);
+  }
+  const base10Pace =
+    meanDailyGddC !== undefined && Number.isFinite(meanDailyGddC) && meanDailyGddC >= MIN_MEAN_DAILY_GDD_C
+      ? meanDailyGddC
+      : FALLBACK_MEAN_DAILY_GDD_C;
+  const cropPace = Math.max(MIN_MEAN_DAILY_GDD_C, base10Pace + (10 - cropBaseTempC(crop)));
+  return Math.max(1, Math.max(1, crop.growthDays) * cropPace);
 }
 
 /**
@@ -115,10 +162,18 @@ export function thermalStress(crop: Crop, tMinC: number, tMaxC: number): Thermal
   return { heat, cold, frost };
 }
 
-/** Today's GDD gain, reduced by the worst stress and lifted by companion
- * neighbors: ×(1 − 0.6·maxStress) ×(1 + neighborBonus). */
-export function gddGain(env: DailyEnvironment, maxStress: number, neighborBonus = 0): number {
-  return env.gddBase10C * (1 - STRESS_RATE_FACTOR * clamp01(maxStress)) * (1 + neighborBonus);
+/** Today's GDD gain, gated by photosynthetic light availability, reduced by
+ * the worst stress, and lifted by companion neighbors:
+ *   dailyGdd × lightAvailability × (1 − 0.6·maxStress) × (1 + neighborBonus). */
+export function gddGain(
+  env: DailyEnvironment,
+  maxStress: number,
+  neighborBonus = 0,
+  crop?: Crop,
+  lightAvailability = 1,
+): number {
+  const baseGdd = crop ? dailyGddForCrop(env, crop) : env.gddBase10C;
+  return baseGdd * clamp01(lightAvailability) * (1 - STRESS_RATE_FACTOR * clamp01(maxStress)) * (1 + neighborBonus);
 }
 
 // Companion / antagonist neighbor terms (Phase 3, from SimState.neighbors —
@@ -167,6 +222,16 @@ export function floweringForBiomass(biomassFrac: number): number {
 export function meanStress(stress: CellStress): number {
   const sum = stress.water + stress.heat + stress.cold + stress.nitrogen + (stress.light ?? 0);
   return sum / (stress.light === undefined ? 4 : 5);
+}
+
+/** Photosynthetic light-availability multiplier 0..1 when DLI is known.
+ * Unknown DLI or fungus / zero-DLI categories return 1 (unattenuated). */
+export function lightAvailabilityFromDli(crop: Crop, dliMol: number | null | undefined): number {
+  if (dliMol === undefined || dliMol === null || !Number.isFinite(dliMol)) return 1;
+  if (crop.category === 'fungus') return 1;
+  const minimum = DLI_MIN_MOL[crop.category] ?? 0;
+  if (minimum <= 0) return 1;
+  return clamp01(dliMol / minimum);
 }
 
 /** Light deficit at the minimum-stress floor; null means the light input is unknown. */

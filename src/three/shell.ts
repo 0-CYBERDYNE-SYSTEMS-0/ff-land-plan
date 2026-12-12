@@ -25,17 +25,18 @@ import * as THREE from 'three';
 import { archetypes, ARCHETYPE_FOR_SURFACE, LEGACY_SURFACE_FOR_ARCHETYPE } from '@/creative/archetypes';
 import type { ArchetypeId, EnvironmentArchetype, PlanState, PlanSurface } from '@/types';
 import {
-  makeTentShell,
-  makeIndoorShell,
-  makeGreenhouseShell,
-  makeHoophouseShell,
-  makeWarehouseShell,
-  makeContainerShell,
-  makeColdFrameShell,
+  makeArchTentShell,
+  makeArchIndoorShell,
+  makeArchGreenhouseShell,
+  makeArchHoophouseShell,
+  makeArchWarehouseShell,
+  makeArchContainerShell,
+  makeArchColdFrameShell,
+  updateShellCutaway,
   type ShellSpec,
-} from '@/creative/environments/shells';
-import { optimizeVoxelGeometry } from '@/three/voxelOptimize';
-import { upgradeVoxelMaterial } from '@/three/materials';
+} from '@/three/shells';
+
+export { updateShellCutaway };
 
 export interface ShellGroup {
   root: THREE.Group;
@@ -53,13 +54,13 @@ export interface ShellBuildContext {
 }
 
 const SHELL_MAKERS: Partial<Record<EnvironmentArchetype['shell'], (spec: ShellSpec) => THREE.Object3D>> = {
-  greenhouse: makeGreenhouseShell,
-  hoophouse: makeHoophouseShell,
-  'cold-frame': makeColdFrameShell,
-  tent: makeTentShell,
-  room: makeIndoorShell,
-  warehouse: makeWarehouseShell,
-  container: makeContainerShell,
+  greenhouse: makeArchGreenhouseShell,
+  hoophouse: makeArchHoophouseShell,
+  'cold-frame': makeArchColdFrameShell,
+  tent: makeArchTentShell,
+  room: makeArchIndoorShell,
+  warehouse: makeArchWarehouseShell,
+  container: makeArchContainerShell,
 };
 
 // --- module-scope cache (single entry) ----------------------------------------
@@ -153,29 +154,9 @@ export function buildShell(
   root.name = `shell:${archetype}`;
   root.scale.setScalar(0.1);
   const built = maker({ widthM: plan.widthM, depthM: plan.heightM, heightM: context?.usableHeightM });
-  // Lossless hidden-face culling + 2D greedy quad meshing + baked corner AO on
-  // opaque shell walls, plus PBR material contrast (gleaming glass panes,
-  // brushed steel/concrete structure, HDR-boosted glowing LED bars for Bloom).
-  const shellRole = shell === 'tent' ? 'mylar' : 'shell';
-  built.traverse((obj) => {
-    const mesh = obj as THREE.Mesh;
-    if (!(mesh as unknown as { isMesh?: boolean }).isMesh) return;
-    const mat = mesh.material as THREE.Material;
-    if (mat && !mat.transparent && !(mat instanceof THREE.MeshBasicMaterial) && mesh.geometry.getAttribute('color')) {
-      const opt = optimizeVoxelGeometry(mesh.geometry, { bakeAO: true });
-      if (opt !== mesh.geometry) {
-        mesh.geometry.dispose();
-        mesh.geometry = opt;
-      }
-    }
-    if (mat && !Array.isArray(mat)) {
-      const upgraded = upgradeVoxelMaterial(mat, shellRole);
-      if (upgraded !== mat) {
-        mat.dispose();
-        mesh.material = upgraded;
-      }
-    }
-  });
+  if (built.userData.cutaway) {
+    root.userData.cutaway = built.userData.cutaway;
+  }
   root.add(built);
   scene.add(root);
 

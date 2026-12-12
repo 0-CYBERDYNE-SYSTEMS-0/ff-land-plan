@@ -336,8 +336,10 @@ function buildCountrysideTrees(
 }
 
 /**
- * View-faded volumetric overhead LED light shafts + floor glow pools + PBR
- * aisle fill lights for sealed indoor growing facilities.
+ * Physically-grounded overhead PBR LED point lights for sealed indoor growing
+ * facilities (tent, grow room, warehouse, container). Positioned cleanly
+ * beneath the ceiling LED zone so diamond Mylar, steel racks, and crops catch
+ * crisp specular highlights with zero floating volumetric cones.
  */
 function buildInteriorLighting(
   plan: PlanState,
@@ -348,148 +350,162 @@ function buildInteriorLighting(
   const group = new THREE.Group();
   group.name = 'InteriorLighting';
 
-  const shaftColor = surface === 'tent'
-    ? new THREE.Color('#f4dcff')
+  // Full-spectrum warm-white LED for grow tents, neutral-warm for grow rooms, crisp daylight for warehouses
+  const lightColor = surface === 'tent'
+    ? new THREE.Color('#fff5e4')
     : surface === 'warehouse'
       ? new THREE.Color('#d8eeff')
-      : new THREE.Color('#fff2dc');
+      : new THREE.Color('#fdf8ef');
 
-  // Compute clean fixture bay grid matching room dimensions
-  const cols = surface === 'tent' ? 1 : Math.max(1, Math.min(3, Math.round(plan.widthM / 10)));
-  const rows = surface === 'tent' ? 1 : Math.max(1, Math.min(4, Math.round(plan.heightM / 7)));
+  const cols = surface === 'tent'
+    ? Math.max(1, Math.min(2, Math.round(plan.widthM / 2.2)))
+    : Math.max(1, Math.min(3, Math.round(plan.widthM / 10)));
+  const rows = surface === 'tent'
+    ? 1
+    : Math.max(1, Math.min(4, Math.round(plan.heightM / 7)));
+
   const positions: Array<[number, number]> = [];
   for (let r = 0; r < rows; r++) {
     for (let c = 0; c < cols; c++) {
-      const fx = ((c + 0.5) / cols - 0.5) * plan.widthM * 0.72;
-      const fz = ((r + 0.5) / rows - 0.5) * plan.heightM * 0.72;
+      const fx = ((c + 0.5) / cols - 0.5) * plan.widthM * (surface === 'tent' ? 0.65 : 0.72);
+      const fz = surface === 'tent'
+        ? Math.min(plan.heightM * 0.06, 0.12)
+        : ((r + 0.5) / rows - 0.5) * plan.heightM * 0.72;
       positions.push([fx, fz]);
     }
   }
 
-  // 1. Soft Fresnel-faded volumetric light-shaft cones (1 draw call)
-  const shaftH = Math.max(1.6, Math.min(ceilingM * 0.86, 4.4));
-  const topR = surface === 'tent' ? 0.35 : 0.55;
-  const botR = surface === 'tent' ? 1.15 : 2.35;
-  const coneGeo = new THREE.CylinderGeometry(topR, botR, shaftH, 16, 1, true);
-  coneGeo.translate(0, -shaftH / 2, 0);
+  // Tall commercial warehouse halls keep whisper-subtle high-bay Fresnel light shafts
+  // and soft floor bounce pools; compact grow tents & indoor grow rooms use clean
+  // overhead warm-white PBR point lights only (zero floating purple cylinder cones!).
+  if (surface === 'warehouse') {
+    const shaftH = Math.max(1.6, Math.min(ceilingM * 0.82, 3.8));
+    const coneGeo = new THREE.CylinderGeometry(0.45, 2.1, shaftH, 16, 1, true);
+    coneGeo.translate(0, -shaftH / 2, 0);
 
-  const coneMat = new THREE.ShaderMaterial({
-    transparent: true,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending,
-    side: THREE.DoubleSide,
-    uniforms: {
-      uColor: { value: shaftColor },
-      uOpacity: { value: surface === 'warehouse' ? 0.068 : 0.062 },
-    },
-    vertexShader: /* glsl */ `
-      varying vec2 vUv;
-      varying vec3 vNormalV;
-      varying vec3 vViewPos;
-      void main() {
-        vUv = uv;
-        vec4 mvPos = modelViewMatrix * instanceMatrix * vec4(position, 1.0);
-        vViewPos = -mvPos.xyz;
-        mat3 nMat = mat3(modelViewMatrix * instanceMatrix);
-        vNormalV = normalize(nMat * normal);
-        gl_Position = projectionMatrix * mvPos;
-      }
-    `,
-    fragmentShader: /* glsl */ `
-      uniform vec3 uColor;
-      uniform float uOpacity;
-      varying vec2 vUv;
-      varying vec3 vNormalV;
-      varying vec3 vViewPos;
-      void main() {
-        vec3 V = normalize(vViewPos);
-        // Smooth edge feathering so cone silhouettes dissolve into air
-        float edge = pow(abs(dot(normalize(vNormalV), V)), 1.75);
-        // Brightest near fixture mouth (uv.y -> 1), soft dissipation toward floor (uv.y -> 0)
-        float vert = smoothstep(0.0, 0.72, vUv.y) * smoothstep(1.0, 0.88, vUv.y);
-        float alpha = edge * vert * uOpacity;
-        gl_FragColor = vec4(uColor, alpha);
-      }
-    `,
-  });
+    const coneMat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      uniforms: {
+        uColor: { value: lightColor },
+        uOpacity: { value: 0.042 },
+      },
+      vertexShader: /* glsl */ `
+        varying vec2 vUv;
+        varying vec3 vNormalV;
+        varying vec3 vViewPos;
+        void main() {
+          vUv = uv;
+          vec4 mvPos = modelViewMatrix * instanceMatrix * vec4(position, 1.0);
+          vViewPos = -mvPos.xyz;
+          mat3 nMat = mat3(modelViewMatrix * instanceMatrix);
+          vNormalV = normalize(nMat * normal);
+          gl_Position = projectionMatrix * mvPos;
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform vec3 uColor;
+        uniform float uOpacity;
+        varying vec2 vUv;
+        varying vec3 vNormalV;
+        varying vec3 vViewPos;
+        void main() {
+          vec3 V = normalize(vViewPos);
+          float edge = pow(abs(dot(normalize(vNormalV), V)), 1.85);
+          float vert = smoothstep(0.0, 0.72, vUv.y) * smoothstep(1.0, 0.88, vUv.y);
+          gl_FragColor = vec4(uColor, edge * vert * uOpacity);
+        }
+      `,
+    });
 
-  disposables.geos.push(coneGeo);
-  disposables.mats.push(coneMat);
+    const poolGeo = new THREE.PlaneGeometry(5.0, 5.0);
+    poolGeo.rotateX(-Math.PI / 2);
+    const poolMat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      uniforms: {
+        uColor: { value: lightColor },
+        uOpacity: { value: 0.075 },
+      },
+      vertexShader: /* glsl */ `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform vec3 uColor;
+        uniform float uOpacity;
+        varying vec2 vUv;
+        void main() {
+          float d = length((vUv - 0.5) * 2.0);
+          float glow = exp(-d * d * 2.8) * smoothstep(1.0, 0.2, d);
+          gl_FragColor = vec4(uColor, glow * uOpacity);
+        }
+      `,
+    });
 
-  const shafts = new THREE.InstancedMesh(coneGeo, coneMat, positions.length);
-  shafts.name = 'InteriorLightShafts';
-  shafts.frustumCulled = false;
-  shafts.renderOrder = 3;
+    disposables.geos.push(coneGeo, poolGeo);
+    disposables.mats.push(coneMat, poolMat);
 
-  // 2. Subtle floor light pools right underneath each bay (1 draw call)
-  const poolSize = surface === 'tent' ? 2.4 : 5.4;
-  const poolGeo = new THREE.PlaneGeometry(poolSize, poolSize);
-  poolGeo.rotateX(-Math.PI / 2);
-  const poolMat = new THREE.ShaderMaterial({
-    transparent: true,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending,
-    uniforms: {
-      uColor: { value: shaftColor },
-      uOpacity: { value: 0.10 },
-    },
-    vertexShader: /* glsl */ `
-      varying vec2 vUv;
-      void main() {
-        vUv = uv;
-        gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.0);
-      }
-    `,
-    fragmentShader: /* glsl */ `
-      uniform vec3 uColor;
-      uniform float uOpacity;
-      varying vec2 vUv;
-      void main() {
-        float d = length((vUv - 0.5) * 2.0);
-        float glow = exp(-d * d * 2.8) * smoothstep(1.0, 0.2, d);
-        gl_FragColor = vec4(uColor, glow * uOpacity);
-      }
-    `,
-  });
+    const shafts = new THREE.InstancedMesh(coneGeo, coneMat, positions.length);
+    shafts.name = 'InteriorLightShafts';
+    shafts.frustumCulled = false;
+    shafts.renderOrder = 3;
 
-  disposables.geos.push(poolGeo);
-  disposables.mats.push(poolMat);
+    const pools = new THREE.InstancedMesh(poolGeo, poolMat, positions.length);
+    pools.name = 'InteriorFloorPools';
+    pools.frustumCulled = false;
+    pools.renderOrder = 1;
 
-  const pools = new THREE.InstancedMesh(poolGeo, poolMat, positions.length);
-  pools.name = 'InteriorFloorPools';
-  pools.frustumCulled = false;
-  pools.renderOrder = 1;
+    const dummy = new THREE.Object3D();
+    const topY = Math.max(1.8, ceilingM - 0.36);
+    for (let i = 0; i < positions.length; i++) {
+      const [fx, fz] = positions[i]!;
+      dummy.position.set(fx, topY, fz);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      shafts.setMatrixAt(i, dummy.matrix);
 
-  const dummy = new THREE.Object3D();
-  const topY = Math.max(1.8, ceilingM - 0.22);
-  for (let i = 0; i < positions.length; i++) {
-    const [fx, fz] = positions[i]!;
-    dummy.position.set(fx, topY, fz);
-    dummy.rotation.set(0, 0, 0);
-    dummy.scale.set(1, 1, 1);
-    dummy.updateMatrix();
-    shafts.setMatrixAt(i, dummy.matrix);
-
-    dummy.position.set(fx, 0.018, fz);
-    dummy.updateMatrix();
-    pools.setMatrixAt(i, dummy.matrix);
+      dummy.position.set(fx, 0.018, fz);
+      dummy.updateMatrix();
+      pools.setMatrixAt(i, dummy.matrix);
+    }
+    shafts.instanceMatrix.needsUpdate = true;
+    pools.instanceMatrix.needsUpdate = true;
+    group.add(shafts, pools);
   }
-  shafts.instanceMatrix.needsUpdate = true;
-  pools.instanceMatrix.needsUpdate = true;
-  group.add(shafts, pools);
 
-  // 3. Up to 3 real shadowless PBR aisle PointLights so brushed steel racks and
-  // concrete floors genuinely catch specular highlights beneath overhead bays.
+  // Up to 3 clean shadowless overhead PointLights beneath the ceiling LED bars
   const lightCount = Math.min(3, positions.length);
-  const lightY = Math.max(1.5, ceilingM * 0.72);
-  const lightDist = Math.max(plan.widthM, plan.heightM) * 0.75;
+  const lightY = surface === 'tent'
+    ? Math.max(0.85, ceilingM - 0.44)
+    : Math.max(1.5, ceilingM - 0.55);
+  const lightDist = surface === 'tent'
+    ? Math.max(4.5, Math.max(plan.widthM, plan.heightM) * 2.0)
+    : Math.max(8, Math.max(plan.widthM, plan.heightM) * 0.82);
+  const intensity = surface === 'warehouse' ? 1.85 : surface === 'tent' ? 1.45 : 1.55;
+
   for (let i = 0; i < lightCount; i++) {
     const idx = Math.floor(((i + 0.5) / lightCount) * positions.length);
     const [fx, fz] = positions[Math.min(positions.length - 1, idx)]!;
-    const pl = new THREE.PointLight(shaftColor, surface === 'warehouse' ? 4.8 : 2.8, lightDist, 1.5);
+    const pl = new THREE.PointLight(lightColor, intensity, lightDist, 1.45);
     pl.position.set(fx, lightY, fz);
     pl.castShadow = false;
     group.add(pl);
+  }
+
+  // Subtle low-intensity warm fill at canopy level inside grow tents so quilted Mylar walls gleam
+  if (surface === 'tent') {
+    const fill = new THREE.PointLight('#fff8ec', 0.65, Math.max(3.6, Math.max(plan.widthM, plan.heightM) * 1.6), 1.6);
+    fill.position.set(0, Math.min(lightY * 0.62, 0.95), plan.heightM * 0.18);
+    fill.castShadow = false;
+    group.add(fill);
   }
 
   return group;
@@ -659,9 +675,9 @@ function buildAtmosphereParticles(
         // Day: delicate warm sunlit pollen; Dusk/Night: HDR glowing golden fireflies; Indoor: soft mist motes
         vec3 dayCol = vec3(1.0, 0.96, 0.80);
         vec3 fireflyCol = vec3(1.65, 1.30, 0.42);
-        vec3 indoorCol = vec3(0.78, 0.88, 1.0);
+        vec3 indoorCol = vec3(1.0, 0.96, 0.88);
         vec3 col = uIndoor > 0.5 ? indoorCol : mix(dayCol, fireflyCol, uNightWeight);
-        float alpha = glow * vPulse * (uIndoor > 0.5 ? 0.24 : mix(0.28, 0.85, uNightWeight));
+        float alpha = glow * vPulse * (uIndoor > 0.5 ? 0.14 : mix(0.28, 0.85, uNightWeight));
         gl_FragColor = vec4(col, alpha);
       }
     `,
@@ -705,7 +721,7 @@ export function buildAtmosphere(
       if (lanternRig) root.add(lanternRig.group);
     }
   } else {
-    // Dramatic volumetric LED light shafts + floor glow pools + PBR fill lights indoors
+    // Clean overhead full-spectrum PBR point lights (plus subtle high-bay shafts in warehouses)
     const interior = buildInteriorLighting(plan, surface, ceilingM, disposables);
     root.add(interior);
   }

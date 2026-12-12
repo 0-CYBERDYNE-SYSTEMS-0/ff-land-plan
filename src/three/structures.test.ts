@@ -460,4 +460,22 @@ describe('buildEnvironmentAssets physical mounting', () => {
       }
     }
   });
+
+  it('keeps every shipped Farm 5 grow-tent fixture horizontally centered inside the tent footprint', () => {
+    const tentEnv = seedDemoSites()[5]!.environments[0]!;
+    const scene = new THREE.Scene();
+    const groups = buildEnvironmentAssets(tentEnv, tentEnv.plan, scene);
+    const halfW = tentEnv.plan.widthM / 2;
+    const halfD = tentEnv.plan.heightM / 2;
+    for (const group of groups) {
+      for (const root of group.roots) {
+        root.updateMatrixWorld(true);
+        const bbox = new THREE.Box3().setFromObject(root);
+        expect(bbox.min.x, `${root.name} min.x`).toBeGreaterThanOrEqual(-halfW - 0.05);
+        expect(bbox.max.x, `${root.name} max.x`).toBeLessThanOrEqual(halfW + 0.05);
+        expect(bbox.min.z, `${root.name} min.z`).toBeGreaterThanOrEqual(-halfD - 0.05);
+        expect(bbox.max.z, `${root.name} max.z`).toBeLessThanOrEqual(halfD + 0.05);
+      }
+    }
+  });
 });

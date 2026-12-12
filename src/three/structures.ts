@@ -45,7 +45,7 @@ import { entries as structureEntries } from '@/creative/structures/registry';
 import { makeGrowLightTierMount, makeGrowBench, makeHydroChannel, makePlantRack } from '@/creative/structures/equipment';
 import { makeHydroRaftAsset } from '@/creative/structures/envEquipment';
 import { optimizeVoxelGeometry } from '@/three/voxelOptimize';
-import { materialRoleForSlug, upgradeVoxelMaterial } from '@/three/materials';
+import { materialRoleForSlug, upgradeVoxelMaterial, type VoxelMaterialRole } from '@/three/materials';
 
 export interface StructureGroup {
   /** Root objects added to the scene (one per linear cell / merged region). */
@@ -472,6 +472,21 @@ const ENV_MOUNT_DEFAULT_ELEVATION_M: Record<string, number> = {
   'co2-tank': 0,
 };
 
+const envUpgradedMaterialCache = new WeakMap<THREE.Material, Map<VoxelMaterialRole, THREE.Material>>();
+
+function getUpgradedEnvironmentMaterial(src: THREE.Material, role: VoxelMaterialRole): THREE.Material {
+  let byRole = envUpgradedMaterialCache.get(src);
+  if (!byRole) {
+    byRole = new Map<VoxelMaterialRole, THREE.Material>();
+    envUpgradedMaterialCache.set(src, byRole);
+  }
+  const hit = byRole.get(role);
+  if (hit) return hit;
+  const upgraded = upgradeVoxelMaterial(src, role);
+  byRole.set(role, upgraded);
+  return upgraded;
+}
+
 /** Render catalog-backed Environment.instances using their saved identities and mounts. */
 export function buildEnvironmentAssets(environment: Environment, plan: PlanState, scene: THREE.Scene): StructureGroup[] {
   const roots: THREE.Object3D[] = [];
@@ -504,6 +519,20 @@ export function buildEnvironmentAssets(environment: Environment, plan: PlanState
     if (!template) continue;
     const root = template.obj.clone();
     root.name = `asset-instance:${instance.id}:${instance.slug}`;
+    // Upgrade creative Lambert/Basic materials to calibrated PBR sheen + HDR
+    // bloom via cached role map (keeps exact geometry vertex counts untouched).
+    const role = materialRoleForSlug(instance.slug);
+    root.traverse((child) => {
+      const mesh = child as THREE.Mesh;
+      if (!(mesh as unknown as { isMesh?: boolean }).isMesh) return;
+      if (Array.isArray(mesh.material)) {
+        mesh.material = mesh.material.map((m) => getUpgradedEnvironmentMaterial(m, role));
+      } else if (mesh.material) {
+        mesh.material = getUpgradedEnvironmentMaterial(mesh.material, role);
+        mesh.castShadow = !mesh.material.transparent;
+        mesh.receiveShadow = !mesh.material.transparent;
+      }
+    });
     // Footprint (x/z) stretches to the saved instance size. Y keeps physical
     // proportions: deck-bearing fixtures (plant racks, benches, hydro
     // channels and rafts) author their decks at absolute physical heights in
@@ -522,8 +551,11 @@ export function buildEnvironmentAssets(environment: Environment, plan: PlanState
         ? scaleX
         : (scaleX + scaleZ) / 2;
     root.scale.set(scaleX, scaleY, scaleZ);
-    const worldX = offsetX + instance.x + instance.widthM / 2;
-    const worldZ = offsetZ + instance.y + instance.depthM / 2;
+    // Preserve getTemplate()'s horizontal re-centering offset so non-centered
+    // builders (hydro-channel, plant-rack, tier-mounted grow-light) stay
+    // aligned to their exact saved footprint instead of shifting +half-width.
+    const worldX = offsetX + instance.x + instance.widthM / 2 + template.obj.position.x * scaleX;
+    const worldZ = offsetZ + instance.y + instance.depthM / 2 + template.obj.position.z * scaleZ;
     const mountY = level?.elevationM
       ?? (mount.kind === 'environment'
         ? mount.elevationM ?? ENV_MOUNT_DEFAULT_ELEVATION_M[instance.slug] ?? 0

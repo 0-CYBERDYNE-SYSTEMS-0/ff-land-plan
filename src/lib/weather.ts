@@ -19,6 +19,9 @@ const WMO_DESC: Record<number, string> = {
   95: 'Thunderstorm', 96: 'Thunderstorm with hail', 99: 'Thunderstorm with heavy hail',
 };
 
+const clampSoilMoisturePct = (volumetric: number | null | undefined): number =>
+  Math.min(100, Math.max(0, Math.round((volumetric ?? 0) * 200)));
+
 export const wmoDescription = (code: number): string => WMO_DESC[code] ?? 'Unknown';
 
 interface OpenMeteoResponse {
@@ -124,8 +127,8 @@ export async function fetchFarmWeather(lat: number, lng: number): Promise<FarmWe
       uvIndex: hourly.uv_index[idx] ?? 0,
       cloudCover: current.cloud_cover,
       soilTempC: hourly.soil_temperature_0cm[idx] ?? current.temperature_2m,
-      // Open-Meteo soil moisture is volumetric m³/m³ (~0–0.5); express as %.
-      soilMoisture: Math.round((hourly.soil_moisture_0_to_1cm[idx] ?? 0) * 200),
+      // Open-Meteo soil moisture is volumetric m³/m³ (~0–0.5+); express as clamped 0–100%.
+      soilMoisture: clampSoilMoisturePct(hourly.soil_moisture_0_to_1cm[idx]),
       weatherCode: current.weather_code,
       weatherDesc: wmoDescription(current.weather_code),
     },
@@ -150,7 +153,7 @@ export async function fetchFarmWeather(lat: number, lng: number): Promise<FarmWe
     history.push({
       tempC: hourly.temperature_2m[i],
       humidity: hourly.relative_humidity_2m[i],
-      soilMoisture: Math.round((hourly.soil_moisture_0_to_1cm[i] ?? 0) * 200),
+      soilMoisture: clampSoilMoisturePct(hourly.soil_moisture_0_to_1cm[i]),
     });
   }
 

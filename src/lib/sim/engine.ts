@@ -53,10 +53,12 @@ import {
   antagonistStressAdd,
   biomassFromGdd,
   companionRateBonus,
+  dailyGddForCrop,
   effectiveEnvironmentForSurface,
   floweringForBiomass,
   gddGain,
   gddRequiredC,
+  lightAvailabilityFromDli,
   lightStressFromDli,
   meanStress,
   stageForBiomass,
@@ -394,7 +396,19 @@ function v4HarvestableDryMatterKg(cell: CellState, config: RunConfig): number {
 }
 
 function soilFor(config: RunConfig, ctx: SimRunCtx): SimRunCtx['soil'] {
-  return config.modelInputs ? config.modelInputs.soil : ctx.soil;
+  const base = config.modelInputs ? config.modelInputs.soil : ctx.soil;
+  const ov = config.soilOverride;
+  if (!ov) return base;
+  return {
+    awcMmPerCm:
+      typeof ov.awcMmPerCm === 'number' && Number.isFinite(ov.awcMmPerCm) && ov.awcMmPerCm > 0
+        ? ov.awcMmPerCm
+        : base?.awcMmPerCm ?? null,
+    organicMatterPct:
+      typeof ov.organicMatterPct === 'number' && Number.isFinite(ov.organicMatterPct) && ov.organicMatterPct >= 0
+        ? ov.organicMatterPct
+        : base?.organicMatterPct ?? null,
+  };
 }
 
 function carryForTarget(
@@ -589,7 +603,7 @@ function climateInputsFor(
       continue;
     }
     const cover = Math.max(0, Math.min(1, cell.biomassFrac));
-    const kc = kcForBiomass(cell.biomassFrac);
+    const kc = crop.category === 'fungus' ? 0 : kcForBiomass(cell.biomassFrac);
     transpirationKgDay += env.etoMm * previousEtFactor * kc * cellArea;
     leafAreaM2 += cover * cellArea;
   }
@@ -937,9 +951,17 @@ export function stepDay(
   const climateArchetype = config.climateModel === 'environment-v2'
     ? config.environmentModelInputs?.archetype
     : config.environment ? archetypes[config.environment.archetype] : undefined;
-  if (config.assetPhysics && storeCapacityL > 0 && climateArchetype && climateArchetype.kind !== 'open') {
-    const roofAreaM2 = Math.max(0, config.environment!.widthM * config.environment!.heightM);
-    const rainL = Math.max(0, Number.isFinite(env.precipMm) ? env.precipMm : 0) * roofAreaM2;
+  const catchmentArchetype = climateArchetype ?? archetypes[state.archetype];
+  // Outdoor rain fills a placed water store on protected roofs (greenhouse /
+  // hoophouse / cold-frame) and open outdoor plots (rain barrel / IBC tote with
+  // capped catchment area), never inside sealed rooms/tents/warehouses.
+  if (config.assetPhysics && storeCapacityL > 0 && catchmentArchetype && catchmentArchetype.kind !== 'sealed') {
+    const rawAreaM2 = Math.max(
+      0,
+      (config.environment?.widthM ?? config.basePlan.widthM) * (config.environment?.heightM ?? config.basePlan.heightM),
+    );
+    const catchmentAreaM2 = catchmentArchetype.kind === 'open' ? Math.min(rawAreaM2, 40) : rawAreaM2;
+    const rainL = Math.max(0, Number.isFinite(env.precipMm) ? env.precipMm : 0) * catchmentAreaM2;
     waterStoreL = Math.min(storeCapacityL, waterStoreL! + rainL);
   }
 
@@ -1084,7 +1106,7 @@ export function stepDay(
         // only an endpoint latch for those models.
         const cellKey = targetCellKey(iv.target ?? FLOOR_TARGET, iv.cell);
         const c = cells[cellKey];
-        if (c && !c.harvested && (!isEstablishedModel || (c.establishmentApplied && !c.dead))) {
+        if (c && !c.harvested && !c.dead && (!isEstablishedModel || c.establishmentApplied)) {
           const crop = crops.get(c.cropId);
           const name = crop?.name ?? `crop ${c.cropId}`;
           const harvestThreshold = isEstablishedModel ? 1 : MIN_MANUAL_HARVEST_BIOMASS;
@@ -1245,6 +1267,77 @@ export function stepDay(
     }
   }
 
+  // Optional smart auto-irrigation: apply a 12 mm drip pulse whenever a live
+  // soil cell's moisture drops below 0.45, respecting any finite waterStoreL.
+  if (config.autoIrrigate === 'smart' && !isDryMatter) {
+    const autoTargets = Object.keys(cells)
+      .filter((key) => {
+        const cell = cells[key]!;
+        if (cell.dead) return false;
+        if (dayIndex < cell.plantedAtDay) return false;
+        const crop = crops.get(cell.cropId);
+        if (crop?.category === 'fungus') return false;
+        const hydro = hydroCellsForRun(config, key);
+        if (hydro.required) return false;
+        const alreadyIrrigatedMm = irrigationByCell.get(key) ?? 0;
+        const projectedFrac = (cell.moistureFrac * capacity + alreadyIrrigatedMm) / capacity;
+        return projectedFrac < 0.45;
+      })
+      .sort((a, b) => {
+        const ta = growingTargetKey(parseTargetCellKey(a).target);
+        const tb = growingTargetKey(parseTargetCellKey(b).target);
+        return ta.localeCompare(tb) || displayCell(a).localeCompare(displayCell(b));
+      });
+    if (autoTargets.length > 0) {
+      const pulseMm = 12;
+      const cellM = Number.isFinite(config.basePlan.cellM) && config.basePlan.cellM > 0 ? config.basePlan.cellM : 0.25;
+      const cellAreaM2 = cellM * cellM;
+      let totalDeliveredMm = 0;
+      let unmetCells = 0;
+      for (const key of autoTargets) {
+        let deliveredMm = pulseMm;
+        if (storeCapacityL > 0) {
+          const availableL = waterStoreL ?? 0;
+          deliveredMm = Math.min(pulseMm, availableL / cellAreaM2);
+          waterStoreL = Math.max(0, availableL - deliveredMm * cellAreaM2);
+        }
+        if (deliveredMm > 0) {
+          irrigationByCell.set(key, (irrigationByCell.get(key) ?? 0) + deliveredMm);
+          waterSuppliedToday.add(key);
+          totalDeliveredMm += deliveredMm;
+        }
+        if (deliveredMm < pulseMm) unmetCells += 1;
+      }
+      if (totalDeliveredMm > 0) {
+        events.push({
+          dayIndex,
+          date,
+          kind: 'irrigated',
+          message: `Auto-irrigated ${autoTargets.length} dry cell(s) with up to ${pulseMm} mm`,
+          data: {
+            mmPerCell: autoTargets.length ? r2(totalDeliveredMm / autoTargets.length) : 0,
+            cellCount: autoTargets.length,
+            totalMm: r2(totalDeliveredMm),
+          },
+        });
+      }
+      if (unmetCells > 0) {
+        events.push({
+          dayIndex,
+          date,
+          kind: 'water-short',
+          message: `Water was short for ${unmetCells} of ${autoTargets.length} auto-irrigated cell(s)`,
+          data: {
+            requestedMm: pulseMm,
+            unmetCells,
+            cellCount: autoTargets.length,
+            remainingL: waterStoreL ?? 0,
+          },
+        });
+      }
+    }
+  }
+
   let liveCells = 0;
   let etcMmSum = 0;
   let actualTranspirationSumMm = 0;
@@ -1273,6 +1366,8 @@ export function stepDay(
     config.scenario === 'drought' && surface === 'outdoor' && !climateResult.climate && env.raw
       ? {
           ...env2,
+          tMinC: Math.min(env2.tMinC, env.raw.tMinC),
+          tMaxC: Math.min(env2.tMaxC, env.raw.tMaxC),
           gddBase10C: Math.min(
             env2.gddBase10C,
             Math.max(0, (env.raw.tMinC + env.raw.tMaxC) / 2 - 10),
@@ -1299,7 +1394,7 @@ export function stepDay(
     const inGround = crop !== undefined && dayIndex >= prev.plantedAtDay;
     const establishmentDue = isEstablishedModel && inGround && !prev.establishmentApplied
       && dayIndex >= (prev.physiologyStartDay ?? Number.POSITIVE_INFINITY);
-    const established = inGround && (!isEstablishedModel || ((prev.establishmentApplied || establishmentDue) && !prev.dead));
+    const established = inGround && !prev.dead && (!isEstablishedModel || (prev.establishmentApplied || establishmentDue));
     const growing = established && (!isDryMatter || (prev.biomassFrac < 1 && !prev.harvested));
     const meta = (hasAssetPhysics || hasSoilCarry || prev.target !== undefined)
       ? cellMetaFor(config, key, accel)
@@ -1315,7 +1410,7 @@ export function stepDay(
           : carryForTarget(config, ctx, target);
     const hydroAvailable = hydro.required && hydro.covered
       && ((waterStoreL ?? 0) > 0 || waterSuppliedToday.has(key));
-    const kc = kcForBiomass(prev.biomassFrac);
+    const kc = crop?.category === 'fungus' ? 0 : kcForBiomass(prev.biomassFrac);
     const modelParameters = isDryMatter ? accel.paramsByCropId?.get(prev.cropId) : undefined;
     let rootZoneWaterMm = prev.rootZoneWaterMm;
     let rootThermalCdays = prev.rootThermalCdays;
@@ -1440,6 +1535,11 @@ export function stepDay(
     const minGain = carry === floorCarry
       ? defaultMinKgHa
       : mineralizationKgHa(initialNitrogenKgHa(carry?.organicMatterPct ?? soil?.organicMatterPct), tMeanC);
+    const cellDli = climateResult.climate
+      ? targetDliForCell(key, config, env)
+      : (!isDryMatter && env2.dliNaturalMol !== undefined ? env2.dliNaturalMol : undefined);
+    const lightAvailability = crop ? lightAvailabilityFromDli(crop, cellDli) : 1;
+
     let nitrogenKgHa = r2(prev.nitrogenKgHa + minGain);
     let nitrogen = 0;
     let required = 0;
@@ -1454,9 +1554,12 @@ export function stepDay(
         nitrogen = hydroAvailable ? 0 : 1;
       } else {
         nitrogen = nitrogenStress(nitrogenKgHa, seasonalNeed, prev.biomassFrac);
+        const potentialBiomassGain = isDryMatter
+          ? env2.gddBase10C / required
+          : (dailyGddForCrop(env2, crop) * lightAvailability) / required;
         const demand = uptakeDemandKgHa(
           seasonalNeed,
-          env2.gddBase10C / required, // potential (unstressed) biomass gain
+          potentialBiomassGain, // potential (unstressed) biomass gain
           prev.biomassFrac,
         );
         nitrogenKgHa = r2(nitrogenKgHa - Math.min(nitrogenKgHa, demand));
@@ -1492,9 +1595,10 @@ export function stepDay(
       heat = th.heat;
       cold = th.cold;
       frost = th.frost;
-      diedFromFrost = isEstablishedModel && cold >= DEAD_FROST_COLD;
-      if (climateResult.climate) {
-        light = lightStressFromDli(crop, targetDliForCell(key, config, env));
+      const v1FrostKill = !isDryMatter && frost && env2.tMinC <= -2 && crop.frostTolerance === 'tender';
+      diedFromFrost = (isEstablishedModel && cold >= DEAD_FROST_COLD) || v1FrostKill;
+      if (cellDli !== undefined) {
+        light = lightStressFromDli(crop, cellDli);
       }
       const nb = neighbors?.[key];
       const maxStress = Math.min(
@@ -1617,8 +1721,8 @@ export function stepDay(
         }
         stage = stageForBiomass(biomassFrac);
         floweringFrac = r4(floweringForBiomass(biomassFrac));
-      } else {
-        const dailyGdd = gddGain(growthEnv, maxStress, companionRateBonus(nb));
+      } else if (!diedFromFrost) {
+        const dailyGdd = gddGain(growthEnv, maxStress, companionRateBonus(nb), crop, lightAvailability);
         const soilborneFactor = carry
           ? soilborneGrowthFactor(crop.family, carry.inoculum, dayIndex - prev.plantedAtDay, prev.biomassFrac)
           : 1;
@@ -1655,7 +1759,7 @@ export function stepDay(
     const v3MortalityStress = Math.max(water, heat, cold, nitrogen, (light ?? 0), pestPressure * 0.8);
     const dead = isEstablishedModel
       ? !!prev.dead || diedFromFrost || (stressDaysCount >= DEAD_CHRONIC_DAYS && v3MortalityStress >= DEAD_CHRONIC_STRESS)
-      : prev.dead;
+      : !!prev.dead || diedFromFrost;
 
     // Auto-harvest: biomass crossing 1.0 schedules payout HARVEST_GRACE_DAYS
     // later; the crop keeps standing, `harvested` keeps yield counting once.
@@ -1810,7 +1914,7 @@ export function stepDay(
 
     // Day aggregates + creature capacities, folded into this same pass.
     if (!isDryMatter || growing) liveCells++;
-    etcMmSum += env2.etoMm * kcForBiomass(biomassFrac);
+    etcMmSum += env2.etoMm * (crop?.category === 'fungus' ? 0 : kcForBiomass(biomassFrac));
     actualTranspirationSumMm += actualTranspirationMm;
     if (nextMax >= STRESS_ONSET) statsStressCellDays++;
     if (nextStress.water >= STRESS_ONSET) statsStressDays.water++;

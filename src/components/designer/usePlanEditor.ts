@@ -39,7 +39,14 @@ import {
   type PlanStats,
 } from '@/lib/plan';
 import { growingTargetKey, planForTarget, planWithTarget } from '@/lib/growingTargets';
-import { drawPlanInteractive, drawPlanStatic, renderPlanToPng, type RenderOptions, type SimOverlayChannels } from '@/lib/renderPlan';
+import { drawPlanInteractive, drawPlanStatic, renderPlanToPng, type RenderOptions, type SimOverlayChannels, type UnderlayRenderOptions } from '@/lib/renderPlan';
+import {
+  deleteUnderlayBlob,
+  loadUnderlayBlob,
+  saveUnderlayBlob,
+  updateUnderlayMeta as persistUnderlayMeta,
+  type UnderlayMeta,
+} from '@/lib/underlayStore';
 import { parsePlanJson, serializePlanJson } from '@/lib/planTransfer';
 import { isInputCaptured } from '@/lib/inputArbiter';
 import { useFarm } from '@/hooks/useFarms';
@@ -552,6 +559,15 @@ export function usePlanEditor(farmId: number) {
   const [showSimStress, setShowSimStress] = useState(false);
   const [showSimReady, setShowSimReady] = useState(false);
   const [simChannels, setSimChannels] = useState<SimOverlayChannels | undefined>(undefined);
+  // 2D photo / aerial sketch tracing underlay (stored locally in IndexedDB per farm).
+  const [underlayMeta, setUnderlayMetaState] = useState<UnderlayMeta | null>(null);
+  const [underlayImage, setUnderlayImage] = useState<HTMLImageElement | null>(null);
+  const [underlayVisible, setUnderlayVisible] = useState(true);
+  const [calibratingUnderlay, setCalibratingUnderlay] = useState<{
+    p1?: { xM: number; yM: number };
+    p2?: { xM: number; yM: number };
+  } | null>(null);
+  const underlayObjectUrlRef = useRef<string | null>(null);
 
   scopeRef.current = scope;
   siteRef.current = sitePlan;
@@ -714,10 +730,15 @@ export function usePlanEditor(farmId: number) {
     const nearbyCrops = [...nearby.values()];
     const companions = nearbyCrops.filter((nearbyCrop) => nearbyCrop.slug && crop?.companions?.includes(nearbyCrop.slug));
     const antagonists = nearbyCrops.filter((nearbyCrop) => nearbyCrop.slug && crop?.antagonists?.includes(nearbyCrop.slug));
+    const sameCropCells = crop
+      ? Object.values(plan.planting).filter((id) => id === crop.id).length
+      : 0;
     return {
       x,
       y,
       crop,
+      plantedAt: plan.plantedAt?.[selectedKey] ?? null,
+      sameCropCells,
       asset,
       instance,
       instanceAsset: instance ? assetBySlug(instance.slug) ?? null : null,
@@ -814,6 +835,23 @@ export function usePlanEditor(farmId: number) {
     setPairings(findPairings(plan, crops));
   }, [crops]);
 
+  const underlayOption = useMemo<UnderlayRenderOptions | null>(() => {
+    if (!underlayVisible || !underlayImage || !underlayMeta) return null;
+    return {
+      image: underlayImage,
+      opacity: underlayMeta.opacity,
+      widthM: underlayMeta.naturalWidth * underlayMeta.scaleMetersPerPx,
+      heightM: underlayMeta.naturalHeight * underlayMeta.scaleMetersPerPx,
+      offsetXM: underlayMeta.offsetXM,
+      offsetYM: underlayMeta.offsetYM,
+      rotationDeg: underlayMeta.rotationDeg,
+    };
+  }, [underlayImage, underlayMeta, underlayVisible]);
+
+  const underlayCacheKey = underlayOption && underlayMeta
+    ? `${underlayMeta.filename}|${underlayMeta.opacity}|${underlayMeta.scaleMetersPerPx}|${underlayMeta.offsetXM}|${underlayMeta.offsetYM}|${underlayMeta.rotationDeg}|${underlayMeta.naturalWidth}x${underlayMeta.naturalHeight}`
+    : '';
+
   const overlayOpts = useMemo(
     () => ({
       ghost,
@@ -824,8 +862,9 @@ export function usePlanEditor(farmId: number) {
       simMoisture: showSimMoisture ? simChannels?.moisture ?? null : null,
       simStress: showSimStress ? simChannels?.stress ?? null : null,
       simReady: showSimReady ? simChannels?.ready ?? null : null,
+      underlay: underlayOption,
     }),
-    [companionHalos, ghost, showGround, showPlants, spacingViolations, showSimMoisture, showSimStress, showSimReady, simChannels],
+    [companionHalos, ghost, showGround, showPlants, spacingViolations, showSimMoisture, showSimStress, showSimReady, simChannels, underlayOption],
   );
 
   const staticLayerRef = useRef<{
@@ -845,6 +884,7 @@ export function usePlanEditor(farmId: number) {
     simMoisture: Map<string, number> | null;
     simStress: Map<string, number> | null;
     simReady: Set<string> | null;
+    underlayCacheKey: string;
   } | null>(null);
 
   const redraw = useCallback(() => {
@@ -885,7 +925,8 @@ export function usePlanEditor(farmId: number) {
       && cache.showPlants === (overlayOpts.layers?.plants !== false)
       && cache.simMoisture === (overlayOpts.simMoisture ?? null)
       && cache.simStress === (overlayOpts.simStress ?? null)
-      && cache.simReady === (overlayOpts.simReady ?? null);
+      && cache.simReady === (overlayOpts.simReady ?? null)
+      && cache.underlayCacheKey === underlayCacheKey;
 
     if (!cacheValid) {
       const offscreen = cache?.canvas ?? document.createElement('canvas');
@@ -915,6 +956,7 @@ export function usePlanEditor(farmId: number) {
           simMoisture: overlayOpts.simMoisture ?? null,
           simStress: overlayOpts.simStress ?? null,
           simReady: overlayOpts.simReady ?? null,
+          underlayCacheKey,
         };
         staticLayerRef.current = cache;
       }
@@ -933,7 +975,7 @@ export function usePlanEditor(farmId: number) {
       drawPlanStatic(ctx, plan, opts);
       drawPlanInteractive(ctx, plan, opts);
     }
-  }, [conflictCells, cropById, environment, hoverKey, overlayOpts, planVersion, rectPreview, theme]);
+  }, [conflictCells, cropById, environment, hoverKey, overlayOpts, planVersion, rectPreview, theme, underlayCacheKey]);
 
   const fitToView = useCallback(() => {
     const plan = planRef.current;
@@ -1613,6 +1655,7 @@ export function usePlanEditor(farmId: number) {
     setRectPreview(null);
     setLineDraft(null);
     setSelectedKey(null);
+    setCalibratingUnderlay(null);
     setIsPanning(false);
     dragRef.current = {
       kind: null,
@@ -2253,6 +2296,22 @@ export function usePlanEditor(farmId: number) {
       setIsPanning(true);
       return;
     }
+    if (calibratingUnderlay !== null) {
+      const canvas = canvasRef.current;
+      if (canvas) {
+        const rect = canvas.getBoundingClientRect();
+        const px = (event.clientX - rect.left) * (canvas.width / rect.width);
+        const py = (event.clientY - rect.top) * (canvas.height / rect.height);
+        const viewport = viewportRef.current;
+        const xM = ((px - viewport.offsetX) / viewport.cellPx) * plan.cellM;
+        const yM = ((py - viewport.offsetY) / viewport.cellPx) * plan.cellM;
+        setCalibratingUnderlay((current) => {
+          if (!current || !current.p1 || current.p2) return { p1: { xM, yM } };
+          return { p1: current.p1, p2: { xM, yM } };
+        });
+      }
+      return;
+    }
     if (!cell) return;
     // P1-1: Alt-click eyedropper works from ANY tool.
     if (event.altKey) {
@@ -2296,7 +2355,7 @@ export function usePlanEditor(farmId: number) {
       lastPaintRef.current = { x: cell.x, y: cell.y };
       applyBrushAt(cell.x, cell.y);
     }
-  }, [activeAsset, activeCrop, applyBrushAt, applyFillAt, getCellFromEvent, pickAt, rectMode, tool, updateStats]);
+  }, [activeAsset, activeCrop, applyBrushAt, applyFillAt, calibratingUnderlay, getCellFromEvent, pickAt, rectMode, tool, updateStats]);
 
   const handlePointerMove = useCallback((event: ReactPointerEvent<HTMLCanvasElement>) => {
     if (pointersRef.current.has(event.pointerId)) {
@@ -2768,6 +2827,166 @@ export function usePlanEditor(farmId: number) {
   useEffect(() => { writePref(PREF_KEYS.layerPlants, showPlants); }, [showPlants]);
   useEffect(() => { writePref(PREF_KEYS.layerGround, showGround); }, [showGround]);
 
+  // Load per-farm 2D photo trace underlay from local IndexedDB.
+  useEffect(() => {
+    let cancelled = false;
+    const revokeCurrentUrl = () => {
+      if (underlayObjectUrlRef.current) {
+        URL.revokeObjectURL(underlayObjectUrlRef.current);
+        underlayObjectUrlRef.current = null;
+      }
+    };
+    setUnderlayMetaState(null);
+    setUnderlayImage(null);
+    setCalibratingUnderlay(null);
+    revokeCurrentUrl();
+
+    void loadUnderlayBlob(farmId).then((stored) => {
+      if (cancelled || !stored) return;
+      const url = URL.createObjectURL(stored.blob);
+      const img = new Image();
+      img.onload = () => {
+        if (cancelled) {
+          URL.revokeObjectURL(url);
+          return;
+        }
+        revokeCurrentUrl();
+        underlayObjectUrlRef.current = url;
+        setUnderlayMetaState(stored.meta);
+        setUnderlayImage(img);
+        setUnderlayVisible(true);
+      };
+      img.onerror = () => {
+        URL.revokeObjectURL(url);
+      };
+      img.src = url;
+    }).catch(() => {
+      // Underlay is strictly optional.
+    });
+
+    return () => {
+      cancelled = true;
+      revokeCurrentUrl();
+    };
+  }, [farmId]);
+
+  const uploadUnderlay = useCallback(async (file: File) => {
+    const plan = planRef.current;
+    const url = URL.createObjectURL(file);
+    try {
+      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const el = new Image();
+        el.onload = () => resolve(el);
+        el.onerror = () => reject(new Error('Could not decode image file.'));
+        el.src = url;
+      });
+      const naturalWidth = Math.max(1, img.naturalWidth || img.width || 1);
+      const naturalHeight = Math.max(1, img.naturalHeight || img.height || 1);
+      const planW = plan?.widthM ?? 10;
+      const planH = plan?.heightM ?? 8;
+      const scaleMetersPerPx = Math.min(planW / naturalWidth, planH / naturalHeight);
+      const meta: UnderlayMeta = {
+        filename: file.name,
+        opacity: 0.5,
+        scaleMetersPerPx,
+        offsetXM: (planW - naturalWidth * scaleMetersPerPx) / 2,
+        offsetYM: (planH - naturalHeight * scaleMetersPerPx) / 2,
+        rotationDeg: 0,
+        locked: false,
+        naturalWidth,
+        naturalHeight,
+      };
+      await saveUnderlayBlob(farmId, file, meta);
+      if (underlayObjectUrlRef.current) URL.revokeObjectURL(underlayObjectUrlRef.current);
+      underlayObjectUrlRef.current = url;
+      setUnderlayMetaState(meta);
+      setUnderlayImage(img);
+      setUnderlayVisible(true);
+      setCalibratingUnderlay(null);
+      toast.success(`Loaded trace photo “${file.name}”`);
+    } catch (error) {
+      URL.revokeObjectURL(url);
+      toast.error(error instanceof Error ? error.message : 'Could not load trace photo.');
+    }
+  }, [farmId]);
+
+  const setUnderlayMeta = useCallback((patch: Partial<UnderlayMeta>) => {
+    setUnderlayMetaState((current) => {
+      if (!current) return current;
+      const next = { ...current, ...patch };
+      void persistUnderlayMeta(farmId, patch);
+      return next;
+    });
+  }, [farmId]);
+
+  const clearUnderlay = useCallback(async () => {
+    await deleteUnderlayBlob(farmId);
+    if (underlayObjectUrlRef.current) {
+      URL.revokeObjectURL(underlayObjectUrlRef.current);
+      underlayObjectUrlRef.current = null;
+    }
+    setUnderlayMetaState(null);
+    setUnderlayImage(null);
+    setCalibratingUnderlay(null);
+    toast.success('Trace photo removed');
+  }, [farmId]);
+
+  const startUnderlayCalibration = useCallback(() => {
+    if (!underlayMeta) return;
+    setCalibratingUnderlay({});
+  }, [underlayMeta]);
+
+  const cancelUnderlayCalibration = useCallback(() => {
+    setCalibratingUnderlay(null);
+  }, []);
+
+  const applyUnderlayCalibration = useCallback((realDistanceM: number) => {
+    if (!calibratingUnderlay?.p1 || !calibratingUnderlay.p2 || !underlayMeta) return;
+    const { p1, p2 } = calibratingUnderlay;
+    const measuredM = Math.hypot(p2.xM - p1.xM, p2.yM - p1.yM);
+    if (!Number.isFinite(realDistanceM) || realDistanceM <= 0.05 || measuredM <= 0.01) {
+      toast.error('Pick two distinct points and enter a valid positive distance.');
+      return;
+    }
+    const ratio = realDistanceM / measuredM;
+    const nextScale = underlayMeta.scaleMetersPerPx * ratio;
+    const nextOffsetXM = p1.xM + (underlayMeta.offsetXM - p1.xM) * ratio;
+    const nextOffsetYM = p1.yM + (underlayMeta.offsetYM - p1.yM) * ratio;
+    setUnderlayMeta({
+      scaleMetersPerPx: nextScale,
+      offsetXM: nextOffsetXM,
+      offsetYM: nextOffsetYM,
+    });
+    setCalibratingUnderlay(null);
+    toast.success('Trace photo calibrated to real-world scale');
+  }, [calibratingUnderlay, setUnderlayMeta, underlayMeta]);
+
+  const setSelectedPlantedAt = useCallback((isoDate: string, scopeMode: 'cell' | 'crop' = 'cell') => {
+    const plan = planRef.current;
+    if (!plan || !selectedKey) return;
+    const cropId = plan.planting[selectedKey];
+    if (cropId === undefined) return;
+    const trimmed = isoDate.trim();
+    if (trimmed !== '' && !/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return;
+
+    const before = clonePlan(plan);
+    const next = clonePlan(plan);
+    const plantedAt = { ...(next.plantedAt ?? {}) };
+    const targetKeys = scopeMode === 'crop'
+      ? Object.entries(next.planting)
+          .filter(([, id]) => id === cropId)
+          .map(([key]) => key)
+      : [selectedKey];
+
+    for (const key of targetKeys) {
+      if (trimmed) plantedAt[key] = trimmed;
+      else delete plantedAt[key];
+    }
+    if (Object.keys(plantedAt).length > 0) next.plantedAt = plantedAt;
+    else delete next.plantedAt;
+    replacePlan(next, { save: true, recordHistory: before });
+  }, [replacePlan, selectedKey]);
+
   const toggleSpacing = useCallback(() => setShowSpacing((v) => !v), []);
   const toggleCompanions = useCallback(() => setShowCompanions((v) => !v), []);
   const toggleSimMoisture = useCallback(() => setShowSimMoisture((v) => !v), []);
@@ -2888,6 +3107,19 @@ export function usePlanEditor(farmId: number) {
     toggleSimStress,
     showSimReady,
     toggleSimReady,
+
+    // 2D photo / sketch tracing underlay
+    underlayMeta,
+    underlayVisible,
+    setUnderlayVisible,
+    calibratingUnderlay,
+    uploadUnderlay,
+    setUnderlayMeta,
+    clearUnderlay,
+    startUnderlayCalibration,
+    cancelUnderlayCalibration,
+    applyUnderlayCalibration,
+    setSelectedPlantedAt,
 
     // derived
     cropById,

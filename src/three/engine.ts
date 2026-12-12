@@ -27,6 +27,7 @@ export interface Engine {
   resize: (width: number, height: number) => void;
   setBounds: (options: { minDistance?: number; maxDistance?: number; maxPolarAngle?: number }) => void;
   setClip: (options: { near?: number; far?: number }) => void;
+  setFov: (fovDeg: number) => void;
   setTargetBounds: (bounds: { minX: number; maxX: number; minZ: number; maxZ: number } | null) => void;
   setVisualMood: (options: VisualMoodOptions) => void;
   resetView: (opts?: { distance?: number }) => void;
@@ -326,13 +327,20 @@ export function createEngine(canvas: HTMLCanvasElement, theme: 'light' | 'dark')
     if (changed) camera.updateProjectionMatrix();
   }
 
+  function setFov(fovDeg: number) {
+    if (Number.isFinite(fovDeg) && fovDeg > 10 && fovDeg < 120 && Math.abs(camera.fov - fovDeg) > 1e-3) {
+      camera.fov = fovDeg;
+      camera.updateProjectionMatrix();
+    }
+  }
+
   // Escape hatch when the camera ends up inside geometry: restore the default
   // isometric framing around the world origin.
   function resetView(opts?: { distance?: number }) {
     const d = opts?.distance ?? 12;
     controls.setPosition(d * 0.7, d * 0.5, d * 0.7, false);
     controls.setTarget(0, 0, 0, false);
-    controls.azimuthAngle = -Math.PI / 4;
+    controls.azimuthAngle = Math.PI / 4;
     controls.polarAngle = Math.PI / 3.5;
     controls.distance = d;
     controls.update(0);
@@ -374,6 +382,7 @@ export function createEngine(canvas: HTMLCanvasElement, theme: 'light' | 'dark')
     resize,
     setBounds,
     setClip,
+    setFov,
     setTargetBounds,
     setVisualMood,
     resetView,

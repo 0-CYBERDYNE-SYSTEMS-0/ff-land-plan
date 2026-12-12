@@ -1,9 +1,13 @@
-import { Hand, Layers, Sprout } from 'lucide-react';
+import { useState } from 'react';
+import { Hand, Layers, Ruler, Sprout } from 'lucide-react';
 
 import { effectivePlantingArea } from '@/lib/plan';
+import { useUnits } from '@/hooks/useUnits';
+import { feetToMeters, metersToFeet } from '@/lib/units';
 import { cn } from '@/lib/utils';
 import { assetBySlug } from '@/data/assets';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import type { PlanEditor } from './usePlanEditor';
 
 export function BlueprintCanvas({ editor, onOpenStarters }: { editor: PlanEditor; onOpenStarters?: () => void }) {
@@ -41,14 +45,28 @@ export function BlueprintCanvas({ editor, onOpenStarters }: { editor: PlanEditor
     cropById,
     setActiveAssetSlug,
     setTool,
+    underlayMeta,
+    calibratingUnderlay,
+    cancelUnderlayCalibration,
+    applyUnderlayCalibration,
   } = editor;
+  const { units } = useUnits();
+  const [calibDistance, setCalibDistance] = useState('');
+  const [calibUnit, setCalibUnit] = useState<'ft' | 'm'>(() => (units === 'imperial' ? 'ft' : 'm'));
 
   // P0-4: cursor derives from STATE (re-renders live), not bare refs.
   const grabCursor = spaceHeld || isPanning;
   const plan = planRef.current;
   const layout = environment?.layout;
   const meterScale = plan ? viewportRef.current.cellPx / plan.cellM : 1;
+  const hasTargetCrops = Object.values(plan?.targets ?? {}).some((t) => Object.keys(t.planting ?? {}).length > 0);
+  const hasSpacesOrInstances =
+    (environment?.layout?.growingSpaces.length ?? 0) > 0 || (environment?.instances?.length ?? 0) > 0;
   const blankPlan = !!plan &&
+    !underlayMeta &&
+    !calibratingUnderlay &&
+    !hasTargetCrops &&
+    !hasSpacesOrInstances &&
     Object.keys(plan.planting).length === 0 &&
     Object.keys(plan.ground).length === 0;
 
@@ -218,6 +236,106 @@ export function BlueprintCanvas({ editor, onOpenStarters }: { editor: PlanEditor
             })}
           </g>
         </svg>
+      )}
+
+      {/* 2-point underlay scale calibration overlay */}
+      {plan && calibratingUnderlay && (
+        <>
+          <svg
+            key={`calib:${viewportVersion}`}
+            viewBox={`0 0 ${viewportRef.current.viewW} ${viewportRef.current.viewH}`}
+            preserveAspectRatio="none"
+            className="pointer-events-none absolute inset-0 h-full w-full"
+            aria-hidden="true"
+          >
+            <g transform={`translate(${viewportRef.current.offsetX} ${viewportRef.current.offsetY}) scale(${meterScale})`}>
+              {calibratingUnderlay.p1 && calibratingUnderlay.p2 && (
+                <line
+                  x1={calibratingUnderlay.p1.xM}
+                  y1={calibratingUnderlay.p1.yM}
+                  x2={calibratingUnderlay.p2.xM}
+                  y2={calibratingUnderlay.p2.yM}
+                  stroke="#0ea5e9"
+                  strokeWidth={Math.max(0.03, 2 / Math.max(meterScale, 1))}
+                  strokeDasharray={`${Math.max(0.08, 6 / Math.max(meterScale, 1))} ${Math.max(0.06, 4 / Math.max(meterScale, 1))}`}
+                />
+              )}
+              {[calibratingUnderlay.p1, calibratingUnderlay.p2].map((pt, index) => pt ? (
+                <g key={index}>
+                  <circle
+                    cx={pt.xM}
+                    cy={pt.yM}
+                    r={Math.max(0.08, 6 / Math.max(meterScale, 1))}
+                    fill="#0ea5e9"
+                    stroke="#ffffff"
+                    strokeWidth={Math.max(0.02, 2 / Math.max(meterScale, 1))}
+                  />
+                </g>
+              ) : null)}
+            </g>
+          </svg>
+          <div className="pointer-events-auto absolute left-1/2 top-3 z-20 flex flex-wrap items-center gap-2 -translate-x-1/2 rounded-lg border border-sky-500/40 bg-background/95 px-3 py-2 text-xs shadow-lg backdrop-blur">
+            <Ruler className="h-3.5 w-3.5 text-sky-500 shrink-0" />
+            {!calibratingUnderlay.p1 ? (
+              <span>Click point 1 of a known distance on the photo</span>
+            ) : !calibratingUnderlay.p2 ? (
+              <span>Click point 2 of that known distance</span>
+            ) : (
+              <>
+                <span className="text-muted-foreground">
+                  Measured {calibUnit === 'ft'
+                    ? `${metersToFeet(Math.hypot(calibratingUnderlay.p2.xM - calibratingUnderlay.p1.xM, calibratingUnderlay.p2.yM - calibratingUnderlay.p1.yM)).toFixed(1)} ft`
+                    : `${Math.hypot(calibratingUnderlay.p2.xM - calibratingUnderlay.p1.xM, calibratingUnderlay.p2.yM - calibratingUnderlay.p1.yM).toFixed(2)} m`} → Real length:
+                </span>
+                <Input
+                  type="number"
+                  step="0.1"
+                  min="0.1"
+                  placeholder={calibUnit === 'ft' ? '12' : '4'}
+                  value={calibDistance}
+                  onChange={(e) => setCalibDistance(e.target.value)}
+                  className="h-7 w-20 text-xs"
+                  aria-label="Real distance between calibration points"
+                />
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="h-7 px-2 text-xs"
+                  onClick={() => setCalibUnit((u) => (u === 'ft' ? 'm' : 'ft'))}
+                >
+                  {calibUnit}
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  className="h-7 px-2.5 text-xs"
+                  onClick={() => {
+                    const parsed = Number.parseFloat(calibDistance);
+                    if (!Number.isFinite(parsed) || parsed <= 0) return;
+                    const meters = calibUnit === 'ft' ? feetToMeters(parsed) : parsed;
+                    applyUnderlayCalibration(meters);
+                    setCalibDistance('');
+                  }}
+                >
+                  Apply scale
+                </Button>
+              </>
+            )}
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              className="h-7 px-2 text-xs"
+              onClick={() => {
+                cancelUnderlayCalibration();
+                setCalibDistance('');
+              }}
+            >
+              Cancel
+            </Button>
+          </div>
+        </>
       )}
 
       {/* P1-10: rectangle-drag HUD */}

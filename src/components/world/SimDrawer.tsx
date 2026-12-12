@@ -3,6 +3,7 @@ import { SCENARIOS } from '@/lib/scenario-params';
 import { TIMELINE_ENABLED } from '@/lib/featureFlags';
 import type { ScenarioType, WeatherCurrent } from '@/types';
 import type { ComparisonMetric, DailyEnvironment, EnsembleBand, EnvSourceTag, Intervention, RunComparison, RunEnsembleResult } from '@/lib/sim';
+import type { EnvironmentClimateDay } from '@/lib/sim/environment-climate';
 import { yieldMassUnit } from '@/lib/sim';
 import type { ApplyInterventionResult, CellDiagnosticRow, SimRunTimeline } from '@/hooks/useSimRun';
 import type { RunModelSupport } from '@/lib/sim/model-inputs';
@@ -221,12 +222,14 @@ function isoOfDayNumber(n: number): string {
 const IRRIGATE_MM_RANGE = { min: 1, max: 50, fallback: 20 } as const;
 const FERTILIZE_NKGHA_RANGE = { min: 10, max: 200, sweet: '60–150', fallback: 100 } as const;
 
-function interventionLabel(m: { kind: string; mm?: number; nKgHa?: number }): string {
+function interventionLabel(m: { kind: string; mm?: number; nKgHa?: number; litres?: number }): string {
   switch (m.kind) {
     case 'irrigate':
       return `irrigate · ${m.mm} mm`;
     case 'fertilize':
       return `fertilize · ${m.nKgHa} kg/ha N`;
+    case 'refill-water':
+      return `refill water · ${m.litres ?? 0} L`;
     case 'plant':
       return 'plant';
     case 'harvest':
@@ -310,6 +313,12 @@ export interface SimDrawerProps {
   /** The run's daily environment — readable weather row in Today's
    * environment (run mode; World3D passes runDayEnv's result). */
   todayEnv?: DailyEnvironment;
+  /** Optional explicit live interior climate (otherwise read from todayEnv/runTimeline). */
+  indoorClimate?: EnvironmentClimateDay;
+  /** Optional explicit live water store level in litres (otherwise read from runTimeline). */
+  waterStoreL?: number;
+  /** Optional physical water store capacity in litres (otherwise read from runTimeline). */
+  waterStoreCapacityL?: number;
   // --- Compare block (spec §3.5 Phase 4, presentational) ---
   /** Other runs of the same farm offered as ghost candidates (the active
    * primary already filtered out by World3D). */
@@ -330,7 +339,8 @@ export function formatTimeOfDay(t: number): string {
 
 function DiagnosticsPanel({ diag }: { diag: CellDiagnosticRow }) {
   const s = diag.stress;
-  const stressed = s.water > 0 || s.heat > 0 || s.cold > 0 || s.nitrogen > 0;
+  const lightStress = s.light ?? 0;
+  const stressed = s.water > 0 || s.heat > 0 || s.cold > 0 || s.nitrogen > 0 || lightStress > 0.1;
   const gddPct = Math.round((diag.gddAccumC / Math.max(1, diag.gddRequiredC)) * 100);
   return (
     <div className="mt-1 rounded-md border border-border bg-muted/30 p-2 text-[11px] leading-relaxed">
@@ -370,6 +380,11 @@ function DiagnosticsPanel({ diag }: { diag: CellDiagnosticRow }) {
           </li>
         )}
         {s.nitrogen > 0 && <li className="text-amber-600">nitrogen stress {r1(s.nitrogen)}</li>}
+        {lightStress > 0.1 && (
+          <li className="text-amber-600">
+            light stress {r1(lightStress)} · low DLI (add or brighten grow lights)
+          </li>
+        )}
         {!stressed && <li className="text-muted-foreground/80">no stress — weather inside the crop's bands</li>}
       </ul>
     </div>
@@ -426,6 +441,9 @@ export function SimDrawer({
   onAddIntervention,
   onTogglePlay,
   todayEnv,
+  indoorClimate,
+  waterStoreL,
+  waterStoreCapacityL,
   compareRuns,
   ghostLabel,
   ghostCapped,
@@ -455,6 +473,12 @@ export function SimDrawer({
   const singleTarget =
     cropProgress.length > 0 &&
     cropProgress.every((row) => (row.targetKey ?? 'floor') === (cropProgress[0]?.targetKey ?? 'floor'));
+  const liveClimate = indoorClimate ?? todayEnv?.climate ?? runTimeline?.climate;
+  const liveWaterStoreL = waterStoreL ?? runTimeline?.waterStoreL;
+  const liveWaterStoreCapacityL = waterStoreCapacityL ?? runTimeline?.waterStoreCapacityL;
+  const canRefillWater =
+    liveWaterStoreL !== undefined &&
+    (liveWaterStoreCapacityL === undefined || liveWaterStoreCapacityL > 0);
 
   // Intervention form season bounds: in run mode `scrubDate` IS the current
   // sim date (World3D passes runDateISO), so the season starts dayIndex days
@@ -868,8 +892,8 @@ export function SimDrawer({
                           : Math.min(IRRIGATE_MM_RANGE.max, Math.max(IRRIGATE_MM_RANGE.min, base));
                       const iv: Intervention =
                         kind === 'fertilize'
-                          ? { kind: 'fertilize', date: isoOfDayNumber(day), nKgHa: amount }
-                          : { kind: 'irrigate', date: isoOfDayNumber(day), mm: amount };
+                          ? { kind: 'fertilize', date: isoOfDayNumber(day), nKgHa: amount, allTargets: true }
+                          : { kind: 'irrigate', date: isoOfDayNumber(day), mm: amount, allTargets: true };
                       const res = onAddIntervention(iv);
                       const el = form.querySelector<HTMLParagraphElement>('[data-ff-iv-status]');
                       if (el) {
@@ -941,6 +965,31 @@ export function SimDrawer({
                     </p>
                     <p data-ff-iv-status aria-live="polite" className="text-[10px] leading-snug" />
                   </form>
+                  {canRefillWater && (
+                    <div className="mt-2 flex items-center justify-between gap-2 rounded border border-border/60 bg-background/60 px-2 py-1 text-[11px]">
+                      <span className="tabular-nums text-muted-foreground">
+                        Water store:{' '}
+                        <span className="font-medium text-foreground">
+                          {Math.round(liveWaterStoreL)}
+                          {liveWaterStoreCapacityL !== undefined ? ` / ${Math.round(liveWaterStoreCapacityL)}` : ''} L
+                        </span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const cap = liveWaterStoreCapacityL;
+                          const litres =
+                            cap !== undefined && cap > 0
+                              ? Math.max(1, Math.ceil(cap - liveWaterStoreL) || cap)
+                              : 100;
+                          onAddIntervention({ kind: 'refill-water', date: ivDefaultDate, litres });
+                        }}
+                        className="shrink-0 rounded bg-primary/15 px-2 py-0.5 text-[10px] font-medium text-primary hover:bg-primary hover:text-primary-foreground"
+                      >
+                        Refill water
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -1043,6 +1092,42 @@ export function SimDrawer({
                   ))}
                 </SelectContent>
               </Select>
+            </div>
+          )}
+
+          {liveClimate && (
+            <div
+              className="shrink-0 rounded-md border border-border/70 bg-muted/40 p-2"
+              data-testid="indoor-climate-card"
+            >
+              <div className="mb-1 flex items-center justify-between text-[10px] font-medium text-foreground/80">
+                <span>Indoor climate</span>
+                <span className="text-[9px] uppercase tracking-wide text-muted-foreground">
+                  {liveClimate.provenance.derivedFrom}
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-x-2 gap-y-0.5 text-[11px] tabular-nums">
+                <span className="text-muted-foreground">Indoor Temp</span>
+                <span className="text-right font-medium text-foreground">
+                  {formatTemp(liveClimate.tMinC, units, 0)}–{formatTemp(liveClimate.tMaxC, units, 0)}
+                </span>
+                <span className="text-muted-foreground">RH</span>
+                <span className="text-right font-medium text-foreground">
+                  {Math.round(liveClimate.rhPct)}%
+                </span>
+                <span className="text-muted-foreground">VPD</span>
+                <span className="text-right font-medium text-foreground">
+                  {liveClimate.vpdKPa.toFixed(2)} kPa
+                </span>
+                <span className="text-muted-foreground">DLI</span>
+                <span className="text-right font-medium text-foreground">
+                  {liveClimate.dliAvailable ? `${liveClimate.dliMol.toFixed(1)} mol` : '—'}
+                </span>
+                <span className="text-muted-foreground">CO₂</span>
+                <span className="text-right font-medium text-foreground">
+                  {Math.round(liveClimate.co2Ppm)} ppm
+                </span>
+              </div>
             </div>
           )}
 

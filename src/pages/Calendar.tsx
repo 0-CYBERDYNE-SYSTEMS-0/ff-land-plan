@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query';
 import { ArrowLeft, CalendarDays, Leaf, Snowflake, Sprout } from 'lucide-react';
 
 import { apiFetch } from '@/lib/api';
+import { getActiveFarmPlan } from '@/lib/activePlan';
 import {
   actionsThisWeek,
   buildPlantingCalendar,
@@ -57,7 +58,7 @@ export function Calendar({ farmId }: { farmId: number }) {
   const { data: farm, isLoading: farmLoading } = useFarm(farmId);
   const { data: plan, isLoading: planLoading } = useQuery({
     queryKey: ['plan', farmId],
-    queryFn: () => apiFetch.getPlan(farmId),
+    queryFn: () => getActiveFarmPlan(farmId),
   });
   const { data: crops = [], isLoading: cropsLoading } = useQuery<Crop[]>({
     queryKey: ['crops'],

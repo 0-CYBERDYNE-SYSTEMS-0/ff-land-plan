@@ -17,6 +17,16 @@ export const SURFACE_BG: Record<PlanSurface, { dark: string; light: string }> = 
   warehouse: { dark: '#191b1f', light: '#2a2d33' },
 };
 
+export interface UnderlayRenderOptions {
+  image: CanvasImageSource;
+  opacity: number;
+  widthM: number;
+  heightM: number;
+  offsetXM: number;
+  offsetYM: number;
+  rotationDeg?: number;
+}
+
 export interface RenderOptions {
   cellPx: number;
   offsetX: number;
@@ -57,6 +67,8 @@ export interface RenderOptions {
   simStress?: Map<string, number> | null;
   /** Harvest-ready cellKeys: amber corner triangle over the plant layer. */
   simReady?: Set<string> | null;
+  /** Opt-in local photo/aerial sketch trace underlay (default OFF; never passed to PNG export or 3D ground tiles). */
+  underlay?: UnderlayRenderOptions | null;
 }
 
 /** 2D moisture band fills — mirror SimDrawer.MOISTURE_BANDS (keep in sync). */
@@ -160,6 +172,32 @@ export function drawPlanStatic(ctx: CanvasRenderingContext2D, plan: PlanState, o
   if (!showGround) {
     ctx.fillStyle = dark ? '#242e24' : '#e8e0d0';
     ctx.fillRect(offsetX, offsetY, planW, planH);
+  }
+
+  // Opt-in local trace underlay (photo / aerial sketch): drawn directly over
+  // the plot background and strictly beneath beds, plants, and grid lines.
+  const underlay = opts.underlay;
+  if (underlay && underlay.opacity > 0 && underlay.widthM > 0 && underlay.heightM > 0) {
+    const pxPerM = cellPx / (plan.cellM > 0 ? plan.cellM : 0.25);
+    const drawW = underlay.widthM * pxPerM;
+    const drawH = underlay.heightM * pxPerM;
+    const drawX = offsetX + underlay.offsetXM * pxPerM;
+    const drawY = offsetY + underlay.offsetYM * pxPerM;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(offsetX, offsetY, planW, planH);
+    ctx.clip();
+    ctx.globalAlpha = Math.min(1, Math.max(0, underlay.opacity));
+    if (underlay.rotationDeg) {
+      const cx = drawX + drawW / 2;
+      const cy = drawY + drawH / 2;
+      ctx.translate(cx, cy);
+      ctx.rotate((underlay.rotationDeg * Math.PI) / 180);
+      ctx.drawImage(underlay.image, -drawW / 2, -drawH / 2, drawW, drawH);
+    } else {
+      ctx.drawImage(underlay.image, drawX, drawY, drawW, drawH);
+    }
+    ctx.restore();
   }
 
   // Visible cell range only.

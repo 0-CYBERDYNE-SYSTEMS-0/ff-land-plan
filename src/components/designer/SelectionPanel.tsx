@@ -3,6 +3,8 @@ import { toast } from 'sonner';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
 import { effectivePlantingArea } from '@/lib/plan';
 import { ASSET_PHYSICS_ENABLED } from '@/lib/featureFlags';
 import { dateFromMonthDay, isValidMonthDay } from '@/lib/frost';
@@ -81,6 +83,46 @@ export function SelectionPanel({ editor }: { editor: PlanEditor }) {
                   <Badge variant="secondary" className="text-[11px]">☀️ {SUN_LABELS[selectedInfo.crop.sunRequirement]}</Badge>
                   <Badge variant="secondary" className="text-[11px]">💧 {selectedInfo.crop.waterNeedMmDay} mm/day</Badge>
                   <Badge variant="secondary" className="text-[11px]">🧪 {NITROGEN_LABELS[selectedInfo.crop.nitrogenNeed]}</Badge>
+                </div>
+                <div className="space-y-1.5 rounded-md border border-border/80 bg-muted/30 p-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <Label htmlFor="selected-planted-date" className="text-[11px] font-medium">
+                      Planted date
+                    </Label>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="h-6 px-2 text-[11px]"
+                      onClick={() => editor.setSelectedPlantedAt(new Date().toISOString().slice(0, 10), 'cell')}
+                    >
+                      Today
+                    </Button>
+                  </div>
+                  <Input
+                    id="selected-planted-date"
+                    type="date"
+                    className="h-7 text-xs"
+                    value={selectedInfo.plantedAt ? selectedInfo.plantedAt.slice(0, 10) : ''}
+                    onChange={(event) => editor.setSelectedPlantedAt(event.target.value, 'cell')}
+                  />
+                  {selectedInfo.sameCropCells > 1 && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="h-6 w-full text-[11px]"
+                      onClick={() => {
+                        const iso = selectedInfo.plantedAt
+                          ? selectedInfo.plantedAt.slice(0, 10)
+                          : new Date().toISOString().slice(0, 10);
+                        editor.setSelectedPlantedAt(iso, 'crop');
+                        toast.success(`Set planted date for all ${selectedInfo.sameCropCells} ${selectedInfo.crop!.name} cells`);
+                      }}
+                    >
+                      Apply to all {selectedInfo.sameCropCells} {selectedInfo.crop.name} cells
+                    </Button>
+                  )}
                 </div>
               </>
             )}

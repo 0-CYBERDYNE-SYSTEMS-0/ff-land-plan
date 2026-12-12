@@ -66,10 +66,10 @@ const ROLE_PBR: Record<
   { roughness: number; metalness: number; envMapIntensity: number }
 > = {
   wood: { roughness: 0.86, metalness: 0.02, envMapIntensity: 0.45 },
-  metal: { roughness: 0.38, metalness: 0.42, envMapIntensity: 1.15 },
+  metal: { roughness: 0.46, metalness: 0.36, envMapIntensity: 0.55 },
   glass: { roughness: 0.10, metalness: 0.14, envMapIntensity: 1.55 },
-  concrete: { roughness: 0.64, metalness: 0.08, envMapIntensity: 0.72 },
-  mylar: { roughness: 0.26, metalness: 0.52, envMapIntensity: 1.25 },
+  concrete: { roughness: 0.66, metalness: 0.06, envMapIntensity: 0.48 },
+  mylar: { roughness: 0.40, metalness: 0.46, envMapIntensity: 0.55 },
 };
 
 /**
@@ -86,8 +86,8 @@ export function upgradeVoxelMaterial(
   // UnrealBloom wraps ONLY actual fixtures in photographic light halos.
   if (src instanceof THREE.MeshBasicMaterial) {
     const basic = src.clone();
-    if (!basic.transparent && (role === 'shell' || role === 'equipment' || role === 'metal')) {
-      basic.color.multiplyScalar(1.38);
+    if (!basic.transparent && (role === 'shell' || role === 'equipment' || role === 'metal' || role === 'mylar')) {
+      basic.color.multiplyScalar(1.14);
       basic.toneMapped = false;
     }
     return basic;

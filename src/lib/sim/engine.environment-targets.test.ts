@@ -321,7 +321,9 @@ describe('environment target simulation', () => {
     expect(upperCell.stress.light).toBeDefined();
     expect(upperCell.stress.light).toBeLessThan(lowerCell.stress.light!);
     expect(upperCell.stress.light).toBeGreaterThan(0.1);
-    expect(lowerCell.stress.light).toBe(0.4);
+    expect(lowerCell.stress.light).toBe(0.85);
+    expect(lowerCell.biomassFrac).toBe(0);
+    expect(upperCell.biomassFrac).toBeGreaterThan(0);
   });
 
   it('keeps neighbor grids separate for growing-level IDs containing colons', () => {

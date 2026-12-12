@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 
 import { apiFetch } from '@/lib/api';
+import { getActiveFarmPlan } from '@/lib/activePlan';
 import { computeStats } from '@/lib/plan';
 import { drawPlanThumbnail } from '@/lib/renderPlan';
 import { useDeleteFarm, useFarms } from '@/hooks/useFarms';
@@ -173,7 +174,7 @@ function FarmCard({
   });
   const { data: plan = null } = useQuery({
     queryKey: ['plan', farm.id],
-    queryFn: () => apiFetch.getPlan(farm.id),
+    queryFn: () => getActiveFarmPlan(farm.id),
   });
   const { data: alerts = [] } = useFarmAlerts(farm.id);
   const deleteFarm = useDeleteFarm();

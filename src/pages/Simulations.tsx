@@ -15,8 +15,9 @@ import {
 } from 'lucide-react';
 
 import { apiFetch } from '@/lib/api';
+import { getActiveFarmPlan } from '@/lib/activePlan';
 import { CAMPAIGN_ENABLED, ENV_RECORDS_ENABLED, TWIN_ENABLED } from '@/lib/featureFlags';
-import { archetypes } from '@/creative/archetypes';
+import { archetypes, LEGACY_SURFACE_FOR_ARCHETYPE } from '@/creative/archetypes';
 import { useFarm } from '@/hooks/useFarms';
 import { useNavigation } from '@/hooks/useNavigation';
 import { SCENARIOS } from '@/lib/scenario-params';
@@ -316,7 +317,7 @@ function openInWorldUrl(run: RunRecord): string {
 
 /** A/B launch: primary = first selected, ghost = second (Phase 4). */
 function compareABUrl(a: RunRecord, b: RunRecord): string {
-  return `/?ffrun=${encodeURIComponent(a.id)}&ffghost=${encodeURIComponent(b.id)}#/farms/${a.farmId}/map`;
+  return `${import.meta.env.BASE_URL}?ffrun=${encodeURIComponent(a.id)}&ffghost=${encodeURIComponent(b.id)}#/farms/${a.farmId}/map`;
 }
 
 /** Comparison metrics — raw RunSummary fields with honest units, each run's
@@ -514,9 +515,8 @@ export function Simulations({ farmId }: { farmId: number }) {
   // Surface decides whether the default start date should be a growing spring.
   const { data: plan } = useQuery({
     queryKey: ['plan', farmId],
-    queryFn: () => apiFetch.getPlan(farmId),
+    queryFn: () => getActiveFarmPlan(farmId),
   });
-  const surface = plan?.surface ?? 'outdoor';
 
   const { data: runs = [], isLoading } = useQuery({
     queryKey: ['sim-runs', farmId],
@@ -563,6 +563,9 @@ export function Simulations({ farmId }: { farmId: number }) {
     setRunEnvironmentId('');
   }, [environments, runEnvironmentId, savedEnvironmentId]);
   const selectedEnvironment = environments.find((environment) => environment.id === runEnvironmentId) ?? null;
+  const surface: PlanSurface = selectedEnvironment
+    ? LEGACY_SURFACE_FOR_ARCHETYPE[selectedEnvironment.archetype]
+    : (plan?.surface ?? 'outdoor');
   const [soilCarrySeasonId, setSoilCarrySeasonId] = useState('none');
   const selectedCarrySeason = seasons.find((season) => season.id === soilCarrySeasonId) ?? null;
   const selectedCarryScopes = (selectedCarrySeason?.soil ?? []).filter((scope) => scope.environmentId === selectedEnvironment?.id);
@@ -629,6 +632,12 @@ export function Simulations({ farmId }: { farmId: number }) {
   const [tempDeltaC, setTempDeltaC] = useState(0);
   const [precipMultiplier, setPrecipMultiplier] = useState(1);
   const [seed, setSeed] = useState(1);
+  const [autoIrrigate, setAutoIrrigate] = useState<'smart' | 'off'>(() => (surface !== 'outdoor' ? 'smart' : 'off'));
+  const [autoIrrigateTouched, setAutoIrrigateTouched] = useState(false);
+  useEffect(() => {
+    if (autoIrrigateTouched) return;
+    setAutoIrrigate(surface !== 'outdoor' ? 'smart' : 'off');
+  }, [surface, autoIrrigateTouched]);
 
   const create = useMutation({
     mutationFn: () => {
@@ -654,6 +663,7 @@ export function Simulations({ farmId }: { farmId: number }) {
         tempDeltaC,
         precipMultiplier,
         seed,
+        autoIrrigate,
       });
     },
     onSuccess: () => {
@@ -667,6 +677,7 @@ export function Simulations({ farmId }: { farmId: number }) {
   const selectEnvironment = async (environmentId: string) => {
     setRunEnvironmentId(environmentId);
     setSoilCarrySeasonId('none');
+    setAutoIrrigateTouched(false);
     try {
       await apiFetch.setSelectedEnvironmentId(farmId, environmentId);
       qc.setQueryData(['selected-environment', farmId], environmentId);
@@ -777,6 +788,45 @@ export function Simulations({ farmId }: { farmId: number }) {
                   </button>
                 ))}
               </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <Label className="text-xs">Watering</Label>
+              <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Watering mode">
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={autoIrrigate === 'smart'}
+                  onClick={() => {
+                    setAutoIrrigateTouched(true);
+                    setAutoIrrigate('smart');
+                  }}
+                  className={`rounded-md border px-3 py-1.5 text-xs transition-colors hover:border-primary hover:bg-primary/5 ${
+                    autoIrrigate === 'smart' ? 'border-primary bg-primary/10 font-medium' : 'border-border'
+                  }`}
+                >
+                  Auto-water when dry
+                </button>
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={autoIrrigate === 'off'}
+                  onClick={() => {
+                    setAutoIrrigateTouched(true);
+                    setAutoIrrigate('off');
+                  }}
+                  className={`rounded-md border px-3 py-1.5 text-xs transition-colors hover:border-primary hover:bg-primary/5 ${
+                    autoIrrigate === 'off' ? 'border-primary bg-primary/10 font-medium' : 'border-border'
+                  }`}
+                >
+                  Rain / manual only
+                </button>
+              </div>
+              <p className="text-[11px] text-muted-foreground">
+                {autoIrrigate === 'smart'
+                  ? 'Applies a 12 mm drip pulse whenever soil moisture drops below 45% (respecting any placed water store).'
+                  : 'Crops rely on rainfall and manual watering interventions only.'}
+              </p>
             </div>
 
             <div className="grid grid-cols-2 gap-4 md:grid-cols-3">

@@ -2,21 +2,29 @@ import { useEffect, useRef, useState } from 'react';
 import {
   BoxSelect,
   Brush,
+  Camera,
   ChevronDown,
   Download,
   Eraser,
+  Eye,
+  EyeOff,
   FileJson,
   FileSpreadsheet,
   HelpCircle,
   Image as ImageIcon,
+  Lock,
   Map as MapIcon,
   MousePointer2,
   PaintBucket,
   Pipette,
   Redo2,
+  Ruler,
   Settings,
   Slash,
+  Sparkles,
+  Trash2,
   Undo2,
+  Unlock,
   Upload,
 } from 'lucide-react';
 
@@ -71,16 +79,23 @@ const SHORTCUTS: Array<[string, string]> = [
 export function DesignerToolbar({
   editor,
   viewMode = 'blueprint',
+  captureOpen = false,
+  onToggleCapture,
 }: {
   editor: PlanEditor;
   viewMode?: 'blueprint' | 'world';
+  captureOpen?: boolean;
+  onToggleCapture?: () => void;
 }) {
   const importInputRef = useRef<HTMLInputElement>(null);
+  const traceInputRef = useRef<HTMLInputElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const moreRef = useRef<HTMLDivElement>(null);
+  const traceRef = useRef<HTMLDivElement>(null);
   const [ioMenuOpen, setIoMenuOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
+  const [traceOpen, setTraceOpen] = useState(false);
   const { units } = useUnits();
 
   const {
@@ -106,6 +121,14 @@ export function DesignerToolbar({
     showSimStress, toggleSimStress,
     showSimReady, toggleSimReady,
     simChannels,
+    underlayMeta,
+    underlayVisible,
+    setUnderlayVisible,
+    calibratingUnderlay,
+    uploadUnderlay,
+    setUnderlayMeta,
+    clearUnderlay,
+    startUnderlayCalibration,
   } = editor;
 
   const simActive = simChannels !== undefined;
@@ -119,7 +142,7 @@ export function DesignerToolbar({
 
   // Close popovers on outside click or Escape.
   useEffect(() => {
-    if (!ioMenuOpen && !helpOpen && !moreOpen) return;
+    if (!ioMenuOpen && !helpOpen && !moreOpen && !traceOpen) return;
     const onDown = (e: MouseEvent) => {
       if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
         setIoMenuOpen(false);
@@ -128,12 +151,16 @@ export function DesignerToolbar({
       if (moreRef.current && !moreRef.current.contains(e.target as Node)) {
         setMoreOpen(false);
       }
+      if (traceRef.current && !traceRef.current.contains(e.target as Node)) {
+        setTraceOpen(false);
+      }
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setIoMenuOpen(false);
         setHelpOpen(false);
         setMoreOpen(false);
+        setTraceOpen(false);
       }
     };
     window.addEventListener('mousedown', onDown);
@@ -142,7 +169,7 @@ export function DesignerToolbar({
       window.removeEventListener('mousedown', onDown);
       window.removeEventListener('keydown', onKey);
     };
-  }, [ioMenuOpen, helpOpen, moreOpen]);
+  }, [ioMenuOpen, helpOpen, moreOpen, traceOpen]);
 
   const modeOptions: RectMode[] =
     tool === 'line' ? ['plants', 'asset', 'erase'] : ['plants', 'asset'];
@@ -346,6 +373,194 @@ export function DesignerToolbar({
                   Ready
                 </Button>
               </>
+            )}
+          </div>
+        )}
+
+        {/* 2D Trace Photo underlay popover + Quick Capture trigger */}
+        {!isWorld && (
+          <div ref={traceRef} className="relative flex items-center gap-1">
+            <Button
+              variant={traceOpen || underlayMeta || calibratingUnderlay ? 'secondary' : 'outline'}
+              size="sm"
+              className={cn(
+                'h-7 gap-1 px-2 text-xs',
+                underlayMeta && 'border-sky-500/40 bg-sky-500/10 text-sky-700 dark:text-sky-300',
+              )}
+              aria-expanded={traceOpen}
+              title="Trace over a yard, aerial, or grow-tent photo"
+              onClick={() => {
+                setTraceOpen((open) => !open);
+                setIoMenuOpen(false);
+                setHelpOpen(false);
+                setMoreOpen(false);
+              }}
+            >
+              <Camera className="w-3.5 h-3.5" />
+              <span className="hidden md:inline">Trace Photo</span>
+            </Button>
+            {onToggleCapture && (
+              <Button
+                variant={captureOpen ? 'secondary' : 'outline'}
+                size="sm"
+                className="h-7 gap-1 px-2 text-xs"
+                aria-pressed={captureOpen}
+                title="Capture from photo EXIF, voice note, or sensor CSV"
+                onClick={onToggleCapture}
+              >
+                <Sparkles className="w-3.5 h-3.5 text-primary" />
+                <span className="hidden sm:inline">Capture</span>
+              </Button>
+            )}
+            <input
+              ref={traceInputRef}
+              type="file"
+              accept="image/*"
+              className="sr-only"
+              tabIndex={-1}
+              aria-label="Choose a photo to trace on the 2D blueprint"
+              onChange={(event) => {
+                const file = event.currentTarget.files?.[0];
+                event.currentTarget.value = '';
+                if (file) void uploadUnderlay(file);
+              }}
+            />
+            {traceOpen && (
+              <div className="absolute left-0 top-full z-40 mt-1 w-72 rounded-lg border border-border bg-popover p-3 text-xs shadow-lg space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold">Trace Photo Underlay</span>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="h-7 gap-1 text-xs"
+                    onClick={() => traceInputRef.current?.click()}
+                  >
+                    <Upload className="h-3 w-3" /> {underlayMeta ? 'Replace' : 'Upload photo'}
+                  </Button>
+                </div>
+                {underlayMeta ? (
+                  <>
+                    <div className="flex items-center justify-between gap-2 rounded bg-muted/50 px-2 py-1 text-[11px]">
+                      <span className="truncate" title={underlayMeta.filename}>{underlayMeta.filename}</span>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <Button
+                          type="button"
+                          size="icon"
+                          variant="ghost"
+                          className="h-6 w-6"
+                          title={underlayVisible ? 'Hide trace photo' : 'Show trace photo'}
+                          onClick={() => setUnderlayVisible((v) => !v)}
+                        >
+                          {underlayVisible ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
+                        </Button>
+                        <Button
+                          type="button"
+                          size="icon"
+                          variant="ghost"
+                          className="h-6 w-6"
+                          title={underlayMeta.locked ? 'Unlock position' : 'Lock position'}
+                          onClick={() => setUnderlayMeta({ locked: !underlayMeta.locked })}
+                        >
+                          {underlayMeta.locked ? <Lock className="h-3.5 w-3.5" /> : <Unlock className="h-3.5 w-3.5" />}
+                        </Button>
+                      </div>
+                    </div>
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between text-[11px]">
+                        <span>Opacity</span>
+                        <span className="tabular-nums text-muted-foreground">{Math.round(underlayMeta.opacity * 100)}%</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={100}
+                        value={Math.round(underlayMeta.opacity * 100)}
+                        onChange={(e) => setUnderlayMeta({ opacity: Number(e.target.value) / 100 })}
+                        className="w-full accent-primary"
+                        aria-label="Trace photo opacity"
+                      />
+                    </div>
+                    <div className="grid grid-cols-3 gap-1.5">
+                      <div className="space-y-0.5">
+                        <Label className="text-[10px]">Offset X (m)</Label>
+                        <Input
+                          type="number"
+                          step="0.25"
+                          disabled={underlayMeta.locked}
+                          value={Number(underlayMeta.offsetXM.toFixed(2))}
+                          onChange={(e) => {
+                            const val = Number.parseFloat(e.target.value);
+                            if (Number.isFinite(val)) setUnderlayMeta({ offsetXM: val });
+                          }}
+                          className="h-7 text-xs"
+                        />
+                      </div>
+                      <div className="space-y-0.5">
+                        <Label className="text-[10px]">Offset Y (m)</Label>
+                        <Input
+                          type="number"
+                          step="0.25"
+                          disabled={underlayMeta.locked}
+                          value={Number(underlayMeta.offsetYM.toFixed(2))}
+                          onChange={(e) => {
+                            const val = Number.parseFloat(e.target.value);
+                            if (Number.isFinite(val)) setUnderlayMeta({ offsetYM: val });
+                          }}
+                          className="h-7 text-xs"
+                        />
+                      </div>
+                      <div className="space-y-0.5">
+                        <Label className="text-[10px]">Rotate (°)</Label>
+                        <Input
+                          type="number"
+                          step="1"
+                          min={-180}
+                          max={180}
+                          disabled={underlayMeta.locked}
+                          value={Math.round(underlayMeta.rotationDeg)}
+                          onChange={(e) => {
+                            const val = Number.parseFloat(e.target.value);
+                            if (Number.isFinite(val)) setUnderlayMeta({ rotationDeg: val });
+                          }}
+                          className="h-7 text-xs"
+                        />
+                      </div>
+                    </div>
+                    <div className="flex items-center justify-between gap-2 pt-1">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="h-7 gap-1 text-xs"
+                        disabled={underlayMeta.locked}
+                        onClick={() => {
+                          startUnderlayCalibration();
+                          setTraceOpen(false);
+                        }}
+                      >
+                        <Ruler className="h-3.5 w-3.5" /> 2-Point Scale
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        className="h-7 gap-1 text-xs text-destructive hover:text-destructive"
+                        onClick={() => {
+                          void clearUnderlay();
+                          setTraceOpen(false);
+                        }}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" /> Clear
+                      </Button>
+                    </div>
+                  </>
+                ) : (
+                  <p className="text-[11px] text-muted-foreground">
+                    Upload a yard photo, aerial map screenshot, or rough sketch. Scale it with 2 points on a known edge and trace your beds right onto the 25 cm grid.
+                  </p>
+                )}
+              </div>
             )}
           </div>
         )}

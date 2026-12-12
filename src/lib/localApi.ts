@@ -30,7 +30,7 @@ import type {
 import { cropLibrary } from '@/data/crops';
 import { seedFarms } from '@/data/seed';
 import { assetLibrary } from '@/data/assets';
-import { archetypes } from '@/creative/archetypes';
+import { ARCHETYPE_FOR_SURFACE, archetypes } from '@/creative/archetypes';
 import { assertStoreWritable, state, persistWithAck, ensureLegacySimRunsMigrated } from '@/lib/store';
 import { deleteFarmRecords, deleteRecord, getAllRecords, getRecord, putRecord } from '@/lib/db';
 import { deriveAlerts, fetchFarmWeather, type FarmWeather } from '@/lib/weather';
@@ -40,6 +40,7 @@ import { SCENARIOS } from '@/lib/scenario-params';
 import { buildEnvSeries, extractWeatherOverrides, meanDailyGddForRange } from '@/lib/sim/environment';
 import { simulateRun } from '@/lib/sim/engine';
 import { freezeRunModelInputs } from '@/lib/sim/model-inputs';
+import { resolveSoilDefaults, type SoilOverride } from '@/lib/sim/soil-water';
 import type { ClimateEquipmentInput } from '@/lib/sim/environment-climate';
 import { NO_CLIMATE_EQUIPMENT } from '@/lib/sim/environment-climate';
 import { equipmentTermsFor } from '@/lib/sim/equipment';
@@ -809,13 +810,44 @@ export const localApi: Api = {
     assertStoreWritable();
     if (environmentId && !ENV_RECORDS_ENABLED) requireEnvironmentRecords();
     const site = state.sites[plan.farmId];
-    if (!site) {
-      if (ENV_RECORDS_ENABLED) {
-        throw new Error(`Farm ${plan.farmId} has no growing world to save.`);
-      }
+    if (!site && !ENV_RECORDS_ENABLED) {
       state.plans[plan.farmId] = { ...plan, updatedAt: new Date().toISOString() };
       await persistWithAck();
       return structuredClone(state.plans[plan.farmId]!);
+    }
+    if (ENV_RECORDS_ENABLED && !environmentId && (!site || site.environments.length === 0)) {
+      const surface = plan.surface ?? 'outdoor';
+      const archetypeId = Object.prototype.hasOwnProperty.call(ARCHETYPE_FOR_SURFACE, surface)
+        ? ARCHETYPE_FOR_SURFACE[surface]
+        : 'open-field';
+      const id = nextEnvironmentId(plan.farmId, site?.environments ?? []);
+      const updatedAt = new Date().toISOString();
+      const created = makeEnvironment(
+        plan.farmId,
+        {
+          archetype: archetypeId,
+          widthM: plan.widthM,
+          heightM: plan.heightM,
+          cellM: plan.cellM,
+        },
+        id,
+        updatedAt,
+      );
+      const normalized = normalizeEnvironment({
+        ...created,
+        widthM: plan.widthM,
+        heightM: plan.heightM,
+        cellM: plan.cellM > 0 ? plan.cellM : created.cellM,
+        plan: { ...plan, farmId: plan.farmId, updatedAt },
+      });
+      state.sites[plan.farmId] = siteForEnvironments(plan.farmId, [normalized], site);
+      state.selectedEnvironmentIds[plan.farmId] = normalized.id;
+      state.plans[plan.farmId] = legacyPlanForEnvironment(normalized);
+      await persistWithAck();
+      return structuredClone(normalized.plan);
+    }
+    if (!site) {
+      throw new Error(`Farm ${plan.farmId} has no growing world to save.`);
     }
     const environment = environmentId
       ? site.environments.find((entry) => entry.id === environmentId)
@@ -917,12 +949,18 @@ export const localApi: Api = {
       tempDeltaC: input.tempDeltaC ?? preset.tempDeltaC,
       precipMultiplier: input.precipMultiplier ?? preset.precipMultiplier,
       interventions: input.interventions ?? [],
+      ...(input.autoIrrigate ? { autoIrrigate: input.autoIrrigate } : {}),
       ...(soilCarryByTarget && Object.keys(soilCarryByTarget).length > 0
         ? { soilCarryByTarget: structuredClone(soilCarryByTarget) }
         : {}),
       lat: farm.lat,
       lng: farm.lng,
     };
+    const farmSoilOverride = (farm as Farm & { soilOverride?: SoilOverride }).soilOverride;
+    const effectiveSoilOverride = input.soilOverride ?? farmSoilOverride;
+    if (effectiveSoilOverride) {
+      config.soilOverride = structuredClone(effectiveSoilOverride);
+    }
     const [normals, soil, monthlyDli, calibration] = await Promise.all([
       fetchClimateNormals(farm.lat, farm.lng),
       fetchSoilProfile(farm.lat, farm.lng),
@@ -947,7 +985,10 @@ export const localApi: Api = {
     // GDD pace comes from the normals over the actual window.
     const meanDailyGddC = meanDailyGddForRange(normals, config.startDate, config.dayCount);
     if (meanDailyGddC !== null) config.meanDailyGddC = meanDailyGddC;
-    const runCtx = { soil, crops: [...cropLibrary, ...state.customCrops] };
+    const effectiveSoil = config.cropModelVersion === 'crop-model-v1'
+      ? resolveSoilDefaults(soil, farm.soilType, effectiveSoilOverride)
+      : soil;
+    const runCtx = { soil: effectiveSoil, crops: [...cropLibrary, ...state.customCrops] };
     config.modelInputs = freezeRunModelInputs(config, runCtx);
     const { summary } = simulateRun(config, envSeries, runCtx);
     const record: RunRecord = {

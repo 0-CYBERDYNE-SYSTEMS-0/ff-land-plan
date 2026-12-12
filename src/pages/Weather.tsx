@@ -25,6 +25,7 @@ import { useNavigation } from '@/hooks/useNavigation';
 import { useUnits } from '@/hooks/useUnits';
 
 import { apiFetch } from '@/lib/api';
+import { getActiveFarmPlan } from '@/lib/activePlan';
 import { formatRain, formatTemp, formatWind } from '@/lib/units';
 import { useFarm } from '@/hooks/useFarms';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -174,7 +175,7 @@ export function Weather({ farmId }: { farmId: number }) {
   const { data: farm } = useFarm(farmId);
   const { data: plan } = useQuery({
     queryKey: ['plan', farmId],
-    queryFn: () => apiFetch.getPlan(farmId),
+    queryFn: () => getActiveFarmPlan(farmId),
   });
   // Missing surface = 'outdoor' (PlanState contract).
   const surface = plan?.surface ?? 'outdoor';

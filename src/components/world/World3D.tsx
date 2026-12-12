@@ -59,6 +59,7 @@ import { createEngine, setEngineOrbitEnabled, type Engine } from '@/three/engine
 import {
   cameraLimits,
   fitCameraToBounds,
+  fitCompactTentFrame,
   interiorBounds,
   interiorEyeHeightM,
   interiorFrame,
@@ -73,7 +74,7 @@ import { buildGhostPlants, disposeGhostPlants, type GhostBatch } from '@/three/h
 import { __padProbe, advancePlantGrowth, disposePlants, type FoliageEnvParams, type PlantBatch, type PlantUpdateOptions, swayPlants, updatePlantLOD, updatePlants } from '@/three/plants';
 import { buildGround, disposeGround, releaseGroundCache, updateGround, type GroundBatch } from '@/three/ground';
 import { optimizeVoxelGeometry } from '@/three/voxelOptimize';
-import { buildShell, disposeShell, releaseShellCache, type ShellGroup } from '@/three/shell';
+import { buildShell, disposeShell, releaseShellCache, updateShellCutaway, type ShellGroup } from '@/three/shell';
 import { World3DErrorBoundary } from './World3DErrorBoundary';
 import { createSky, type Sky } from '@/three/sky';
 import { buildEnvironmentAssets, buildStructures, disposeStructures, type StructureGroup } from '@/three/structures';
@@ -500,9 +501,13 @@ function resolveWorldFraming(
   aspect: number,
 ): WorldFraming {
   const surface = shell?.surface ?? plan.surface ?? 'outdoor';
-  const exterior = fitCameraToBounds(worldFrameBounds(plan.widthM, plan.heightM, shell?.root ?? null), aspect);
+  const bounds = worldFrameBounds(plan.widthM, plan.heightM, shell?.root ?? null);
   const interiorEligible = isEnclosedSurface(surface)
     && interiorFramingAvailable(plan.widthM, plan.heightM, interiorHeightM);
+  const compactTent = surface === 'tent' && plan.widthM < 4 && !interiorEligible;
+  const exterior = compactTent
+    ? fitCompactTentFrame(bounds, aspect, 56)
+    : fitCameraToBounds(bounds, aspect);
   if (interiorEligible) {
     const frame = interiorFrame(plan.widthM, plan.heightM, interiorHeightM);
     return {
@@ -514,7 +519,7 @@ function resolveWorldFraming(
   }
   return {
     frame: exterior,
-    limits: cameraLimits(surface, exterior.distance, exterior.distance),
+    limits: cameraLimits(surface, exterior.distance, compactTent ? Math.max(exterior.distance * 1.45, 5) : exterior.distance),
     interior: false,
     key: `exterior|${surface}|${plan.widthM}x${plan.heightM}`,
   };
@@ -712,6 +717,10 @@ function runPlantScale(record: RunRecord): number {
  * live sky and sunlight streaming through. */
 const SEALED_INTERIOR_SURFACES: ReadonlySet<PlanSurface> = new Set(['tent', 'indoor', 'warehouse']);
 const STUDIO_INTERIOR_BG = new THREE.Color('#10151e');
+// Decoupled 24/7 full-spectrum indoor grow illumination (unaffected by outdoor midnight)
+const SEALED_AMBIENT_COLOR = new THREE.Color('#dde4ef');
+const SEALED_HEMI_SKY = new THREE.Color('#fff7e8');
+const SEALED_HEMI_GROUND = new THREE.Color('#50565f');
 
 /** Ambient-light multiplier per surface — enclosed interiors read dimmer; the
  * shells' own glow reads (unlit strips in the creative shells) provide the
@@ -974,8 +983,11 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
   // instead of capturing render-time values.
   const cropByIdRef = useRef(editor.cropById);
   cropByIdRef.current = editor.cropById;
-  const surfaceRef = useRef(editor.surface);
-  surfaceRef.current = editor.surface;
+  const activeSurface: PlanSurface = editor.environment
+    ? LEGACY_SURFACE_FOR_ARCHETYPE[editor.environment.archetype]
+    : editor.surface;
+  const surfaceRef = useRef(activeSurface);
+  surfaceRef.current = activeSurface;
   const scrubDateRef = useRef(scrubDate);
   scrubDateRef.current = scrubDate;
   const scenarioRef = useRef<ScenarioType>(scenario);
@@ -1451,10 +1463,18 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
     // Auto-dressing props (static tools near shed/tap/barrel/bed anchors)
     dressingRef.current = buildDressing(plan, engine.scene);
 
-    // Living atmosphere: countryside valley + trees (open/glazed), volumetric
-    // LED light shafts + floor pools (sealed interiors), dusk lanterns, particles
+    // Living atmosphere: countryside valley + trees (open/glazed), overhead
+    // full-spectrum PBR point lights (sealed interiors), dusk lanterns, particles
+    const initSurface = shellRef.current?.surface ?? surfaceRef.current;
+    const initSealed = SEALED_INTERIOR_SURFACES.has(initSurface);
     const initCeilingM = shellInteriorHeightM(plan, shellRef.current, editor.archetype, editor.environment) ?? 3.2;
-    atmosphereRef.current = buildAtmosphere(plan, engine.scene, initCeilingM, editor.surface);
+    atmosphereRef.current = buildAtmosphere(plan, engine.scene, initCeilingM, initSurface);
+    // Ensure sealed interiors hide outdoor sky/clouds/fog before frame 0 renders
+    sky.mesh.visible = !initSealed;
+    sky.sunLight.castShadow = !initSealed;
+    for (const layer of clouds.layers) layer.mesh.visible = !initSealed;
+    engine.scene.background = initSealed ? STUDIO_INTERIOR_BG : null;
+    engine.scene.fog = initSealed ? null : outdoorFog;
 
     // Growth FX
     growthFXRef.current = createGrowthFX(engine.scene);
@@ -1494,8 +1514,9 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
       framing.frame.target.x, framing.frame.target.y, framing.frame.target.z,
       false,
     );
-    // Enclosed worlds trade the wide-open range for an interior-scale one and
-    // pull the near plane in so the 10 cm voxel grid reads up close.
+    // Enclosed worlds use an architectural 56° FOV (45° outdoors) and pull the
+    // near plane in so interiors feel spatial and 10 cm details read up close.
+    engine.setFov(isEnclosedSurface(initSurface) ? 56 : 45);
     engine.setClip({ near: framing.limits.near, far: framing.limits.far });
     engine.setBounds({
       minDistance: framing.limits.minDistance,
@@ -1503,6 +1524,7 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
       maxPolarAngle: framing.limits.maxPolarAngle,
     });
     engine.controls.update(0);
+    updateShellCutaway(shellRef.current, engine.camera.position);
 
     // Tour waypoints
     const waypoints = generateTourWaypoints(plan, cropById);
@@ -1574,8 +1596,11 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
         timeRef.current = (timeRef.current + dt * 0.02) % 1;
       }
 
-      const surface = surfaceRef.current;
+      const surface = shellRef.current?.surface ?? surfaceRef.current;
       const sealedInterior = SEALED_INTERIOR_SURFACES.has(surface);
+
+      // View-aware 4-wall dynamic shell cutaway (inside = sealed 4 walls+roof; outside = open near walls)
+      updateShellCutaway(shellRef.current, engine.camera.position);
 
       // Sky — use ref value for rAF, sync to state periodically. Under an
       // active sim run the env bridge also dims the sun/ambient with the run
@@ -1607,9 +1632,9 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
       if (sealedInterior) {
         if (engine.scene.background !== STUDIO_INTERIOR_BG) engine.scene.background = STUDIO_INTERIOR_BG;
         if (engine.scene.fog !== null) engine.scene.fog = null;
-        moodOpts.environmentIntensity = 0.52;
-        moodOpts.bloomStrength = 0.34;
-        moodOpts.vignetteStrength = 0.22;
+        moodOpts.environmentIntensity = 0.36;
+        moodOpts.bloomStrength = 0.14;
+        moodOpts.vignetteStrength = 0.16;
       } else {
         if (engine.scene.background !== null) engine.scene.background = null;
         if (engine.scene.fog !== outdoorFog) engine.scene.fog = outdoorFog;
@@ -1624,17 +1649,29 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
       }
       engine.setVisualMood(moodOpts);
 
-      if (ambientLight) {
-        // Sky owns the full lighting model: hue from the palette, strength
-        // with a legible night floor. Enclosed surfaces dim the ambient so the
-        // shell's LED bars carry the light.
-        ambientLight.color.copy(sky.state.ambientColor);
-        ambientLight.intensity = sky.state.ambientIntensity * SURFACE_AMBIENT[surface];
-      }
-      if (hemiLight) {
-        hemiLight.color.copy(sky.state.hemiSkyColor);
-        hemiLight.groundColor.copy(sky.state.hemiGroundColor);
-        hemiLight.intensity = sky.state.hemiIntensity * SURFACE_AMBIENT[surface];
+      if (sealedInterior) {
+        // Sealed 24/7 LED interiors stay crisp neutral-warm regardless of outdoor midnight.
+        if (ambientLight) {
+          ambientLight.color.copy(SEALED_AMBIENT_COLOR);
+          ambientLight.intensity = 0.54;
+        }
+        if (hemiLight) {
+          hemiLight.color.copy(SEALED_HEMI_SKY);
+          hemiLight.groundColor.copy(SEALED_HEMI_GROUND);
+          hemiLight.intensity = 0.65;
+        }
+      } else {
+        if (ambientLight) {
+          // Sky owns the full lighting model: hue from the palette, strength
+          // with a legible night floor. Glazed surfaces slightly soften ambient.
+          ambientLight.color.copy(sky.state.ambientColor);
+          ambientLight.intensity = sky.state.ambientIntensity * SURFACE_AMBIENT[surface];
+        }
+        if (hemiLight) {
+          hemiLight.color.copy(sky.state.hemiSkyColor);
+          hemiLight.groundColor.copy(sky.state.hemiGroundColor);
+          hemiLight.intensity = sky.state.hemiIntensity * SURFACE_AMBIENT[surface];
+        }
       }
 
       // Clouds / weather FX / audio — live weather via ref, defaults until it
@@ -1963,6 +2000,8 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
     // A surface swap or canvas resize changes the framing identity: re-apply
     // the interior/exterior load-in frame and its clip/zoom limits. A brush
     // dab leaves the key unchanged, so the user's camera is never yanked.
+    const currentSurface = shellRef.current?.surface ?? surfaceRef.current;
+    engine.setFov(isEnclosedSurface(currentSurface) ? 56 : 45);
     const framing = resolveWorldFraming(plan, shellRef.current, interiorHeightM, engine.camera.aspect);
     if (framingKeyRef.current !== null && framingKeyRef.current !== framing.key) {
       framingKeyRef.current = framing.key;
@@ -1992,6 +2031,7 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
       );
       engine.controls.update(0);
     }
+    updateShellCutaway(shellRef.current, engine.camera.position);
 
     // Structures & plants
     disposeStructures(structureBatchesRef.current);
@@ -2021,7 +2061,7 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
     if (dressingRef.current) disposeDressing(dressingRef.current);
     dressingRef.current = buildDressing(plan, engine.scene);
     if (atmosphereRef.current) atmosphereRef.current.dispose();
-    atmosphereRef.current = buildAtmosphere(plan, engine.scene, interiorHeightM ?? 3.2, editor.surface);
+    atmosphereRef.current = buildAtmosphere(plan, engine.scene, interiorHeightM ?? 3.2, currentSurface);
 
     // Ghosts
     disposeGhostPlants(undoGhostsRef.current);
@@ -2678,6 +2718,8 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
       near: framing.limits.near,
       maxDistance: framing.limits.maxDistance,
     });
+    const resetSurface = shellRef.current?.surface ?? plan.surface ?? 'outdoor';
+    engine.setFov(isEnclosedSurface(resetSurface) ? 56 : 45);
     engine.setClip({ near: framing.limits.near, far: framing.limits.far });
     engine.setBounds({
       minDistance: framing.limits.minDistance,
@@ -2691,6 +2733,7 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
       false,
     );
     engine.controls.update(0);
+    updateShellCutaway(shellRef.current, engine.camera.position);
   };
 
   // Quick time-of-day mood cycler so users can experience real-time dynamic sun

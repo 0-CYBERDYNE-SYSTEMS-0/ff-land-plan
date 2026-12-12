@@ -555,6 +555,11 @@ export interface RunConfig {
   /** Auto-harvest ripe cells (biomass 1.0 + grace days) and pay their yield.
    * Default true; false leaves harvests to manual interventions. */
   autoHarvest?: boolean;
+  /** Automatic smart drip irrigation when a cell's moisture drops below 0.45.
+   * Defaults to 'off' for legacy runs and tests; UI defaults 'smart' on enclosed surfaces. */
+  autoIrrigate?: 'off' | 'smart';
+  /** Optional soil overrides (AWC / organic matter / pH) layered over SSURGO or defaults. */
+  soilOverride?: { awcMmPerCm?: number; organicMatterPct?: number; ph?: number };
   /** Climatological mean daily GDD (base 10 °C) over the run window, derived
    * from ERA5 normals — normalizes gddRequired so real weather deviation shows
    * up as schedule delay. Absent → 10 °C·day (≈ a 20 °C mean day). */
@@ -643,6 +648,10 @@ export interface CreateSimRunInput {
   precipMultiplier?: number;
   seed?: number; // default 1
   interventions?: Intervention[];
+  /** Automatic smart drip irrigation mode for this run (defaults to 'off'). */
+  autoIrrigate?: 'off' | 'smart';
+  /** Optional per-run soil overrides (AWC / organic matter / pH). */
+  soilOverride?: { awcMmPerCm?: number; organicMatterPct?: number; ph?: number };
   /** Explicit, target-scoped campaign input. Omission retains ordinary soil defaults. */
   soilCarryByTarget?: Partial<Record<GrowingTargetKey, SoilCarry>>;
 }

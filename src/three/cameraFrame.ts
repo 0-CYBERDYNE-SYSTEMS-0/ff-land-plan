@@ -1,10 +1,18 @@
 import * as THREE from 'three';
 import type { PlanSurface } from '@/types';
 
-const HOME_AZIMUTH = -Math.PI / 4;
+const HOME_AZIMUTH = Math.PI / 4;
 const HOME_POLAR = Math.PI / 3.5;
 const HOME_FOV_DEG = 45;
 const FRAME_MARGIN = 0.82;
+
+export interface FitCameraOptions {
+  azimuth?: number;
+  polar?: number;
+  fovDeg?: number;
+  margin?: number;
+  targetYRatio?: number;
+}
 
 /**
  * Enclosed surfaces are navigated from the INSIDE (interior-first framing and
@@ -54,21 +62,33 @@ export function isEnclosedSurface(surface: PlanSurface | null | undefined): bool
 }
 
 /** Fit an axis-aligned world bound at the normal isometric viewing angle. */
-export function fitCameraToBounds(bounds: THREE.Box3, aspect: number): CameraFrame {
+export function fitCameraToBounds(
+  bounds: THREE.Box3,
+  aspect: number,
+  options?: FitCameraOptions,
+): CameraFrame {
+  const azimuth = options?.azimuth ?? HOME_AZIMUTH;
+  const polar = options?.polar ?? HOME_POLAR;
+  const fovDeg = options?.fovDeg ?? HOME_FOV_DEG;
+  const margin = options?.margin ?? FRAME_MARGIN;
+
   const target = bounds.getCenter(new THREE.Vector3());
-  const sinPolar = Math.sin(HOME_POLAR);
+  if (options?.targetYRatio !== undefined) {
+    target.y = bounds.min.y + (bounds.max.y - bounds.min.y) * options.targetYRatio;
+  }
+  const sinPolar = Math.sin(polar);
   const direction = new THREE.Vector3(
-    Math.sin(HOME_AZIMUTH) * sinPolar,
-    Math.cos(HOME_POLAR),
-    Math.cos(HOME_AZIMUTH) * sinPolar,
+    Math.sin(azimuth) * sinPolar,
+    Math.cos(polar),
+    Math.cos(azimuth) * sinPolar,
   );
   const forward = direction.clone().negate();
-  const right = new THREE.Vector3(Math.cos(HOME_AZIMUTH), 0, -Math.sin(HOME_AZIMUTH));
+  const right = new THREE.Vector3(Math.cos(azimuth), 0, -Math.sin(azimuth));
   const up = right.clone().cross(forward).normalize();
-  const halfFov = THREE.MathUtils.degToRad(HOME_FOV_DEG / 2);
-  const halfHeight = Math.tan(halfFov) * FRAME_MARGIN;
+  const halfFov = THREE.MathUtils.degToRad(fovDeg / 2);
+  const halfHeight = Math.tan(halfFov) * margin;
   const halfWidth = halfHeight * Math.max(0.1, aspect);
-  let distance = 2;
+  let distance = 1.6;
 
   for (const x of [bounds.min.x, bounds.max.x])
     for (const y of [bounds.min.y, bounds.max.y])
@@ -85,6 +105,22 @@ export function fitCameraToBounds(bounds: THREE.Box3, aspect: number): CameraFra
   distance += 0.05;
   const position = target.clone().addScaledVector(direction, distance);
   return { position, target, distance };
+}
+
+/**
+ * Hero exterior doorway framing for compact grow tents (< 4 m): angled
+ * front-right (+X, +Z) cleanly into the open rolled-up front doorway so frame 1
+ * looks straight into the illuminated diamond-Mylar interior, overhead LED bars,
+ * carbon filter + silver flex duct, and crops.
+ */
+export function fitCompactTentFrame(bounds: THREE.Box3, aspect: number, fovDeg = 56): CameraFrame {
+  return fitCameraToBounds(bounds, aspect, {
+    azimuth: Math.PI / 6.5,
+    polar: Math.PI / 2.7,
+    fovDeg,
+    margin: 0.90,
+    targetYRatio: 0.45,
+  });
 }
 
 /** The floor and the actual built shell share a centered plan footprint. */

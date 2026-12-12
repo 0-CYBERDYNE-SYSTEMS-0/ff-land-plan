@@ -37,6 +37,7 @@ import { FILL_CONFIRM_THRESHOLD, usePlanEditor } from '@/components/designer/use
 import { GrowingWorldSetup } from '@/components/designer/GrowingWorldSetup';
 import { GrowingSystemsPanel } from '@/components/designer/GrowingSystemsPanel';
 import { CampaignPanel, type CampaignCloseInput, type CampaignPreview } from '@/components/designer/CampaignPanel';
+import { QuickCapturePanel } from '@/components/context/QuickCapturePanel';
 import { SiteOverview } from '@/components/designer/SiteOverview';
 import type { RunEnsemblePanelState } from '@/components/world/SimDrawer';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -451,6 +452,7 @@ export function PlotDesigner({ farmId }: { farmId: number }) {
   const [setupOpen, setSetupOpen] = useState(false);
   const [setupArchetype, setSetupArchetype] = useState<ArchetypeId>('open-field');
   const [creatingWorld, setCreatingWorld] = useState(false);
+  const [captureOpen, setCaptureOpen] = useState(false);
 
   // Keep the Build sub-tab synced with the active tool so clicking "Place a
   // Raised Bed" or picking Structure/Plant switches directly to that palette.
@@ -598,9 +600,10 @@ export function PlotDesigner({ farmId }: { farmId: number }) {
         <Button variant="ghost" size="icon" onClick={() => navigate('/')}>
           <ArrowLeft className="w-4 h-4" />
         </Button>
-        <div className="min-w-[160px] flex-1">
-          <h1 className="flex items-center gap-2 whitespace-nowrap text-xl font-bold">
-            <MapIcon className="w-5 h-5 text-primary" /> {editor.environment?.label ?? 'Plot Designer'}
+        <div className="min-w-0 flex-1 overflow-hidden">
+          <h1 className="flex items-center gap-2 text-xl font-bold">
+            <MapIcon className="w-5 h-5 shrink-0 text-primary" />
+            <span className="truncate">{editor.environment?.label ?? 'Plot Designer'}</span>
           </h1>
           <p className="text-sm text-muted-foreground truncate">
             {editor.environment
@@ -660,9 +663,44 @@ export function PlotDesigner({ farmId }: { farmId: number }) {
         </div>
       </div>
 
+      {captureOpen && !cinemaOn && (
+        <QuickCapturePanel
+          farmId={farmId}
+          environmentId={editor.environment?.id}
+          crops={editor.crops}
+          onClose={() => setCaptureOpen(false)}
+          onTracePhoto={(file) => {
+            void editor.uploadUnderlay(file);
+            setViewMode('blueprint');
+            setCaptureOpen(false);
+          }}
+          onApplyParsedContext={(ctx) => {
+            if (ctx.mentionedCrops[0]) {
+              editor.setActiveCropId(ctx.mentionedCrops[0].cropId);
+              editor.setTool('brush');
+            }
+            if (ctx.dimensionsM) {
+              editor.setDraftWidth(ctx.dimensionsM.widthM);
+              editor.setDraftHeight(ctx.dimensionsM.heightM);
+              editor.setSettingsOpen(true);
+            }
+            if (ctx.surface && editor.scope.kind === 'legacy') {
+              editor.setDraftSurface(ctx.surface);
+            }
+          }}
+        />
+      )}
+
       <div className={`grid gap-4 xl:flex-1 xl:min-h-0${cinemaOn ? '' : ' xl:grid-cols-[minmax(0,1fr)_360px]'}`}>
         <div className="flex min-h-0 flex-col overflow-hidden rounded-lg border border-border bg-card">
-          {!cinemaOn && <DesignerToolbar editor={editor} viewMode={viewMode} />}
+          {!cinemaOn && (
+            <DesignerToolbar
+              editor={editor}
+              viewMode={viewMode}
+              captureOpen={captureOpen}
+              onToggleCapture={() => setCaptureOpen((open) => !open)}
+            />
+          )}
           {viewMode === 'blueprint' ? (
             <BlueprintCanvas editor={editor} onOpenStarters={() => setRailTab('starters')} />
           ) : (
