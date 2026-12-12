@@ -321,6 +321,15 @@ function templateScaleT(stage: number): number {
   return 0.15 + 0.85 * (stage / 5);
 }
 
+/**
+ * Minimum displayed growth fraction for alive cells: a freshly painted Day-0
+ * cell sits at fraction 0.15 of full height, which for low crops is a few
+ * centimetres and reads as "nothing was planted". Flooring the displayed
+ * fraction keeps new sprouts clearly visible. Continuous — the raw ramp and
+ * the floor agree at fraction 0.35 (visualProgress ≈ 0.235).
+ */
+const MIN_SPROUT_FRACTION = 0.35;
+
 /** Stage-mesh key: stage number + lifecycle-state axis (SPEC-GROWTH-VISUAL
  * §2.2 — state variants are separate templates, drawn only where present). */
 const stageKey = (stage: number, state?: PlantStateVisual): string =>
@@ -333,7 +342,10 @@ const stageKey = (stage: number, state?: PlantStateVisual): string =>
  */
 const SHELF_LIFTS: Record<string, [number, number, number]> = {
   'plant-rack': [0.28, 0.68, 1.08],
-  'hydro-channel': [0.32, 0.64, 0.96],
+  // NFT channels are single-tier: the sloped top band sits 0.26-0.33 m
+  // (makeHydroChannel yTop). Higher picks floated lettuce mid-air above the
+  // channel, so every cell rests on the top band.
+  'hydro-channel': [0.33, 0.33, 0.33],
   'grow-bench': [0.58, 0.58, 0.58],
   // Floating raft boards sit ~0.25 m above the pond floor (makeDwcRaft).
   'hydro-raft': [0.26, 0.26, 0.26],
@@ -683,7 +695,11 @@ const ZERO_MATRIX = new THREE.Matrix4().makeScale(0, 0, 0);
  * the pre-interpolation look when p sits on the stage center (scale 1).
  */
 function writeCellMatrix(stageMesh: StageMesh, cell: CellSlot): void {
-  const growthScale = (0.15 + 0.85 * cell.visualProgress) / templateScaleT(cell.stage);
+  // Alive cells floor their displayed growth fraction so Day-0 sprouts are
+  // visible; authored state poses keep their exact stage-center scale.
+  const rawFrac = 0.15 + 0.85 * cell.visualProgress;
+  const shownFrac = cell.state === undefined ? Math.max(rawFrac, MIN_SPROUT_FRACTION) : rawFrac;
+  const growthScale = shownFrac / templateScaleT(cell.stage);
   // Wilt channel (SPEC-GROWTH-VISUAL §2.2 Tier 1): base-anchored lean + canopy
   // squash folded into the same matrix write. wilt01 = 0 ⇒ bit-identical to
   // the pre-channel matrix (rotation.set(0, rotY, 0), no Y squash).
@@ -896,6 +912,9 @@ function removeInstance(batch: PlantBatch, cell: CellSlot): void {
   if (cell.nearSlot !== undefined && cell.nearSlot >= 0 && sm.nearMesh) {
     sm.nearMesh.setMatrixAt(cell.nearSlot, ZERO_MATRIX);
     sm.nearMesh.instanceMatrix.needsUpdate = true;
+    if (sm.nearKeys && cell.nearSlot < sm.nearKeys.length) {
+      sm.nearKeys[cell.nearSlot] = '';
+    }
     cell.nearSlot = -1;
     sm.lodDirty = true;
   }
@@ -983,12 +1002,18 @@ function reconcileFallbackBatch(
     const stageTpl = ensureFallbackStage(batch, crop, stage, batch.fullHeight);
     const [cellX, cellY] = parseKey(key);
     const jitter = jitterForCell(cellX, cellY, plan.cellM);
-    const liftSlugs = SHELF_LIFTS[plan.ground[key] ?? ''];
+    // Saved growing-level elevations already carry the deck height; the
+    // SHELF_LIFTS ladder applies only to ground-level shelf slugs. Stacking
+    // both floats crops (and their soil pads) above the racks.
+    const liftSlugs = (opts?.elevationM ?? 0) > 0 ? undefined : SHELF_LIFTS[plan.ground[key] ?? ''];
     const lift = liftSlugs ? liftSlugs[shelfForCell(cellX, cellY)]! : 0;
     const inst = stageTpl.root.clone(true);
     inst.name = `plant:${crop.name}:${key}`;
     inst.rotation.y = jitter.rotY;
-    inst.scale.setScalar(jitter.scaleY);
+    // Same Day-0 floor as writeCellMatrix: low early stages must stay visible.
+    inst.scale.setScalar(
+      jitter.scaleY * Math.max(1, MIN_SPROUT_FRACTION / templateScaleT(stage)),
+    );
     inst.position.set(
       cellX * plan.cellM + plan.cellM / 2 + offsetX + jitter.offsetX,
       0.01 + (opts?.elevationM ?? 0) + lift,
@@ -1060,7 +1085,10 @@ function reconcileVoxelBatch(
     // baked state palette carry the read.
     const shownProgress = state ? stage / 5 : progress;
     const jitter = jitterForCell(cellX, cellY, plan.cellM);
-    const liftSlugs = SHELF_LIFTS[plan.ground[key] ?? ''];
+    // Saved growing-level elevations already carry the deck height; the
+    // SHELF_LIFTS ladder applies only to ground-level shelf slugs. Stacking
+    // both floats crops (and their soil pads) above the racks.
+    const liftSlugs = (opts?.elevationM ?? 0) > 0 ? undefined : SHELF_LIFTS[plan.ground[key] ?? ''];
     const lift = liftSlugs ? liftSlugs[shelfForCell(cellX, cellY)]! : 0;
     const tint = cellInstanceColor(key, state ? undefined : view);
     desired.set(key, {
@@ -1612,7 +1640,7 @@ export function updatePlantLOD(
     const batch = batches[b]!;
     if (batch.fallback || batch.cells.size === 0) continue;
 
-    for (const sm of batch.stages.values()) {
+    for (const [smKey, sm] of batch.stages) {
       if (!sm.heroGeometry) continue;
       if (!force && !sm.lodDirty && sm.lodLastCamX !== undefined) {
         const mdx = cx - sm.lodLastCamX;
@@ -1645,8 +1673,10 @@ export function updatePlantLOD(
       if (lodCandidates.length === 0) {
         if (sm.nearMesh && sm.nearKeys && sm.nearKeys.length > 0) {
           for (let i = 0; i < sm.nearKeys.length; i++) {
-            const cell = batch.cells.get(sm.nearKeys[i]!);
-            if (cell && cell.nearSlot !== undefined && cell.nearSlot >= 0) {
+            const key = sm.nearKeys[i];
+            if (!key) continue;
+            const cell = batch.cells.get(key);
+            if (cell && stageKey(cell.stage, cell.state) === smKey && cell.nearSlot !== undefined && cell.nearSlot >= 0) {
               cell.nearSlot = -1;
               writeCellMatrix(sm, cell);
             }
@@ -1683,10 +1713,10 @@ export function updatePlantLOD(
       // Demote previously promoted cells that moved out of the near ring.
       const prevKeys = sm.nearKeys!;
       for (let i = 0; i < prevKeys.length; i++) {
-        const key = prevKeys[i]!;
-        if (lodChosen.has(key)) continue;
+        const key = prevKeys[i];
+        if (!key || lodChosen.has(key)) continue;
         const cell = batch.cells.get(key);
-        if (cell && cell.nearSlot !== undefined && cell.nearSlot >= 0) {
+        if (cell && stageKey(cell.stage, cell.state) === smKey && cell.nearSlot !== undefined && cell.nearSlot >= 0) {
           cell.nearSlot = -1;
           writeCellMatrix(sm, cell);
         }

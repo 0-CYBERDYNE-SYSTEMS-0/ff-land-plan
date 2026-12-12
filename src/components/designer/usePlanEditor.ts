@@ -1209,6 +1209,7 @@ export function usePlanEditor(farmId: number) {
       }
       const materialized = environmentForTemplate(activeEnvironment, tpl, crops);
       await commitEnvironment(materialized.environment, recordHistory, cloneEnvironment(activeEnvironment), activeTargetRef.current);
+      fitToView();
       toast.success(materialized.skippedCrops > 0
         ? `Applied “${tpl.name}” · ${materialized.skippedCrops} unknown crop${materialized.skippedCrops === 1 ? '' : 's'} skipped`
         : `Applied “${tpl.name}”`);
@@ -1218,8 +1219,11 @@ export function usePlanEditor(farmId: number) {
       toast.error('This starter needs a growing-world record to save its equipment and growing levels.');
       return false;
     }
-    const widthM = tpl.widthM ?? plan.widthM;
-    const heightM = tpl.heightM ?? plan.heightM;
+    const planIsEmpty = Object.keys(plan.planting).length === 0 && Object.keys(plan.ground).length === 0;
+    // An empty canvas adopts the template's declared size so the starter opens
+    // at a comfortable scale; an existing canvas never shrinks below its own size.
+    const widthM = planIsEmpty && tpl.widthM ? tpl.widthM : Math.max(plan.widthM, tpl.widthM ?? 0);
+    const heightM = planIsEmpty && tpl.heightM ? tpl.heightM : Math.max(plan.heightM, tpl.heightM ?? 0);
     const cols = planCols({ ...plan, widthM });
     const rows = planRows({ ...plan, heightM });
     const inBounds = (key: string) => {
@@ -1227,6 +1231,33 @@ export function usePlanEditor(farmId: number) {
       return x >= 0 && y >= 0 && x < cols && y < rows;
     };
     const { plan: templatedPlan, skippedCrops } = planForTemplate(plan, tpl, crops);
+    // Center the template bounding box so a starter lands front-and-centre
+    // instead of pinned to the top-left corner of a larger canvas.
+    const templateKeys = [...Object.keys(tpl.ground), ...Object.keys(tpl.planting)];
+    let minX = Number.POSITIVE_INFINITY;
+    let minY = Number.POSITIVE_INFINITY;
+    let maxX = Number.NEGATIVE_INFINITY;
+    let maxY = Number.NEGATIVE_INFINITY;
+    for (const key of templateKeys) {
+      const [x, y] = parseKey(key);
+      minX = Math.min(minX, x);
+      minY = Math.min(minY, y);
+      maxX = Math.max(maxX, x);
+      maxY = Math.max(maxY, y);
+    }
+    const spanCols = templateKeys.length > 0 ? maxX - minX + 1 : 0;
+    const spanRows = templateKeys.length > 0 ? maxY - minY + 1 : 0;
+    const dx = spanCols > 0 && spanCols < cols ? Math.floor((cols - spanCols) / 2) - minX : 0;
+    const dy = spanRows > 0 && spanRows < rows ? Math.floor((rows - spanRows) / 2) - minY : 0;
+    if (dx !== 0 || dy !== 0) {
+      const shift = (key: string) => {
+        const [x, y] = parseKey(key);
+        return cellKey(x + dx, y + dy);
+      };
+      templatedPlan.ground = Object.fromEntries(Object.entries(templatedPlan.ground).map(([key, slug]) => [shift(key), slug]));
+      templatedPlan.planting = Object.fromEntries(Object.entries(templatedPlan.planting).map(([key, id]) => [shift(key), id]));
+      templatedPlan.plantedAt = Object.fromEntries(Object.entries(templatedPlan.plantedAt ?? {}).map(([key, stamp]) => [shift(key), stamp]));
+    }
     for (const key of Object.keys(templatedPlan.ground)) if (!inBounds(key)) delete templatedPlan.ground[key];
     for (const key of Object.keys(templatedPlan.planting)) if (!inBounds(key)) {
       delete templatedPlan.planting[key];
@@ -1234,11 +1265,14 @@ export function usePlanEditor(farmId: number) {
     }
     const next = { ...templatedPlan, widthM, heightM, ...(!isEnvironmentScope && tpl.surface ? { surface: tpl.surface } : {}) };
     replacePlan(next, { save: true, recordHistory: clonePlan(plan) });
+    // Frame the applied starter immediately — the user should see the garden,
+    // not a small cluster off in a corner of the canvas.
+    fitToView();
     toast.success(skippedCrops > 0
       ? `Applied “${tpl.name}” · ${skippedCrops} unknown crop${skippedCrops === 1 ? '' : 's'} skipped`
       : `Applied “${tpl.name}”`);
     return true;
-  }, [commitEnvironment, crops, replacePlan]);
+  }, [commitEnvironment, crops, fitToView, replacePlan]);
 
   const getCellFromEvent = useCallback((event: Pick<ReactPointerEvent<HTMLCanvasElement>, 'clientX' | 'clientY'>) => {
     const canvas = canvasRef.current;
@@ -2600,6 +2634,20 @@ export function usePlanEditor(farmId: number) {
   useEffect(() => {
     if (!activeCropId && crops.length > 0) setActiveCropId(crops[0].id);
   }, [activeCropId, crops]);
+
+  // ?crop=<id> before the hash (Crop Library → "Plant in garden") preselects
+  // the crop and arms the brush so the user lands ready to paint.
+  const cropParamAppliedRef = useRef(false);
+  useEffect(() => {
+    if (cropParamAppliedRef.current || crops.length === 0) return;
+    const raw = new URLSearchParams(window.location.search).get('crop');
+    if (!raw) return;
+    cropParamAppliedRef.current = true;
+    const cropId = Number(raw);
+    if (!Number.isInteger(cropId) || !crops.some((crop) => crop.id === cropId)) return;
+    setActiveCropId(cropId);
+    setTool('brush');
+  }, [crops]);
 
   // Rect/fill tools have no erase payload; keep the shared mode picker sane.
   useEffect(() => {

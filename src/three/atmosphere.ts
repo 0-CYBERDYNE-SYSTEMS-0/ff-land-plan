@@ -681,8 +681,9 @@ export function buildAtmosphere(
   plan: PlanState,
   scene: THREE.Scene,
   ceilingM = 3.2,
+  surfaceOverride?: PlanSurface,
 ): WorldAtmosphere {
-  const surface = plan.surface ?? 'outdoor';
+  const surface = surfaceOverride ?? plan.surface ?? 'outdoor';
   const sealed = SEALED_SURFACES.has(surface);
   const root = new THREE.Group();
   root.name = 'WorldAtmosphere';

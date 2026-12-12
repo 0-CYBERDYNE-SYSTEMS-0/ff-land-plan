@@ -18,6 +18,9 @@ import {
 } from 'lucide-react';
 
 import { apiFetch } from '@/lib/api';
+import { useFarms } from '@/hooks/useFarms';
+import { useUnits } from '@/hooks/useUnits';
+import { formatMass, formatSpacing, formatTempRange, type UnitSystem } from '@/lib/units';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -51,6 +54,21 @@ const SUN_TONE: Record<string, string> = {
   shade: 'text-slate-500',
 };
 
+const NITROGEN_LABEL: Record<string, string> = {
+  high: 'Heavy feeder',
+  medium: 'Moderate feed',
+  low: 'Light feeder',
+};
+
+// formatMass rounds to one decimal, which erases sub-50 g plants (radish,
+// wheat). Show those in grams/ounces so the yield line never reads "0 kg".
+function perPlantYield(kg: number, units: UnitSystem): string {
+  if (kg >= 0.05) return `${formatMass(kg, units)} / plant`;
+  return units === 'imperial'
+    ? `${Math.max(1, Math.round(kg * 35.274))} oz / plant`
+    : `${Math.round(kg * 1000)} g / plant`;
+}
+
 const FROST_FILTERS: { value: FrostTolerance | 'all'; label: string }[] = [
   { value: 'all', label: 'All Frost' },
   { value: 'tender', label: 'Tender' },
@@ -58,7 +76,17 @@ const FROST_FILTERS: { value: FrostTolerance | 'all'; label: string }[] = [
   { value: 'hardy', label: 'Hardy' },
 ];
 
-function CropCard({ crop, cropBySlug }: { crop: Crop; cropBySlug: Map<string, Crop> }) {
+function CropCard({
+  crop,
+  cropBySlug,
+  units,
+  targetFarmId,
+}: {
+  crop: Crop;
+  cropBySlug: Map<string, Crop>;
+  units: UnitSystem;
+  targetFarmId: number;
+}) {
   const [open, setOpen] = useState(false);
   return (
     <Card
@@ -102,7 +130,7 @@ function CropCard({ crop, cropBySlug }: { crop: Crop; cropBySlug: Map<string, Cr
             <Clock className="w-3 h-3" /> {crop.growthDays}d
           </div>
           <div className={`flex items-center gap-1 ${NITROGEN_TONE[crop.nitrogenNeed] ?? ''}`}>
-            <Leaf className="w-3 h-3" /> {crop.nitrogenNeed}N
+            <Leaf className="w-3 h-3" /> {NITROGEN_LABEL[crop.nitrogenNeed] ?? crop.nitrogenNeed}
           </div>
           <div className={`flex items-center gap-1 ${SUN_TONE[crop.sunRequirement ?? 'full'] ?? ''}`}>
             <Sun className="w-3 h-3" /> {crop.sunRequirement}
@@ -117,7 +145,7 @@ function CropCard({ crop, cropBySlug }: { crop: Crop; cropBySlug: Map<string, Cr
           )}
           {crop.spacingCm && (
             <Badge variant="outline" className="text-xs">
-              {crop.spacingCm}×{crop.rowSpacingCm ?? crop.spacingCm} cm
+              {formatSpacing(crop.spacingCm, crop.rowSpacingCm, units)}
             </Badge>
           )}
         </div>
@@ -127,8 +155,18 @@ function CropCard({ crop, cropBySlug }: { crop: Crop; cropBySlug: Map<string, Cr
             <div className="grid grid-cols-2 gap-2">
               {[
                 { icon: Droplets, label: 'Water need', val: `${crop.waterNeedMmDay} mm/day`, color: 'text-blue-500' },
-                { icon: TrendingUp, label: 'Yield', val: `${crop.yieldTonHa} t/ha`, color: 'text-green-600' },
-                { icon: Thermometer, label: 'Temp range', val: `${crop.minTempC}–${crop.maxTempC}°C`, color: 'text-orange-500' },
+                {
+                  icon: TrendingUp,
+                  label: 'Yield',
+                  val: (crop.yieldKgPerPlant ?? 0) > 0 ? perPlantYield(crop.yieldKgPerPlant ?? 0, units) : `${crop.yieldTonHa} t/ha`,
+                  color: 'text-green-600',
+                },
+                {
+                  icon: Thermometer,
+                  label: 'Temp range',
+                  val: formatTempRange(crop.minTempC, crop.maxTempC, units),
+                  color: 'text-orange-500',
+                },
                 { icon: Sun, label: 'Sunlight', val: crop.sunRequirement ?? 'full', color: 'text-yellow-500' },
               ].map((s) => (
                 <div key={s.label} className="bg-muted rounded-md px-2 py-1.5">
@@ -139,6 +177,15 @@ function CropCard({ crop, cropBySlug }: { crop: Crop; cropBySlug: Map<string, Cr
                 </div>
               ))}
             </div>
+            <Button
+              asChild
+              size="sm"
+              variant="outline"
+              className="gap-1.5"
+              onClick={(event) => event.stopPropagation()}
+            >
+              <a href={`/?crop=${crop.id}#/farms/${targetFarmId}/map`}>Plant in garden →</a>
+            </Button>
             <div className="grid grid-cols-2 gap-2 text-xs">
               <div>
                 <div className="font-medium mb-1">Companions</div>
@@ -178,6 +225,9 @@ type FormValues = z.infer<typeof SCHEMA>;
 
 export function Crops() {
   const qc = useQueryClient();
+  const { units } = useUnits();
+  const { data: farms } = useFarms();
+  const targetFarmId = farms?.[0]?.id ?? 1;
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<CropCategory | 'all'>('all');
@@ -331,26 +381,49 @@ export function Crops() {
         </Card>
       )}
 
-      <div className="flex flex-wrap gap-2 items-center">
-        <div className="relative flex-1 max-w-xs">
-          <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-muted-foreground" />
-          <Input
-            placeholder="Search crops..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            className="h-8 pl-8 text-sm"
-            data-testid="input-crop-search"
-          />
-          {search && (
-            <button
-              onClick={() => setSearch('')}
-              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          )}
+      <div className="space-y-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative min-w-[220px] flex-1">
+            <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-muted-foreground" />
+            <Input
+              placeholder="Search crops..."
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              className="h-8 pl-8 text-sm"
+              data-testid="input-crop-search"
+            />
+            {search && (
+              <button
+                onClick={() => setSearch('')}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+          <Select value={familyFilter} onValueChange={setFamilyFilter}>
+            <SelectTrigger className="h-8 w-44 text-sm">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All Families</SelectItem>
+              {families.map((family) => (
+                <SelectItem key={family} value={family}>{family}</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <Select value={frostFilter} onValueChange={(v) => setFrostFilter(v as FrostTolerance | 'all')}>
+            <SelectTrigger className="h-8 w-36 text-sm">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {FROST_FILTERS.map((f) => (
+                <SelectItem key={f.value} value={f.value}>{f.label}</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
         </div>
-        <div className="flex gap-1.5 flex-wrap">
+        <div className="flex flex-wrap gap-1.5">
           {CATEGORIES.map((c) => (
             <button
               key={c.value}
@@ -364,27 +437,6 @@ export function Crops() {
             </button>
           ))}
         </div>
-        <Select value={familyFilter} onValueChange={setFamilyFilter}>
-          <SelectTrigger className="h-8 w-44 text-sm">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">All Families</SelectItem>
-            {families.map((family) => (
-              <SelectItem key={family} value={family}>{family}</SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        <Select value={frostFilter} onValueChange={(v) => setFrostFilter(v as FrostTolerance | 'all')}>
-          <SelectTrigger className="h-8 w-36 text-sm">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {FROST_FILTERS.map((f) => (
-              <SelectItem key={f.value} value={f.value}>{f.label}</SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
       </div>
 
       <p className="text-xs text-muted-foreground">
@@ -400,7 +452,7 @@ export function Crops() {
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
           {filtered.map((c) => (
-            <CropCard key={c.id} crop={c} cropBySlug={cropBySlug} />
+            <CropCard key={c.id} crop={c} cropBySlug={cropBySlug} units={units} targetFarmId={targetFarmId} />
           ))}
         </div>
       )}

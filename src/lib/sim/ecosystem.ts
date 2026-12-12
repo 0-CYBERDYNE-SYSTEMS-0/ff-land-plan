@@ -10,7 +10,7 @@
 
 import type { Crop } from '@/types';
 import { uniform01 } from './rng';
-import { parseTargetCellKey } from '@/lib/growingTargets';
+import { growingTargetKey, parseTargetCellKey } from '@/lib/growingTargets';
 import type { CellState, NeighborContext } from './types';
 
 const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
@@ -179,7 +179,7 @@ export function buildNeighborCache(
     let local = key;
     if (key.includes('|')) {
       const parsed = parseTargetCellKey(key);
-      targetKey = parsed.target.kind === 'floor' ? 'floor' : `${parsed.target.growingSpaceId}:${parsed.target.levelId}`;
+      targetKey = growingTargetKey(parsed.target);
       local = parsed.localCellKey;
     }
     const p = parseCellKey(local);

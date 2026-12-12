@@ -5,7 +5,8 @@ import { useHashLocation } from 'wouter/use-hash-location';
 import { Toaster } from 'sonner';
 
 import { queryClient } from '@/lib/queryClient';
-import { ThemeProvider } from '@/hooks/useTheme';
+import { ThemeProvider, useTheme } from '@/hooks/useTheme';
+import { UnitsProvider } from '@/hooks/useUnits';
 import { AppShell } from '@/components/layout/AppShell';
 import { Dashboard } from '@/pages/Dashboard';
 import { FarmForm } from '@/pages/FarmForm';
@@ -17,21 +18,31 @@ import { Monitoring } from '@/pages/Monitoring';
 import { Crops } from '@/pages/Crops';
 import { NotFound } from '@/pages/NotFound';
 
+function ThemedToaster() {
+  const { theme } = useTheme();
+  return (
+    <Toaster
+      position="bottom-center"
+      theme={theme}
+      richColors
+      closeButton
+      toastOptions={{ duration: 3500 }}
+    />
+  );
+}
+
 export default function App() {
   return (
     <QueryClientProvider client={queryClient}>
       <ThemeProvider>
-        <Router hook={useHashLocation}>
-          <AppShell>
-            <Routes />
-          </AppShell>
-        </Router>
-        <Toaster
-          position="top-right"
-          richColors
-          closeButton
-          toastOptions={{ duration: 4000 }}
-        />
+        <UnitsProvider>
+          <Router hook={useHashLocation}>
+            <AppShell>
+              <Routes />
+            </AppShell>
+          </Router>
+          <ThemedToaster />
+        </UnitsProvider>
       </ThemeProvider>
     </QueryClientProvider>
   );

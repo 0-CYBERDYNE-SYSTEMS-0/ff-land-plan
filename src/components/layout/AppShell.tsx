@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { Menu, Moon, Sun } from 'lucide-react';
 
 import { useTheme } from '@/hooks/useTheme';
+import { useUnits } from '@/hooks/useUnits';
 import { getLastStorageFailure, type StorageFailureDetail, type StorageSavedDetail } from '@/lib/db';
 import { getStoreConflict, retryStorageWrite, storeRecovery } from '@/lib/store';
 import { Button } from '@/components/ui/button';
@@ -19,6 +20,7 @@ export function AppShell({ children }: AppShellProps) {
   const [failureDetailsOpen, setFailureDetailsOpen] = useState(false);
   const [retrying, setRetrying] = useState(false);
   const { theme, toggle } = useTheme();
+  const { units, toggleUnits } = useUnits();
 
   useEffect(() => {
     setStorageFailure(getLastStorageFailure());
@@ -102,9 +104,20 @@ export function AppShell({ children }: AppShellProps) {
             <Logo size={24} />
           </div>
           <span className="font-bold text-sm">FarmFriend</span>
-          <Button variant="ghost" size="icon" className="h-7 w-7 ml-auto" onClick={toggle}>
-            {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-          </Button>
+          <div className="ml-auto flex items-center gap-1">
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-7 px-2 text-xs"
+              onClick={toggleUnits}
+              aria-label="Toggle measurement units"
+            >
+              {units === 'imperial' ? 'ft · °F' : 'm · °C'}
+            </Button>
+            <Button variant="ghost" size="icon" className="h-7 w-7" onClick={toggle}>
+              {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+            </Button>
+          </div>
         </header>
         {storageFailure && (
           <div role="alert" className="flex items-start gap-3 border-b border-destructive/30 bg-destructive/10 px-4 py-2 text-sm text-destructive">
@@ -174,11 +187,13 @@ const PRIMARY_LINKS = [
 ] as const;
 
 const MOBILE_FARM_LINKS = (farmId: number) => [
-  { href: `/farms/${farmId}/map`, icon: Map, label: 'Plot Designer' },
+  { href: `/farms/${farmId}/map`, icon: Map, label: 'Design & 3D' },
   { href: `/farms/${farmId}/calendar`, icon: CalendarDays, label: 'Calendar' },
   { href: `/farms/${farmId}/weather`, icon: CloudSun, label: 'Weather' },
   { href: `/farms/${farmId}/simulations`, icon: FlaskConical, label: 'Simulations' },
-  { href: `/farms/${farmId}/monitoring`, icon: Activity, label: 'Monitoring' },
+  // Muted so regular home gardeners aren't drawn into the IoT/LoRa/NDVI
+  // screens before they add sensors (still fully reachable).
+  { href: `/farms/${farmId}/monitoring`, icon: Activity, label: 'Sensors (Optional)', muted: true },
 ];
 
 function SidebarMobile({ onNavigate }: { onNavigate: () => void }) {
@@ -216,13 +231,17 @@ function SidebarMobile({ onNavigate }: { onNavigate: () => void }) {
             </summary>
             {links.map((link) => {
               const active = location === link.href;
+              const muted = 'muted' in link && link.muted && !active;
               return (
                 <Link
                   key={link.href}
                   href={link.href}
                   onClick={onNavigate}
                   aria-current={active ? 'page' : undefined}
-                  className="flex items-center gap-2.5 mx-2 px-3 py-2 rounded-md text-sm text-muted-foreground hover:bg-muted"
+                  className={cn(
+                    'flex items-center gap-2.5 mx-2 px-3 py-2 rounded-md text-sm text-muted-foreground hover:bg-muted',
+                    muted && 'opacity-60 text-xs',
+                  )}
                 >
                   <link.icon className="w-4 h-4" />
                   {link.label}

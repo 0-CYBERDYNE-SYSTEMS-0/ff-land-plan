@@ -21,11 +21,13 @@ import {
 } from 'lucide-react';
 
 import type { PlanEditor } from '@/components/designer/usePlanEditor';
+import { useUnits } from '@/hooks/useUnits';
 import { createAchievementSystem } from '@/lib/achievements';
 import { apiFetch } from '@/lib/api';
 import { fetchClimateNormals } from '@/lib/climate';
 import { DEFAULT_BASELINE_TEMP_C, growthProgress, scenarioGrowthMod, stageForScale, SURFACE_PLANT_SCALE, type GrowthModCtx } from '@/lib/scenario-params';
 import { setInputMode } from '@/lib/inputArbiter';
+import { formatTemp } from '@/lib/units';
 import { makeCropFor, makeCropForCustom } from '@/creative/crops/map';
 import { parseKey, planCols, planRows } from '@/lib/plan';
 import { growingCellWorldPosition, growingTargetElevationM, growingTargetKey, parseTargetCellKey, planForTarget } from '@/lib/growingTargets';
@@ -724,6 +726,26 @@ const SURFACE_AMBIENT: Record<PlanSurface, number> = {
   warehouse: 0.72,
 };
 
+/** Ordered lighting presets: Morning · Noon · Golden Hour · Dusk · Night. */
+export const SUN_PRESETS = [0.28, 0.48, 0.80, 0.89, 0.05] as const;
+
+export function nextSunPreset(timeOfDay: number): number {
+  const matchedIndex = SUN_PRESETS.findIndex((t) => Math.abs(t - timeOfDay) < 0.02);
+  if (matchedIndex >= 0) {
+    return SUN_PRESETS[(matchedIndex + 1) % SUN_PRESETS.length]!;
+  }
+  let best: number = SUN_PRESETS[0];
+  let bestDist = Infinity;
+  for (const preset of SUN_PRESETS) {
+    const dist = ((preset - timeOfDay) % 1 + 1) % 1;
+    if (dist > 0.02 && dist < bestDist) {
+      bestDist = dist;
+      best = preset;
+    }
+  }
+  return best;
+}
+
 /** Display names for the tools that claim left-drag for painting in here;
  * used by the orbit hint chip so the gate never feels like a dead canvas. */
 const TOOL_LABELS: Record<string, string> = {
@@ -913,6 +935,8 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
   const lastTourProgressRef = useRef(0);
   const [weather, setWeather] = useState<WeatherCurrent | null>(null);
   const [weatherCached, setWeatherCached] = useState(false);
+  // User unit preference for the dock/drawer temperature formatting.
+  const { units } = useUnits();
   // State mirror of weatherRef.tempC so memoized growth rows recompute when
   // the live reading lands (refs alone don't trigger renders).
   const [ambientTempC, setAmbientTempC] = useState<number | null>(null);
@@ -923,6 +947,9 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
   // recompute when the DLI series lands (refs alone don't trigger renders).
   const [monthlyDli, setMonthlyDli] = useState<number[] | null>(null);
   const [showDebug, setShowDebug] = useState(() => readLaunchParams().get('ffdebug') === '1');
+  // The Perf HUD is a developer tool: the Debug button only renders when the
+  // HUD was requested (?ffdebug=1) or already opened — default UI hides it.
+  const debugLaunch = showDebug || readLaunchParams().get('ffdebug') === '1';
   const showDebugRef = useRef(showDebug); // mount-time value for the initial HUD state
   showDebugRef.current = showDebug;
   const [audioOn, setAudioOn] = useState(false);
@@ -1117,6 +1144,56 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
   };
 
   const achievements = useRef(createAchievementSystem());
+  const [achievementToast, setAchievementToast] = useState<string | null>(null);
+  // Demo-farm mount guard: the plan state present when this component first
+  // renders was not authored here, so its achievements must not toast. The
+  // scene-rebuild effect records the first planVersion it sees; only a later
+  // version (a user edit) or an explicit simulation action releases checks.
+  const initialPlanVersionRef = useRef<number | null>(null);
+  const hasUserActedRef = useRef(false);
+
+  // Call-site unlocks: check() is idempotent and returns the newly unlocked
+  // achievement (or null). Silent ids (time/rain/flight-based, frequently
+  // re-checked from the rAF loop) never setState. Toasts stay suppressed
+  // until the user acts (edit/simulation) — ambient mount-time unlocks are
+  // marked silently and never burst on demo-farm open.
+  const unlock = useCallback((id: string) => {
+    const a = achievements.current.check(id);
+    if (a && !a.silent && hasUserActedRef.current) setAchievementToast(`${a.icon} ${a.label} — ${a.description}`);
+  }, []);
+  const checkPlanAchievements = useCallback(() => {
+    const plan = editor.planRef.current;
+    if (!plan) return;
+    const cropById = cropByIdRef.current;
+    if (Object.keys(plan.planting).length > 0) {
+      unlock('first_plant');
+    }
+    const families = new Set<string>();
+    const uniqueCropIds = new Set<number>();
+    for (const cropId of Object.values(plan.planting)) {
+      uniqueCropIds.add(cropId);
+      const crop = cropById.get(cropId);
+      if (crop?.family) families.add(crop.family);
+    }
+    if (families.size >= 5) unlock('five_families');
+    if (uniqueCropIds.size >= 10) unlock('ten_crops');
+
+    const bedSlugs = new Set(['raised-bed', 'inground-bed']);
+    const bedCells = Object.entries(plan.ground).filter(([, s]) => bedSlugs.has(s));
+    const plantedCells = Object.keys(plan.planting).length;
+    if (bedCells.length > 0 && plantedCells >= bedCells.length * 0.5) {
+      unlock('half_beds');
+    }
+    if (bedCells.length > 0 && plantedCells >= bedCells.length) {
+      unlock('full_beds');
+    }
+    for (const [, slug] of Object.entries(plan.ground)) {
+      if (slug === 'pond') unlock('water_feature');
+      if (slug === 'beehive') unlock('beehive');
+      if (slug === 'chicken-coop') unlock('chickens');
+      if (slug === 'greenhouse') unlock('greenhouse');
+    }
+  }, []);
   const flightTime = useRef(0);
   const hoverTargetRef = useRef(editor.activeTarget);
   const hoverTargetLabelRef = useRef(editor.activeTargetLabel);
@@ -1377,7 +1454,7 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
     // Living atmosphere: countryside valley + trees (open/glazed), volumetric
     // LED light shafts + floor pools (sealed interiors), dusk lanterns, particles
     const initCeilingM = shellInteriorHeightM(plan, shellRef.current, editor.archetype, editor.environment) ?? 3.2;
-    atmosphereRef.current = buildAtmosphere(plan, engine.scene, initCeilingM);
+    atmosphereRef.current = buildAtmosphere(plan, engine.scene, initCeilingM, editor.surface);
 
     // Growth FX
     growthFXRef.current = createGrowthFX(engine.scene);
@@ -1497,13 +1574,16 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
         timeRef.current = (timeRef.current + dt * 0.02) % 1;
       }
 
+      const surface = surfaceRef.current;
+      const sealedInterior = SEALED_INTERIOR_SURFACES.has(surface);
+
       // Sky — use ref value for rAF, sync to state periodically. Under an
       // active sim run the env bridge also dims the sun/ambient with the run
       // day's cloud cover; the live path passes 0 (byte-identical behavior).
       // The bridged WeatherCurrent is cached day-keyed in runWeatherRef —
       // recomputing it here would allocate a fresh object every frame.
       const runWeather = runWeatherRef.current;
-      sky.update(timeRef.current, runWeather ? runWeather.cloudCover / 100 : 0);
+      sky.update(timeRef.current, runWeather ? runWeather.cloudCover / 100 : 0, sealedInterior);
       // DEV-only env-bridge probe (?ffdebug=1): machine-assertable DOM text so
       // headless gates can prove WHICH weather the world is rendering with.
       if (import.meta.env.DEV && (visDemo !== null || showDebugRef.current)) {
@@ -1517,8 +1597,6 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
           ? `ff-env-bridge ${runWeather.weatherDesc} c=${runWeather.cloudCover.toFixed(0)} h=${runWeather.humidity} w=${runWeather.windSpeedKmh.toFixed(1)}${stats ? ` ff-viscells n=${stats.n} wLo=${stats.wLo.toFixed(2)} wHi=${stats.wHi.toFixed(2)} mLo=${stats.mLo.toFixed(2)} mHi=${stats.mHi.toFixed(2)}` : ''}${padTxt}`
           : `ff-env-bridge off (live)${stats ? ` ff-viscells n=${stats.n} wLo=${stats.wLo.toFixed(2)} wHi=${stats.wHi.toFixed(2)} mLo=${stats.mLo.toFixed(2)} mHi=${stats.mHi.toFixed(2)}` : ''}${padTxt}`;
       }
-      const surface = surfaceRef.current;
-      const sealedInterior = SEALED_INTERIOR_SURFACES.has(surface);
 
       // Sealed opaque shells (tent / indoor / warehouse) render against a clean
       // architectural slate studio backdrop instead of letting outdoor clouds
@@ -1943,7 +2021,7 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
     if (dressingRef.current) disposeDressing(dressingRef.current);
     dressingRef.current = buildDressing(plan, engine.scene);
     if (atmosphereRef.current) atmosphereRef.current.dispose();
-    atmosphereRef.current = buildAtmosphere(plan, engine.scene, interiorHeightM ?? 3.2);
+    atmosphereRef.current = buildAtmosphere(plan, engine.scene, interiorHeightM ?? 3.2, editor.surface);
 
     // Ghosts
     disposeGhostPlants(undoGhostsRef.current);
@@ -1978,36 +2056,19 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
       unlock('tour_complete');
     });
 
-    // Check achievements based on plan
-    if (Object.keys(plan.planting).length > 0) {
-      unlock('first_plant');
+    // Check achievements based on plan — but never on the mount/plan-load
+    // pass itself (demo farm open must not toast achievements it did not
+    // earn): release only after a user edit (planVersion beyond the first
+    // seen value) or an explicit simulation action (hasUserActedRef).
+    if (initialPlanVersionRef.current === null) {
+      initialPlanVersionRef.current = editor.planVersion;
+    } else if (editor.planVersion > initialPlanVersionRef.current) {
+      hasUserActedRef.current = true;
     }
-    const families = new Set<string>();
-    let uniqueCropIds = new Set<number>();
-    for (const cropId of Object.values(plan.planting)) {
-      uniqueCropIds.add(cropId);
-      const crop = cropById.get(cropId);
-      if (crop?.family) families.add(crop.family);
+    if (hasUserActedRef.current) {
+      checkPlanAchievements();
     }
-    if (families.size >= 5) unlock('five_families');
-    if (uniqueCropIds.size >= 10) unlock('ten_crops');
-
-    const bedSlugs = new Set(['raised-bed', 'inground-bed']);
-    const bedCells = Object.entries(plan.ground).filter(([, s]) => bedSlugs.has(s));
-    const plantedCells = Object.keys(plan.planting).length;
-    if (bedCells.length > 0 && plantedCells >= bedCells.length * 0.5) {
-      unlock('half_beds');
-    }
-    if (bedCells.length > 0 && plantedCells >= bedCells.length) {
-      unlock('full_beds');
-    }
-    for (const [, slug] of Object.entries(plan.ground)) {
-      if (slug === 'pond') unlock('water_feature');
-      if (slug === 'beehive') unlock('beehive');
-      if (slug === 'chicken-coop') unlock('chickens');
-      if (slug === 'greenhouse') unlock('greenhouse');
-    }
-  }, [editor.planVersion, editor.cropById, showHistory]);
+  }, [editor.planVersion, editor.cropById, showHistory, checkPlanAchievements]);
 
   // Scrub month 1..12 — memo-friendly integer derived where scrubDate is
   // already a dep; feeds the DLI lookup at every growth-ctx construction.
@@ -2346,20 +2407,26 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
   }, [runActive, runDayIndex, sceneReady, editor.planVersion]);
 
   // A run activating (e.g. opened from the Simulations page) surfaces the
-  // RunInspector transport so the run is visibly controllable.
+  // RunInspector transport so the run is visibly controllable. Starting a
+  // simulation is a user action: release the mount-time achievement
+  // suppression and re-check the plan-based achievements so pending ones
+  // toast now instead of never (they were skipped on the load pass).
   useEffect(() => {
     if (runActive) {
+      hasUserActedRef.current = true;
+      checkPlanAchievements();
       setDrawerOpen(true);
       unlock('first_run');
     }
-  }, [runActive]);
+  }, [runActive, checkPlanAchievements, unlock]);
 
-  // Check rain/snow achievement
+  // Check rain/snow achievement (user-acted gate: a demo farm opening in the
+  // rain must not toast on load; a later refetch after the user acts can)
   useEffect(() => {
-    if (!weather) return;
+    if (!hasUserActedRef.current || !weather) return;
     if (weather.precipMm > 0 && weather.tempC > 2) unlock('rain_day');
     if (weather.precipMm > 0 && weather.tempC <= 2) unlock('snow_day');
-  }, [weather]);
+  }, [weather, unlock]);
 
   // Navigation controls hint: a self-dismissing 5 s card whenever fly or walk
   // engages (Exit/Escape clears it immediately via the navMode flip).
@@ -2578,16 +2645,6 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
       }));
   }, [runActive, runRecord?.id, compareRuns]);
 
-  const [achievementToast, setAchievementToast] = useState<string | null>(null);
-
-  // Call-site unlocks: check() is idempotent and returns the newly unlocked
-  // achievement (or null). Silent ids (time/rain/flight-based, frequently
-  // re-checked from the rAF loop) never setState.
-  const unlock = useCallback((id: string) => {
-    const a = achievements.current.check(id);
-    if (a && !a.silent) setAchievementToast(`${a.icon} ${a.label} — ${a.description}`);
-  }, []);
-
   // Auto-dismiss the toast; the cleanup guards an unmount mid-toast.
   useEffect(() => {
     if (!achievementToast) return;
@@ -2640,9 +2697,7 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
   // shadows, golden-hour twilight, and starry night sky in a single click.
   const cycleSunPreset = () => {
     setAutoTime(false);
-    const presets = [0.28, 0.48, 0.80, 0.89, 0.05];
-    const next = presets.find((t) => t > timeOfDay + 0.04) ?? presets[0]!;
-    setTimeOfDay(next);
+    setTimeOfDay((current) => nextSunPreset(current));
   };
   const SunMoodIcon = timeOfDay < 0.18 || timeOfDay > 0.93
     ? Moon
@@ -2668,7 +2723,7 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
        * tell the user how to get rotation back instead of leaving the drag
        * feeling dead. Suppressed while a tour owns the top-center strip. */}
       {editor.tool !== 'select' && !tourActive && (
-        <div className="pointer-events-none absolute left-1/2 top-3 -translate-x-1/2 rounded-full border border-border/60 bg-background/85 px-3.5 py-1.5 text-xs text-muted-foreground shadow-md backdrop-blur-md">
+        <div className="pointer-events-none absolute left-1/2 top-14 -translate-x-1/2 rounded-full border border-border/60 bg-background/85 px-3.5 py-1.5 text-xs text-muted-foreground shadow-md backdrop-blur-md">
           <span className="font-medium text-foreground">{TOOL_LABELS[editor.tool] ?? editor.tool}</span>
           {' '}active — drag paints · Right-drag to orbit · Press{' '}
           <kbd className="rounded border border-border bg-muted px-1 font-mono text-[10px]">V</kbd>
@@ -2741,20 +2796,22 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
         >
           {audioOn ? <Volume2 className="h-3.5 w-3.5" /> : <VolumeX className="h-3.5 w-3.5" />}
         </button>
-        <button
-          type="button"
-          onClick={() => {
-            setShowDebug(!showDebug);
-            if (perfHUDRef.current) perfHUDRef.current.visible = !showDebug;
-          }}
-          aria-pressed={showDebug}
-          title="Performance HUD"
-          aria-label="Debug"
-          className={`pointer-events-auto flex items-center gap-1 rounded-md px-2 py-1.5 text-xs font-medium transition-colors ${showDebug ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground'}`}
-        >
-          <Activity className="h-3.5 w-3.5" />
-          <span className="hidden lg:inline">Debug</span>
-        </button>
+        {(showDebug || debugLaunch) && (
+          <button
+            type="button"
+            onClick={() => {
+              setShowDebug(!showDebug);
+              if (perfHUDRef.current) perfHUDRef.current.visible = !showDebug;
+            }}
+            aria-pressed={showDebug}
+            title="Performance HUD"
+            aria-label="Debug"
+            className={`pointer-events-auto flex items-center gap-1 rounded-md px-2 py-1.5 text-xs font-medium transition-colors ${showDebug ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground'}`}
+          >
+            <Activity className="h-3.5 w-3.5" />
+            <span className="hidden lg:inline">Debug</span>
+          </button>
+        )}
       </div>
 
       {/* Bottom dock — unified frosted-glass control bar */}
@@ -2769,7 +2826,9 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
           <span className="whitespace-nowrap tabular-nums">
             {new Date(`${displayDate}T00:00:00`).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}
             {seasonDay !== null && !runActive && <> · Day {Math.min(seasonDay, 365)}</>}
-            {!runActive && weather && <> · {Math.round(weather.tempC)}°C</>}
+            {!runActive && weather && (
+              <> · {editor.surface !== 'outdoor' ? `Sheltered · ${formatTemp(weather.tempC, units, 0)} out` : formatTemp(weather.tempC, units, 0)}</>
+            )}
             {runActive && <> · Day {Math.min(runDayIndex, runRecord?.envSeries.length ?? 0)}</>}
           </span>
           {weatherCached && (
@@ -2788,6 +2847,7 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
             disabled={runReplayUnavailable}
             onClick={() => {
               if (runReplayUnavailable) return;
+              hasUserActedRef.current = true; // starting/pausing a simulation releases mount-time achievement suppression
               if (runActive) {
                 if (runPlaying) simRunRef.current?.pause();
                 else simRunRef.current?.play();
@@ -2840,7 +2900,7 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
             }}
             aria-pressed={navMode === 'fly'}
             title="WASD fly-over camera, confined to this world (Escape exits)"
-            className={`flex items-center gap-1 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors ${navMode === 'fly' ? 'bg-destructive text-destructive-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground'}`}
+            className={`hidden md:flex items-center gap-1 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors ${navMode === 'fly' ? 'bg-destructive text-destructive-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground'}`}
           >
             <Plane className="h-3.5 w-3.5" />
             <span>{navMode === 'fly' ? 'Exit Flight' : 'Fly'}</span>
@@ -2856,7 +2916,7 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
             }}
             aria-pressed={navMode === 'walk'}
             title="Eye-height interior walk — W/S/A/D, mouse look (Escape exits)"
-            className={`flex items-center gap-1 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors ${navMode === 'walk' ? 'bg-destructive text-destructive-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground'}`}
+            className={`hidden md:flex items-center gap-1 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors ${navMode === 'walk' ? 'bg-destructive text-destructive-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground'}`}
           >
             <Footprints className="h-3.5 w-3.5" />
             <span>{navMode === 'walk' ? 'Exit Walk' : 'Walk'}</span>
@@ -2880,7 +2940,7 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
             className="flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
           >
             <SlidersHorizontal className="h-3.5 w-3.5" />
-            <span>Sim</span>
+            <span>Controls</span>
           </button>
         </div>
       </div>
@@ -2914,6 +2974,20 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
         autoTime={autoTime}
         onAutoTime={setAutoTime}
         playing={runActive ? runPlaying : playing}
+        onTogglePlay={
+          runReplayUnavailable
+            ? undefined
+            : () => {
+                if (runActive) {
+                  if (runPlaying) simRunRef.current?.pause();
+                  else simRunRef.current?.play();
+                } else {
+                  hasUserActedRef.current = true;
+                  setPlaying((p) => !p);
+                }
+              }
+        }
+        todayEnv={todayEnv ?? undefined}
         simSpeed={simSpeed}
         onSimSpeed={setSimSpeed}
         scenario={scenario}
@@ -2982,9 +3056,9 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
         </div>
       )}
 
-      {/* Achievement toast */}
+      {/* Achievement toast — below the top bar, clear of the top-left HUD pill */}
       {achievementToast && (
-        <div className="pointer-events-none absolute top-8 left-1/2 -translate-x-1/2">
+        <div className="pointer-events-none absolute top-14 right-3">
           <div className="ff-toast-in rounded-lg bg-background/95 px-4 py-2 text-sm font-medium shadow-lg border border-border">
             {achievementToast}
           </div>

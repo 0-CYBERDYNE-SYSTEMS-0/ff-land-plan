@@ -45,8 +45,11 @@ export interface Sky {
   state: SkyState;
   /** Tightly fit the sun's orthographic shadow frustum to the active plot footprint. */
   fitShadowToPlot: (widthM: number, heightM: number) => void;
-  /** cloudCover01 (0..1) dims the sun/ambient like an overcast sky. */
-  update: (timeOfDay: number, cloudCover01?: number) => void;
+  /** cloudCover01 (0..1) dims the sun/ambient like an overcast sky. `sealed`
+   * (tent/indoor/warehouse) kills every outdoor sky signal: sun disc + halo,
+   * horizon band, stars and the directional lights that would otherwise leak
+   * through the shell roof — interiors are lit by ambient/hemi + fixtures. */
+  update: (timeOfDay: number, cloudCover01?: number, sealed?: boolean) => void;
   dispose: () => void;
 }
 
@@ -68,6 +71,7 @@ const fragmentShader = /* glsl */ `
   uniform float uSunSize;
   uniform float uSunGlow;
   uniform float uNightWeight;
+  uniform float uSealed;
   varying vec3 vWorldPosition;
 
   float hash21(vec2 p) {
@@ -94,6 +98,8 @@ const fragmentShader = /* glsl */ `
     // Soft horizon glow concentrated around sun azimuth at dawn/dusk
     float horizonBand = exp(-abs(dir.y) * 7.0) * pow(max(dot(normalize(vec3(dir.x, 0.0, dir.z)), normalize(vec3(sunDir.x, 0.0, sunDir.z))), 0.0), 3.0);
     vec3 sunContribution = (sunDisc * 1.4 + sunHalo + horizonBand * 0.22 * (1.0 - smoothstep(0.05, 0.55, sunDir.y))) * uSunColor * sunVis;
+    // Sealed interiors never see the outdoor sun, its halo, or the horizon band.
+    sunContribution *= (1.0 - uSealed);
 
     // Subtle procedural starfield in the upper dome during night
     vec3 stars = vec3(0.0);
@@ -101,7 +107,7 @@ const fragmentShader = /* glsl */ `
       vec2 grid = floor(dir.xz / (dir.y + 0.18) * 68.0);
       float h = hash21(grid);
       if (h > 0.993) {
-        float bright = smoothstep(0.993, 1.0, h) * smoothstep(0.04, 0.35, dir.y) * uNightWeight;
+        float bright = smoothstep(0.993, 1.0, h) * smoothstep(0.04, 0.35, dir.y) * uNightWeight * (1.0 - uSealed);
         stars = vec3(0.86, 0.92, 1.0) * bright * 0.95;
       }
     }
@@ -189,6 +195,7 @@ export function createSky(scene: THREE.Scene, opts?: { shadowMapSize?: number })
       uSunSize: { value: 0.996 },
       uSunGlow: { value: 18.0 },
       uNightWeight: { value: 0.0 },
+      uSealed: { value: 0.0 },
     },
     side: THREE.BackSide,
     depthWrite: false,
@@ -253,7 +260,7 @@ export function createSky(scene: THREE.Scene, opts?: { shadowMapSize?: number })
     cam.updateProjectionMatrix();
   }
 
-  function update(timeOfDay: number, cloudCover01 = 0) {
+  function update(timeOfDay: number, cloudCover01 = 0, sealed = false) {
     const t = Math.max(0, Math.min(1, timeOfDay));
 
     // Warped clock: sun elevation follows sin(u·π) so the daylight window is
@@ -295,6 +302,7 @@ export function createSky(scene: THREE.Scene, opts?: { shadowMapSize?: number })
     material.uniforms.uSunColor!.value.copy(scratch.sun);
     material.uniforms.uSunDirection!.value.copy(scratch.sunDir);
     material.uniforms.uNightWeight!.value = wNight * (1 - cloudCover01 * 0.85);
+    material.uniforms.uSealed!.value = sealed ? 1 : 0;
 
     // Crisp sun intensity balanced with ACES Filmic + Hemisphere bounce
     const sunI = Math.max(1.38 * dayF, 0.36 * glow * glow) * (1 - 0.55 * cloudCover01);
@@ -304,8 +312,10 @@ export function createSky(scene: THREE.Scene, opts?: { shadowMapSize?: number })
 
     sunLight.position.copy(scratch.sunDir).multiplyScalar(SUN_DISTANCE);
     sunLight.color.copy(scratch.sun);
-    sunLight.intensity = sunI;
-    moonLight.intensity = moonI;
+    // A sealed roof must not glow with leaked directional sunlight or moonlight:
+    // zero both so interiors read as lit by ambient/hemisphere + fixtures only.
+    sunLight.intensity = sealed ? 0 : sunI;
+    moonLight.intensity = sealed ? 0 : moonI;
 
     state.timeOfDay = t;
     state.sunDirection.copy(scratch.sunDir);
@@ -315,10 +325,10 @@ export function createSky(scene: THREE.Scene, opts?: { shadowMapSize?: number })
     state.hemiSkyColor.copy(scratch.horizon);
     state.hemiGroundColor.copy(scratch.hemiGround);
     state.cloudColor.copy(scratch.cloud);
-    state.sunIntensity = sunI;
+    state.sunIntensity = sealed ? 0 : sunI;
     state.ambientIntensity = ambientI;
     state.hemiIntensity = hemiI;
-    state.moonIntensity = moonI;
+    state.moonIntensity = sealed ? 0 : moonI;
   }
 
   update(0.5);

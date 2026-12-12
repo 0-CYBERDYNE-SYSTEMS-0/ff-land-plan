@@ -88,7 +88,7 @@ export const seedFarms: Farm[] = [
   {
     id: 8,
     name: 'High Tunnel Tomatoes',
-    description: 'A 10×8 m passive poly high tunnel: trellised tomatoes and peppers in ground soil',
+    description: 'A 30×16 m passive poly high tunnel: trellised tomatoes and peppers in ground soil',
     lat: 45.5281,
     lng: -122.6815,
     areHa: 0.008,
@@ -98,7 +98,7 @@ export const seedFarms: Farm[] = [
   {
     id: 9,
     name: 'Vertical Greens Warehouse',
-    description: 'A sealed 12×10 m vertical-farm hall of glowing rack rows — lettuce and basil year-round',
+    description: 'A sealed 36×20 m vertical-farm hall of glowing rack rows — lettuce and basil year-round',
     lat: 45.5521,
     lng: -122.6201,
     areHa: 0.012,

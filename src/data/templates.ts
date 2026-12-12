@@ -124,6 +124,12 @@ function block(cropName: string, x0: number, y0: number, x1: number, y1: number)
   return out;
 }
 
+function spacedColumn(cropName: string, x: number, y0: number, y1: number, step = 2): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (let y = y0; y <= y1; y += step) out[`${x},${y}`] = cropName;
+  return out;
+}
+
 const warehouseRacks = [
   rackTemplateSpace('rack-west-1', 'West rack 1', 5, 2, 18, 3),
   rackTemplateSpace('rack-east-1', 'East rack 1', 28, 2, 45, 3),
@@ -218,8 +224,9 @@ export const templates: GardenTemplate[] = [
     },
     planting: {
       ...row('Onion', 0, 0, 2),
-      '5,2': 'Tomato',
-      ...row('Cilantro', 0, 3, 2),
+      // A 3 × 3 tomato block yields one full plant (50 × 90 cm spacing).
+      ...block('Tomato', 3, 1, 5, 3),
+      ...row('Cilantro', 0, 4, 2),
       '7,0': 'Pole Bean', '7,1': 'Pole Bean', '7,2': 'Pole Bean',
     },
   },
@@ -233,30 +240,48 @@ export const templates: GardenTemplate[] = [
       ...bed('path-woodchip', 0, 2, 11, 2),
     },
     planting: {
-      '0,0': 'Marigold', '3,0': 'Borage', '6,0': 'Marigold', '9,0': 'Borage',
-      '1,1': 'Chives', '4,1': 'Dill', '7,1': 'Oregano', '10,1': 'Thyme',
+      // Every flower/herb keeps at least one full plant's spacing area:
+      // borage (30 × 45 cm) needs 3 cells, oregano/thyme (25 × 30 cm) need 2.
+      '0,0': 'Marigold',
+      '2,0': 'Borage', '4,0': 'Borage', '6,0': 'Borage',
+      '1,1': 'Chives', '4,1': 'Dill',
+      '7,1': 'Oregano', '9,1': 'Oregano',
+      '10,1': 'Thyme', '11,1': 'Thyme',
     },
   },
   {
     id: 'four-bed-rotation',
     name: 'Four-Bed Rotation',
-    description: 'Four raised beds rotate families — legumes, brassicas, roots, fruiting — with paths and a bean trellis.',
+    description: 'Four 1.25 × 2.5 m raised beds rotate families — legumes, brassicas, roots, fruiting — with gravel paths and a bean trellis.',
     archetypes: ['open-field', 'garden-beds'],
+    widthM: 8,
+    heightM: 6,
     ground: {
-      ...bed('raised-bed', 0, 0, 1, 2),
-      ...bed('raised-bed', 5, 0, 7, 2),
-      ...bed('raised-bed', 10, 0, 12, 2),
-      ...bed('raised-bed', 15, 0, 17, 2),
-      ...bed('path-gravel', 3, 0, 4, 2),
-      ...bed('path-gravel', 8, 0, 9, 2),
-      ...bed('path-gravel', 13, 0, 14, 2),
-      '2,0': 'trellis', '2,1': 'trellis', '2,2': 'trellis',
+      ...bed('raised-bed', 0, 0, 4, 9),
+      ...bed('raised-bed', 8, 0, 12, 9),
+      ...bed('raised-bed', 16, 0, 20, 9),
+      ...bed('raised-bed', 24, 0, 28, 9),
+      ...bed('path-gravel', 5, 0, 7, 9),
+      ...bed('path-gravel', 13, 0, 15, 9),
+      ...bed('path-gravel', 21, 0, 23, 9),
     },
     planting: {
-      '0,0': 'Pea', '0,2': 'Bush Bean', '2,0': 'Pole Bean', '2,1': 'Pole Bean', '2,2': 'Pole Bean',
-      '5,0': 'Kale', '7,0': 'Broccoli', '6,2': 'Cabbage',
-      '10,0': 'Carrot', '12,0': 'Beet', '11,2': 'Radish',
-      '16,0': 'Tomato', '16,2': 'Pepper',
+      // Legumes: pole-bean trellis on the outside edge, peas and bush beans inside.
+      ...block('Pole Bean', 0, 0, 0, 9),
+      ...block('Pea', 1, 0, 2, 4),
+      ...block('Bush Bean', 1, 5, 2, 9),
+      // Brassicas on spaced columns keep every plant at least one spacing area.
+      ...spacedColumn('Kale', 8, 0, 8),
+      ...spacedColumn('Broccoli', 10, 0, 8),
+      ...spacedColumn('Cabbage', 12, 0, 8),
+      // Fruiting: tomato needs ≥8 cells, pepper ≥5; both sit clear of the cabbage edge.
+      ...spacedColumn('Tomato', 17, 0, 8),
+      ...spacedColumn('Tomato', 19, 0, 6),
+      ...spacedColumn('Pepper', 20, 0, 8),
+      // Roots tolerate dense blocks.
+      ...block('Carrot', 24, 0, 26, 2),
+      ...block('Beet', 24, 4, 26, 6),
+      ...block('Radish', 24, 8, 26, 9),
     },
   },
   {
@@ -272,8 +297,16 @@ export const templates: GardenTemplate[] = [
       ...row('Pole Bean', 2, 4, 21),
       ...row('Pole Bean', 2, 12, 21),
       ...row('Pole Bean', 2, 20, 21),
-      '2,7': 'Pumpkin', '6,7': 'Pumpkin', '10,7': 'Pumpkin', '14,7': 'Pumpkin', '18,7': 'Pumpkin',
-      '2,15': 'Pumpkin', '6,15': 'Pumpkin', '10,15': 'Pumpkin', '14,15': 'Pumpkin', '18,15': 'Pumpkin',
+      ...block('Pumpkin', 2, 7, 3, 8),
+      ...block('Pumpkin', 6, 7, 7, 8),
+      ...block('Pumpkin', 10, 7, 11, 8),
+      ...block('Pumpkin', 14, 7, 15, 8),
+      ...block('Pumpkin', 18, 7, 19, 8),
+      ...block('Pumpkin', 2, 15, 3, 16),
+      ...block('Pumpkin', 6, 15, 7, 16),
+      ...block('Pumpkin', 10, 15, 11, 16),
+      ...block('Pumpkin', 14, 15, 15, 16),
+      ...block('Pumpkin', 18, 15, 19, 16),
     },
     plantedAtDaysAgo: { 'Sweet Corn': 40, 'Pole Bean': 30, 'Pumpkin': 15 },
   },

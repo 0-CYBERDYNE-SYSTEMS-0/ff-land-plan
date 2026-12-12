@@ -1,8 +1,10 @@
 import { Link, useLocation } from 'wouter';
-import { LayoutDashboard, Leaf, Plus, Sprout, Sun, Moon } from 'lucide-react';
+import { ChevronRight, LayoutDashboard, Leaf, Plus, Sun, Moon } from 'lucide-react';
 
 import { useTheme } from '@/hooks/useTheme';
 import { useFarms } from '@/hooks/useFarms';
+import { useUnits } from '@/hooks/useUnits';
+import type { Farm } from '@/types';
 import { Button } from '@/components/ui/button';
 import { Logo } from './Logo';
 import { FarmNav } from './FarmNav';
@@ -13,10 +15,43 @@ const PRIMARY_LINKS = [
   { href: '/crops', icon: Leaf, label: 'Crop Library' },
 ] as const;
 
+// Seeded showcase farms ship with fixed ids 1..9 (src/data/seed.ts); anything
+// else belongs to the user.
+const isDemoFarm = (farm: Farm) => farm.id <= 9;
+
 export function Sidebar() {
   const { theme, toggle } = useTheme();
+  const { units, toggleUnits } = useUnits();
   const [location] = useLocation();
   const { data: farms = [] } = useFarms();
+
+  const userFarms = farms.filter((farm) => !isDemoFarm(farm));
+  const demoFarms = farms.filter(isDemoFarm);
+  const hasUserGardens = userFarms.length > 0;
+
+  const farmSection = (list: Farm[], heading: string, collapsible: boolean) => {
+    const items = (
+      <>
+        {list.map((farm) => (
+          <FarmNav key={farm.id} farm={farm} />
+        ))}
+      </>
+    );
+    if (!collapsible) {
+      // The primary section's heading already renders in the top bar beside
+      // the + button — just render the farms.
+      return items;
+    }
+    return (
+      <details className="group mt-1">
+        <summary className="mx-2 px-3 py-1.5 flex items-center justify-between gap-2 rounded-md text-xs font-semibold text-muted-foreground uppercase tracking-wider cursor-pointer hover:bg-muted list-none [&::-webkit-details-marker]:hidden">
+          {heading}
+          <ChevronRight className="w-3 h-3 flex-shrink-0 opacity-60 transition-transform group-open:rotate-90" />
+        </summary>
+        {items}
+      </details>
+    );
+  };
 
   return (
     <aside className="hidden lg:flex flex-col w-64 border-r border-border bg-card flex-shrink-0">
@@ -27,10 +62,6 @@ export function Sidebar() {
         <div>
           <div className="font-bold text-sm leading-tight">FarmFriend</div>
           <div className="text-xs text-muted-foreground">Farm planner and simulator</div>
-        </div>
-        <div className="ml-auto flex items-center gap-1">
-          <span className="live-pulse w-2 h-2 rounded-full bg-primary block" />
-          <span className="text-xs text-muted-foreground">Live</span>
         </div>
       </div>
 
@@ -58,7 +89,9 @@ export function Sidebar() {
         <div className="mx-2 my-2 border-t border-border" />
 
         <div className="px-3 py-1.5 flex items-center justify-between">
-          <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">My Farms</span>
+          <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
+            {hasUserGardens ? 'My Gardens' : 'Gardens & Examples'}
+          </span>
           <Link href="/farms/new">
             <Button variant="ghost" size="icon" className="h-6 w-6" data-testid="btn-new-farm">
               <Plus className="w-3.5 h-3.5" />
@@ -68,21 +101,36 @@ export function Sidebar() {
 
         {farms.length === 0 && (
           <div className="mx-2 px-3 py-3 rounded-md border border-dashed border-border text-xs text-muted-foreground text-center">
-            No farms yet.
+            No gardens yet.
             <br />
             Click + to add one.
           </div>
         )}
 
-        {farms.map((farm) => (
-          <FarmNav key={farm.id} farm={farm} />
-        ))}
+        {hasUserGardens && farmSection(userFarms, 'My Gardens', false)}
+        {hasUserGardens && demoFarms.length > 0 && farmSection(demoFarms, 'Examples', true)}
+        {!hasUserGardens && farmSection(farms, 'Gardens & Examples', false)}
       </nav>
 
       <div className="border-t border-border px-4 py-3 flex items-center gap-2">
-        <Sprout className="w-4 h-4 text-primary" />
-        <span className="text-xs text-muted-foreground flex-1">v1.0 MVP</span>
-        <Button variant="ghost" size="icon" className="h-7 w-7" onClick={toggle} data-testid="btn-theme-toggle">
+        <Button
+          variant="ghost"
+          size="sm"
+          className="h-7 px-2 text-xs"
+          onClick={toggleUnits}
+          data-testid="btn-units-toggle"
+          aria-label="Toggle measurement units"
+          title="Toggle units (m/°C ↔ ft/°F)"
+        >
+          {units === 'imperial' ? 'ft · °F' : 'm · °C'}
+        </Button>
+        <Button
+          variant="ghost"
+          size="icon"
+          className="h-7 w-7 ml-auto"
+          onClick={toggle}
+          data-testid="btn-theme-toggle"
+        >
           {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
         </Button>
       </div>

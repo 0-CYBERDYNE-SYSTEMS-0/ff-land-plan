@@ -7,6 +7,8 @@ import { yieldMassUnit } from '@/lib/sim';
 import type { ApplyInterventionResult, CellDiagnosticRow, SimRunTimeline } from '@/hooks/useSimRun';
 import type { RunModelSupport } from '@/lib/sim/model-inputs';
 import { cn } from '@/lib/utils';
+import { formatRain, formatTemp } from '@/lib/units';
+import { useUnits } from '@/hooks/useUnits';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Slider } from '@/components/ui/slider';
 
@@ -301,6 +303,13 @@ export interface SimDrawerProps {
    * the whole Interventions section renders only when set. Returns the
    * controller's verdict so the form can flash a confirmation or reason. */
   onAddIntervention?: (iv: Intervention) => ApplyInterventionResult;
+  /** Live Play/Pause transport for NON-run mode (World3D's dock state).
+   * Optional: when absent the in-drawer toggle simply does not render, so
+   * existing callers and the static tests need no changes. */
+  onTogglePlay?: () => void;
+  /** The run's daily environment — readable weather row in Today's
+   * environment (run mode; World3D passes runDayEnv's result). */
+  todayEnv?: DailyEnvironment;
   // --- Compare block (spec §3.5 Phase 4, presentational) ---
   /** Other runs of the same farm offered as ghost candidates (the active
    * primary already filtered out by World3D). */
@@ -380,6 +389,7 @@ export function SimDrawer({
   onTimeOfDay,
   autoTime,
   onAutoTime,
+  playing,
   simSpeed,
   onSimSpeed,
   scenario,
@@ -414,12 +424,16 @@ export function SimDrawer({
   onCalculateEnsemble,
   onCancelEnsemble,
   onAddIntervention,
+  onTogglePlay,
+  todayEnv,
   compareRuns,
   ghostLabel,
   ghostCapped,
   onLoadGhost,
   onClearGhost,
 }: SimDrawerProps) {
+  const { units } = useUnits();
+
   const handleTimeOfDay = ([v]: number[]) => {
     onTimeOfDay(v);
     onAutoTime(false);
@@ -436,6 +450,11 @@ export function SimDrawer({
     (e) => e.kind === 'stress-onset' || e.kind === 'harvest-ready',
   );
   const assimilationEvents = (runTimeline?.events ?? []).filter((event) => event.kind === 'assimilated');
+  // With a single growing target (outdoor floor is the common case) the
+  // target label adds nothing to every row — strip the " · Floor" suffix.
+  const singleTarget =
+    cropProgress.length > 0 &&
+    cropProgress.every((row) => (row.targetKey ?? 'floor') === (cropProgress[0]?.targetKey ?? 'floor'));
 
   // Intervention form season bounds: in run mode `scrubDate` IS the current
   // sim date (World3D passes runDateISO), so the season starts dayIndex days
@@ -456,7 +475,7 @@ export function SimDrawer({
     <>
       {open && (
         <div
-          className="absolute inset-0 z-[140] bg-black/20"
+          className="absolute inset-x-0 top-0 bottom-16 z-[140] bg-black/20"
           onClick={onClose}
           aria-hidden="true"
         />
@@ -466,7 +485,7 @@ export function SimDrawer({
         aria-label="Simulation controls"
         aria-hidden={!open}
         className={cn(
-          'absolute inset-y-0 right-0 z-[150] flex w-[320px] max-w-[85%] flex-col border-l border-border bg-background/95 shadow-lg backdrop-blur-sm transition-transform duration-200',
+          'absolute inset-y-0 right-0 z-[150] flex w-72 sm:w-80 max-w-[85%] flex-col border-l border-border bg-background/95 shadow-lg backdrop-blur-sm transition-transform duration-200',
           'max-xl:inset-x-0 max-xl:top-auto max-xl:max-h-[55dvh] max-xl:w-full max-xl:rounded-t-xl max-xl:border-l-0 max-xl:border-t',
           open
             ? 'pointer-events-auto translate-x-0 max-xl:translate-y-0'
@@ -509,6 +528,22 @@ export function SimDrawer({
         </div>
 
         <div className="flex min-h-0 flex-1 flex-col gap-3 p-4">
+          {!runTimeline && onTogglePlay && (
+            <button
+              type="button"
+              onClick={onTogglePlay}
+              aria-pressed={playing}
+              title={playing ? 'Pause the growing season' : 'Play the growing season forward'}
+              className={cn(
+                'flex w-full shrink-0 items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-medium transition-colors',
+                playing
+                  ? 'bg-primary text-primary-foreground'
+                  : 'bg-primary/12 text-primary hover:bg-primary hover:text-primary-foreground',
+              )}
+            >
+              {playing ? '⏸ Pause' : '▶ Simulate'}
+            </button>
+          )}
           {seasonComplete && (
             <div className="shrink-0 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs">
               <p>Every planted crop has matured — playback paused 14 sim days after full maturity.</p>
@@ -611,6 +646,19 @@ export function SimDrawer({
                   ))}
                 </div>
               </div>
+              {eventDots.length > 0 && (
+                <div className="mt-1 flex items-center gap-2 text-[9px] text-muted-foreground">
+                  <span className="flex items-center gap-1">
+                    <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-green-500" />Harvest
+                  </span>
+                  <span className="flex items-center gap-1">
+                    <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-amber-500" />Stress
+                  </span>
+                  <span className="flex items-center gap-1">
+                    <span aria-hidden className="h-2 w-px bg-foreground/40" />Watered
+                  </span>
+                </div>
+              )}
               {assimilationEvents.length > 0 && (
                 <details className="mt-2 rounded-md border border-border/70 bg-muted/30 px-2 py-1.5">
                   <summary className="cursor-pointer text-[10px] font-medium text-foreground/80">
@@ -760,9 +808,6 @@ export function SimDrawer({
                   )}
                 </div>
               )}
-              {runTimeline && TIMELINE_ENABLED && (
-                <EnsemblePanel state={runEnsemble} onRun={onCalculateEnsemble} onCancel={onCancelEnsemble} />
-              )}
               {onAddIntervention && (
                 <div className="mt-3 border-t border-primary/20 pt-2">
                   <div className="flex items-center justify-between gap-2">
@@ -850,12 +895,14 @@ export function SimDrawer({
                       // date re-defaults on day change via the key remount.
                     }}
                   >
+                    {/* Two clean rows: kind+amount, then date+Add — a single
+                        row clipped the MM/DD/YYYY picker in the narrow drawer. */}
                     <div className="flex items-center gap-1.5">
                       <select
                         name="ff-iv-kind"
                         defaultValue="irrigate"
                         aria-label="Intervention kind"
-                        className="h-7 min-w-0 shrink-0 rounded-md border border-input bg-background px-1 text-xs"
+                        className="h-7 min-w-0 flex-1 rounded-md border border-input bg-background px-1 text-xs"
                       >
                         <option value="irrigate">Irrigate</option>
                         <option value="fertilize">Fertilize</option>
@@ -869,6 +916,8 @@ export function SimDrawer({
                         aria-label="Amount (mm water or kg/ha N)"
                         className="h-7 min-w-0 flex-1 rounded-md border border-input bg-background px-2 text-xs tabular-nums"
                       />
+                    </div>
+                    <div className="flex items-center gap-1.5">
                       <input
                         key={runTimeline.dayIndex}
                         name="ff-iv-date"
@@ -888,10 +937,7 @@ export function SimDrawer({
                       </button>
                     </div>
                     <p className="text-[10px] leading-snug text-muted-foreground">
-                      Water {IRRIGATE_MM_RANGE.min}–{IRRIGATE_MM_RANGE.max} mm · fertilizer{' '}
-                      {FERTILIZE_NKGHA_RANGE.min}–{FERTILIZE_NKGHA_RANGE.max} kg/ha N (sweet spot{' '}
-                      {FERTILIZE_NKGHA_RANGE.sweet}). Dates clamp into the season; past dates rewrite history —
-                      that's the point of a twin.
+                      Add extra watering ({IRRIGATE_MM_RANGE.min}–{IRRIGATE_MM_RANGE.max} mm) or fertilizer on any day of the season.
                     </p>
                     <p data-ff-iv-status aria-live="polite" className="text-[10px] leading-snug" />
                   </form>
@@ -1000,27 +1046,43 @@ export function SimDrawer({
             </div>
           )}
 
-          {dayProvenance && (
+          {(dayProvenance || (runTimeline && TIMELINE_ENABLED && onCalculateEnsemble)) && (
             <div className="shrink-0">
               <span className="text-xs text-muted-foreground">Today's environment</span>
-              <div className="mt-1 flex flex-wrap gap-1">
-                {(
-                  [
-                    ['tmin', dayProvenance.tMinC],
-                    ['tmax', dayProvenance.tMaxC],
-                    ['rain', dayProvenance.precipMm],
-                    ['ET0', dayProvenance.etoMm],
-                  ] as [string, EnvSourceTag][]
-                ).map(([label, tag]) => (
-                  <span
-                    key={label}
-                    title={`${label}: ${TAG_TITLE[tag]}`}
-                    className="rounded bg-muted px-1.5 py-0.5 text-[10px] tabular-nums text-muted-foreground"
-                  >
-                    {label} · {TAG_LABEL[tag]}
-                  </span>
-                ))}
-              </div>
+              {todayEnv && (
+                <div className="mt-1 text-[11px] tabular-nums text-foreground/80">
+                  High {formatTemp(todayEnv.tMaxC, units, 0)} · Low {formatTemp(todayEnv.tMinC, units, 0)} · Rain{' '}
+                  {formatRain(todayEnv.precipMm, units)}
+                </div>
+              )}
+              <details className="mt-1 rounded-md border border-border/60 bg-muted/30 px-2 py-1.5">
+                <summary className="cursor-pointer text-[10px] font-medium text-foreground/80">
+                  Model details &amp; historical range
+                </summary>
+                {dayProvenance && (
+                  <div className="mt-1 flex flex-wrap gap-1">
+                    {(
+                      [
+                        ['tmin', dayProvenance.tMinC],
+                        ['tmax', dayProvenance.tMaxC],
+                        ['rain', dayProvenance.precipMm],
+                        ['ET0', dayProvenance.etoMm],
+                      ] as [string, EnvSourceTag][]
+                    ).map(([label, tag]) => (
+                      <span
+                        key={label}
+                        title={`${label}: ${TAG_TITLE[tag]}`}
+                        className="rounded bg-muted px-1.5 py-0.5 text-[10px] tabular-nums text-muted-foreground"
+                      >
+                        {label} · {TAG_LABEL[tag]}
+                      </span>
+                    ))}
+                  </div>
+                )}
+                {runTimeline && TIMELINE_ENABLED && (
+                  <EnsemblePanel state={runEnsemble} onRun={onCalculateEnsemble} onCancel={onCancelEnsemble} />
+                )}
+              </details>
             </div>
           )}
 
@@ -1046,6 +1108,11 @@ export function SimDrawer({
                 <div className="flex flex-col gap-0.5">
                   {cropProgress.map((row) => {
                     const targetKey = row.targetKey ?? 'floor';
+                    const fullLabel = row.label ?? row.name;
+                    const displayLabel =
+                      singleTarget && row.targetLabel && fullLabel.endsWith(` · ${row.targetLabel}`)
+                        ? fullLabel.slice(0, fullLabel.length - (row.targetLabel.length + 3))
+                        : fullLabel;
                     const rowKey = `${row.id}|${row.plantedAt ?? ''}|${targetKey}|${row.label ?? ''}`;
                     const selected = selectedRowKey === rowKey;
                     const diag = cellDiagnostics?.find((d) =>
@@ -1060,7 +1127,7 @@ export function SimDrawer({
                           className="flex w-full items-center gap-2 rounded px-1 py-0.5 text-left text-xs text-muted-foreground hover:bg-muted/60"
                         >
                           <span className="min-w-0 flex-1 truncate">
-                            {row.label ?? row.name}
+                            {displayLabel}
                           </span>
                           {row.stageAvailable === false ? (
                             <span className="text-[10px] text-muted-foreground" title="No source-supported intermediate crop-stage map is available.">stage —</span>

@@ -14,7 +14,6 @@ import {
   PaintBucket,
   Pipette,
   Redo2,
-  Ruler,
   Settings,
   Slash,
   Undo2,
@@ -26,6 +25,8 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { cn } from '@/lib/utils';
+import { useUnits } from '@/hooks/useUnits';
+import { feetToMeters, metersToFeet } from '@/lib/units';
 import { ASSET_PHYSICS_ENABLED } from '@/lib/featureFlags';
 import type { PlanSurface } from '@/types';
 import { DESIGNER_CONSTANTS, type EraseLayer, type PlanEditor, type RectMode, type Tool } from './usePlanEditor';
@@ -33,23 +34,28 @@ import { DESIGNER_CONSTANTS, type EraseLayer, type PlanEditor, type RectMode, ty
 const { MIN_DIM_M, MAX_DIM_M } = DESIGNER_CONSTANTS;
 
 const SURFACE_OPTIONS: { value: PlanSurface; label: string }[] = [
-  { value: 'outdoor', label: 'Outdoor Plot' },
+  { value: 'outdoor', label: 'Backyard / Outdoor' },
   { value: 'greenhouse', label: 'Greenhouse' },
-  { value: 'hoophouse', label: 'Hoop House' },
+  { value: 'hoophouse', label: 'Hoophouse' },
   { value: 'tent', label: 'Grow Tent' },
-  { value: 'indoor', label: 'Indoor grow room' },
-  { value: 'warehouse', label: 'Warehouse farm' },
+  { value: 'indoor', label: 'Indoor Grow Room' },
+  { value: 'warehouse', label: 'Vertical Warehouse' },
 ];
 
-const TOOL_OPTIONS: { tool: Tool; label: string; key: string; icon: typeof MousePointer2 }[] = [
+type ToolOption = { tool: Tool; label: string; key: string; icon: typeof MousePointer2 };
+
+const PRIMARY_TOOLS: ToolOption[] = [
   { tool: 'select', label: 'Select', key: 'V', icon: MousePointer2 },
-  { tool: 'brush', label: 'Brush', key: 'B', icon: Brush },
-  { tool: 'line', label: 'Line', key: 'L', icon: Slash },
+  { tool: 'brush', label: 'Plant', key: 'B', icon: Brush },
+  { tool: 'asset', label: 'Structure', key: 'A', icon: MapIcon },
+  { tool: 'erase', label: 'Erase', key: 'E', icon: Eraser },
+];
+
+const POWER_TOOLS: ToolOption[] = [
   { tool: 'rect', label: 'Rectangle', key: 'R', icon: BoxSelect },
+  { tool: 'line', label: 'Line', key: 'L', icon: Slash },
   { tool: 'fill', label: 'Fill', key: 'G', icon: PaintBucket },
   { tool: 'pick', label: 'Pick', key: 'I', icon: Pipette },
-  { tool: 'asset', label: 'Asset', key: 'A', icon: MapIcon },
-  { tool: 'erase', label: 'Erase', key: 'E', icon: Eraser },
 ];
 
 const SHORTCUTS: Array<[string, string]> = [
@@ -71,15 +77,18 @@ export function DesignerToolbar({
 }) {
   const importInputRef = useRef<HTMLInputElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const moreRef = useRef<HTMLDivElement>(null);
   const [ioMenuOpen, setIoMenuOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const { units } = useUnits();
 
   const {
     tool, setTool,
     brushSize, setBrushSize,
     eraseLayer, setEraseLayer,
     rectMode, setRectMode,
-    undo, redo, fitToView, exportPng, exportCsv, exportJson, importJson,
+    undo, redo, exportPng, exportCsv, exportJson, importJson,
     settingsOpen, setSettingsOpen,
     stats,
     draftWidth, setDraftWidth,
@@ -103,20 +112,28 @@ export function DesignerToolbar({
   const undoRef = editor.undoRef;
   const redoRef = editor.redoRef;
   const isWorld = viewMode === 'world';
+  const powerTool = POWER_TOOLS.find((option) => option.tool === tool) ?? null;
+  const lengthUnit = units === 'imperial' ? 'ft' : 'm';
+  const displayLength = (meters: number) => units === 'imperial' ? Number(metersToFeet(meters).toFixed(2)) : meters;
+  const fromDisplayLength = (value: number) => units === 'imperial' ? feetToMeters(value) : value;
 
   // Close popovers on outside click or Escape.
   useEffect(() => {
-    if (!ioMenuOpen && !helpOpen) return;
+    if (!ioMenuOpen && !helpOpen && !moreOpen) return;
     const onDown = (e: MouseEvent) => {
       if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
         setIoMenuOpen(false);
         setHelpOpen(false);
+      }
+      if (moreRef.current && !moreRef.current.contains(e.target as Node)) {
+        setMoreOpen(false);
       }
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setIoMenuOpen(false);
         setHelpOpen(false);
+        setMoreOpen(false);
       }
     };
     window.addEventListener('mousedown', onDown);
@@ -125,7 +142,7 @@ export function DesignerToolbar({
       window.removeEventListener('mousedown', onDown);
       window.removeEventListener('keydown', onKey);
     };
-  }, [ioMenuOpen, helpOpen]);
+  }, [ioMenuOpen, helpOpen, moreOpen]);
 
   const modeOptions: RectMode[] =
     tool === 'line' ? ['plants', 'asset', 'erase'] : ['plants', 'asset'];
@@ -133,11 +150,11 @@ export function DesignerToolbar({
     mode === 'plants' ? 'Plants' : mode === 'asset' ? 'Asset' : 'Erase';
 
   return (
-    <>
+    <div className="relative">
       <div className="flex flex-wrap items-center gap-1.5 border-b border-border bg-card/80 px-2 py-1.5">
-        {/* Primary tools — compact icon-first rail with crisp tooltips */}
+        {/* Primary tools — four everyday actions, always labelled. */}
         <div className="flex items-center gap-0.5 rounded-md border border-border/80 bg-muted/30 p-0.5" role="group" aria-label="Tools">
-          {TOOL_OPTIONS.map((option) => {
+          {PRIMARY_TOOLS.map((option) => {
             const active = tool === option.tool;
             return (
               <Button
@@ -151,10 +168,67 @@ export function DesignerToolbar({
                 onClick={() => setTool(option.tool)}
               >
                 <option.icon className="w-3.5 h-3.5" />
-                {active && <span className="hidden md:inline font-medium">{option.label}</span>}
+                <span className="hidden sm:inline font-medium">{option.label}</span>
               </Button>
             );
           })}
+        </div>
+
+        {/* Power tools live behind one compact More menu; the trigger shows the
+            active power tool so a shortcut-key user still sees their mode. */}
+        <div ref={moreRef} className="relative">
+          <Button
+            variant={powerTool ? 'secondary' : 'ghost'}
+            size="sm"
+            className={cn(
+              'h-7 gap-1 px-2 text-xs',
+              powerTool
+                ? 'border border-primary/40 bg-primary/10 text-foreground'
+                : 'text-muted-foreground hover:text-foreground',
+            )}
+            aria-haspopup="menu"
+            aria-expanded={moreOpen}
+            aria-label={powerTool ? `${powerTool.label} tool — more tools` : 'More tools'}
+            title="Rectangle (R), Line (L), Fill (G), Pick (I)"
+            onClick={() => {
+              setMoreOpen((o) => !o);
+              setIoMenuOpen(false);
+              setHelpOpen(false);
+            }}
+          >
+            {powerTool ? <powerTool.icon className="w-3.5 h-3.5" /> : null}
+            <span>{powerTool ? powerTool.label : 'More'}</span>
+            <ChevronDown className="w-3 h-3 opacity-60" />
+          </Button>
+          {moreOpen && (
+            <div
+              role="menu"
+              aria-label="Power tools"
+              className="absolute left-0 top-full z-40 mt-1 w-44 rounded-lg border border-border bg-popover p-1 shadow-lg"
+            >
+              {POWER_TOOLS.map((option) => (
+                <button
+                  key={option.tool}
+                  type="button"
+                  role="menuitem"
+                  aria-pressed={tool === option.tool}
+                  className={cn(
+                    'flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-xs hover:bg-accent',
+                    tool === option.tool && 'bg-accent/60 font-medium',
+                  )}
+                  onClick={() => {
+                    setTool(option.tool);
+                    setMoreOpen(false);
+                  }}
+                >
+                  <span className="flex items-center gap-2">
+                    <option.icon className="w-3.5 h-3.5 text-muted-foreground" /> {option.label}
+                  </span>
+                  <kbd className="rounded border border-border bg-muted px-1 py-0.5 font-mono text-[10px] text-muted-foreground">{option.key}</kbd>
+                </button>
+              ))}
+            </div>
+          )}
         </div>
 
         {/* Contextual tool modifier — appears only when active tool uses it */}
@@ -205,26 +279,36 @@ export function DesignerToolbar({
         {!isWorld && (
           <div className="flex items-center gap-0.5 rounded-md border border-border/80 bg-muted/30 p-0.5" role="group" aria-label="Overlays">
             <Button
-              variant={showSpacing ? 'secondary' : 'ghost'}
+              variant="outline"
               size="sm"
-              className="h-7 gap-1 px-2 text-xs"
+              className={cn(
+                'h-7 gap-1.5 px-2 text-xs transition-colors',
+                showSpacing
+                  ? 'border-amber-500/40 bg-amber-500/15 text-amber-600 hover:bg-amber-500/20 dark:text-amber-300'
+                  : 'border-border/70 text-muted-foreground opacity-70 hover:opacity-100',
+              )}
               aria-pressed={showSpacing}
               title={showSpacing ? 'Hide spacing violations' : 'Show spacing violations'}
               onClick={toggleSpacing}
             >
-              <span className={cn('h-1.5 w-1.5 rounded-full', showSpacing ? 'bg-red-500' : 'bg-muted-foreground/35')} />
-              Spacing
+              <span className={cn('h-1.5 w-1.5 rounded-full', showSpacing ? 'bg-amber-500' : 'bg-muted-foreground/40')} />
+              <span className="hidden md:inline">Spacing</span>
             </Button>
             <Button
-              variant={showCompanions ? 'secondary' : 'ghost'}
+              variant="outline"
               size="sm"
-              className="h-7 gap-1 px-2 text-xs"
+              className={cn(
+                'h-7 gap-1.5 px-2 text-xs transition-colors',
+                showCompanions
+                  ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-600 hover:bg-emerald-500/20 dark:text-emerald-300'
+                  : 'border-border/70 text-muted-foreground opacity-70 hover:opacity-100',
+              )}
               aria-pressed={showCompanions}
               title={showCompanions ? 'Hide companion halos' : 'Show companion halos'}
               onClick={toggleCompanions}
             >
-              <span className={cn('h-1.5 w-1.5 rounded-full', showCompanions ? 'bg-emerald-500' : 'bg-muted-foreground/35')} />
-              Companions
+              <span className={cn('h-1.5 w-1.5 rounded-full', showCompanions ? 'bg-emerald-500' : 'bg-muted-foreground/40')} />
+              <span className="hidden md:inline">Companions</span>
             </Button>
             {simActive && (
               <>
@@ -276,12 +360,6 @@ export function DesignerToolbar({
               <Redo2 className="w-3.5 h-3.5" />
             </Button>
           </div>
-
-          {!isWorld && (
-            <Button variant="outline" size="sm" className="h-7 gap-1 px-2 text-xs" onClick={fitToView} title="Fit plan to view">
-              <Ruler className="w-3.5 h-3.5" /> <span className="hidden sm:inline">Fit</span>
-            </Button>
-          )}
 
           <Button
             variant={ioMenuOpen ? 'secondary' : 'outline'}
@@ -404,50 +482,74 @@ export function DesignerToolbar({
       </div>
 
       {settingsOpen && (
-        <div className="grid gap-3 border-b border-border bg-muted/40 p-3 sm:grid-cols-[repeat(3,minmax(0,1fr))_auto]">
-          <div className="space-y-1">
-            <Label className="text-xs">Width (m)</Label>
-            <Input type="number" min={MIN_DIM_M} max={MAX_DIM_M} step="0.25" value={draftWidth} onChange={(e) => setDraftWidth(Number(e.target.value))} className="h-8" />
-          </div>
-          <div className="space-y-1">
-            <Label className="text-xs">Height (m)</Label>
-            <Input type="number" min={MIN_DIM_M} max={MAX_DIM_M} step="0.25" value={draftHeight} onChange={(e) => setDraftHeight(Number(e.target.value))} className="h-8" />
-          </div>
-          {scope.kind === 'legacy' && (
+        <div className="absolute right-2 top-full z-40 mt-1 w-[min(94vw,24rem)] rounded-lg border border-border bg-popover p-3 shadow-lg">
+          <div className="grid gap-3 sm:grid-cols-2">
             <div className="space-y-1">
-              <Label className="text-xs">Surface</Label>
-              <Select value={draftSurface} onValueChange={(v) => setDraftSurface(v as PlanSurface)}>
-                <SelectTrigger className="h-8 text-xs" title="Canvas surface — swaps floor, enclosure shell, weather and equipment palette">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {SURFACE_OPTIONS.map((option) => (
-                    <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              <Label className="text-xs">Width ({lengthUnit})</Label>
+              <Input
+                type="number"
+                min={units === 'imperial' ? Math.round(metersToFeet(MIN_DIM_M)) : MIN_DIM_M}
+                max={units === 'imperial' ? Math.round(metersToFeet(MAX_DIM_M)) : MAX_DIM_M}
+                step="0.25"
+                value={displayLength(draftWidth)}
+                onChange={(e) => {
+                  const next = Number(e.target.value);
+                  if (Number.isFinite(next) && next > 0) setDraftWidth(fromDisplayLength(next));
+                }}
+                className="h-8"
+              />
             </div>
-          )}
-          <label className="flex items-center gap-2 pt-5 text-sm">
-            <input
-              type="checkbox"
-              checked={draftAllowOutsideBeds}
-              onChange={(e) => setDraftAllowOutsideBeds(e.target.checked)}
-            />
-            Allow planting outside beds
-          </label>
-          <Button size="sm" className="mt-5 h-8" onClick={() => applySettings()}>Apply</Button>
-          {pendingResize && (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-600/40 bg-amber-500/10 p-2 text-xs sm:col-span-full" role="alert">
-              <span>Resize to {pendingResize.widthM} × {pendingResize.heightM} m removes {pendingResize.crops} crop cells, {pendingResize.ground} ground cells and {pendingResize.equipment} equipment footprints. Apply as one undoable change?</span>
-              <span className="flex gap-2">
-                <Button size="sm" variant="ghost" onClick={cancelResize}>Cancel</Button>
-                <Button size="sm" onClick={confirmResize}>Confirm resize</Button>
-              </span>
+            <div className="space-y-1">
+              <Label className="text-xs">Length ({lengthUnit})</Label>
+              <Input
+                type="number"
+                min={units === 'imperial' ? Math.round(metersToFeet(MIN_DIM_M)) : MIN_DIM_M}
+                max={units === 'imperial' ? Math.round(metersToFeet(MAX_DIM_M)) : MAX_DIM_M}
+                step="0.25"
+                value={displayLength(draftHeight)}
+                onChange={(e) => {
+                  const next = Number(e.target.value);
+                  if (Number.isFinite(next) && next > 0) setDraftHeight(fromDisplayLength(next));
+                }}
+                className="h-8"
+              />
             </div>
-          )}
+            {scope.kind === 'legacy' && (
+              <div className="space-y-1 sm:col-span-2">
+                <Label className="text-xs">Space Type</Label>
+                <Select value={draftSurface} onValueChange={(v) => setDraftSurface(v as PlanSurface)}>
+                  <SelectTrigger className="h-8 text-xs" title="Space Type — swaps floor, enclosure shell, weather and equipment palette">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {SURFACE_OPTIONS.map((option) => (
+                      <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
+            <label className="flex items-center gap-2 text-sm sm:col-span-2">
+              <input
+                type="checkbox"
+                checked={draftAllowOutsideBeds}
+                onChange={(e) => setDraftAllowOutsideBeds(e.target.checked)}
+              />
+              Allow planting outside beds
+            </label>
+            <Button size="sm" className="h-8 sm:col-span-2" onClick={() => applySettings()}>Apply</Button>
+            {pendingResize && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-600/40 bg-amber-500/10 p-2 text-xs sm:col-span-2" role="alert">
+                <span>Resize to {pendingResize.widthM} × {pendingResize.heightM} m removes {pendingResize.crops} crop cells, {pendingResize.ground} ground cells and {pendingResize.equipment} equipment footprints. Apply as one undoable change?</span>
+                <span className="flex gap-2">
+                  <Button size="sm" variant="ghost" onClick={cancelResize}>Cancel</Button>
+                  <Button size="sm" onClick={confirmResize}>Confirm resize</Button>
+                </span>
+              </div>
+            )}
+          </div>
         </div>
       )}
-    </>
+    </div>
   );
 }

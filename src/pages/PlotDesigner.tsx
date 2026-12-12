@@ -1,4 +1,4 @@
-import { ArrowLeft, BarChart3, Check, LayoutGrid, Map as MapIcon, Palette, Redo2, Undo2 } from 'lucide-react';
+import { ArrowLeft, BarChart3, Check, LayoutGrid, Map as MapIcon, Palette, Play, Redo2, Undo2 } from 'lucide-react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
@@ -20,6 +20,8 @@ import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useNavigation } from '@/hooks/useNavigation';
 import { useSimRun } from '@/hooks/useSimRun';
+import { useUnits } from '@/hooks/useUnits';
+import { formatDim } from '@/lib/units';
 import { archetypes } from '@/creative/archetypes';
 import type { ArchetypeId, SeasonRecord } from '@/types';
 import { AssetPalette } from '@/components/designer/AssetPalette';
@@ -71,6 +73,7 @@ function isTypingTarget(target: EventTarget | null): boolean {
 
 export function PlotDesigner({ farmId }: { farmId: number }) {
   const navigate = useNavigation();
+  const { units } = useUnits();
   const editor = usePlanEditor(farmId);
   const queryClient = useQueryClient();
   const { farm, isLoading, planRef, saveState, savedAt } = editor;
@@ -444,9 +447,20 @@ export function PlotDesigner({ farmId }: { farmId: number }) {
 
   const [cinema, setCinema] = useState(false);
   const [railTab, setRailTab] = useState<'build' | 'insights' | 'starters'>('build');
+  const [buildTab, setBuildTab] = useState<'plants' | 'structures'>('plants');
   const [setupOpen, setSetupOpen] = useState(false);
   const [setupArchetype, setSetupArchetype] = useState<ArchetypeId>('open-field');
   const [creatingWorld, setCreatingWorld] = useState(false);
+
+  // Keep the Build sub-tab synced with the active tool so clicking "Place a
+  // Raised Bed" or picking Structure/Plant switches directly to that palette.
+  useEffect(() => {
+    if (editor.tool === 'asset' || ((editor.tool === 'rect' || editor.tool === 'line' || editor.tool === 'fill') && editor.rectMode === 'asset')) {
+      setBuildTab('structures');
+    } else if (editor.tool === 'brush' || ((editor.tool === 'rect' || editor.tool === 'line' || editor.tool === 'fill') && editor.rectMode === 'plants')) {
+      setBuildTab('plants');
+    }
+  }, [editor.tool, editor.rectMode]);
 
   // The 3D world claims left-drag for the camera only while the Select tool is
   // active (paint tools bind drag for strokes). The editor defaults to Brush,
@@ -567,21 +581,31 @@ export function PlotDesigner({ farmId }: { farmId: number }) {
   }
   if (!currentPlan) return <div className="p-6">Plan not found.</div>;
   const cinemaOn = cinema && viewMode === 'world';
+  const openSimulation = () => {
+    if (viewMode === 'world') {
+      // The world owns its Simulation drawer; open it through its trigger so
+      // the path Design → 3D → Simulate stays one click from the header.
+      const simButton = document.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"][title*="Date, time"]');
+      simButton?.click();
+      return;
+    }
+    navigate(`/farms/${farmId}/simulations`);
+  };
 
   return (
     <div className="flex flex-col p-4 lg:p-6 space-y-4 xl:h-full xl:min-h-0">
-      <div className="flex flex-wrap items-center gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <Button variant="ghost" size="icon" onClick={() => navigate('/')}>
           <ArrowLeft className="w-4 h-4" />
         </Button>
-        <div className="min-w-0 flex-1">
-          <h1 className="text-xl font-bold flex items-center gap-2">
+        <div className="min-w-[160px] flex-1">
+          <h1 className="flex items-center gap-2 whitespace-nowrap text-xl font-bold">
             <MapIcon className="w-5 h-5 text-primary" /> {editor.environment?.label ?? 'Plot Designer'}
           </h1>
           <p className="text-sm text-muted-foreground truncate">
             {editor.environment
-              ? `${farm.name} · ${archetypes[editor.environment.archetype].label} · ${editor.environment.widthM} × ${editor.environment.heightM} m · ${editor.activeTargetLabel} · ${editor.environment.cellM * 100} cm cells`
-              : `${farm.name} · ${currentPlan.widthM} m × ${currentPlan.heightM} m · 25 cm cells`}
+              ? `${farm.name} · ${archetypes[editor.environment.archetype].label} · ${formatDim(editor.environment.widthM, editor.environment.heightM, units)} · ${editor.activeTargetLabel} · ${editor.environment.cellM * 100} cm cells`
+              : `${farm.name} · ${formatDim(currentPlan.widthM, currentPlan.heightM, units)} · 25 cm cells`}
             {editor.environment && !editor.environment.layout?.growingSpaces.length &&
               (editor.archetype === 'warehouse-vertical' || editor.archetype === 'container-farm') && ' · Tier planning unavailable'}
             {cinemaOn && ' · Cinema (H to exit)'}
@@ -613,6 +637,15 @@ export function PlotDesigner({ farmId }: { farmId: number }) {
             <Button size="sm" variant="outline" onClick={() => { editor.showSite(); setSetupArchetype('open-field'); setSetupOpen(true); }}>Add world</Button>
           </>
         )}
+        <Button
+          size="sm"
+          variant="outline"
+          className="h-9 gap-1.5"
+          onClick={openSimulation}
+          title={viewMode === 'world' ? 'Open simulation controls' : 'Open the Simulations page'}
+        >
+          <Play className="h-3.5 w-3.5" /> Simulate
+        </Button>
         <ViewToggle mode={viewMode} onChange={setViewMode} />
         <div className="flex items-center gap-2">
           <Badge variant={saveState === 'error' ? 'destructive' : 'secondary'} className="gap-1">
@@ -631,7 +664,7 @@ export function PlotDesigner({ farmId }: { farmId: number }) {
         <div className="flex min-h-0 flex-col overflow-hidden rounded-lg border border-border bg-card">
           {!cinemaOn && <DesignerToolbar editor={editor} viewMode={viewMode} />}
           {viewMode === 'blueprint' ? (
-            <BlueprintCanvas editor={editor} />
+            <BlueprintCanvas editor={editor} onOpenStarters={() => setRailTab('starters')} />
           ) : (
             <Suspense fallback={
               <div className="flex h-[60dvh] min-h-[320px] items-center justify-center bg-muted/30 xl:h-auto xl:min-h-0 xl:flex-1">
@@ -718,8 +751,41 @@ export function PlotDesigner({ farmId }: { farmId: number }) {
             <div className="min-h-0 flex-1 space-y-3 overflow-y-auto pr-1">
               {railTab === 'build' && (
                 <>
-                  <CropPalette editor={editor} />
-                  <AssetPalette editor={editor} />
+                  <div className="grid grid-cols-2 gap-1 rounded-md border border-border bg-muted/30 p-0.5" role="tablist" aria-label="Build palette">
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={buildTab === 'plants'}
+                      onClick={() => {
+                        setBuildTab('plants');
+                        if (editor.tool === 'asset') editor.setTool('brush');
+                      }}
+                      className={`rounded px-2 py-1 text-xs font-medium transition-colors ${
+                        buildTab === 'plants'
+                          ? 'bg-background text-foreground shadow-sm'
+                          : 'text-muted-foreground hover:text-foreground'
+                      }`}
+                    >
+                      Plants
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={buildTab === 'structures'}
+                      onClick={() => {
+                        setBuildTab('structures');
+                        if (editor.tool === 'brush') editor.setTool('asset');
+                      }}
+                      className={`rounded px-2 py-1 text-xs font-medium transition-colors ${
+                        buildTab === 'structures'
+                          ? 'bg-background text-foreground shadow-sm'
+                          : 'text-muted-foreground hover:text-foreground'
+                      }`}
+                    >
+                      Beds & Structures
+                    </button>
+                  </div>
+                  {buildTab === 'plants' ? <CropPalette editor={editor} /> : <AssetPalette editor={editor} />}
                   <SelectionPanel editor={editor} />
                 </>
               )}

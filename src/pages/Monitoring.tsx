@@ -425,6 +425,7 @@ export function Monitoring({ farmId }: { farmId: number }) {
     queryKey: ['sensors', farmId],
     queryFn: () => apiFetch.listSensors(farmId),
   });
+  const estimatesOnly = sensors.length === 0;
   const { data: alerts = [] } = useQuery<Alert[]>({
     queryKey: ['alerts', farmId],
     queryFn: () => apiFetch.listAlerts(farmId),
@@ -519,24 +520,40 @@ export function Monitoring({ farmId }: { farmId: number }) {
         </Button>
       </div>
 
+      {estimatesOnly && !isLoading && (
+        <div className="rounded-md border border-border bg-muted/50 p-3 text-sm text-muted-foreground">
+          <span className="font-medium text-foreground">Optional Sensors &amp; Telemetry</span> — Connect FarmBot,
+          soil probes, or LoRa sensors if you track hardware readings. Numbers below are rough estimates from your
+          plan, not live measurements.
+        </div>
+      )}
+
       <p className="text-xs text-muted-foreground">Plan-based estimates — not sensor telemetry</p>
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
         <Stat
           label="Soil Moisture"
           value={moisture !== null ? `${moisture.toFixed(0)}%` : '—'}
-          sub={moisture === null ? (plantedCount === 0 ? 'No plan yet' : 'Weather unavailable') : needsIrrigation ? 'Irrigation needed' : 'Adequate'}
+          sub={
+            moisture === null
+              ? plantedCount === 0 ? 'No plan yet' : 'Weather unavailable'
+              : estimatesOnly ? 'Estimated from plan' : needsIrrigation ? 'Irrigation needed' : 'Adequate'
+          }
           progress={moisture ?? 0}
         />
         <Stat
           label="Nitrogen Level"
           value={plantedCount > 0 ? `${Math.round(demandingShare * 100)}%` : '—'}
-          sub={plantedCount === 0 ? 'No plan yet' : demandingShare >= 0.5 ? 'Supplement recommended' : 'Adequate'}
+          sub={
+            plantedCount === 0
+              ? 'No plan yet'
+              : estimatesOnly ? 'Estimated from plan' : demandingShare >= 0.5 ? 'Supplement recommended' : 'Adequate'
+          }
           progress={demandingShare * 100}
         />
         <Stat
           label="Thirsty Cells"
           value={thirstyCount}
-          sub={plantedCount === 0 ? 'No plan yet' : `of ${plantedCount} planted cells`}
+          sub={plantedCount === 0 ? 'No plan yet' : estimatesOnly ? `Est. of ${plantedCount} planted cells` : `of ${plantedCount} planted cells`}
           progress={(thirstyCount / Math.max(plantedCount, 1)) * 100}
         />
         <Stat label="Active Alerts" value={unreadAlerts} sub={unreadAlerts > 0 ? 'Needs attention' : 'All clear'} progress={Math.min(100, unreadAlerts * 20)} />

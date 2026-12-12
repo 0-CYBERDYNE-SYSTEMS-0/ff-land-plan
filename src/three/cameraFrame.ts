@@ -131,30 +131,31 @@ export function interiorEyeHeightM(heightM: number): number {
 /**
  * Interior-first load-in framing: stand inside the shell near one end of its
  * long axis at eye height and look down the room, so the environment fills the
- * canvas instead of the sky above an open-topped dollhouse. The camera sits
- * slightly off the centre line for a read that still shows layout depth.
+ * canvas instead of the sky above an open-topped dollhouse. The camera holds
+ * the exact centre line of the cross axis: seeded layouts keep that line on a
+ * bay boundary or clear walkway, while any lateral offset can drop the spawn
+ * point inside a rack/bench row (the vertical-farm hall's racks run to the
+ * centre of each bay) and clip geometry at the near plane.
  */
 export function interiorFrame(widthM: number, depthM: number, heightM: number): CameraFrame {
   const alongX = widthM >= depthM;
   const runM = alongX ? widthM : depthM;
-  const crossM = alongX ? depthM : widthM;
 
   // Push far enough off the end wall that its opening/partition is behind the
   // camera, but never so far that a short room becomes a close-up.
   const inset = THREE.MathUtils.clamp(runM * 0.08, 0.6, 2.5);
   const nearEnd = -(runM / 2) + inset;
   const farEnd = runM / 2 - Math.max(inset * 0.6, 0.6);
-  const crossOffset = Math.min(crossM * 0.2, 1.2);
 
   const eye = interiorEyeHeightM(heightM);
   const targetY = THREE.MathUtils.clamp(heightM * 0.32, 0.5, 1.15);
 
   const position = alongX
-    ? new THREE.Vector3(nearEnd, eye, -crossOffset)
-    : new THREE.Vector3(-crossOffset, eye, nearEnd);
+    ? new THREE.Vector3(nearEnd, eye, 0)
+    : new THREE.Vector3(0, eye, nearEnd);
   const target = alongX
-    ? new THREE.Vector3(farEnd, targetY, crossOffset * 0.5)
-    : new THREE.Vector3(crossOffset * 0.5, targetY, farEnd);
+    ? new THREE.Vector3(farEnd, targetY, 0)
+    : new THREE.Vector3(0, targetY, farEnd);
 
   return { position, target, distance: position.distanceTo(target) };
 }

@@ -3,7 +3,8 @@ import { cropLibrary } from '@/data/crops';
 import { growingTargetKey, targetCellKey } from '@/lib/growingTargets';
 import type { ArchetypeId, EnvironmentLayout, GrowingTargetRef, PlanState } from '@/types';
 import { createRun, stepDay } from './engine';
-import type { DailyEnvironment, RunConfig } from './types';
+import { buildNeighborCache } from './ecosystem';
+import type { CellState, DailyEnvironment, RunConfig } from './types';
 import type { EquipmentTerms } from './equipment';
 
 const PROVENANCE = {
@@ -321,5 +322,45 @@ describe('environment target simulation', () => {
     expect(upperCell.stress.light).toBeLessThan(lowerCell.stress.light!);
     expect(upperCell.stress.light).toBeGreaterThan(0.1);
     expect(lowerCell.stress.light).toBe(0.4);
+  });
+
+  it('keeps neighbor grids separate for growing-level IDs containing colons', () => {
+    const tomato = cropLibrary.find((crop) => crop.slug === 'tomato')!;
+    const basil = cropLibrary.find((crop) => crop.slug === 'basil')!;
+    const byId = new Map([
+      [tomato.id, tomato],
+      [basil.id, basil],
+    ]);
+    const levelA: GrowingTargetRef = { kind: 'growing-level', growingSpaceId: 'a:b', levelId: 'c' };
+    const levelB: GrowingTargetRef = { kind: 'growing-level', growingSpaceId: 'a', levelId: 'b:c' };
+    const baseCell = (cropId: number): CellState => ({
+      cropId,
+      plantedAtDay: 0,
+      gddAccumC: 0,
+      biomassFrac: 0,
+      floweringFrac: 0,
+      moistureFrac: 0.7,
+      nitrogenKgHa: 500,
+      pestPressure: 0,
+      stress: { water: 0, heat: 0, cold: 0, nitrogen: 0 },
+      stage: 0,
+    });
+
+    const keyA0 = targetCellKey(levelA, '0,0');
+    const keyB0 = targetCellKey(levelB, '0,0');
+    const keyB1 = targetCellKey(levelB, '1,0');
+    const cache = buildNeighborCache(
+      {
+        [keyA0]: baseCell(tomato.id),
+        [keyB0]: baseCell(tomato.id),
+        [keyB1]: baseCell(basil.id),
+      },
+      (id) => byId.get(id),
+    );
+
+    // Level A has a lone tomato and must not see level B's tomato or basil companion.
+    expect(cache[keyA0]).toEqual({ companions: 0, antagonists: 0, sameCrop: 0 });
+    // Level B's tomato sees only its own adjacent basil companion, not level A's tomato.
+    expect(cache[keyB0]).toEqual({ companions: 1, antagonists: 0, sameCrop: 0 });
   });
 });

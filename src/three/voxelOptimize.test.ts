@@ -17,8 +17,10 @@ import {
 import { buildStructures, disposeStructures } from '@/three/structures';
 import { disposePlants, updatePlantLOD, updatePlants } from '@/three/plants';
 import { buildAtmosphere } from '@/three/atmosphere';
+import { buildWaterPlanes, disposeWaterPlanes, waterSurfaceLayout } from '@/three/water';
 import { upgradeVoxelMaterial } from '@/three/materials';
 import { createSky } from '@/three/sky';
+import { nextSunPreset, SUN_PRESETS } from '@/components/world/World3D';
 import { seedPlans } from '@/data/seed';
 import { cropLibrary } from '@/data/crops';
 
@@ -305,5 +307,143 @@ describe('voxel geometry optimization pipeline', () => {
     expect(drawCalls).toBeGreaterThan(0);
     expect(drawCalls).toBeLessThanOrEqual(25);
     disposeStructures(groups);
+  });
+
+  it('honors explicit surface override in buildAtmosphere when canonical plan strips plan.surface', () => {
+    const scene = new THREE.Scene();
+    const normalizedWarehouse = { ...seedPlans[9]! };
+    delete normalizedWarehouse.surface;
+    const atm = buildAtmosphere(normalizedWarehouse, scene, 3.6, 'warehouse');
+    const names = new Set<string>();
+    atm.root.traverse((o) => { if (o.name) names.add(o.name); });
+    expect(names.has('InteriorLightShafts')).toBe(true);
+    expect(names.has('InteriorFloorPools')).toBe(true);
+    expect(names.has('CountrysideTerrain')).toBe(false);
+    expect(names.has('CountrysideTrees')).toBe(false);
+    atm.dispose();
+  });
+
+  it('preserves hero LOD ownership when a promoted plant changes into an earlier-iterated stage', () => {
+    const scene = new THREE.Scene();
+    const tomato = cropLibrary.find((c) => c.slug === 'tomato')!;
+    const cropById = new Map([[tomato.id, tomato]]);
+    const planting: Record<string, number> = {};
+    const plantedAt: Record<string, string> = {};
+    const progressByCell = new Map<string, number>();
+
+    // First 320 cells at stage 5 (so stage '5' is inserted first in batch.stages),
+    // next 320 cells at stage 4 (so stage '4' is visited AFTER stage '5').
+    for (let i = 0; i < 640; i++) {
+      const col = i % 32;
+      const row = Math.floor(i / 32);
+      const key = `${col},${row}`;
+      planting[key] = tomato.id;
+      plantedAt[key] = '2026-05-01';
+      progressByCell.set(key, i < 320 ? 1.0 : 0.8);
+    }
+    const plan = {
+      farmId: 1,
+      widthM: 8,
+      heightM: 5,
+      cellM: 0.25,
+      allowOutsideBeds: true,
+      ground: {},
+      planting,
+      plantedAt,
+      updatedAt: '2026-05-01',
+    };
+
+    const batches = updatePlants([], plan, cropById, scene, new Date('2026-05-01'), 'baseline', undefined, {
+      progressByCell,
+      skipPadReconcile: true,
+    });
+    const batch = batches[0]!;
+    expect([...batch.stages.keys()]).toEqual(['5', '4']);
+    const promotedKey = '0,10'; // i=320: initially in stage 4
+    const initialCell = batch.cells.get(promotedKey)!;
+    expect(initialCell.stage).toBe(4);
+
+    // Promote stage-4 cells around promotedKey into stage 4's hero nearMesh.
+    const camPos = new THREE.Vector3(initialCell.x, initialCell.y + 1.0, initialCell.z);
+    updatePlantLOD(batches, camPos, true);
+    expect(batch.cells.get(promotedKey)!.nearSlot).toBeGreaterThanOrEqual(0);
+
+    // Move promotedKey into stage 5 (which iterates BEFORE stage 4 in batch.stages).
+    progressByCell.set(promotedKey, 1.0);
+    updatePlants(batches, plan, cropById, scene, new Date('2026-05-01'), 'baseline', undefined, {
+      progressByCell,
+      skipPadReconcile: true,
+    });
+
+    const sm4 = batch.stages.get('4')!;
+    const movedCell = batch.cells.get(promotedKey)!;
+    expect(movedCell.stage).toBe(5);
+    const prevSlotInSm4 = movedCell.slot < sm4.count ? sm4.slotKeys[movedCell.slot] : undefined;
+    const prevSm4Pos = new THREE.Vector3();
+    if (prevSlotInSm4) {
+      const m = new THREE.Matrix4();
+      sm4.mesh.getMatrixAt(movedCell.slot, m);
+      prevSm4Pos.setFromMatrixPosition(m);
+    }
+
+    // Re-run LOD: stage 5 promotes promotedKey first, then stage 4 must NOT demote it
+    // or overwrite an unrelated bulk slot inside stage 4's mesh.
+    updatePlantLOD(batches, camPos, true);
+    expect(movedCell.nearSlot).toBeGreaterThanOrEqual(0);
+    if (prevSlotInSm4) {
+      const m = new THREE.Matrix4();
+      sm4.mesh.getMatrixAt(movedCell.slot, m);
+      const afterSm4Pos = new THREE.Vector3().setFromMatrixPosition(m);
+      expect(afterSm4Pos.distanceTo(prevSm4Pos)).toBeLessThan(1e-5);
+    }
+
+    disposePlants(batches);
+  });
+
+  it('keeps animated pond water troughs strictly above the opaque pond body across cell sizes', () => {
+    for (const cellM of [0.25, 0.5, 1.0]) {
+      const { baseY, maxWaveAmp } = waterSurfaceLayout(cellM);
+      const pondBodyTopY = cellM * 0.35;
+      const pondGlintTopY = cellM * 0.355;
+      const grassTopY = cellM * 0.45;
+      expect(baseY - maxWaveAmp).toBeGreaterThan(pondBodyTopY);
+      expect(baseY - maxWaveAmp).toBeGreaterThan(pondGlintTopY);
+      expect(baseY + maxWaveAmp).toBeLessThan(grassTopY);
+
+      const scene = new THREE.Scene();
+      const planes = buildWaterPlanes(
+        {
+          farmId: 1,
+          widthM: cellM * 2,
+          heightM: cellM * 2,
+          cellM,
+          allowOutsideBeds: true,
+          ground: { '0,0': 'pond' },
+          planting: {},
+          updatedAt: '2026-05-01',
+        },
+        scene,
+      );
+      expect(planes).toHaveLength(1);
+      const m = new THREE.Matrix4();
+      planes[0]!.mesh.getMatrixAt(0, m);
+      const pos = new THREE.Vector3().setFromMatrixPosition(m);
+      expect(pos.y).toBeCloseTo(baseY, 6);
+      expect(planes[0]!.material.uniforms.uWaveAmp!.value).toBeCloseTo(maxWaveAmp, 6);
+      disposeWaterPlanes(planes);
+    }
+  });
+
+  it('cycles through every lighting preset including night (0.05) and wraps cleanly', () => {
+    let t: number = SUN_PRESETS[0];
+    const visited: number[] = [t];
+    for (let i = 0; i < SUN_PRESETS.length; i++) {
+      t = nextSunPreset(t);
+      visited.push(t);
+    }
+    expect(visited).toEqual([0.28, 0.48, 0.80, 0.89, 0.05, 0.28]);
+    // Also advances forward cleanly from non-preset slider positions across midnight.
+    expect(nextSunPreset(0.40)).toBe(0.48);
+    expect(nextSunPreset(0.95)).toBe(0.05);
   });
 });

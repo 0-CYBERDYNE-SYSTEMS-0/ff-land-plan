@@ -2695,3 +2695,29 @@ Restore point tagged at `restore-point/pre-10x-20261207` (`a8b6900`, `feat/env-f
   - Added `atmosphere.ts`: seamless faceted rolling countryside valley + rooted 3-tier voxel hillside trees for open/glazed worlds, view-faded volumetric LED light shafts + floor glow pools + PBR aisle `PointLight`s for sealed interiors, warm amber HDR dusk/night lanterns on barns/sheds/coops/greenhouses, and GPU-animated pollen/fireflies/dust motes.
 
 Gates: `npm run typecheck`, `npm test` (56 files / 362 tests), `npm run build`, `npm run build:pages`, `npm run test:e2e` (3/3 native Playwright Pages smoke PASS), real WebGL Chrome 5-scene visual audit (0 errors, 0 warnings), `npm run check:private`, `git diff --check` — all PASS.
+
+
+## Gardener-first UI/UX simplification pass (2026-12-10 — branch `feat/10x-overhaul`)
+
+Full live-browser UX audit + parallel Herdr multi-agent implementation (`droid` on `glm-5.3-flash` + `prime-agent` on `deepseek-v4.1-flash-1017`) making the end-to-end garden planning, 3D exploration, and simulation journey "as simple as possible, but not simpler" while keeping all horticultural, 3D, and simulation depth intact via progressive disclosure:
+
+- **Units & Notifications foundation (`src/lib/units.ts`, `src/lib/units.test.ts`, `src/hooks/useUnits.tsx`, `src/App.tsx`):** Added persisted Metric/Imperial toggle (`m·°C` / `ft·°F`) with sub-100g gram/ounce mass formatting; moved `Toaster` to `bottom-center` with live theme sync so toasts never cover the `Blueprint | World` toggle.
+- **Onboarding, Dashboard, Setup, Frost & Navigation (`src/lib/frost.ts`, `src/lib/frost.test.ts`, `src/data/seed.ts`, `src/pages/Dashboard.tsx`, `src/pages/FarmForm.tsx`, `src/components/layout/{Sidebar,FarmNav,AppShell}.tsx`):**
+  - Fixed latitude frost heuristic (Portland `45.5°N` is now `04-24 → 10-19` instead of `06-15 → 08-28`).
+  - Separated `Your Gardens` from collapsible `Explore Demo Worlds` (`Sample` badge), fixed `0 legacy` fallback, replaced mismatched `areaHa` tiles with real plan area/dimensions, labeled enclosed weather `"Sheltered · X out"`, and fixed mobile card action overflow.
+  - Replaced technical `Add a Farm` with a 30-second guided setup (visual Space Type picker, Width × Length with presets and `m/ft` toggle, city search + climate summary, collapsed coordinates/soil/frost details) that creates the initial `PlanState` and lands directly in `/farms/:id/map`.
+  - Removed misleading `● Live` and `v1.0 MVP` chrome, added units toggle to Sidebar & mobile header, renamed `Plot Designer` → `Design & 3D` and demoted `Monitoring` → `Sensors (Optional)`.
+- **2D Blueprint Studio & Starters (`src/data/templates.ts`, `src/data/templates.test.ts`, `src/components/designer/{TemplatesCard,usePlanEditor,CropPalette,AssetPalette,DesignerToolbar,BlueprintCanvas,StatsPanel}.tsx`, `src/pages/PlotDesigner.tsx`):**
+  - Redesigned `four-bed-rotation` and fixed `three-sisters-field` pumpkins so every backyard starter yields ≥1 plant per crop with zero antagonist conflicts (pinned by `src/data/templates.test.ts`); applying a starter centers & frames it on canvas.
+  - Added blank-garden onboarding overlay, live hover cell readout across all tools, `Plants | Beds & Structures` segmented Build rail, single-active-mode palette highlighting, indoor asset curation (equipment first, outdoor farmyard hidden by default), streamlined 4-tool + `More ▾` toolbar, floating `Settings` popover, `< 1 plant` clarity in `StatsPanel`, `?crop=<id>` deep-link support, and mobile/1280px layout collision fixes.
+- **3D World Visuals, HUD & Simulation Simplification (`src/three/{cameraFrame,sky,plants}.ts`, `src/components/world/{World3D,SimDrawer}.tsx`, `src/pages/Simulations.tsx`):**
+  - Centered interior camera spawn on the clear cross-axis walkway; added `sealed` flag on `sky.update` (wired from `World3D`) to eliminate indoor sun/star light leaks; fixed `SHELF_LIFTS` double-stacking and `hydro-channel` 30–60 cm floating lift in `plants.ts` plus a `0.35` Day-0 seedling floor so freshly painted crops show immediately.
+  - Hid `Debug` unless `?ffdebug=1`, hid desktop-only `Fly`/`Walk` on mobile, repositioned tool/achievement banners below the top HUD bar, gated achievements to actual user edits/sims, renamed `Sim` → `Controls`, scoped `SimDrawer` backdrop off the bottom dock, added non-run Play/Pause inside the drawer, fixed clipped Intervention date picker, and tucked `ERA5`/`ET0`/ensemble provenance behind collapsed `Model details & historical range`.
+  - Defaulted outdoor `Simulations` start date to `Next Spring` (`lastFrost + 14d`, 120d) with `Next Spring`/`Today` quick-picks, plain-English scenario presets, collapsed weather/seed tuning, progress banner, and human-readable run cards while preserving all `pages-smoke.spec.ts` / `SimDrawer.test.tsx` contracts.
+- **Supporting Views (`src/pages/{Calendar,Weather,Crops,Monitoring}.tsx`, `src/data/crops.ts`):**
+  - Grouped `Calendar` rows by crop with lane packing, 4-color legend, unclipped axis markers, and clickable `Apr 24 → Oct 19` frost link.
+  - Added missing `Weather` units (`°C`/`%`), semantic indicator colors, calm `Regional river flow` framing, and sheltered-space banner.
+  - Replaced Radish chili emoji, fixed `Crops` 2-row filter layout, plain-English nutrient labels (`Heavy feeder`/`Moderate feed`/`Light feeder`), per-plant yield, and `Plant in garden →` deep link.
+  - Added calm optional-telemetry banner on `Monitoring`.
+
+Verification: `npm run typecheck`, `npm test` (59 files / 384 tests), `npm run build` (lazy `three` & `World3D` chunks preserved), `npm run test:e2e` (3/3 Playwright Pages-path smoke tests), `git diff --check`, and live Chrome screenshots across 1440×900, 1280×800, and 390×844 viewports all clean.

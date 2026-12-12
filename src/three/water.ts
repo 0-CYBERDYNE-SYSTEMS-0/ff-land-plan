@@ -18,10 +18,25 @@ export interface WaterPlane {
 }
 
 const WATER_SLUGS = new Set(['pond']);
+/** Opaque pond voxel body top sits at 0.35 * cellM (glints at 0.355 * cellM);
+ * surrounding grass sits at 0.45 * cellM. Keep the lowest wave trough at
+ * 0.36 * cellM and the highest crest below 0.41 * cellM for every cell size. */
+const WATER_TROUGH_CLEARANCE_RATIO = 0.36;
+const MAX_WAVE_AMP_M = 0.007;
+const MAX_WAVE_AMP_CELL_RATIO = 0.025;
+
+export function waterSurfaceLayout(cellM: number): { baseY: number; maxWaveAmp: number } {
+  const maxWaveAmp = Math.min(MAX_WAVE_AMP_M, cellM * MAX_WAVE_AMP_CELL_RATIO);
+  return {
+    baseY: cellM * WATER_TROUGH_CLEARANCE_RATIO + maxWaveAmp,
+    maxWaveAmp,
+  };
+}
 
 const waterVertexShader = /* glsl */ `
   attribute vec4 aEdgeMask;
   uniform float uTime;
+  uniform float uWaveAmp;
   varying vec2 vUv;
   varying float vWave;
   varying vec3 vWorldPos;
@@ -33,9 +48,9 @@ const waterVertexShader = /* glsl */ `
     vec4 worldPos = modelMatrix * instanceMatrix * vec4(position, 1.0);
     float w1 = sin(worldPos.x * 5.2 + uTime * 1.45) * cos(worldPos.z * 4.6 + uTime * 1.15);
     float w2 = sin((worldPos.x - worldPos.z) * 7.8 - uTime * 2.0) * 0.48;
-    float wave = (w1 + w2) * 0.011;
-    worldPos.y += wave;
-    vWave = wave;
+    float waveNorm = (w1 + w2) / 1.48;
+    worldPos.y += waveNorm * uWaveAmp;
+    vWave = waveNorm;
     vWorldPos = worldPos.xyz;
     gl_Position = projectionMatrix * viewMatrix * worldPos;
   }
@@ -62,7 +77,7 @@ const waterFragmentShader = /* glsl */ `
     // Rich teal-blue pond depth + subtle caustic ripple brightness
     vec3 deep = vec3(0.08, 0.30, 0.50);
     vec3 shallow = vec3(0.18, 0.56, 0.72);
-    float crest = smoothstep(-0.012, 0.014, vWave);
+    float crest = smoothstep(-0.75, 0.85, vWave);
     float caustic = pow(0.5 + 0.5 * sin(vWorldPos.x * 13.0 + uTime * 1.8) * cos(vWorldPos.z * 11.5 - uTime * 1.5), 3.0);
     vec3 waterCol = mix(deep, shallow, crest * 0.65 + 0.20) + vec3(0.06, 0.14, 0.16) * caustic;
 
@@ -121,11 +136,13 @@ export function buildWaterPlanes(plan: PlanState, scene: THREE.Scene): WaterPlan
   }
   geo.setAttribute('aEdgeMask', new THREE.InstancedBufferAttribute(edgeData, 4));
 
+  const { baseY, maxWaveAmp } = waterSurfaceLayout(plan.cellM);
   const mat = new THREE.ShaderMaterial({
     vertexShader: waterVertexShader,
     fragmentShader: waterFragmentShader,
     uniforms: {
       uTime: { value: 0 },
+      uWaveAmp: { value: maxWaveAmp },
       uSunDir: { value: new THREE.Vector3(0.5, 0.7, 0.3) },
       uSunColor: { value: new THREE.Color('#fff8e3') },
       uSkyColor: { value: new THREE.Color('#8bc4f2') },
@@ -146,7 +163,7 @@ export function buildWaterPlanes(plan: PlanState, scene: THREE.Scene): WaterPlan
     const [cellX, cellY] = coords[i]!;
     const x = cellX * plan.cellM + plan.cellM / 2 + offsetX;
     const z = cellY * plan.cellM + plan.cellM / 2 + offsetZ;
-    dummy.position.set(x, plan.cellM * 0.36, z);
+    dummy.position.set(x, baseY, z);
     dummy.updateMatrix();
     mesh.setMatrixAt(i, dummy.matrix);
   }

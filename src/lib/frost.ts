@@ -1,10 +1,13 @@
 // Latitude-based frost date estimate (documented heuristic — a starting point,
 // always user-overridable in the farm form):
 //   L = clamp(|lat|, 0, 67)
-//   frost-free season = clamp(365 − 6.4·L, 30, 365) days, minus ~2 days/100 m elevation
+//   frost-free season = clamp(365 − 5.6·max(0, L−12), 45, 365) days, minus
+//   ~2 days/100 m elevation. Calibrated so temperate latitudes land on
+//   horticulturally realistic seasons: 30° ≈ 264 d, 35° ≈ 236 d,
+//   40° ≈ 208 d, 45° ≈ 179 d, 50° ≈ 152 d, 55° ≈ 124 d.
 //   season midpoint = day 203 (N hemisphere) / day 21 (S hemisphere)
 //   last frost = mid − season/2 ; first frost = mid + season/2 (mod 365)
-//   |lat| < 10 → frost-free climate → nulls.
+//   |lat| < 15 → frost-free climate → nulls.
 
 export interface FrostDates {
   lastFrost: string | null; // "MM-DD"
@@ -41,10 +44,10 @@ export function monthDayToDoy(md: string): number {
 
 export function estimateFrostDates(lat: number, elevationM = 0): FrostDates {
   const L = clamp(Math.abs(lat), 0, 67);
-  if (L < 10) return { lastFrost: null, firstFrost: null };
+  if (L < 15) return { lastFrost: null, firstFrost: null };
 
-  let season = clamp(365 - 6.4 * L, 30, 365);
-  season = clamp(season - 2 * (Math.max(0, elevationM) / 100), 30, 365);
+  let season = clamp(365 - 5.6 * Math.max(0, L - 12), 45, 365);
+  season = clamp(season - 2 * (Math.max(0, elevationM) / 100), 45, 365);
 
   const mid = lat >= 0 ? 203 : 21;
   const last = mid - season / 2;

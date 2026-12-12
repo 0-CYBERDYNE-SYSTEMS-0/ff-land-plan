@@ -12,6 +12,7 @@ import {
   monthDayLabel,
   type CalendarAction,
 } from '@/lib/calendar';
+import { isValidMonthDay } from '@/lib/frost';
 import { createDefaultPlan } from '@/lib/plan';
 import { useFarm } from '@/hooks/useFarms';
 import { useNavigation } from '@/hooks/useNavigation';
@@ -37,6 +38,20 @@ const ACTION_BADGE: Record<CalendarAction['type'], 'default' | 'secondary' | 'ou
   harvest: 'outline',
 };
 
+const LEGEND: { type: CalendarAction['type']; label: string }[] = [
+  { type: 'sow_indoor', label: 'Sow indoors' },
+  { type: 'direct_sow', label: 'Direct sow' },
+  { type: 'transplant', label: 'Transplant' },
+  { type: 'harvest', label: 'Harvest' },
+];
+
+function humanFrostDate(monthDay: string): string {
+  if (!isValidMonthDay(monthDay)) return monthDay;
+  const [month, day] = monthDay.split('-').map(Number);
+  // A fixed leap year keeps MM-DD formatting stable without inventing a season.
+  return new Date(2000, month - 1, day).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+}
+
 export function Calendar({ farmId }: { farmId: number }) {
   const navigate = useNavigation();
   const { data: farm, isLoading: farmLoading } = useFarm(farmId);
@@ -58,6 +73,31 @@ export function Calendar({ farmId }: { farmId: number }) {
   const frost = farm ? frostDoy(farm) : { last: null, first: null };
   const todayPercent = calendarPercent(new Date().getMonth() * 30.42 + new Date().getDate());
 
+  // One track per crop: pack overlapping lifecycle windows into lanes so no
+  // window hides another on the same row.
+  const cropTracks = useMemo(() => {
+    const byCrop = new Map<number, CalendarAction[]>();
+    for (const action of actions) {
+      const list = byCrop.get(action.crop.id) ?? [];
+      list.push(action);
+      byCrop.set(action.crop.id, list);
+    }
+    return [...byCrop.values()]
+      .map((list) => {
+        const sorted = [...list].sort((a, b) => a.startDoy - b.startDoy);
+        const lanes: CalendarAction[][] = [];
+        for (const action of sorted) {
+          const lane = lanes.findIndex((items) =>
+            items.every((item) => action.startDoy > item.endDoy || action.endDoy < item.startDoy),
+          );
+          if (lane === -1) lanes.push([action]);
+          else lanes[lane].push(action);
+        }
+        return { crop: list[0].crop, lanes, firstDoy: sorted[0].startDoy };
+      })
+      .sort((a, b) => a.firstDoy - b.firstDoy);
+  }, [actions]);
+
   if (farmLoading || planLoading || cropsLoading) {
     return <div className="p-6"><Skeleton className="h-[70vh] w-full" /></div>;
   }
@@ -77,10 +117,23 @@ export function Calendar({ farmId }: { farmId: number }) {
             {farm.name} · {actions.length > 0 ? `${actions.length} seasonal windows` : 'No planned crops yet'}
           </p>
         </div>
-        <Badge variant="secondary" className="gap-1">
-          <Snowflake className="w-3 h-3" />
-          {farm.lastFrost && farm.firstFrost ? `${farm.lastFrost} → ${farm.firstFrost}` : 'Frost-free'}
-        </Badge>
+        {farm.lastFrost && farm.firstFrost ? (
+          <Link
+            href={`/farms/${farm.id}/edit`}
+            title="Edit frost dates"
+            className="rounded-md focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2"
+          >
+            <Badge variant="secondary" className="gap-1 cursor-pointer hover:bg-secondary/70">
+              <Snowflake className="w-3 h-3" />
+              {humanFrostDate(farm.lastFrost)} → {humanFrostDate(farm.firstFrost)}
+            </Badge>
+          </Link>
+        ) : (
+          <Badge variant="secondary" className="gap-1">
+            <Snowflake className="w-3 h-3" />
+            Frost-free
+          </Badge>
+        )}
       </div>
 
       <Card>
@@ -120,11 +173,21 @@ export function Calendar({ farmId }: { farmId: number }) {
       ) : (
         <Card>
           <CardHeader className="pb-2">
-            <CardTitle className="text-sm">Year timeline</CardTitle>
+            <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
+              <CardTitle className="text-sm">Year timeline</CardTitle>
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                {LEGEND.map((item) => (
+                  <span key={item.type} className="flex items-center gap-1.5">
+                    <span className={`h-2.5 w-2.5 rounded-sm ${ACTION_TONE[item.type]}`} />
+                    {item.label}
+                  </span>
+                ))}
+              </div>
+            </div>
           </CardHeader>
-          <CardContent className="space-y-3 overflow-x-auto">
-            <div className="min-w-[820px] space-y-2">
-              <div className="relative ml-36 h-8 border-b border-border">
+          <CardContent className="space-y-2 overflow-x-auto">
+            <div className="min-w-[820px] space-y-1">
+              <div className="relative ml-36 h-11 border-b border-border">
                 <div className="grid grid-cols-12 text-xs text-muted-foreground">
                   {MONTHS.map((month) => (
                     <div key={month} className="border-l border-border/60 pl-1 first:border-l-0">{month}</div>
@@ -134,25 +197,33 @@ export function Calendar({ farmId }: { farmId: number }) {
                 {frost.last && <Marker left={calendarPercent(frost.last)} label="Last frost" tone="bg-blue-500" />}
                 {frost.first && <Marker left={calendarPercent(frost.first)} label="First frost" tone="bg-blue-500" />}
               </div>
-              {actions.map((action) => (
-                <div key={`${action.crop.id}-${action.type}-${action.start.toISOString()}`} className="grid grid-cols-[9rem_1fr] items-center gap-2">
+              {cropTracks.map(({ crop, lanes }) => (
+                <div key={crop.id} className="grid grid-cols-[9rem_1fr] items-center gap-2">
                   <div className="min-w-0 text-sm">
                     <div className="truncate font-medium">
-                      <span className="mr-1">{action.crop.emoji}</span>{action.crop.name}
+                      <span className="mr-1">{crop.emoji}</span>{crop.name}
                     </div>
-                    <div className="text-xs text-muted-foreground">{action.label}</div>
+                    <div className="truncate text-xs text-muted-foreground">
+                      {lanes.flat().map((action) => action.label).join(' · ')}
+                    </div>
                   </div>
-                  <div className="relative h-8 rounded bg-muted">
-                    <div
-                      className={`absolute top-2 h-4 rounded ${ACTION_TONE[action.type]}`}
-                      style={{
-                        left: `${calendarPercent(action.startDoy)}%`,
-                        width: `${Math.max(1.5, calendarPercent(action.endDoy) - calendarPercent(action.startDoy))}%`,
-                      }}
-                      title={`${action.label}: ${monthDayLabel(action.start)} - ${monthDayLabel(action.end)}`}
-                    />
-                    {action.frostRisk && (
-                      <span className="absolute right-2 top-1.5 text-xs text-amber-700 dark:text-amber-300">frost risk</span>
+                  <div
+                    className="relative rounded bg-muted"
+                    style={{ height: `${Math.max(24, lanes.length * 14 + 6)}px` }}
+                  >
+                    {lanes.map((laneActions, laneIndex) =>
+                      laneActions.map((action) => {
+                        const left = calendarPercent(action.startDoy);
+                        const width = Math.max(1.5, calendarPercent(action.endDoy) - left);
+                        return (
+                          <div
+                            key={`${action.type}-${action.start.toISOString()}`}
+                            className={`absolute rounded ${ACTION_TONE[action.type]}`}
+                            style={{ left: `${left}%`, width: `${width}%`, top: 3 + laneIndex * 14, height: 9 }}
+                            title={`${action.label}: ${monthDayLabel(action.start)} - ${monthDayLabel(action.end)}`}
+                          />
+                        );
+                      }),
                     )}
                   </div>
                 </div>
@@ -190,9 +261,11 @@ function ActionCard({ action }: { action: CalendarAction }) {
 
 function Marker({ left, label, tone }: { left: number; label: string; tone: string }) {
   return (
-    <div className="absolute top-0 h-full" style={{ left: `${left}%` }}>
+    <div className="absolute top-0 bottom-0" style={{ left: `${left}%` }}>
       <div className={`h-full w-px ${tone}`} />
-      <div className="mt-0.5 -translate-x-1/2 whitespace-nowrap text-[10px] text-muted-foreground">{label}</div>
+      <div className="absolute bottom-0.5 left-0 -translate-x-1/2 whitespace-nowrap rounded bg-card px-0.5 text-[10px] text-muted-foreground">
+        {label}
+      </div>
     </div>
   );
 }

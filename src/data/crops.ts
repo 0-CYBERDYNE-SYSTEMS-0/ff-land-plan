@@ -143,7 +143,7 @@ export const cropLibrary: Crop[] = [
     directSowStartWeeks: -4, directSowEndWeeks: 20,
     harvestWindowDays: 10, yieldKgPerPlant: 0.03,
     waterNeedMmDay: 3.0, nitrogenNeed: 'low', sunRequirement: 'partial',
-    minTempC: 4, maxTempC: 26, yieldTonHa: 18, colorHex: '#E74C3C', emoji: '🌶',
+    minTempC: 4, maxTempC: 26, yieldTonHa: 18, colorHex: '#E74C3C', emoji: '🫜',
     companions: ['cucumber', 'lettuce', 'pea'], antagonists: [],
     description: 'Fastest crop in the garden; sow little and often.',
   }),

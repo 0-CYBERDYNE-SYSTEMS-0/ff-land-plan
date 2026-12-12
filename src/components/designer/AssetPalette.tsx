@@ -28,6 +28,14 @@ function loadRecentAssetSlugs(): string[] {
 }
 
 const ASSET_CATEGORIES: AssetCategory[] = ['growing', 'equipment', 'infrastructure', 'life'];
+const ENCLOSED_CATEGORIES: AssetCategory[] = ['equipment', 'growing', 'infrastructure', 'life'];
+
+// Structures that only make sense outdoors. Hidden inside enclosed spaces
+// unless the user opts in with "Show outdoor items".
+const OUTDOOR_ONLY_SLUGS = new Set([
+  'barn', 'chicken-coop', 'beehive', 'pond', 'scarecrow', 'hay-bale', 'fruit-tree',
+  'picket-fence', 'fence', 'gate', 'greenhouse', 'polytunnel', 'grow-tent',
+]);
 
 const CATEGORY_LABELS: Record<AssetCategory, string> = {
   growing: 'Growing',
@@ -67,13 +75,22 @@ function assetEffectLine(asset: GardenAsset): string | null {
 }
 
 export function AssetPalette({ editor }: { editor: PlanEditor }) {
-  const { activeAssetSlug, setActiveAssetSlug, tool, setTool, surface, paletteCategories } = editor;
+  const { activeAssetSlug, setActiveAssetSlug, tool, setTool, rectMode, setRectMode, surface, paletteCategories } = editor;
   const [assetSearch, setAssetSearch] = useState('');
+  const [showOutdoor, setShowOutdoor] = useState(false);
   const [recentSlugs, setRecentSlugs] = useState<string[]>(loadRecentAssetSlugs);
+  const isEnclosed = surface !== 'outdoor';
+  const isAssetTool = tool === 'asset' ||
+    ((tool === 'rect' || tool === 'line' || tool === 'fill') && rectMode === 'asset');
+  const categories = isEnclosed ? ENCLOSED_CATEGORIES : ASSET_CATEGORIES;
 
   const selectAsset = (slug: string) => {
     setActiveAssetSlug(slug);
-    if (tool !== 'rect') setTool('asset');
+    if (tool === 'rect' || tool === 'line' || tool === 'fill') {
+      if (rectMode !== 'asset') setRectMode('asset');
+    } else if (tool !== 'asset') {
+      setTool('asset');
+    }
     // Dedupe + most-recent-first, capped at 6, mirrored to localStorage.
     const next = [slug, ...recentSlugs.filter((value) => value !== slug)].slice(0, RECENT_CAP);
     setRecentSlugs(next);
@@ -95,11 +112,14 @@ export function AssetPalette({ editor }: { editor: PlanEditor }) {
     const physics = assetBySlug(instance.slug)?.physics;
     return physics?.kind === 'water-store' && physics.litres > 0;
   }) && ASSET_PHYSICS_ENABLED;
+  const outdoorHidden = (asset: GardenAsset) =>
+    isEnclosed && !showOutdoor && OUTDOOR_ONLY_SLUGS.has(asset.slug);
   const assetAllowed = (asset: GardenAsset) =>
     (!asset.physics || ASSET_PHYSICS_ENABLED) &&
     (asset.slug !== 'plant-rack' || racksAvailable) &&
     (!paletteCategories || paletteCategories.includes(asset.category)) &&
-    (!asset.surfaces || asset.surfaces.includes(surface));
+    (!asset.surfaces || asset.surfaces.includes(surface)) &&
+    !outdoorHidden(asset);
   const filteredAssets = useMemo(() => {
     // Surface-aware palette: assets tagged with `surfaces` only appear when the
     // plan canvas matches (e.g. grow lights on tent/indoor/greenhouse).
@@ -107,7 +127,8 @@ export function AssetPalette({ editor }: { editor: PlanEditor }) {
       (asset) => (!asset.physics || ASSET_PHYSICS_ENABLED) &&
         (asset.slug !== 'plant-rack' || racksAvailable) &&
         (!paletteCategories || paletteCategories.includes(asset.category)) &&
-        (!asset.surfaces || asset.surfaces.includes(surface)),
+        (!asset.surfaces || asset.surfaces.includes(surface)) &&
+        !(isEnclosed && !showOutdoor && OUTDOOR_ONLY_SLUGS.has(asset.slug)),
     );
     if (!query) return onSurface;
     return onSurface.filter((asset) =>
@@ -115,7 +136,7 @@ export function AssetPalette({ editor }: { editor: PlanEditor }) {
       asset.slug.toLowerCase().includes(query) ||
       asset.description.toLowerCase().includes(query),
     );
-  }, [paletteCategories, query, racksAvailable, surface]);
+  }, [isEnclosed, paletteCategories, query, racksAvailable, showOutdoor, surface]);
 
   const recentAssets = recentSlugs
     .map((slug) => assetBySlug(slug))
@@ -141,7 +162,7 @@ export function AssetPalette({ editor }: { editor: PlanEditor }) {
                   title={asset.description}
                   className={cn(
                     'flex min-w-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] hover:bg-muted',
-                    activeAssetSlug === asset.slug ? 'border-primary bg-primary/10' : 'border-border bg-muted/40',
+                    isAssetTool && activeAssetSlug === asset.slug ? 'border-primary bg-primary/10' : 'border-border bg-muted/40',
                   )}
                 >
                   <span>{asset.emoji}</span>
@@ -155,10 +176,12 @@ export function AssetPalette({ editor }: { editor: PlanEditor }) {
           <Search className="absolute left-2 top-2.5 w-3.5 h-3.5 text-muted-foreground" />
           <Input value={assetSearch} onChange={(e) => setAssetSearch(e.target.value)} placeholder="Search assets…" className="h-8 pl-7 text-sm" />
         </div>
-        <p className="text-[10px] leading-snug text-muted-foreground">
-          Animals ship with their structures — barn: cow · pig · sheep, coop: hens + rooster,
-          hive: bees, pond: ducks; planted beds draw butterflies.
-        </p>
+        {!isEnclosed && (
+          <p className="text-[10px] leading-snug text-muted-foreground">
+            Animals ship with their structures — barn: cow · pig · sheep, coop: hens + rooster,
+            hive: bees, pond: ducks; planted beds draw butterflies.
+          </p>
+        )}
         {editor.environment && !ASSET_PHYSICS_ENABLED && (
           <p role="status" className="rounded bg-muted px-2 py-1.5 text-[11px] text-muted-foreground">
             Physics-enabled equipment editing is off. Existing equipment remains visible; its simulated effects are inactive.
@@ -194,7 +217,7 @@ export function AssetPalette({ editor }: { editor: PlanEditor }) {
             Hydro capacity is unspecified. Add an external water store; no reservoir capacity is assumed.
           </p>
         )}
-        {ASSET_CATEGORIES.map((category) => {
+        {categories.map((category) => {
           const entries = filteredAssets.filter((asset) => asset.category === category);
           if (entries.length === 0) return null;
           return (
@@ -208,7 +231,7 @@ export function AssetPalette({ editor }: { editor: PlanEditor }) {
                     onClick={() => selectAsset(asset.slug)}
                     className={cn(
                       'flex min-w-0 items-center gap-2 rounded-md border px-2 py-1.5 text-left text-xs hover:bg-muted',
-                      activeAssetSlug === asset.slug ? 'border-primary bg-primary/10' : 'border-border',
+                      isAssetTool && activeAssetSlug === asset.slug ? 'border-primary bg-primary/10' : 'border-border',
                     )}
                     title={asset.description}
                   >
@@ -227,6 +250,16 @@ export function AssetPalette({ editor }: { editor: PlanEditor }) {
         })}
         {filteredAssets.length === 0 && (
           <p className="text-xs text-muted-foreground">No assets match “{assetSearch}”.</p>
+        )}
+        {isEnclosed && (
+          <label className="flex items-center gap-2 text-[11px] text-muted-foreground">
+            <input
+              type="checkbox"
+              checked={showOutdoor}
+              onChange={(event) => setShowOutdoor(event.target.checked)}
+            />
+            Show outdoor items
+          </label>
         )}
       </CardContent>
     </Card>

@@ -135,20 +135,28 @@ export function createEngine(canvas: HTMLCanvasElement, theme: 'light' | 'dark')
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(theme === 'dark' ? '#1a1f2e' : '#e8f4f8');
 
+  // WebGL2 requires EXT_color_buffer_float for HalfFloatType render targets
+  // (and multisampled RGBA16F renderbuffers). Framebuffers are initialized
+  // lazily on first render, so probe upfront and fall back to direct rendering
+  // when support is absent.
+  const supportsFloatColorBuffer = renderer.extensions.has('EXT_color_buffer_float');
+
   // --- Procedural PBR Reflection Environment (PMREM) ----------------------
   // Gives greenhouse glass, brushed steel grow racks, reflective mylar, and
   // concrete warehouse floors believable ambient reflections at zero runtime cost.
   let envRT: THREE.WebGLRenderTarget | null = null;
-  try {
-    const pmrem = new THREE.PMREMGenerator(renderer);
-    const roomEnv = new RoomEnvironment();
-    envRT = pmrem.fromScene(roomEnv, 0.04);
-    scene.environment = envRT.texture;
-    scene.environmentIntensity = 0.42;
-    roomEnv.dispose();
-    pmrem.dispose();
-  } catch {
-    // Non-fatal fallback on constrained contexts
+  if (supportsFloatColorBuffer) {
+    try {
+      const pmrem = new THREE.PMREMGenerator(renderer);
+      const roomEnv = new RoomEnvironment();
+      envRT = pmrem.fromScene(roomEnv, 0.04);
+      scene.environment = envRT.texture;
+      scene.environmentIntensity = 0.42;
+      roomEnv.dispose();
+      pmrem.dispose();
+    } catch {
+      // Non-fatal fallback on constrained contexts
+    }
   }
 
   // --- HDR Post-Processing (Selective UnrealBloom + ACES + Subtle Vignette)
@@ -156,41 +164,44 @@ export function createEngine(canvas: HTMLCanvasElement, theme: 'light' | 'dark')
   let composerRT: THREE.WebGLRenderTarget | null = null;
   let bloomPass: UnrealBloomPass | null = null;
   let gradePass: ShaderPass | null = null;
-  try {
-    const pr = renderer.getPixelRatio();
-    composerRT = new THREE.WebGLRenderTarget(
-      Math.max(1, Math.floor(width * pr)),
-      Math.max(1, Math.floor(height * pr)),
-      {
-        type: THREE.HalfFloatType,
-        samples: isSoftwareRenderer ? 0 : 4,
-      },
-    );
-    composer = new EffectComposer(renderer, composerRT);
-    composer.setPixelRatio(pr);
-    composer.setSize(width, height);
-    composer.addPass(new RenderPass(scene, camera));
-    // Threshold > 0.96 in linear HDR space: diffuse grass/walls never bloom;
-    // ONLY HDR LED bars, golden sun glints, water sparkles & dusk lanterns glow!
-    bloomPass = new UnrealBloomPass(
-      new THREE.Vector2(Math.max(1, width), Math.max(1, height)),
-      0.26,
-      0.48,
-      0.96,
-    );
-    composer.addPass(bloomPass);
-    composer.addPass(new OutputPass());
-    gradePass = new ShaderPass(CinemaGradeShader);
-    composer.addPass(gradePass);
-    renderer.info.autoReset = false;
-  } catch {
-    composer?.dispose();
-    composerRT?.dispose();
-    composer = null;
-    composerRT = null;
-    bloomPass = null;
-    gradePass = null;
-    renderer.info.autoReset = true;
+  if (supportsFloatColorBuffer) {
+    try {
+      const pr = renderer.getPixelRatio();
+      const samples = isSoftwareRenderer ? 0 : Math.min(4, renderer.capabilities.maxSamples);
+      composerRT = new THREE.WebGLRenderTarget(
+        Math.max(1, Math.floor(width * pr)),
+        Math.max(1, Math.floor(height * pr)),
+        {
+          type: THREE.HalfFloatType,
+          samples,
+        },
+      );
+      composer = new EffectComposer(renderer, composerRT);
+      composer.setPixelRatio(pr);
+      composer.setSize(width, height);
+      composer.addPass(new RenderPass(scene, camera));
+      // Threshold > 0.96 in linear HDR space: diffuse grass/walls never bloom;
+      // ONLY HDR LED bars, golden sun glints, water sparkles & dusk lanterns glow!
+      bloomPass = new UnrealBloomPass(
+        new THREE.Vector2(Math.max(1, width), Math.max(1, height)),
+        0.26,
+        0.48,
+        0.96,
+      );
+      composer.addPass(bloomPass);
+      composer.addPass(new OutputPass());
+      gradePass = new ShaderPass(CinemaGradeShader);
+      composer.addPass(gradePass);
+      renderer.info.autoReset = false;
+    } catch {
+      composer?.dispose();
+      composerRT?.dispose();
+      composer = null;
+      composerRT = null;
+      bloomPass = null;
+      gradePass = null;
+      renderer.info.autoReset = true;
+    }
   }
 
   // --- Lights -------------------------------------------------------------
