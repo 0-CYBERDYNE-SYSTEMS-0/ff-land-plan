@@ -5,7 +5,7 @@ import { toast } from 'sonner';
 import { useTheme } from '@/hooks/useTheme';
 import { useUnits } from '@/hooks/useUnits';
 import { getLastStorageFailure, type StorageFailureDetail, type StorageSavedDetail } from '@/lib/db';
-import { getStoreConflict, retryStorageWrite, storeRecovery } from '@/lib/store';
+import { clearApiCaches, getStoreConflict, retryStorageWrite, storeRecovery } from '@/lib/store';
 import { exportWorkspaceBackup, importWorkspaceBackup } from '@/lib/underlayStore';
 import { Button } from '@/components/ui/button';
 import { Logo } from './Logo';
@@ -49,10 +49,17 @@ export function AppShell({ children }: AppShellProps) {
     };
   }, []);
 
-  const retryStorage = async () => {
+  const retryStorage = async (evictCaches = false) => {
     setRetrying(true);
     try {
-      await retryStorageWrite();
+      if (evictCaches) {
+        const cleared = clearApiCaches();
+        if (cleared > 0) {
+          toast.info(`Cleared ${cleared} cached weather/soil ${cleared === 1 ? 'entry' : 'entries'}. Retrying save…`);
+        }
+      }
+      const saved = await retryStorageWrite();
+      if (saved) toast.success('Pending changes saved.');
     } catch {
       // The persistent alert carries the current failure details.
     } finally {
@@ -182,22 +189,29 @@ export function AppShell({ children }: AppShellProps) {
           </div>
         </header>
         {storageFailure && (
-          <div role="alert" className="flex items-start gap-3 border-b border-destructive/30 bg-destructive/10 px-4 py-2 text-sm text-destructive">
+          <div role="alert" className="flex flex-wrap items-start gap-3 border-b border-destructive/30 bg-destructive/10 px-4 py-2 text-sm text-destructive">
             <div className="min-w-0 flex-1">
               <div className="font-semibold">Persistent storage failed · {storageFailure.operation}</div>
               <p className="text-xs">
-                {storageFailure.operation === 'localStorage persist'
-                  ? 'Uncommitted changes remain pending. Keep this tab open and retry after resolving the problem.'
-                  : storageFailure.operation === 'plan save'
-                    ? 'Uncommitted plan edits remain pending. Keep this tab open and retry the save after resolving the problem.'
-                  : 'A durable storage operation failed. Keep this tab open and review the details before retrying the related action.'}
+                {/quota/i.test(storageFailure.message)
+                  ? 'Browser localStorage reached its quota limit. Uncommitted changes remain in this tab — clear refetchable API caches and retry.'
+                  : storageFailure.operation === 'localStorage persist'
+                    ? 'Uncommitted changes remain pending. Keep this tab open and retry after resolving the problem.'
+                    : storageFailure.operation === 'plan save'
+                      ? 'Uncommitted plan edits remain pending. Keep this tab open and retry the save after resolving the problem.'
+                      : 'A durable storage operation failed. Keep this tab open and review the details before retrying the related action.'}
               </p>
               {failureDetailsOpen && <p className="mt-1 text-xs">{storageFailure.message}</p>}
             </div>
             {(storageFailure.operation === 'localStorage persist' || storageFailure.operation === 'plan save') && !storageConflict && !storeRecovery && (
-              <Button type="button" size="sm" variant="outline" disabled={retrying} onClick={() => { void retryStorage(); }}>
-                {retrying ? 'Retrying…' : 'Retry'}
-              </Button>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <Button type="button" size="sm" variant="outline" disabled={retrying} onClick={() => { void retryStorage(true); }}>
+                  {retrying ? 'Retrying…' : 'Clear caches & Retry'}
+                </Button>
+                <Button type="button" size="sm" variant="outline" disabled={retrying} onClick={() => { void retryStorage(false); }}>
+                  {retrying ? 'Retrying…' : 'Retry'}
+                </Button>
+              </div>
             )}
             <button type="button" aria-expanded={failureDetailsOpen} onClick={() => setFailureDetailsOpen((open) => !open)} className="shrink-0 rounded px-2 py-1 text-xs font-medium hover:bg-destructive/10">
               {failureDetailsOpen ? 'Hide details' : 'Details'}

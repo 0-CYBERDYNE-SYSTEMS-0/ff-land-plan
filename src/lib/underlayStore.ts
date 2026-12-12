@@ -5,6 +5,7 @@
 // `calibrations`).
 
 import { clearRecords, getAllRecords, putRecord } from '@/lib/db';
+import { clearApiCaches } from '@/lib/storageCaches';
 
 const MEDIA_DB_NAME = 'ff-pro-media';
 const MEDIA_DB_VERSION = 1;
@@ -414,7 +415,16 @@ export async function importWorkspaceBackup(
   }
 
   if (typeof localStorage !== 'undefined') {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(appState));
+    const serialized = JSON.stringify(appState);
+    try {
+      localStorage.setItem(STORAGE_KEY, serialized);
+    } catch (firstErr) {
+      if (clearApiCaches() > 0) {
+        localStorage.setItem(STORAGE_KEY, serialized);
+      } else {
+        throw firstErr;
+      }
+    }
     if (idbRunsAuthoritative || stores.runs.length > 0) {
       localStorage.setItem(RUN_MIGRATION_KEY, '1');
     } else {

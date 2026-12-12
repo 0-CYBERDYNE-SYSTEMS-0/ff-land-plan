@@ -5,6 +5,7 @@ import { useHashLocation } from 'wouter/use-hash-location';
 import { Toaster } from 'sonner';
 
 import { queryClient } from '@/lib/queryClient';
+import { ensureLegacySimRunsMigrated, getStoreConflict, state, storeRecovery } from '@/lib/store';
 import { ThemeProvider, useTheme } from '@/hooks/useTheme';
 import { UnitsProvider } from '@/hooks/useUnits';
 import { AppShell } from '@/components/layout/AppShell';
@@ -32,6 +33,11 @@ function ThemedToaster() {
 }
 
 export default function App() {
+  useEffect(() => {
+    if (storeRecovery || getStoreConflict() || state.simRuns.length === 0) return;
+    void ensureLegacySimRunsMigrated().catch(() => {});
+  }, []);
+
   return (
     <QueryClientProvider client={queryClient}>
       <ThemeProvider>

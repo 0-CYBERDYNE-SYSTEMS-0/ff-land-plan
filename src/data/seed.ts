@@ -402,7 +402,7 @@ function buildSouthWheatPlan(): PlanState {
   // every planted cell from its crop's date rather than keying by crop id.
   const now = Date.now();
   const dayMs = 1000 * 60 * 60 * 24;
-  const daysAgo = (d: number) => new Date(now - dayMs * d).toISOString();
+  const daysAgo = (d: number) => new Date(now - dayMs * d).toISOString().slice(0, 10);
 
   const plantedAtByCrop: Record<number, string> = {
     // Spring crops (brassicas, roots, peas, lettuce, spinach) — ~60 days ago.
@@ -443,7 +443,7 @@ function stampPlantedAt(plan: PlanState, daysAgoByCrop: Record<number, number>, 
   const plantedAt: Record<string, string> = {};
   for (const [key, cropId] of Object.entries(plan.planting)) {
     const days = daysAgoByCrop[cropId] ?? fallbackDays;
-    plantedAt[key] = new Date(now - days * DAY_MS).toISOString();
+    plantedAt[key] = new Date(now - days * DAY_MS).toISOString().slice(0, 10);
   }
   plan.plantedAt = plantedAt;
 }

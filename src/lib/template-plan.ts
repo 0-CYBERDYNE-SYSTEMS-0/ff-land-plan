@@ -3,7 +3,7 @@ import { growingTargetKey } from '@/lib/growingTargets';
 import type { Crop, Environment, GrowingTargetPlan, PlanState } from '@/types';
 
 function templateTimestamp(daysAgo: number, now: Date): string {
-  return new Date(now.getTime() - Math.max(0, daysAgo) * 86_400_000).toISOString();
+  return new Date(now.getTime() - Math.max(0, daysAgo) * 86_400_000).toISOString().slice(0, 10);
 }
 
 export function planForTemplate(
