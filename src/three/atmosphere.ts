@@ -18,7 +18,8 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import type { PlanState, PlanSurface } from '@/types';
 import type { SkyState } from '@/three/sky';
 import { parseKey } from '@/lib/plan';
-import { attachCloudShadows } from '@/three/materials';
+import { CLOUD_SHADOW_GLSL_PARS, WORLD_SHADER_UNIFORMS, attachCloudShadows } from '@/three/materials';
+import { getLeafCardTexture, getPbrTextureSet, outdoorGradeY } from '@/three/pbrAssets';
 
 export interface WorldAtmosphere {
   root: THREE.Group;
@@ -102,47 +103,55 @@ function structureCentroids(plan: PlanState): Array<{ slug: string; x: number; z
 }
 
 /** Shared deterministic valley height function so terrain and hillside trees sit flush. */
-function valleyElevation(x: number, z: number, halfW: number, halfH: number): number {
+function valleyElevation(x: number, z: number, halfW: number, halfH: number, gradeY: number): number {
   const dx = Math.max(0, Math.abs(x) - halfW);
   const dz = Math.max(0, Math.abs(z) - halfH);
   const edgeDist = Math.hypot(dx, dz);
-  if (edgeDist <= 0.15) return -0.18;
-  const t = Math.min(1, edgeDist / 165);
+  const seamY = gradeY - 0.01;
+  if (edgeDist <= 0.30) return seamY;
+  const t = Math.min(1, (edgeDist - 0.30) / 165);
   const n = smoothNoise2(x, z);
-  return -0.10 + Math.pow(t, 1.4) * (6.2 + n * 5.0) + Math.max(0, n) * Math.min(1, edgeDist / 22) * 1.25;
+  return seamY + Math.pow(t, 1.38) * (6.8 + n * 5.2) + Math.max(0, n) * Math.min(1, edgeDist / 24) * 1.32;
 }
 
 /**
- * Build a faceted pastoral valley skirt starting cleanly outside the farm's
- * rectangular plinth and rolling gently outward into distant sunlit hills.
+ * Build a rolling pastoral valley landscape meeting the farm border seamlessly
+ * at `outdoorGradeY - 0.01` (zero floating island drop) and flowing outward into
+ * sun-dappled meadows and distant wooded hills with world-space CC0 grass PBR.
  */
 function buildCountrysideTerrain(
   halfW: number,
   halfH: number,
+  gradeY: number,
   disposables: { geos: THREE.BufferGeometry[]; mats: THREE.Material[] },
 ): THREE.Mesh {
-  const segsAround = 80;
+  const segsAround = 84;
   const rings = 15;
-  // Ring 0 tucks 35 cm UNDER the earthen plinth so zero sky gap ever peeks through
-  const ringOffsets = [-0.35, 0.45, 2.6, 6.5, 12, 19, 28, 39, 53, 69, 87, 107, 129, 151, 175];
+  // Ring 0 tucks cleanly beneath the farm's beveled apron; Ring 1 meets farm grade smoothly
+  const ringOffsets = [-0.22, 0.25, 2.2, 6.0, 11.5, 19, 28, 39, 53, 69, 87, 107, 129, 152, 178];
 
   const positions: number[] = [];
+  const uvs: number[] = [];
   const colors: number[] = [];
   const indices: number[] = [];
 
-  const meadowNear = new THREE.Color('#5a863e');
-  const meadowMid = new THREE.Color('#4c763b');
-  const hillWarm = new THREE.Color('#749849');
-  const cloverPatch = new THREE.Color('#649144');
-  const hillDistant = new THREE.Color('#486b4a');
-  const borderSoil = new THREE.Color('#3f5830');
+  const grassTex = getPbrTextureSet('grass', 1, 1);
+  const hasGrassMap = Boolean(grassTex.map);
+
+  // Linear-space colors calibrated to match realGround.ts's spring meadow border
+  // seamlessly, drifting into warm sunlit pasture bands and cool misty hills.
+  const meadowNear = new THREE.Color('#669242');
+  const meadowMid = new THREE.Color('#56823a');
+  const hillWarm = new THREE.Color('#78a048');
+  const cloverPatch = new THREE.Color('#6a9845');
+  const hillDistant = new THREE.Color('#4c7250');
   const tmpColor = new THREE.Color();
 
   for (let r = 0; r < rings; r++) {
     const dist = ringOffsets[r]!;
     const tRing = Math.max(0, (r - 1) / (rings - 2));
-    // Morph cleanly from exact farm rectangle under the plinth out to a wide circular horizon
-    const roundness = r <= 1 ? 0 : Math.min(1, tRing * 1.75);
+    // Morph cleanly from exact farm rectangle out to a wide circular horizon
+    const roundness = r <= 1 ? 0 : Math.min(1, tRing * 1.72);
     const baseRadius = Math.max(halfW, halfH) + Math.max(0, dist);
 
     for (let s = 0; s < segsAround; s++) {
@@ -162,22 +171,26 @@ function buildCountrysideTerrain(
 
       const x = rx * (1 - roundness) + cx * roundness;
       const z = rz * (1 - roundness) + cz * roundness;
-      const y = r === 0 ? -0.22 : r === 1 ? -0.10 : valleyElevation(x, z, halfW, halfH);
+      const y = r === 0
+        ? gradeY - 0.055
+        : r === 1
+          ? gradeY - 0.01
+          : valleyElevation(x, z, halfW, halfH, gradeY);
 
       positions.push(x, y, z);
+      uvs.push(x / 2.2, z / 2.2);
 
-      // Stylized painterly valley patchwork & subtle border contact darkening
-      if (r === 0) {
-        tmpColor.copy(borderSoil);
+      // Gentle pastoral meadow patchwork seamless with the plot border
+      if (r <= 1) {
+        tmpColor.copy(meadowNear);
       } else {
         const n = smoothNoise2(x, z);
         const band = 0.5 + 0.5 * Math.sin(x * 0.068 - z * 0.052 + n * 2.2);
         const patch = 0.5 + 0.5 * Math.cos(x * 0.11 + z * 0.095 - n * 1.6);
-        tmpColor.copy(meadowNear).lerp(meadowMid, tRing * 0.68);
-        tmpColor.lerp(hillWarm, band * 0.28 * (1 - tRing * 0.45));
-        tmpColor.lerp(cloverPatch, patch * 0.18 * (1 - tRing * 0.6));
-        tmpColor.lerp(hillDistant, Math.pow(tRing, 1.5) * 0.68);
-        if (r === 1) tmpColor.multiplyScalar(0.86); // gentle ground AO hug around plinth wall
+        tmpColor.copy(meadowNear).lerp(meadowMid, tRing * 0.62);
+        tmpColor.lerp(hillWarm, band * 0.26 * (1 - tRing * 0.45));
+        tmpColor.lerp(cloverPatch, patch * 0.18 * (1 - tRing * 0.55));
+        tmpColor.lerp(hillDistant, Math.pow(tRing, 1.45) * 0.62);
       }
       colors.push(tmpColor.r, tmpColor.g, tmpColor.b);
     }
@@ -198,17 +211,50 @@ function buildCountrysideTerrain(
 
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
   geo.setIndex(indices);
   geo.computeVertexNormals();
 
-  const mat = attachCloudShadows(new THREE.MeshStandardMaterial({
+  const mat = new THREE.MeshStandardMaterial({
     vertexColors: true,
-    roughness: 0.96,
+    map: grassTex.map,
+    normalMap: grassTex.normalMap,
+    normalScale: new THREE.Vector2(0.78, 0.78),
+    roughness: 0.94,
     metalness: 0.0,
-    flatShading: true,
-    envMapIntensity: 0.25,
-  }));
+    envMapIntensity: 0.24,
+  });
+  if (hasGrassMap) {
+    // Use photographed grass_ground purely as micro-luminance detail over our
+    // lush spring pasture vertex colors so the valley matches realGround.ts cleanly.
+    mat.customProgramCacheKey = () => 'ff-countryside-pasture-v1';
+    mat.onBeforeCompile = (shader) => {
+      shader.uniforms.uCloudTime = WORLD_SHADER_UNIFORMS.uCloudTime;
+      shader.uniforms.uCloudShadowStrength = WORLD_SHADER_UNIFORMS.uCloudShadowStrength;
+      shader.vertexShader = shader.vertexShader
+        .replace('void main() {', 'varying vec2 vCloudXZ;\nvoid main() {')
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\n  vec4 ffCWPos = modelMatrix * vec4(transformed, 1.0);\n  vCloudXZ = ffCWPos.xz;');
+      shader.fragmentShader = shader.fragmentShader
+        .replace('void main() {', `${CLOUD_SHADOW_GLSL_PARS}\nvoid main() {`)
+        .replace(
+          '#include <map_fragment>',
+          `#ifdef USE_MAP
+  vec3 rawP = texture2D(map, vMapUv).rgb;
+  float pLum = dot(rawP, vec3(0.30, 0.58, 0.12));
+  float pDet = clamp(0.62 + pLum * 3.6, 0.48, 1.42);
+  diffuseColor.rgb *= pDet;
+#endif`,
+        )
+        .replace(
+          '#include <lights_fragment_end>',
+          `#include <lights_fragment_end>
+  reflectedLight.directDiffuse *= ffCloudFactor(vCloudXZ);`,
+        );
+    };
+  } else {
+    attachCloudShadows(mat);
+  }
 
   disposables.geos.push(geo);
   disposables.mats.push(mat);
@@ -220,67 +266,237 @@ function buildCountrysideTerrain(
   return mesh;
 }
 
+/** Build a tapered organic bark trunk + 4 forked primary boughs for distant deciduous trees. */
+function buildTreeTrunkGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+
+  // Root-flared base collar
+  const base = new THREE.CylinderGeometry(0.18, 0.30, 0.55, 7, 1);
+  base.translate(0, 0.275, 0);
+  parts.push(base);
+
+  // Main tapered trunk
+  const main = new THREE.CylinderGeometry(0.11, 0.18, 1.55, 7, 1);
+  main.translate(0, 1.28, 0);
+  parts.push(main);
+
+  // 4 forked primary limbs reaching naturally into the canopy lobes
+  const limbs: ReadonlyArray<{ yaw: number; pitch: number; len: number; y0: number }> = [
+    { yaw: 0.35, pitch: 0.56, len: 1.30, y0: 1.72 },
+    { yaw: 1.92, pitch: 0.62, len: 1.22, y0: 1.82 },
+    { yaw: 3.48, pitch: 0.52, len: 1.34, y0: 1.76 },
+    { yaw: 5.05, pitch: 0.66, len: 1.16, y0: 1.86 },
+  ];
+  for (const lb of limbs) {
+    const bough = new THREE.CylinderGeometry(0.036, 0.088, lb.len, 5, 1);
+    bough.translate(0, lb.len * 0.5, 0);
+    bough.rotateZ(lb.pitch);
+    bough.rotateY(lb.yaw);
+    bough.translate(0, lb.y0, 0);
+    parts.push(bough);
+  }
+
+  const normalized = parts.map((g) => {
+    const ni = g.index ? g.toNonIndexed() : g;
+    if (!ni.getAttribute('normal')) ni.computeVertexNormals();
+    if (ni !== g) g.dispose();
+    return ni;
+  });
+  const merged = mergeGeometries(normalized, false) ?? normalized[0]!;
+  for (const g of normalized) {
+    if (g !== merged) g.dispose();
+  }
+  return merged;
+}
+
 /**
- * Scatter ~72 stylized voxel hillside trees in 2 InstancedMeshes (trunks + crowns)
- * seated cleanly on the rolling valley hills, keeping the near sightline open.
+ * Build a lush deciduous/orchard tree crown geometry. Uses 28 crossed, curved,
+ * alpha-cutout orchard foliage cards arranged in 5 organic canopy lobes with
+ * outward spherical canopy normals and interior-to-sunlit AO vertex shading
+ * (falling back to soft multi-lobe geometry in DOM-less Node/Vitest runs).
+ */
+function buildTreeCrownGeometry(hasLeafCard: boolean): THREE.BufferGeometry {
+  const crownCenter = new THREE.Vector3(0, 3.05, 0);
+  const innerCol = new THREE.Color('#5c7349');
+  const midCol = new THREE.Color('#9ab67c');
+  const outerCol = new THREE.Color('#edf4d8');
+  const tmpCol = new THREE.Color();
+  const tmpPos = new THREE.Vector3();
+  const tmpNorm = new THREE.Vector3();
+
+  const lobes: ReadonlyArray<[number, number, number, number]> = [
+    [0.0, 3.15, 0.0, 1.42],
+    [1.18, 2.58, 0.56, 1.24],
+    [-1.14, 2.66, 0.62, 1.22],
+    [0.36, 2.60, -1.16, 1.20],
+    [-0.64, 2.52, -0.96, 1.14],
+  ];
+
+  const parts: THREE.BufferGeometry[] = [];
+  const rand = mulberry32(0x7c31b5);
+
+  if (hasLeafCard) {
+    for (let li = 0; li < lobes.length; li++) {
+      const [lx, ly, lz, lr] = lobes[li]!;
+      const cardsInLobe = li === 0 ? 10 : 7;
+      for (let c = 0; c < cardsInLobe; c++) {
+        const theta = (c / cardsInLobe) * Math.PI * 2 + li * 0.9 + (rand() - 0.5) * 0.45;
+        const elev = (rand() - 0.38) * 0.85;
+        const r = lr * (0.24 + rand() * 0.62);
+        const cx = lx + Math.cos(theta) * Math.cos(elev) * r;
+        const cy = ly + Math.sin(elev) * r * 0.62;
+        const cz = lz + Math.sin(theta) * Math.cos(elev) * r;
+
+        const cardSize = lr * (0.96 + rand() * 0.34);
+        // Slightly cupped 2x2 plane card tilted outward in all axes so silhouettes read as airy natural oaks/maples
+        const rawCard = new THREE.PlaneGeometry(cardSize, cardSize * 0.86, 2, 2);
+        const card = rawCard.index ? rawCard.toNonIndexed() : rawCard;
+        if (card !== rawCard) rawCard.dispose();
+        const pos = card.getAttribute('position');
+        for (let v = 0; v < pos.count; v++) {
+          const px = pos.getX(v);
+          const py = pos.getY(v);
+          const d2 = (px * px + py * py) / Math.max(0.01, cardSize * cardSize);
+          pos.setZ(v, -d2 * cardSize * 0.22);
+        }
+        card.rotateX((rand() - 0.5) * 2.1);
+        card.rotateY(theta + (rand() - 0.5) * 1.4);
+        card.rotateZ((rand() - 0.5) * 1.5);
+        card.translate(cx, cy, cz);
+
+        // Spherical outward crown normals + radial/vertical canopy AO
+        const pAttr = card.getAttribute('position');
+        const nAttr = card.getAttribute('normal');
+        const colArr = new Float32Array(pAttr.count * 3);
+        for (let v = 0; v < pAttr.count; v++) {
+          tmpPos.set(pAttr.getX(v), pAttr.getY(v), pAttr.getZ(v));
+          tmpNorm.subVectors(tmpPos, crownCenter);
+          const dist = tmpNorm.length();
+          if (dist > 1e-4) tmpNorm.divideScalar(dist);
+          else tmpNorm.set(0, 1, 0);
+          tmpNorm.y = tmpNorm.y * 0.75 + 0.35;
+          tmpNorm.normalize();
+          nAttr.setXYZ(v, tmpNorm.x, tmpNorm.y, tmpNorm.z);
+
+          const h01 = Math.max(0, Math.min(1, (tmpPos.y - 1.75) / 2.75));
+          const rad01 = Math.max(0, Math.min(1, dist / 2.15));
+          const lit = Math.max(0, Math.min(1, h01 * 0.62 + rad01 * 0.38));
+          if (lit < 0.5) tmpCol.copy(innerCol).lerp(midCol, lit * 2);
+          else tmpCol.copy(midCol).lerp(outerCol, (lit - 0.5) * 2);
+          colArr[v * 3 + 0] = tmpCol.r;
+          colArr[v * 3 + 1] = tmpCol.g;
+          colArr[v * 3 + 2] = tmpCol.b;
+        }
+        card.setAttribute('color', new THREE.Float32BufferAttribute(colArr, 3));
+        parts.push(card);
+      }
+    }
+  } else {
+    // Node/Vitest fallback: organic multi-lobe deciduous silhouette
+    for (const [lx, ly, lz, lr] of lobes) {
+      const rawLobe = new THREE.IcosahedronGeometry(lr * 0.85, 1);
+      const lobe = rawLobe.index ? rawLobe.toNonIndexed() : rawLobe;
+      if (lobe !== rawLobe) rawLobe.dispose();
+      lobe.scale(1.0, 0.82, 1.0);
+      lobe.translate(lx, ly, lz);
+      const pAttr = lobe.getAttribute('position');
+      const colArr = new Float32Array(pAttr.count * 3);
+      for (let v = 0; v < pAttr.count; v++) {
+        const h01 = Math.max(0, Math.min(1, (pAttr.getY(v) - 1.75) / 2.75));
+        tmpCol.copy(innerCol).lerp(outerCol, h01);
+        colArr[v * 3 + 0] = tmpCol.r;
+        colArr[v * 3 + 1] = tmpCol.g;
+        colArr[v * 3 + 2] = tmpCol.b;
+      }
+      lobe.setAttribute('color', new THREE.Float32BufferAttribute(colArr, 3));
+      lobe.computeVertexNormals();
+      parts.push(lobe);
+    }
+  }
+
+  const merged = mergeGeometries(parts, false) ?? parts[0]!;
+  for (const g of parts) {
+    if (g !== merged) g.dispose();
+  }
+  return merged;
+}
+
+/**
+ * Scatter ~76 realistic deciduous & orchard hillside trees in 2 InstancedMeshes
+ * (tapered bark trunks+boughs + organic alpha-tested leaf-card crowns) seated
+ * cleanly on the rolling valley hills, keeping the near sightline open.
  */
 function buildCountrysideTrees(
   halfW: number,
   halfH: number,
+  gradeY: number,
   seed: number,
   disposables: { geos: THREE.BufferGeometry[]; mats: THREE.Material[] },
 ): THREE.Group {
   const rand = mulberry32(seed ^ 0x51a7f3);
   const placements: Array<{ x: number; y: number; z: number; s: number; rotY: number; tint: THREE.Color }> = [];
-  const palette = [
-    new THREE.Color('#3f6e33'),
-    new THREE.Color('#355f2e'),
-    new THREE.Color('#4f7c37'),
-    new THREE.Color('#62843a'),
-    new THREE.Color('#2f532c'),
-  ];
+  const leafTex = getLeafCardTexture('orchard');
+  const hasLeafCard = Boolean(leafTex);
 
-  const outerMin = Math.max(halfW, halfH) + 12;
-  for (let attempt = 0; attempt < 340 && placements.length < 72; attempt++) {
+  const palette = hasLeafCard
+    ? [
+        new THREE.Color('#cde3b4'),
+        new THREE.Color('#b8d69e'),
+        new THREE.Color('#dce9b8'),
+        new THREE.Color('#a9cb94'),
+        new THREE.Color('#c4ddaa'),
+      ]
+    : [
+        new THREE.Color('#3f6e33'),
+        new THREE.Color('#355f2e'),
+        new THREE.Color('#4f7c37'),
+        new THREE.Color('#62843a'),
+        new THREE.Color('#2f532c'),
+      ];
+
+  const outerMin = Math.max(halfW, halfH) + 10;
+  for (let attempt = 0; attempt < 460 && placements.length < 118; attempt++) {
     const angle = rand() * Math.PI * 2;
-    const dist = outerMin + Math.pow(rand(), 0.82) * 72;
+    const dist = outerMin + Math.pow(rand(), 0.78) * 78;
     const x = Math.cos(angle) * dist;
     const z = Math.sin(angle) * dist;
     // Leave a generous grassy apron around the farm border
-    if (Math.abs(x) < halfW + 9 && Math.abs(z) < halfH + 9) continue;
+    if (Math.abs(x) < halfW + 7 && Math.abs(z) < halfH + 7) continue;
     // Keep front-right default camera sightline clean & uncluttered
     if (x > 0 && z > 0 && dist < outerMin + 24) continue;
 
-    const groundY = valleyElevation(x, z, halfW, halfH);
-    const s = 0.65 + rand() * 0.62;
+    const groundY = valleyElevation(x, z, halfW, halfH, gradeY);
+    const s = 0.72 + rand() * 0.65;
     const tint = palette[Math.floor(rand() * palette.length)]!.clone();
-    placements.push({ x, y: groundY - 0.12, z, s, rotY: rand() * Math.PI * 2, tint });
+    placements.push({ x, y: groundY - 0.14, z, s, rotY: rand() * Math.PI * 2, tint });
   }
 
   const group = new THREE.Group();
   group.name = 'CountrysideTrees';
   if (placements.length === 0) return group;
 
-  const trunkGeo = new THREE.BoxGeometry(0.42, 1.35, 0.42);
-  trunkGeo.translate(0, 0.68, 0);
-  const trunkMat = new THREE.MeshStandardMaterial({ color: '#5b402c', roughness: 0.95, metalness: 0, envMapIntensity: 0.25 });
-
-  // Graceful 3-tier voxel conifer/oak silhouette
-  const tier1 = new THREE.BoxGeometry(2.1, 1.0, 2.1);
-  tier1.translate(0, 1.75, 0);
-  const tier2 = new THREE.BoxGeometry(1.55, 0.95, 1.55);
-  tier2.translate(0, 2.65, 0);
-  const tier3 = new THREE.BoxGeometry(0.95, 0.72, 0.95);
-  tier3.translate(0, 3.4, 0);
-  const crownGeo = mergeGeometries([tier1, tier2, tier3], false) ?? tier1;
-  if (crownGeo !== tier1) tier1.dispose();
-  tier2.dispose();
-  tier3.dispose();
-  const crownMat = new THREE.MeshStandardMaterial({
-    color: '#ffffff',
-    roughness: 0.92,
+  const barkTex = getPbrTextureSet('bark', 1, 2);
+  const trunkGeo = buildTreeTrunkGeometry();
+  const trunkMat = new THREE.MeshStandardMaterial({
+    color: barkTex.map ? '#d6ccc0' : '#5b402c',
+    map: barkTex.map,
+    normalMap: barkTex.normalMap,
+    normalScale: new THREE.Vector2(0.85, 0.85),
+    roughness: 0.94,
     metalness: 0,
     envMapIntensity: 0.25,
+  });
+
+  const crownGeo = buildTreeCrownGeometry(hasLeafCard);
+  const crownMat = new THREE.MeshStandardMaterial({
+    color: '#ffffff',
+    map: leafTex,
+    alphaTest: hasLeafCard ? 0.42 : 0,
+    vertexColors: true,
+    roughness: 0.82,
+    metalness: 0,
+    side: hasLeafCard ? THREE.DoubleSide : THREE.FrontSide,
+    envMapIntensity: 0.28,
   });
 
   disposables.geos.push(trunkGeo, crownGeo);
@@ -296,12 +512,12 @@ function buildCountrysideTrees(
   crowns.frustumCulled = false;
 
   // Soft contact-shadow disc beneath each hillside tree so distant trees look rooted
-  const shadowGeo = new THREE.CircleGeometry(1.35, 10);
+  const shadowGeo = new THREE.CircleGeometry(1.55, 12);
   shadowGeo.rotateX(-Math.PI / 2);
   const shadowMat = new THREE.MeshBasicMaterial({
-    color: 0x162412,
+    color: 0x152311,
     transparent: true,
-    opacity: 0.28,
+    opacity: 0.26,
     depthWrite: false,
   });
   disposables.geos.push(shadowGeo);
@@ -314,7 +530,7 @@ function buildCountrysideTrees(
     const p = placements[i]!;
     dummy.position.set(p.x, p.y, p.z);
     dummy.rotation.set(0, p.rotY, 0);
-    dummy.scale.set(p.s, p.s * (0.9 + (i % 3) * 0.14), p.s);
+    dummy.scale.set(p.s, p.s * (0.92 + (i % 3) * 0.13), p.s);
     dummy.updateMatrix();
     trunks.setMatrixAt(i, dummy.matrix);
     crowns.setMatrixAt(i, dummy.matrix);
@@ -481,31 +697,63 @@ function buildInteriorLighting(
     group.add(shafts, pools);
   }
 
-  // Up to 3 clean shadowless overhead PointLights beneath the ceiling LED bars
-  const lightCount = Math.min(3, positions.length);
+  // Physically-grounded overhead lighting for sealed indoor facilities:
+  // Grow tents and compact grow rooms use wide shadow-casting downward SpotLights
+  // centered beneath the LED bars (casting real soft shadows under racks/trays
+  // with ZERO ceiling duct glare hotspot!). Large warehouses use clean aisle
+  // point fills plus subtle high-bay light shafts above.
+  const lightCount = surface === 'tent' ? 1 : Math.min(3, positions.length);
   const lightY = surface === 'tent'
-    ? Math.max(0.85, ceilingM - 0.44)
+    ? Math.max(0.95, ceilingM - 0.56)
     : Math.max(1.5, ceilingM - 0.55);
   const lightDist = surface === 'tent'
-    ? Math.max(4.5, Math.max(plan.widthM, plan.heightM) * 2.0)
-    : Math.max(8, Math.max(plan.widthM, plan.heightM) * 0.82);
-  const intensity = surface === 'warehouse' ? 1.85 : surface === 'tent' ? 1.45 : 1.55;
+    ? Math.max(5.0, Math.max(plan.widthM, plan.heightM) * 2.4)
+    : Math.max(8, Math.max(plan.widthM, plan.heightM) * 0.85);
 
-  for (let i = 0; i < lightCount; i++) {
-    const idx = Math.floor(((i + 0.5) / lightCount) * positions.length);
-    const [fx, fz] = positions[Math.min(positions.length - 1, idx)]!;
-    const pl = new THREE.PointLight(lightColor, intensity, lightDist, 1.45);
-    pl.position.set(fx, lightY, fz);
-    pl.castShadow = false;
-    group.add(pl);
-  }
-
-  // Subtle low-intensity warm fill at canopy level inside grow tents so quilted Mylar walls gleam
-  if (surface === 'tent') {
-    const fill = new THREE.PointLight('#fff8ec', 0.65, Math.max(3.6, Math.max(plan.widthM, plan.heightM) * 1.6), 1.6);
-    fill.position.set(0, Math.min(lightY * 0.62, 0.95), plan.heightM * 0.18);
-    fill.castShadow = false;
-    group.add(fill);
+  if (surface === 'tent' || surface === 'indoor') {
+    const spotCount = surface === 'tent' ? 1 : Math.min(2, positions.length);
+    for (let i = 0; i < spotCount; i++) {
+      const idx = Math.floor(((i + 0.5) / spotCount) * positions.length);
+      const [fx, fz] = surface === 'tent'
+        ? [0, 0]
+        : positions[Math.min(positions.length - 1, idx)]!;
+      const spot = new THREE.SpotLight(
+        lightColor,
+        surface === 'tent' ? 6.2 : 5.0,
+        lightDist,
+        Math.PI * 0.44,
+        0.86,
+        1.5,
+      );
+      spot.position.set(fx, lightY, fz);
+      spot.target.position.set(fx, 0, fz);
+      spot.castShadow = true;
+      spot.shadow.mapSize.set(1024, 1024);
+      spot.shadow.camera.near = 0.25;
+      spot.shadow.camera.far = Math.max(4, ceilingM + 2.5);
+      spot.shadow.bias = -0.00035;
+      spot.shadow.normalBias = 0.018;
+      spot.shadow.radius = 3.0;
+      group.add(spot, spot.target);
+    }
+    // Gentle warm upward/side canopy bounce inside tents so Mylar walls catch
+    // realistic soft wrap-light without any mirror-like hotspot on the ducting.
+    if (surface === 'tent') {
+      const bounce = new THREE.PointLight('#fff0d6', 0.42, Math.max(3.5, Math.max(plan.widthM, plan.heightM) * 1.5), 1.8);
+      bounce.position.set(0, Math.min(lightY * 0.52, 0.78), 0.1);
+      bounce.castShadow = false;
+      group.add(bounce);
+    }
+  } else {
+    const intensity = 1.85;
+    for (let i = 0; i < lightCount; i++) {
+      const idx = Math.floor(((i + 0.5) / lightCount) * positions.length);
+      const [fx, fz] = positions[Math.min(positions.length - 1, idx)]!;
+      const pl = new THREE.PointLight(lightColor, intensity, lightDist, 1.45);
+      pl.position.set(fx, lightY, fz);
+      pl.castShadow = false;
+      group.add(pl);
+    }
   }
 
   return group;
@@ -579,9 +827,10 @@ function buildDuskLanterns(
   const dummy = new THREE.Object3D();
   const lights: THREE.PointLight[] = [];
 
+  const gradeY = outdoorGradeY(plan.cellM);
   for (let i = 0; i < centroids.length; i++) {
     const c = centroids[i]!;
-    const y = c.slug === 'barn' ? 1.55 : c.slug === 'greenhouse' || c.slug === 'polytunnel' ? 1.05 : 0.95;
+    const y = gradeY + (c.slug === 'barn' ? 1.55 : c.slug === 'greenhouse' || c.slug === 'polytunnel' ? 1.05 : 0.95);
     dummy.position.set(c.x, y, c.z);
     dummy.rotation.set(0, 0, 0);
     dummy.scale.set(1, 1, 1);
@@ -711,9 +960,10 @@ export function buildAtmosphere(
   let lanternRig: DuskLanternRig | null = null;
 
   if (!sealed) {
-    // Stylized living pastoral valley + hillside trees for open & glazed worlds
-    const valley = buildCountrysideTerrain(halfW, halfH, disposables);
-    const trees = buildCountrysideTrees(halfW, halfH, plan.farmId * 9973 + Math.round(plan.widthM * 31), disposables);
+    // Living pastoral valley + deciduous/orchard hillside trees for open & glazed worlds
+    const gradeY = surface === 'outdoor' ? outdoorGradeY(plan.cellM) : outdoorGradeY(0.25);
+    const valley = buildCountrysideTerrain(halfW, halfH, gradeY, disposables);
+    const trees = buildCountrysideTrees(halfW, halfH, gradeY, plan.farmId * 9973 + Math.round(plan.widthM * 31), disposables);
     root.add(valley, trees);
 
     if (surface === 'outdoor') {

@@ -22,6 +22,8 @@ import * as THREE from 'three';
 import type { PlanState } from '@/types';
 import { parseKey } from '@/lib/plan';
 import { rng } from '@/creative/voxel';
+import { INGROUND_BED_SOIL_LIFT_M, outdoorGradeY, RAISED_BED_SOIL_LIFT_M } from '@/three/pbrAssets';
+import { waterSurfaceLayout } from '@/three/water';
 import {
   buildHen, tickHen,
   buildRooster, tickRooster,
@@ -150,6 +152,9 @@ export function buildAnimals(plan: PlanState, scene: THREE.Scene): AnimalSystem 
   const rand = rng(20260824); // deterministic spawns
   const offsetX = -(plan.widthM / 2);
   const offsetZ = -(plan.heightM / 2);
+  const isOutdoor = (plan.surface ?? 'outdoor') === 'outdoor';
+  const groundY = isOutdoor ? outdoorGradeY(plan.cellM) : 0;
+  const duckY = isOutdoor ? waterSurfaceLayout(plan.cellM).baseY : 0.02;
   const jitter = (amount: number): number => (rand() - 0.5) * amount;
   const cellCenter = (key: string): [number, number] => {
     const [cx, cz] = parseKey(key);
@@ -160,9 +165,9 @@ export function buildAnimals(plan: PlanState, scene: THREE.Scene): AnimalSystem 
   for (const [key, slug] of Object.entries(plan.ground)) {
     if (slug !== 'chicken-coop') continue;
     const [wx, wz] = cellCenter(key);
-    spawn(system, 'rooster', wx + 0.15, 0, wz - 0.1, scene, rand);
+    spawn(system, 'rooster', wx + 0.15, groundY, wz - 0.1, scene, rand);
     for (let i = 0; i < 3; i++) {
-      spawn(system, 'hen', wx + jitter(0.5), 0, wz + jitter(0.5), scene, rand);
+      spawn(system, 'hen', wx + jitter(0.5), groundY, wz + jitter(0.5), scene, rand);
     }
   }
 
@@ -171,7 +176,7 @@ export function buildAnimals(plan: PlanState, scene: THREE.Scene): AnimalSystem 
     if (slug !== 'beehive') continue;
     const [wx, wz] = cellCenter(key);
     for (let i = 0; i < 3; i++) {
-      spawn(system, 'bee', wx + jitter(0.4), 0.25 + rand() * 0.25, wz + jitter(0.4), scene, rand);
+      spawn(system, 'bee', wx + jitter(0.4), groundY + 0.25 + rand() * 0.25, wz + jitter(0.4), scene, rand);
     }
   }
 
@@ -183,8 +188,8 @@ export function buildAnimals(plan: PlanState, scene: THREE.Scene): AnimalSystem 
     .sort(); // stable order regardless of key insertion order
   if (pondKeys.length > 0) {
     const [px, pz] = cellCenter(pondKeys[Math.floor(pondKeys.length / 2)]);
-    spawn(system, 'duck', px + 0.1, 0.02, pz, scene, rand);
-    spawn(system, 'duck', px - 0.12, 0.02, pz + 0.08, scene, rand);
+    spawn(system, 'duck', px + 0.1, duckY, pz, scene, rand);
+    spawn(system, 'duck', px - 0.12, duckY, pz + 0.08, scene, rand);
   }
 
   // Livestock around barns.
@@ -193,9 +198,9 @@ export function buildAnimals(plan: PlanState, scene: THREE.Scene): AnimalSystem 
     if (slug !== 'barn' || barnSeen) continue;
     barnSeen = true;
     const [wx, wz] = cellCenter(key);
-    spawn(system, 'cow', wx + jitter(0.6), 0, wz + 0.3, scene, rand);
-    spawn(system, 'pig', wx - 0.3, 0, wz - 0.2, scene, rand);
-    spawn(system, 'sheep', wx + 0.2, 0, wz - 0.4, scene, rand);
+    spawn(system, 'cow', wx + jitter(0.6), groundY, wz + 0.3, scene, rand);
+    spawn(system, 'pig', wx - 0.3, groundY, wz - 0.2, scene, rand);
+    spawn(system, 'sheep', wx + 0.2, groundY, wz - 0.4, scene, rand);
   }
 
   // Butterflies over planted cells.
@@ -203,8 +208,17 @@ export function buildAnimals(plan: PlanState, scene: THREE.Scene): AnimalSystem 
   if (plantKeys.length > 0) {
     const count = Math.min(4, plantKeys.length);
     for (let i = 0; i < count; i++) {
-      const [bx, bz] = cellCenter(plantKeys[(i * 7) % plantKeys.length]);
-      spawn(system, 'butterfly', bx, 0.35 + rand() * 0.3, bz, scene, rand);
+      const pKey = plantKeys[(i * 7) % plantKeys.length]!;
+      const [bx, bz] = cellCenter(pKey);
+      const cellSlug = plan.ground[pKey];
+      const bedLift = !isOutdoor
+        ? 0
+        : cellSlug === 'raised-bed'
+          ? RAISED_BED_SOIL_LIFT_M
+          : cellSlug === 'inground-bed'
+            ? INGROUND_BED_SOIL_LIFT_M
+            : 0;
+      spawn(system, 'butterfly', bx, groundY + bedLift + 0.35 + rand() * 0.3, bz, scene, rand);
     }
   }
 

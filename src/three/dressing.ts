@@ -21,6 +21,7 @@
 import * as THREE from 'three';
 import type { PlanState } from '@/types';
 import { parseKey } from '@/lib/plan';
+import { outdoorGradeY } from '@/three/pbrAssets';
 import {
   buildWateringCan,
   buildWheelbarrow,
@@ -197,6 +198,8 @@ function getPropTemplate(kind: PropKind, templates: Map<PropKind, PropTemplate>)
 export function buildDressing(plan: PlanState, scene: THREE.Scene): DressingSystem {
   const system: DressingSystem = { props: [] };
   const templates = new Map<PropKind, PropTemplate>();
+  const isOutdoor = (plan.surface ?? 'outdoor') === 'outdoor';
+  const baseGradeY = isOutdoor ? outdoorGradeY(plan.cellM) : 0;
   const ctx: Ctx = {
     plan,
     cols: Math.max(1, Math.round(plan.widthM / plan.cellM)),
@@ -220,12 +223,14 @@ export function buildDressing(plan: PlanState, scene: THREE.Scene): DressingSyst
     const inst = getPropTemplate(kind, templates).obj.clone();
     inst.rotation.order = 'YXZ'; // yaw outermost, lean in the prop's own frame
     inst.rotation.set(LEANING_KINDS.has(kind) ? -LEAN_RAD : 0, yaw, 0);
-    inst.position.set(wx, 0, wz);
+    inst.position.set(wx, baseGradeY, wz);
     scene.add(inst);
-    // Lift any post-lean dip below grade (cheap: ≤12 props per build).
+    // Seat base flush on outdoor grade (or y=0 indoors), correcting any lean dip.
     inst.updateMatrixWorld(true);
     const box = new THREE.Box3().setFromObject(inst);
-    if (box.min.y < -0.002) inst.position.y -= box.min.y;
+    if (Math.abs(box.min.y - baseGradeY) > 0.002) {
+      inst.position.y += baseGradeY - box.min.y;
+    }
     ctx.occupied.add(`${cx},${cz}`);
     system.props.push(inst);
     return true;

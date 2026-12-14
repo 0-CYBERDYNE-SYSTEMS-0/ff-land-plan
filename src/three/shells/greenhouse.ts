@@ -29,8 +29,11 @@ export function makeArchGreenhouseShell(spec: ShellSpec): THREE.Group {
   const { root, frame, wallNorth, wallSouth, wallEast, wallWest, roof, widthM, depthM, halfW, halfD, scale } = asm;
   const tex = getShellTextures();
 
-  // Multi-bay Venlo gutter-connected roofs when width >= 10 m
-  const bays = widthM >= 10 ? Math.max(2, Math.round(widthM / 6.5)) : 1;
+  // Multi-bay Venlo gutter-connected roofs when width >= 14 m. Always choose an
+  // odd bay count (1, 3, 5…) so the central bay spans cleanly over the doorway
+  // and central walkway at X = 0 instead of dropping a column in the sightline.
+  const rawBays = widthM >= 14 ? Math.max(3, Math.round(widthM / 6.5)) : 1;
+  const bays = rawBays > 1 && rawBays % 2 === 0 ? rawBays + 1 : rawBays;
   const bayW = widthM / bays;
   const ridgeRise = Math.min(0.65, Math.max(0.28, bayW * 0.16));
   const eaveH = Math.max(1.2, Math.min(H - 0.28, Math.max(2.0 * scale, H - ridgeRise)));

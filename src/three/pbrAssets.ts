@@ -1,0 +1,553 @@
+/**
+ * Shared CC0 PBR texture library, daylight HDRI environment loader, outdoor
+ * elevation datum, and high-res procedural botanical alpha-cutout leaf/flower
+ * textures for photoreal World3D rendering.
+ *
+ * Every browser-only asset loader (TextureLoader, HDRLoader, HTMLCanvasElement)
+ * degrades cleanly in Node/Vitest environments so unit tests run with zero DOM
+ * or network dependencies.
+ */
+import * as THREE from 'three';
+import { HDRLoader } from 'three/examples/jsm/loaders/HDRLoader.js';
+
+// ---------------------------------------------------------------------------
+// Shared Outdoor Elevation Datum (single source of truth across ground,
+// structures, plants, water, atmosphere, animals, and dressing)
+// ---------------------------------------------------------------------------
+
+/** Outdoor meadow / pathway grade height in metres for a given plan cell size.
+ *  Matches the existing pond contract (`waterSurfaceLayout(cellM).baseY ≈ 0.385 * cellM`
+ *  sits cleanly 1.4 cm below lawn grade at `0.44 * cellM` = 0.11 m for cellM=0.25). */
+export function outdoorGradeY(cellM: number): number {
+  return cellM * 0.44;
+}
+
+/** Vertical lift (metres above outdoorGradeY) to top of sculpted raised-bed loam soil. */
+export const RAISED_BED_SOIL_LIFT_M = 0.29;
+
+/** Total exterior timber rim height (metres above outdoorGradeY) of a cedar raised bed. */
+export const RAISED_BED_RIM_HEIGHT_M = 0.34;
+
+/** Vertical lift (metres above outdoorGradeY) to crown of sculpted in-ground loam mound. */
+export const INGROUND_BED_SOIL_LIFT_M = 0.085;
+
+/** Resolve the physical soil surface elevation (metres above y=0) for an outdoor cell. */
+export function outdoorCellSurfaceY(slug: string | undefined, cellM: number): number {
+  const grade = outdoorGradeY(cellM);
+  if (slug === 'raised-bed') return grade + RAISED_BED_SOIL_LIFT_M;
+  if (slug === 'inground-bed') return grade + INGROUND_BED_SOIL_LIFT_M;
+  return grade;
+}
+
+// ---------------------------------------------------------------------------
+// CC0 PBR Texture Set Loader (Poly Haven assets in public/textures/pbr/*)
+// ---------------------------------------------------------------------------
+
+export type PbrTextureSlot =
+  | 'grass'
+  | 'soil'
+  | 'mulch'
+  | 'gravel'
+  | 'cedar'
+  | 'roof'
+  | 'stone'
+  | 'bark';
+
+export interface PbrTextureSet {
+  map: THREE.Texture | null;
+  normalMap: THREE.Texture | null;
+  roughnessMap: THREE.Texture | null;
+}
+
+const isBrowser = typeof window !== 'undefined' && typeof document !== 'undefined' && typeof Image !== 'undefined';
+
+function baseUrlPrefix(): string {
+  const base = (import.meta as { env?: { BASE_URL?: string } }).env?.BASE_URL ?? '/';
+  return base.endsWith('/') ? base : `${base}/`;
+}
+
+let sharedLoader: THREE.TextureLoader | null = null;
+const baseSetCache = new Map<PbrTextureSlot, PbrTextureSet>();
+const repeatSetCache = new Map<string, PbrTextureSet>();
+
+function configureTexture(
+  tex: THREE.Texture,
+  isColor: boolean,
+  repeatX: number,
+  repeatY: number,
+): THREE.Texture {
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(repeatX, repeatY);
+  tex.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+  tex.anisotropy = 8;
+  tex.generateMipmaps = true;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  // Only mark for upload if image data is already decoded; TextureLoader sets
+  // needsUpdate = true automatically in its onLoad callback.
+  if (tex.image) tex.needsUpdate = true;
+  return tex;
+}
+
+function getBaseSet(slot: PbrTextureSlot): PbrTextureSet {
+  if (!isBrowser) return { map: null, normalMap: null, roughnessMap: null };
+  const hit = baseSetCache.get(slot);
+  if (hit) return hit;
+
+  if (!sharedLoader) sharedLoader = new THREE.TextureLoader();
+  const root = `${baseUrlPrefix()}textures/pbr/${slot}`;
+  const set: PbrTextureSet = {
+    map: configureTexture(sharedLoader.load(`${root}/diff.jpg`), true, 1, 1),
+    normalMap: configureTexture(sharedLoader.load(`${root}/nor.jpg`), false, 1, 1),
+    roughnessMap: configureTexture(sharedLoader.load(`${root}/rough.jpg`), false, 1, 1),
+  };
+  baseSetCache.set(slot, set);
+  return set;
+}
+
+/**
+ * Retrieve a cached CC0 PBR texture set (`map`, `normalMap`, `roughnessMap`)
+ * with requested UV repeat. Clones lightweight Three.js Texture wrappers over
+ * the same decoded Image bitmap when different repeat scales are needed.
+ */
+export function getPbrTextureSet(
+  slot: PbrTextureSlot,
+  repeatX = 1,
+  repeatY = repeatX,
+): PbrTextureSet {
+  if (!isBrowser) return { map: null, normalMap: null, roughnessMap: null };
+  if (Math.abs(repeatX - 1) < 1e-4 && Math.abs(repeatY - 1) < 1e-4) {
+    return getBaseSet(slot);
+  }
+  const key = `${slot}|${repeatX.toFixed(3)}|${repeatY.toFixed(3)}`;
+  const hit = repeatSetCache.get(key);
+  if (hit) return hit;
+
+  const base = getBaseSet(slot);
+  const cloneWithRepeat = (src: THREE.Texture | null, isColor: boolean): THREE.Texture | null => {
+    if (!src) return null;
+    const c = src.clone();
+    c.source = src.source;
+    configureTexture(c, isColor, repeatX, repeatY);
+    if (!c.image) c.needsUpdate = false;
+    // Sync when base image finishes loading asynchronously
+    const origOnUpdate = src.onUpdate;
+    src.onUpdate = (t) => {
+      origOnUpdate?.(t);
+      if (c.image) c.needsUpdate = true;
+    };
+    return c;
+  };
+  const set: PbrTextureSet = {
+    map: cloneWithRepeat(base.map, true),
+    normalMap: cloneWithRepeat(base.normalMap, false),
+    roughnessMap: cloneWithRepeat(base.roughnessMap, false),
+  };
+  repeatSetCache.set(key, set);
+  return set;
+}
+
+/** Create a calibrated MeshStandardMaterial wired to a cached CC0 PBR slot. */
+export function createPbrMaterial(
+  slot: PbrTextureSlot,
+  opts: {
+    repeatX?: number;
+    repeatY?: number;
+    color?: THREE.ColorRepresentation;
+    roughness?: number;
+    metalness?: number;
+    normalScale?: number;
+    envMapIntensity?: number;
+    side?: THREE.Side;
+  } = {},
+): THREE.MeshStandardMaterial {
+  const tex = getPbrTextureSet(slot, opts.repeatX ?? 1, opts.repeatY ?? opts.repeatX ?? 1);
+  const ns = opts.normalScale ?? 0.85;
+  return new THREE.MeshStandardMaterial({
+    color: opts.color ?? 0xffffff,
+    map: tex.map,
+    normalMap: tex.normalMap,
+    normalScale: new THREE.Vector2(ns, ns),
+    roughnessMap: tex.roughnessMap,
+    roughness: opts.roughness ?? 0.92,
+    metalness: opts.metalness ?? 0.0,
+    envMapIntensity: opts.envMapIntensity ?? 0.45,
+    side: opts.side ?? THREE.FrontSide,
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Real Daylight Sky HDRI Environment Map Loader (Poly Haven CC0 1K HDR)
+// ---------------------------------------------------------------------------
+
+/**
+ * Asynchronously load the CC0 daylight sky HDRI (`public/textures/hdri/day_sky_1k.hdr`),
+ * pre-filter it through `PMREMGenerator`, and deliver `(envTexture, renderTarget)`.
+ * Returns a cancellation callback so disposed engines never overwrite/leak.
+ */
+export function loadDaylightHdri(
+  renderer: THREE.WebGLRenderer,
+  onLoaded: (envTexture: THREE.Texture, renderTarget: THREE.WebGLRenderTarget) => void,
+): () => void {
+  if (!isBrowser) return () => {};
+  let cancelled = false;
+  const loader = new HDRLoader();
+  const url = `${baseUrlPrefix()}textures/hdri/day_sky_1k.hdr`;
+  loader.load(
+    url,
+    (hdrTex) => {
+      if (cancelled) {
+        hdrTex.dispose();
+        return;
+      }
+      try {
+        hdrTex.mapping = THREE.EquirectangularReflectionMapping;
+        const pmrem = new THREE.PMREMGenerator(renderer);
+        pmrem.compileEquirectangularShader();
+        const envRT = pmrem.fromEquirectangular(hdrTex);
+        hdrTex.dispose();
+        pmrem.dispose();
+        if (cancelled) {
+          envRT.dispose();
+          return;
+        }
+        onLoaded(envRT.texture, envRT);
+      } catch {
+        hdrTex.dispose();
+      }
+    },
+    undefined,
+    () => {
+      // Non-fatal: caller retains RoomEnvironment fallback
+    },
+  );
+  return () => {
+    cancelled = true;
+  };
+}
+
+// ---------------------------------------------------------------------------
+// High-Resolution Procedural Botanical Alpha-Cutout Textures
+// ---------------------------------------------------------------------------
+
+export type LeafCardVariant =
+  | 'orchard'
+  | 'broadleaf'
+  | 'tomato'
+  | 'serrated'
+  | 'feathered'
+  | 'squash'
+  | 'lettuce'
+  | 'marigold'
+  | 'nasturtium'
+  | 'borage';
+
+const leafTextureCache = new Map<LeafCardVariant, THREE.CanvasTexture>();
+
+function makeCanvas(size = 256): { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D } | null {
+  if (!isBrowser) return null;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+  ctx.clearRect(0, 0, size, size);
+  return { canvas, ctx };
+}
+
+function drawVeinedLeaf(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  len: number,
+  wid: number,
+  angle: number,
+  baseCol: string,
+  tipCol: string,
+  veinCol: string,
+  serrated = false,
+): void {
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate(angle);
+
+  const grad = ctx.createLinearGradient(0, 0, 0, -len);
+  grad.addColorStop(0, baseCol);
+  grad.addColorStop(0.65, tipCol);
+  grad.addColorStop(1, tipCol);
+
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  if (serrated) {
+    const teeth = 6;
+    for (let i = 1; i <= teeth; i++) {
+      const t = i / teeth;
+      const w = Math.sin(t * Math.PI) * wid;
+      const y = -t * len;
+      ctx.lineTo(w * 1.12, y + len * 0.045);
+      ctx.lineTo(w * 0.86, y);
+    }
+    ctx.lineTo(0, -len * 1.04);
+    for (let i = teeth; i >= 1; i--) {
+      const t = i / teeth;
+      const w = Math.sin(t * Math.PI) * wid;
+      const y = -t * len;
+      ctx.lineTo(-w * 0.86, y);
+      ctx.lineTo(-w * 1.12, y + len * 0.045);
+    }
+  } else {
+    ctx.bezierCurveTo(wid * 1.15, -len * 0.25, wid * 0.92, -len * 0.78, 0, -len);
+    ctx.bezierCurveTo(-wid * 0.92, -len * 0.78, -wid * 1.15, -len * 0.25, 0, 0);
+  }
+  ctx.closePath();
+  ctx.fillStyle = grad;
+  ctx.fill();
+
+  // Crisp subtle edge rim so backlit foliage reads sharply
+  ctx.strokeStyle = 'rgba(20, 46, 16, 0.35)';
+  ctx.lineWidth = 1.4;
+  ctx.stroke();
+
+  // Central midrib + lateral secondary veins
+  ctx.strokeStyle = veinCol;
+  ctx.lineWidth = Math.max(1.2, wid * 0.075);
+  ctx.beginPath();
+  ctx.moveTo(0, 2);
+  ctx.lineTo(0, -len * 0.9);
+  ctx.stroke();
+
+  ctx.lineWidth = Math.max(0.8, wid * 0.042);
+  for (let i = 1; i <= 4; i++) {
+    const f = i / 5.2;
+    const y0 = -len * f;
+    const vw = Math.sin(f * Math.PI) * wid * 0.76;
+    ctx.beginPath();
+    ctx.moveTo(0, y0);
+    ctx.quadraticCurveTo(vw * 0.55, y0 - len * 0.04, vw, y0 - len * 0.11);
+    ctx.moveTo(0, y0);
+    ctx.quadraticCurveTo(-vw * 0.55, y0 - len * 0.04, -vw, y0 - len * 0.11);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+/**
+ * Build or fetch a cached 256×256 alpha-cutout botanical leaf/flower cluster
+ * texture (`SRGBColorSpace`, crisp veining, organic silhouette) for use with
+ * `alphaTest: 0.42` + `THREE.DoubleSide` foliage cards.
+ */
+export function getLeafCardTexture(variant: LeafCardVariant): THREE.CanvasTexture | null {
+  if (!isBrowser) return null;
+  const hit = leafTextureCache.get(variant);
+  if (hit) return hit;
+
+  const made = makeCanvas(256);
+  if (!made) return null;
+  const { canvas, ctx } = made;
+
+  if (variant === 'orchard') {
+    // Rich dense multi-leaf orchard twig spray (13 overlapping veined apple leaves)
+    ctx.strokeStyle = '#5a432d';
+    ctx.lineWidth = 6;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(128, 250);
+    ctx.quadraticCurveTo(124, 150, 128, 38);
+    ctx.stroke();
+
+    const spray: Array<[number, number, number, number, number, string, string]> = [
+      [118, 224, 84, 34, -1.12, '#2f5820', '#4f8230'],
+      [138, 218, 86, 35, 1.08, '#2b521e', '#497b2d'],
+      [122, 194, 92, 37, -0.88, '#386425', '#5d9137'],
+      [134, 188, 92, 37, 0.86, '#345e23', '#568934'],
+      [116, 162, 94, 38, -1.04, '#3c6a28', '#649a3c'],
+      [140, 158, 94, 38, 1.02, '#386526', '#5e9339'],
+      [124, 140, 92, 37, -0.62, '#43732c', '#6ea442'],
+      [132, 134, 92, 37, 0.60, '#3f6e2a', '#689e3e'],
+      [120, 108, 86, 35, -0.44, '#4a7d31', '#77af48'],
+      [136, 104, 86, 35, 0.42, '#45772e', '#71a944'],
+      [126, 86, 82, 33, -0.18, '#508635', '#80b94d'],
+      [132, 84, 80, 32, 0.22, '#4c8033', '#7ab34a'],
+      [128, 72, 76, 31, 0.01, '#548c38', '#86c052'],
+    ];
+    for (const [x, y, l, w, a, c0, c1] of spray) {
+      drawVeinedLeaf(ctx, x, y, l, w, a, c0, c1, 'rgba(186,224,126,0.50)', true);
+    }
+  } else if (variant === 'tomato') {
+    // Compound pinnate tomato frond (paired serrated leaflets + terminal leaflet)
+    ctx.strokeStyle = '#476e2c';
+    ctx.lineWidth = 5;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(128, 250);
+    ctx.lineTo(128, 52);
+    ctx.stroke();
+    const pairs: Array<[number, number, number]> = [
+      [212, 68, 24],
+      [164, 76, 26],
+      [114, 68, 23],
+    ];
+    for (const [y, l, w] of pairs) {
+      drawVeinedLeaf(ctx, 126, y, l, w, -1.08, '#386325', '#5a8e36', 'rgba(170,210,115,0.45)', true);
+      drawVeinedLeaf(ctx, 130, y - 5, l, w, 1.06, '#355e23', '#558733', 'rgba(170,210,115,0.45)', true);
+    }
+    drawVeinedLeaf(ctx, 128, 86, 74, 28, 0, '#3e6e29', '#649b3c', 'rgba(182,220,126,0.48)', true);
+  } else if (variant === 'feathered') {
+    // Delicate feathery carrot/dill/fennel frond
+    ctx.strokeStyle = '#497d30';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(128, 250);
+    ctx.quadraticCurveTo(126, 140, 128, 22);
+    ctx.stroke();
+    for (let i = 0; i < 9; i++) {
+      const t = i / 8;
+      const y = 225 - t * 182;
+      const span = (1 - t * 0.65) * 86;
+      for (const side of [-1, 1]) {
+        ctx.strokeStyle = i % 2 === 0 ? '#508a34' : '#64a23e';
+        ctx.lineWidth = 3.2;
+        ctx.beginPath();
+        ctx.moveTo(128, y);
+        ctx.quadraticCurveTo(128 + side * span * 0.5, y - 14, 128 + side * span, y - 24);
+        ctx.stroke();
+        // Fine feathery sub-pinnae
+        for (let j = 1; j <= 4; j++) {
+          const f = j / 4.5;
+          const bx = 128 + side * span * f;
+          const by = y - 24 * f;
+          ctx.lineWidth = 2.4;
+          ctx.beginPath();
+          ctx.moveTo(bx, by);
+          ctx.lineTo(bx + side * 12, by - 14);
+          ctx.moveTo(bx, by);
+          ctx.lineTo(bx + side * 16, by - 4);
+          ctx.stroke();
+        }
+      }
+    }
+  } else if (variant === 'squash') {
+    // Large deeply lobed pumpkin/zucchini/cucumber palmate leaf
+    ctx.save();
+    ctx.translate(128, 224);
+    const lobes: Array<[number, number, number]> = [
+      [-1.08, 118, 44],
+      [-0.54, 165, 56],
+      [0.0, 198, 64],
+      [0.54, 165, 56],
+      [1.08, 118, 44],
+    ];
+    for (const [a, l, w] of lobes) {
+      drawVeinedLeaf(ctx, 0, 0, l, w, a, '#2e5d24', '#508935', 'rgba(176,214,132,0.52)', true);
+    }
+    ctx.restore();
+  } else if (variant === 'lettuce') {
+    // Ruffled crisphead/romaine/kale leaf with thick pale crisp rib
+    ctx.save();
+    ctx.translate(128, 246);
+    const grad = ctx.createLinearGradient(0, 0, 0, -230);
+    grad.addColorStop(0, '#c8df9e');
+    grad.addColorStop(0.28, '#6ca540');
+    grad.addColorStop(0.85, '#4b862c');
+    grad.addColorStop(1, '#5fa037');
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    for (let i = 1; i <= 12; i++) {
+      const t = i / 12;
+      const ruffle = Math.sin(i * 2.4) * 9;
+      const w = Math.sin(Math.pow(t, 0.72) * Math.PI) * 84 + ruffle;
+      ctx.lineTo(w, -t * 224);
+    }
+    ctx.lineTo(0, -232);
+    for (let i = 12; i >= 1; i--) {
+      const t = i / 12;
+      const ruffle = Math.cos(i * 2.4) * 9;
+      const w = Math.sin(Math.pow(t, 0.72) * Math.PI) * 84 + ruffle;
+      ctx.lineTo(-w, -t * 224);
+    }
+    ctx.closePath();
+    ctx.fillStyle = grad;
+    ctx.fill();
+    // Crisp central white-green rib
+    ctx.strokeStyle = 'rgba(226, 242, 188, 0.85)';
+    ctx.lineWidth = 8;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(0, -4);
+    ctx.lineTo(0, -172);
+    ctx.stroke();
+    ctx.lineWidth = 2.2;
+    for (let i = 1; i <= 5; i++) {
+      const f = i / 6;
+      const y = -f * 205;
+      const vw = Math.sin(Math.pow(f, 0.75) * Math.PI) * 62;
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.quadraticCurveTo(vw * 0.5, y - 8, vw, y - 24);
+      ctx.moveTo(0, y);
+      ctx.quadraticCurveTo(-vw * 0.5, y - 8, -vw, y - 24);
+      ctx.stroke();
+    }
+    ctx.restore();
+  } else if (variant === 'serrated') {
+    // Deeply crinkled kale / radish / brassica leaf spray
+    drawVeinedLeaf(ctx, 128, 246, 210, 68, -0.18, '#2b5834', '#447b4a', 'rgba(182,218,176,0.58)', true);
+    drawVeinedLeaf(ctx, 130, 244, 198, 62, 0.24, '#274f30', '#3f7245', 'rgba(176,214,172,0.55)', true);
+  } else if (variant === 'marigold' || variant === 'nasturtium' || variant === 'borage') {
+    // Vibrant multi-petal botanical blossom disc
+    const petals = variant === 'marigold' ? 18 : variant === 'borage' ? 5 : 6;
+    const outerCol = variant === 'marigold' ? '#ff9d14' : variant === 'nasturtium' ? '#f24e1e' : '#4a88ff';
+    const innerCol = variant === 'marigold' ? '#ffd22e' : variant === 'nasturtium' ? '#ff9422' : '#85b6ff';
+    const centerCol = variant === 'borage' ? '#1c1d30' : '#a84208';
+    ctx.save();
+    ctx.translate(128, 128);
+    for (let ring = 0; ring < (variant === 'marigold' ? 2 : 1); ring++) {
+      const rLen = ring === 0 ? 104 : 68;
+      const rWid = variant === 'borage' ? 32 : variant === 'marigold' ? 26 : 48;
+      for (let i = 0; i < petals; i++) {
+        const a = (i / petals) * Math.PI * 2 + ring * 0.22;
+        ctx.save();
+        ctx.rotate(a);
+        const g = ctx.createLinearGradient(0, 0, 0, -rLen);
+        g.addColorStop(0, innerCol);
+        g.addColorStop(1, outerCol);
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        if (variant === 'borage') {
+          ctx.quadraticCurveTo(rWid, -rLen * 0.4, 0, -rLen);
+          ctx.quadraticCurveTo(-rWid, -rLen * 0.4, 0, 0);
+        } else {
+          ctx.bezierCurveTo(rWid, -rLen * 0.28, rWid * 0.9, -rLen * 0.92, 0, -rLen);
+          ctx.bezierCurveTo(-rWid * 0.9, -rLen * 0.92, -rWid, -rLen * 0.28, 0, 0);
+        }
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(0,0,0,0.14)';
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+    ctx.fillStyle = centerCol;
+    ctx.beginPath();
+    ctx.arc(0, 0, variant === 'borage' ? 18 : 22, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  } else {
+    // 'broadleaf' — glossy cupped basil / pepper / bean / spinach leaf pair
+    drawVeinedLeaf(ctx, 124, 244, 188, 62, -0.34, '#2f6824', '#569c37', 'rgba(182,226,132,0.52)', false);
+    drawVeinedLeaf(ctx, 134, 240, 184, 60, 0.36, '#367229', '#61aa3e', 'rgba(188,230,136,0.52)', false);
+    drawVeinedLeaf(ctx, 128, 224, 165, 54, 0.02, '#3d7c2d', '#6db846', 'rgba(195,235,142,0.55)', false);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  tex.generateMipmaps = true;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.needsUpdate = true;
+  leafTextureCache.set(variant, tex);
+  return tex;
+}

@@ -67,41 +67,97 @@ const waterFragmentShader = /* glsl */ `
   varying vec3 vWorldPos;
   varying vec4 vEdgeMask;
 
+  float wHash(vec2 p) {
+    p = fract(p * vec2(127.1, 311.7));
+    p += dot(p, p + 34.5);
+    return fract(p.x * p.y);
+  }
+
+  float wNoise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    vec2 u = f * f * (3.0 - 2.0 * f);
+    return mix(
+      mix(wHash(i), wHash(i + vec2(1.0, 0.0)), u.x),
+      mix(wHash(i + vec2(0.0, 1.0)), wHash(i + vec2(1.0, 1.0)), u.x),
+      u.y
+    );
+  }
+
   void main() {
-    // Perturbed normal from analytic ripple slope for crisp specular & Fresnel
-    float gx = cos(vWorldPos.x * 5.2 + uTime * 1.45) * 0.09 + cos((vWorldPos.x - vWorldPos.z) * 7.8 - uTime * 2.0) * 0.06;
-    float gz = -sin(vWorldPos.z * 4.6 + uTime * 1.15) * 0.08 - cos((vWorldPos.x - vWorldPos.z) * 7.8 - uTime * 2.0) * 0.06;
-    vec3 N = normalize(vec3(-gx, 1.0, -gz));
+    vec2 p = vWorldPos.xz;
+
+    // 4-octave analytic capillary ripple slope field (non-commensurate directions)
+    float ph1 = dot(p, vec2(5.4, 2.1)) + uTime * 1.45;
+    float ph2 = dot(p, vec2(-4.2, 6.8)) - uTime * 1.85;
+    float ph3 = dot(p, vec2(11.6, -9.4)) + uTime * 2.55;
+    float ph4 = dot(p, vec2(-17.8, -14.2)) - uTime * 3.30;
+
+    vec2 grad =
+      vec2(5.4, 2.1) * (cos(ph1) * 0.0115) +
+      vec2(-4.2, 6.8) * (cos(ph2) * 0.0085) +
+      vec2(11.6, -9.4) * (cos(ph3) * 0.0042) +
+      vec2(-17.8, -14.2) * (cos(ph4) * 0.0022);
+
+    vec3 N = normalize(vec3(-grad.x, 1.0, -grad.y));
     vec3 V = normalize(cameraPosition - vWorldPos);
-
-    // Rich teal-blue pond depth + subtle caustic ripple brightness
-    vec3 deep = vec3(0.08, 0.30, 0.50);
-    vec3 shallow = vec3(0.18, 0.56, 0.72);
-    float crest = smoothstep(-0.75, 0.85, vWave);
-    float caustic = pow(0.5 + 0.5 * sin(vWorldPos.x * 13.0 + uTime * 1.8) * cos(vWorldPos.z * 11.5 - uTime * 1.5), 3.0);
-    vec3 waterCol = mix(deep, shallow, crest * 0.65 + 0.20) + vec3(0.06, 0.14, 0.16) * caustic;
-
-    // Fresnel sky mirror reflection
-    float fresnel = pow(1.0 - max(dot(N, V), 0.0), 3.2);
-    vec3 col = mix(waterCol, uSkyColor * 0.95, clamp(fresnel * 0.78 + 0.08, 0.0, 0.85));
-
-    // HDR sun specular glint (peaks >1.0 trigger delicate UnrealBloom sparkles)
     vec3 L = normalize(uSunDir);
+    float sunVis = smoothstep(0.02, 0.24, L.y);
+    float dayPower = max(uSunIntensity, 0.08);
+
+    // Soft organic shoreline proximity along exposed outer pond banks
+    float edgeNoise = (wNoise(p * 4.5 + vec2(uTime * 0.15, -uTime * 0.12)) - 0.5) * 0.08;
+    float edgeL = vEdgeMask.x * (1.0 - smoothstep(0.0, 0.24 + edgeNoise, vUv.x));
+    float edgeR = vEdgeMask.y * (1.0 - smoothstep(0.0, 0.24 - edgeNoise, 1.0 - vUv.x));
+    float edgeB = vEdgeMask.z * (1.0 - smoothstep(0.0, 0.24 + edgeNoise, vUv.y));
+    float edgeT = vEdgeMask.w * (1.0 - smoothstep(0.0, 0.24 - edgeNoise, 1.0 - vUv.y));
+    float shore = clamp(max(max(edgeL, edgeR), max(edgeB, edgeT)), 0.0, 1.0);
+
+    // Beer-Lambert shallow garden-pond absorption (clear olive-teal rim -> rich reflective cerulean-teal center)
+    float depth01 = clamp(1.0 - shore * 0.85, 0.0, 1.0);
+    vec3 shallowTint = vec3(0.09, 0.22, 0.18);
+    vec3 deepTint = vec3(0.035, 0.145, 0.195);
+    vec3 waterBody = mix(shallowTint, deepTint, smoothstep(0.05, 0.95, depth01));
+
+    // Delicate refracted underwater caustic filaments dancing on the pebble basin
+    float cA = sin(p.x * 13.5 + p.y * 8.2 + uTime * 1.9);
+    float cB = cos(p.x * 9.8 - p.y * 14.1 - uTime * 1.6);
+    float caustic = pow(clamp(0.5 + 0.5 * cA * cB, 0.0, 1.0), 4.0);
+    waterBody *= (0.35 + 0.72 * clamp(dayPower * 0.55, 0.18, 1.15));
+    waterBody += uSunColor * vec3(0.55, 0.82, 0.72) * caustic * 0.12 * sunVis * clamp(uSunIntensity * 0.5, 0.0, 1.0);
+
+    // Physically-motivated Schlick Fresnel boosted mildly for clear sky mirror readability from high angles
+    float cosTheta = max(dot(N, V), 0.0);
+    float fresnel = 0.10 + 0.90 * pow(1.0 - cosTheta, 4.2);
+
+    // Reflected sky zenith-to-horizon gradient + drifting soft clouds
+    vec3 R = reflect(-V, N);
+    float refElev = clamp(R.y, 0.0, 1.0);
+    vec3 zenithRef = uSkyColor * vec3(0.46, 0.68, 1.06);
+    vec3 skyRef = mix(uSkyColor * 0.96, zenithRef, pow(refElev, 0.58));
+    vec2 cloudUv = (R.xz / (refElev + 0.28)) * 0.65 + vec2(uTime * 0.018, uTime * 0.009);
+    float cloudMask = smoothstep(0.48, 0.78, wNoise(cloudUv) * 0.65 + wNoise(cloudUv * 2.2 + 3.1) * 0.35);
+    vec3 cloudCol = mix(uSkyColor * 1.12, vec3(1.0, 0.98, 0.94), sunVis * 0.72);
+    skyRef = mix(skyRef, cloudCol, cloudMask * 0.34 * smoothstep(0.06, 0.35, refElev));
+
+    // Blend clear water transmission with Fresnel sky mirror
+    vec3 col = mix(waterBody, skyRef, clamp(fresnel * 0.92 + 0.05, 0.0, 0.94));
+
+    // Refined dual-lobe GGX-like sun specular glints on capillary crests
     vec3 H = normalize(L + V);
-    float spec = pow(max(dot(N, H), 0.0), 96.0) * max(uSunIntensity, 0.0) * smoothstep(0.02, 0.25, L.y);
-    float microGlint = smoothstep(0.93, 0.995, sin(vWorldPos.x * 14.0 + vWorldPos.z * 11.0 + uTime * 2.4)) * max(uSunIntensity, 0.0) * 0.55;
-    col += uSunColor * (spec * 1.85 + microGlint);
+    float ndh = max(dot(N, H), 0.0);
+    float specSharp = pow(ndh, 280.0) * 1.95;
+    float specBroad = pow(ndh, 36.0) * 0.16;
+    col += uSunColor * (specSharp + specBroad) * max(uSunIntensity, 0.0) * sunVis;
 
-    // Soft animated shoreline foam ONLY along exposed outer pond borders
-    float wobble = sin(vWorldPos.x * 9.0 + vWorldPos.z * 9.0 + uTime * 2.1) * 0.035;
-    float edgeL = vEdgeMask.x * (1.0 - smoothstep(0.0, 0.17 + wobble, vUv.x));
-    float edgeR = vEdgeMask.y * (1.0 - smoothstep(0.0, 0.17 - wobble, 1.0 - vUv.x));
-    float edgeB = vEdgeMask.z * (1.0 - smoothstep(0.0, 0.17 + wobble, vUv.y));
-    float edgeT = vEdgeMask.w * (1.0 - smoothstep(0.0, 0.17 - wobble, 1.0 - vUv.y));
-    float foam = clamp(max(max(edgeL, edgeR), max(edgeB, edgeT)), 0.0, 1.0);
-    col = mix(col, vec3(0.82, 0.93, 0.98) * (0.45 + 0.55 * max(uSunIntensity, 0.2)), foam * 0.65);
+    // Subtle organic bank contact shadow & capillary meniscus (no bright cartoon foam)
+    float bankShadow = smoothstep(0.32, 0.98, shore);
+    col *= (1.0 - bankShadow * 0.42);
+    float meniscus = smoothstep(0.74, 0.92, shore) * (1.0 - smoothstep(0.92, 1.0, shore));
+    col += uSkyColor * meniscus * 0.10 * (0.35 + 0.65 * sunVis);
 
-    float alpha = clamp(0.68 + fresnel * 0.24 + foam * 0.22, 0.68, 0.96);
+    // Clearer overhead so recessed river pebbles show through; opaque reflective at grazing angles
+    float alpha = clamp(0.48 + depth01 * 0.14 + fresnel * 0.38 - shore * 0.10, 0.36, 0.93);
     gl_FragColor = vec4(col, alpha);
   }
 `;
@@ -120,7 +176,7 @@ export function buildWaterPlanes(plan: PlanState, scene: THREE.Scene): WaterPlan
   }
   if (coords.length === 0) return [];
 
-  const geo = new THREE.PlaneGeometry(plan.cellM * 0.99, plan.cellM * 0.99, 3, 3);
+  const geo = new THREE.PlaneGeometry(plan.cellM * 1.003, plan.cellM * 1.003, 3, 3);
   geo.rotateX(-Math.PI / 2);
 
   // Per-instance shore mask: [left(-X), right(+X), south(+Z/uv.y=0), north(-Z/uv.y=1)]

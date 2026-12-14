@@ -507,7 +507,14 @@ function resolveWorldFraming(
   const compactTent = surface === 'tent' && plan.widthM < 4 && !interiorEligible;
   const exterior = compactTent
     ? fitCompactTentFrame(bounds, aspect, 56)
-    : fitCameraToBounds(bounds, aspect);
+    : surface === 'outdoor'
+      ? fitCameraToBounds(bounds, aspect, {
+          azimuth: Math.PI / 4.2,
+          polar: Math.PI / 2.82,
+          margin: 0.90,
+          targetYRatio: 0.30,
+        })
+      : fitCameraToBounds(bounds, aspect);
   if (interiorEligible) {
     const frame = interiorFrame(plan.widthM, plan.heightM, interiorHeightM);
     return {
@@ -1416,7 +1423,14 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
 
     // Subtle atmospheric horizon fog for open / glazed worlds (sealed interiors clear it)
     const outdoorFog = new THREE.FogExp2(0xcbe4fa, 0.0056);
-    const moodOpts = { environmentIntensity: 0.3, bloomStrength: 0.24, vignetteStrength: 0.12 };
+    const moodOpts = {
+      environmentIntensity: 0.22,
+      exposure: 1.0,
+      bloomStrength: 0.18,
+      bloomThreshold: 1.02,
+      vignetteStrength: 0.12,
+      aoIntensity: 0.46,
+    };
     // Hoisted foliage shader env record — updated in place per frame (zero rAF allocations)
     const foliageEnv: FoliageEnvParams = {
       sunDirection: sky.state.sunDirection,
@@ -1632,33 +1646,39 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
       if (sealedInterior) {
         if (engine.scene.background !== STUDIO_INTERIOR_BG) engine.scene.background = STUDIO_INTERIOR_BG;
         if (engine.scene.fog !== null) engine.scene.fog = null;
-        moodOpts.environmentIntensity = 0.36;
-        moodOpts.bloomStrength = 0.14;
-        moodOpts.vignetteStrength = 0.16;
+        moodOpts.environmentIntensity = 0.24;
+        moodOpts.exposure = 1.0;
+        moodOpts.bloomStrength = 0.09;
+        moodOpts.bloomThreshold = 1.22;
+        moodOpts.vignetteStrength = 0.15;
+        moodOpts.aoIntensity = 0.56;
       } else {
         if (engine.scene.background !== null) engine.scene.background = null;
         if (engine.scene.fog !== outdoorFog) engine.scene.fog = outdoorFog;
         outdoorFog.color.copy(sky.state.horizonColor);
-        // Scale PBR IBL environment reflection with live sun elevation so noon
-        // stays lush and rich (never washed out) and midnight plunges cleanly
-        // into deep moonlit blue where glowing lanterns & fireflies shine!
+        // Scale real daylight HDRI IBL smoothly by sun elevation so glass,
+        // galvanized metal roofs, leaves, and pond water catch crisp sky light.
         const day01 = Math.max(0, Math.min(1, (sky.state.sunDirection.y + 0.04) / 0.45));
-        moodOpts.environmentIntensity = 0.03 + day01 * 0.24;
-        moodOpts.bloomStrength = 0.22 + (1 - day01) * 0.18;
-        moodOpts.vignetteStrength = 0.11 + (1 - day01) * 0.09;
+        moodOpts.environmentIntensity = 0.08 + day01 * 0.48;
+        moodOpts.exposure = 1.15;
+        moodOpts.bloomStrength = 0.09 + (1 - day01) * 0.18;
+        moodOpts.bloomThreshold = 1.38;
+        moodOpts.vignetteStrength = 0.08 + (1 - day01) * 0.08;
+        moodOpts.aoIntensity = 0.44;
       }
       engine.setVisualMood(moodOpts);
 
       if (sealedInterior) {
-        // Sealed 24/7 LED interiors stay crisp neutral-warm regardless of outdoor midnight.
+        // Sealed 24/7 LED interiors keep ambient low enough that overhead grow
+        // lights carve genuine directional shadows and grounded dark corners.
         if (ambientLight) {
           ambientLight.color.copy(SEALED_AMBIENT_COLOR);
-          ambientLight.intensity = 0.54;
+          ambientLight.intensity = 0.22;
         }
         if (hemiLight) {
           hemiLight.color.copy(SEALED_HEMI_SKY);
           hemiLight.groundColor.copy(SEALED_HEMI_GROUND);
-          hemiLight.intensity = 0.65;
+          hemiLight.intensity = 0.32;
         }
       } else {
         if (ambientLight) {
@@ -1685,8 +1705,12 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
         weatherFX.update(dt, w);
       }
 
-      // Drifting world-space cloud shadows (outdoors only)
-      updateWorldShaderUniforms(t, w.windSpeedKmh, w.cloudCover, sky.state.sunDirection.y, surface === 'outdoor');
+      // Drifting world-space cloud shadows + coupled live rain wetness (outdoors only)
+      const isRainy = /rain|drizzle|shower|storm/i.test(w.weatherDesc) || w.precipMm > 0.2;
+      const wetness01 = surface === 'outdoor'
+        ? (isRainy ? Math.min(1, 0.55 + w.precipMm * 0.12) : w.humidity > 88 ? 0.22 : 0)
+        : 0;
+      updateWorldShaderUniforms(t, w.windSpeedKmh, w.cloudCover, sky.state.sunDirection.y, surface === 'outdoor', wetness01);
 
       // Water planes (live sky reflection + sun glint)
       updateWaterPlanes(waterPlanesRef.current, t, sky.state);

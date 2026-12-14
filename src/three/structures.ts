@@ -46,6 +46,14 @@ import { makeGrowLightTierMount, makeGrowBench, makeHydroChannel, makePlantRack 
 import { makeHydroRaftAsset } from '@/creative/structures/envEquipment';
 import { optimizeVoxelGeometry } from '@/three/voxelOptimize';
 import { materialRoleForSlug, upgradeVoxelMaterial, type VoxelMaterialRole } from '@/three/materials';
+import { outdoorGradeY } from '@/three/pbrAssets';
+import {
+  getLinearStructureKit,
+  getRealStructureParts,
+  isRealStructureSlug,
+  REAL_LINEAR_SLUGS,
+  type RealStructurePart,
+} from '@/three/realStructures';
 
 export interface StructureGroup {
   /** Root objects added to the scene (one per linear cell / merged region). */
@@ -200,9 +208,14 @@ interface Template {
 }
 
 function materialSignature(mat: THREE.Material): string {
-  const m = mat as THREE.MeshLambertMaterial;
+  const ud = mat.userData as { photoreal?: boolean; matKey?: string } | undefined;
+  if (ud?.matKey) return `real:${ud.matKey}`;
+  const m = mat as THREE.MeshStandardMaterial;
   const col = m.color ? m.color.getHexString() : 'none';
-  return `${mat.type}|vc:${m.vertexColors ? 1 : 0}|tr:${mat.transparent ? 1 : 0}|op:${(m.opacity ?? 1).toFixed(2)}|dw:${m.depthWrite ? 1 : 0}|col:${col}|side:${m.side}`;
+  const mapId = m.map ? m.map.uuid : 'none';
+  const r = typeof m.roughness === 'number' ? m.roughness.toFixed(2) : '-';
+  const mt = typeof m.metalness === 'number' ? m.metalness.toFixed(2) : '-';
+  return `${mat.type}|vc:${m.vertexColors ? 1 : 0}|tr:${mat.transparent ? 1 : 0}|op:${(m.opacity ?? 1).toFixed(2)}|at:${(m.alphaTest ?? 0).toFixed(2)}|dw:${m.depthWrite ? 1 : 0}|col:${col}|side:${m.side}|map:${mapId}|r:${r}|m:${mt}`;
 }
 
 /**
@@ -216,17 +229,26 @@ function getInstancedParts(tpl: Template, slug: string): InstancedTemplatePart[]
 
   const role = materialRoleForSlug(slug);
   tpl.obj.updateMatrixWorld(true);
-  const buckets = new Map<string, { material: THREE.Material; geos: THREE.BufferGeometry[]; opaque: boolean }>();
+  const buckets = new Map<
+    string,
+    { material: THREE.Material; geos: THREE.BufferGeometry[]; opaque: boolean; photoreal: boolean }
+  >();
 
   tpl.obj.traverse((child) => {
     const mesh = child as THREE.Mesh;
     if (!(mesh as unknown as { isMesh?: boolean }).isMesh) return;
     const mat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
     if (!mat || !mesh.geometry) return;
+    const isPhotoreal = Boolean((mat.userData as { photoreal?: boolean } | undefined)?.photoreal);
     const sig = materialSignature(mat);
     let bucket = buckets.get(sig);
     if (!bucket) {
-      bucket = { material: upgradeVoxelMaterial(mat, role), geos: [], opaque: !mat.transparent };
+      bucket = {
+        material: isPhotoreal ? mat : upgradeVoxelMaterial(mat, role),
+        geos: [],
+        opaque: !mat.transparent,
+        photoreal: isPhotoreal,
+      };
       buckets.set(sig, bucket);
     }
     const clone = mesh.geometry.clone();
@@ -251,7 +273,7 @@ function getInstancedParts(tpl: Template, slug: string): InstancedTemplatePart[]
       if (!merged) {
         // Fallback: keep parts individually if attributes mismatch.
         for (const g of group) {
-          const opt = bucket.opaque && g.getAttribute('color')
+          const opt = !bucket.photoreal && bucket.opaque && g.getAttribute('color')
             ? optimizeVoxelGeometry(g, { bakeAO: true })
             : g;
           if (opt !== g) g.dispose();
@@ -260,7 +282,7 @@ function getInstancedParts(tpl: Template, slug: string): InstancedTemplatePart[]
         continue;
       }
       for (let i = 1; i < group.length; i++) group[i]?.dispose();
-      if (bucket.opaque && merged.getAttribute('color')) {
+      if (!bucket.photoreal && bucket.opaque && merged.getAttribute('color')) {
         const opt = optimizeVoxelGeometry(merged, { bakeAO: true });
         if (opt !== merged) {
           merged.dispose();
@@ -337,6 +359,51 @@ function getTemplate(entryId: string, variant?: TemplateVariant): Template | nul
 }
 
 // ---------------------------------------------------------------------------
+// Photoreal Outdoor Structure Helpers
+// ---------------------------------------------------------------------------
+
+/** Standalone non-parametric photoreal props whose natural dimensions fit
+ *  uniformly inside their painted region rather than stretching per axis. */
+const FIXED_PROP_SLUGS = new Set([
+  'rain-barrel',
+  'beehive',
+  'crate-stack',
+  'water-tap',
+  'ibc-tote',
+  'signpost',
+  'scarecrow',
+]);
+
+function measurePartsFootprint(parts: RealStructurePart[]): { width: number; depth: number } {
+  const box = new THREE.Box3();
+  for (const part of parts) {
+    if (!part.geometry.boundingBox) part.geometry.computeBoundingBox();
+    if (part.geometry.boundingBox) box.union(part.geometry.boundingBox);
+  }
+  const size = new THREE.Vector3();
+  box.getSize(size);
+  return { width: Math.max(0.1, size.x), depth: Math.max(0.1, size.z) };
+}
+
+function clampInsidePlot(
+  wx: number,
+  wz: number,
+  halfX: number,
+  halfZ: number,
+  offsetX: number,
+  offsetZ: number,
+  plan: PlanState,
+): [number, number] {
+  const px = 2 * halfX >= plan.widthM
+    ? offsetX + plan.widthM / 2
+    : Math.min(Math.max(wx, offsetX + halfX), -offsetX - halfX);
+  const pz = 2 * halfZ >= plan.heightM
+    ? offsetZ + plan.heightM / 2
+    : Math.min(Math.max(wz, offsetZ + halfZ), -offsetZ - halfZ);
+  return [px, pz];
+}
+
+// ---------------------------------------------------------------------------
 // Public API (signature-compatible with the previous implementation)
 // ---------------------------------------------------------------------------
 
@@ -344,6 +411,8 @@ export function buildStructures(plan: PlanState, scene: THREE.Scene): StructureG
   const cellM = plan.cellM;
   const offsetX = -(plan.widthM / 2);
   const offsetZ = -(plan.heightM / 2);
+  const isOutdoor = (plan.surface ?? 'outdoor') === 'outdoor';
+  const gradeY = isOutdoor ? outdoorGradeY(cellM) : 0;
   const roots: THREE.Object3D[] = [];
   const dummy = new THREE.Object3D();
 
@@ -359,9 +428,258 @@ export function buildStructures(plan: PlanState, scene: THREE.Scene): StructureG
     list.push(key);
   }
 
+  // Cross-slug static material batching for photoreal architectural structures:
+  // merges all non-instanced buildings & props sharing each curated PBR
+  // material into ONE draw call per material (~7-8 draw calls total!).
+  const staticBuckets = new Map<
+    string,
+    { material: THREE.Material; geos: THREE.BufferGeometry[]; castShadow: boolean; receiveShadow: boolean }
+  >();
+  const xformMat = new THREE.Matrix4();
+  const xformPos = new THREE.Vector3();
+  const xformQuat = new THREE.Quaternion();
+  const xformScale = new THREE.Vector3();
+  const fenceKeySet = new Set<string>([
+    ...(keysBySlug.get('fence') ?? []),
+    ...(keysBySlug.get('picket-fence') ?? []),
+  ]);
+
   for (const [slug, mapping] of Object.entries(SLUG_MAP)) {
     const keys = keysBySlug.get(slug);
     if (!keys || keys.length === 0) continue;
+
+    // --- Path A: Photoreal Connected Linear Runs (trellis, fence, picket-fence, irrigation-line) ---
+    if (REAL_LINEAR_SLUGS.has(slug)) {
+      const kit = getLinearStructureKit(slug, cellM);
+      if (!kit) continue;
+
+      const cellSet = new Set(keys);
+      const isInterior = (cx: number, cz: number): boolean =>
+        cellSet.has(`${cx + 1},${cz}`) &&
+        cellSet.has(`${cx - 1},${cz}`) &&
+        cellSet.has(`${cx},${cz + 1}`) &&
+        cellSet.has(`${cx},${cz - 1}`);
+
+      const spanPlacements: Array<{ x: number; y: number; z: number; rotY: number }> = [];
+      const postPlacements: Array<{ x: number; y: number; z: number }> = [];
+      const yBase = gradeY + (mapping.yOffsetM ?? 0);
+
+      for (const key of keys.sort()) {
+        const [cx, cz] = parseKey(key);
+        const hasE = cellSet.has(`${cx + 1},${cz}`);
+        const hasW = cellSet.has(`${cx - 1},${cz}`);
+        const hasS = cellSet.has(`${cx},${cz + 1}`);
+        const hasN = cellSet.has(`${cx},${cz - 1}`);
+        const interior = hasE && hasW && hasS && hasN;
+        if (interior) continue;
+
+        const wx = cx * cellM + cellM * 0.5 + offsetX;
+        const wz = cz * cellM + cellM * 0.5 + offsetZ;
+
+        // Emit one seamless span between each connected adjacent pair
+        if (hasE && !isInterior(cx + 1, cz)) {
+          spanPlacements.push({ x: wx + cellM * 0.5, y: yBase, z: wz, rotY: 0 });
+        }
+        if (hasS && !isInterior(cx, cz + 1)) {
+          spanPlacements.push({ x: wx, y: yBase, z: wz + cellM * 0.5, rotY: Math.PI * 0.5 });
+        }
+        if (!hasE && !hasW && !hasN && !hasS) {
+          spanPlacements.push({ x: wx, y: yBase, z: wz, rotY: 0 });
+        }
+
+        // Emit posts cleanly at endpoints, corners/T-junctions, and regular spacing
+        if (kit.postParts.length > 0 && kit.postStride > 0) {
+          const deg = (hasE ? 1 : 0) + (hasW ? 1 : 0) + (hasN ? 1 : 0) + (hasS ? 1 : 0);
+          const horiz = hasE || hasW;
+          const vert = hasN || hasS;
+          const isCornerOrEnd = deg <= 1 || (horiz && vert);
+          const isStride =
+            (horiz && !vert && Math.abs(cx) % kit.postStride === 0) ||
+            (vert && !horiz && Math.abs(cz) % kit.postStride === 0);
+          if (isCornerOrEnd || isStride) {
+            postPlacements.push({ x: wx, y: yBase, z: wz });
+          }
+        }
+      }
+
+      const holder = new THREE.Group();
+      holder.name = `struct-inst:${slug}`;
+      const allowShadow = kit.castShadow && spanPlacements.length < 600;
+
+      if (spanPlacements.length > 0) {
+        for (const part of kit.spanParts) {
+          const im = new THREE.InstancedMesh(part.geometry, part.material, spanPlacements.length);
+          im.castShadow = part.castShadow && allowShadow;
+          im.receiveShadow = part.receiveShadow;
+          im.frustumCulled = false;
+          for (let i = 0; i < spanPlacements.length; i++) {
+            const p = spanPlacements[i]!;
+            dummy.position.set(p.x, p.y, p.z);
+            dummy.rotation.set(0, p.rotY, 0);
+            dummy.scale.setScalar(1);
+            dummy.updateMatrix();
+            im.setMatrixAt(i, dummy.matrix);
+          }
+          im.instanceMatrix.needsUpdate = true;
+          holder.add(im);
+        }
+      }
+
+      if (postPlacements.length > 0) {
+        for (const part of kit.postParts) {
+          const im = new THREE.InstancedMesh(part.geometry, part.material, postPlacements.length);
+          im.castShadow = part.castShadow && allowShadow;
+          im.receiveShadow = part.receiveShadow;
+          im.frustumCulled = false;
+          for (let i = 0; i < postPlacements.length; i++) {
+            const p = postPlacements[i]!;
+            dummy.position.set(p.x, p.y, p.z);
+            dummy.rotation.set(0, 0, 0);
+            dummy.scale.setScalar(1);
+            dummy.updateMatrix();
+            im.setMatrixAt(i, dummy.matrix);
+          }
+          im.instanceMatrix.needsUpdate = true;
+          holder.add(im);
+        }
+      }
+
+      if (holder.children.length > 0) {
+        scene.add(holder);
+        roots.push(holder);
+      }
+      continue;
+    }
+
+    // --- Path B: Photoreal Hero Orchard Fruit Tree (Instanced Across All Orchard Regions) ---
+    if (slug === 'fruit-tree') {
+      const parts = getRealStructureParts('fruit-tree', 3, 3);
+      if (!parts || parts.length === 0) continue;
+      const regions = contiguousRegions(keys);
+      if (regions.length === 0) continue;
+
+      const yBase = gradeY + (mapping.yOffsetM ?? 0);
+      const placements: Array<{ x: number; y: number; z: number; rotY: number; scale: number }> = [];
+      for (const region of regions) {
+        let minCx = Infinity, maxCx = -Infinity, minCz = Infinity, maxCz = -Infinity;
+        for (const key of region) {
+          const [cx, cz] = parseKey(key);
+          if (cx < minCx) minCx = cx;
+          if (cx > maxCx) maxCx = cx;
+          if (cz < minCz) minCz = cz;
+          if (cz > maxCz) maxCz = cz;
+        }
+        const wx = ((minCx + maxCx + 1) / 2) * cellM + offsetX;
+        const wz = ((minCz + maxCz + 1) / 2) * cellM + offsetZ;
+        const regionW = (maxCx - minCx + 1) * cellM;
+        const regionH = (maxCz - minCz + 1) * cellM;
+        // Keep orchard trees stately even on compact 1×1 m painted trunk pads
+        // while reaching full 3.2 m hero stature on 2.5–3.0 m orchard spots.
+        const minDim = Math.min(regionW, regionH);
+        const scale = minDim >= 2.2 ? 1.0 : Math.max(0.78, Math.min(1.0, 0.68 + minDim * 0.14));
+        const halfSpread = 0.85 * scale;
+        const [px, pz] = clampInsidePlot(wx, wz, halfSpread, halfSpread, offsetX, offsetZ, plan);
+        const rotY = ((hashCell(minCx, minCz) % 360) * Math.PI) / 180;
+        placements.push({ x: px, y: yBase, z: pz, rotY, scale });
+      }
+
+      const holder = new THREE.Group();
+      holder.name = 'struct-inst:fruit-tree';
+      for (const part of parts) {
+        const im = new THREE.InstancedMesh(part.geometry, part.material, placements.length);
+        im.castShadow = part.castShadow;
+        im.receiveShadow = part.receiveShadow;
+        im.frustumCulled = false;
+        for (let i = 0; i < placements.length; i++) {
+          const p = placements[i]!;
+          dummy.position.set(p.x, p.y, p.z);
+          dummy.rotation.set(0, p.rotY, 0);
+          dummy.scale.setScalar(p.scale);
+          dummy.updateMatrix();
+          im.setMatrixAt(i, dummy.matrix);
+        }
+        im.instanceMatrix.needsUpdate = true;
+        holder.add(im);
+      }
+      scene.add(holder);
+      roots.push(holder);
+      continue;
+    }
+
+    // --- Path C: Photoreal Parametric Architectural Buildings & Standalone Props ---
+    if (isRealStructureSlug(slug)) {
+      const yBase = gradeY + (mapping.yOffsetM ?? 0);
+      for (const region of contiguousRegions(keys)) {
+        let minCx = Infinity, maxCx = -Infinity, minCz = Infinity, maxCz = -Infinity;
+        for (const key of region) {
+          const [cx, cz] = parseKey(key);
+          if (cx < minCx) minCx = cx;
+          if (cx > maxCx) maxCx = cx;
+          if (cz < minCz) minCz = cz;
+          if (cz > maxCz) maxCz = cz;
+        }
+        const wx = ((minCx + maxCx + 1) / 2) * cellM + offsetX;
+        const wz = ((minCz + maxCz + 1) / 2) * cellM + offsetZ;
+        const regionW = (maxCx - minCx + 1) * cellM;
+        const regionH = (maxCz - minCz + 1) * cellM;
+
+        // Detect gate fence-axis orientation from neighboring fence/picket-fence cells
+        let gateAxisZ = regionH > regionW;
+        if (slug === 'gate') {
+          let fenceNS = 0;
+          let fenceEW = 0;
+          for (let x = minCx; x <= maxCx; x++) {
+            if (fenceKeySet.has(`${x},${minCz - 1}`)) fenceNS++;
+            if (fenceKeySet.has(`${x},${maxCz + 1}`)) fenceNS++;
+          }
+          for (let z = minCz; z <= maxCz; z++) {
+            if (fenceKeySet.has(`${minCx - 1},${z}`)) fenceEW++;
+            if (fenceKeySet.has(`${maxCx + 1},${z}`)) fenceEW++;
+          }
+          if (fenceNS > fenceEW) gateAxisZ = true;
+          else if (fenceEW > fenceNS) gateAxisZ = false;
+        }
+
+        const parts = getRealStructureParts(slug, regionW, regionH, { gateAxisZ });
+        if (!parts || parts.length === 0) continue;
+
+        let scale = 1.0;
+        let halfX = regionW * 0.5;
+        let halfZ = regionH * 0.5;
+        if (FIXED_PROP_SLUGS.has(slug)) {
+          const fp = measurePartsFootprint(parts);
+          const fit = Math.min(1.0, regionW / fp.width, regionH / fp.depth);
+          scale = Math.max(0.72, Math.min(1.12, fit));
+          halfX = (fp.width * scale) * 0.5;
+          halfZ = (fp.depth * scale) * 0.5;
+        }
+
+        const [px, pz] = clampInsidePlot(wx, wz, halfX, halfZ, offsetX, offsetZ, plan);
+        xformPos.set(px, yBase, pz);
+        xformQuat.identity();
+        xformScale.setScalar(scale);
+        xformMat.compose(xformPos, xformQuat, xformScale);
+
+        for (const part of parts) {
+          let bucket = staticBuckets.get(part.matKey);
+          if (!bucket) {
+            bucket = {
+              material: part.material,
+              geos: [],
+              castShadow: part.castShadow,
+              receiveShadow: part.receiveShadow,
+            };
+            staticBuckets.set(part.matKey, bucket);
+          }
+          const cloned = part.geometry.clone();
+          cloned.applyMatrix4(xformMat);
+          bucket.geos.push(cloned);
+        }
+      }
+      continue;
+    }
+
+    // --- Path D: Creative Voxel Equipment Fallback (indoor racks/benches/fans/HVAC) ---
     const tpl = getTemplate(mapping.entryId);
     if (!tpl) continue;
 
@@ -377,7 +695,7 @@ export function buildStructures(plan: PlanState, scene: THREE.Scene): StructureG
         const rotY = ROTATED_SLUGS.has(slug) && slug !== 'gate'
           ? (hashCell(cx, cz) % 4) * (Math.PI / 2)
           : 0;
-        placements.push({ x: wx, y: mapping.yOffsetM ?? 0, z: wz, rotY, scale: scaleBase });
+        placements.push({ x: wx, y: gradeY + (mapping.yOffsetM ?? 0), z: wz, rotY, scale: scaleBase });
       }
     } else {
       // ONE instance per contiguous region, centred on the region's bbox.
@@ -402,21 +720,15 @@ export function buildStructures(plan: PlanState, scene: THREE.Scene): StructureG
         const scale = scaleBase * Math.max(fit, MIN_FIT_SCALE);
         const halfX = (tpl.size.x * scale) / 2;
         const halfZ = (tpl.size.z * scale) / 2;
-        const px = 2 * halfX >= plan.widthM
-          ? offsetX + plan.widthM / 2
-          : Math.min(Math.max(wx, offsetX + halfX), -offsetX - halfX);
-        const pz = 2 * halfZ >= plan.heightM
-          ? offsetZ + plan.heightM / 2
-          : Math.min(Math.max(wz, offsetZ + halfZ), -offsetZ - halfZ);
-        placements.push({ x: px, y: mapping.yOffsetM ?? 0, z: pz, rotY: 0, scale });
+        const [px, pz] = clampInsidePlot(wx, wz, halfX, halfZ, offsetX, offsetZ, plan);
+        placements.push({ x: px, y: gradeY + (mapping.yOffsetM ?? 0), z: pz, rotY: 0, scale });
       }
     }
 
     if (placements.length === 0) continue;
 
     // Emit ONE InstancedMesh per material part for all placements of this slug:
-    // collapses 800+ fence/trellis/irrigation draw calls down to 1 draw call per slug,
-    // and uses lossless greedy-meshed geometry even for single structures!
+    // collapses repeated equipment draw calls down to 1 draw call per slug.
     const parts = getInstancedParts(tpl, slug);
     const holder = new THREE.Group();
     holder.name = `struct-inst:${slug}`;
@@ -439,6 +751,35 @@ export function buildStructures(plan: PlanState, scene: THREE.Scene): StructureG
     }
     scene.add(holder);
     roots.push(holder);
+  }
+
+  // Emit ONE static Mesh per shared PBR material for all merged photoreal buildings & props.
+  if (staticBuckets.size > 0) {
+    const staticHolder = new THREE.Group();
+    staticHolder.name = 'struct-real:static';
+    for (const [matKey, bucket] of staticBuckets) {
+      if (bucket.geos.length === 0) continue;
+      const merged = bucket.geos.length === 1 ? bucket.geos[0]! : mergeGeometries(bucket.geos, false);
+      if (!merged) {
+        for (const g of bucket.geos) g.dispose();
+        continue;
+      }
+      if (bucket.geos.length > 1) {
+        for (const g of bucket.geos) g.dispose();
+      }
+      merged.computeBoundingBox();
+      merged.computeBoundingSphere();
+      const mesh = new THREE.Mesh(merged, bucket.material);
+      mesh.name = `struct-real:${matKey}`;
+      mesh.castShadow = bucket.castShadow;
+      mesh.receiveShadow = bucket.receiveShadow;
+      mesh.userData.ownsGeometry = true;
+      staticHolder.add(mesh);
+    }
+    if (staticHolder.children.length > 0) {
+      scene.add(staticHolder);
+      roots.push(staticHolder);
+    }
   }
 
   // 'pond' is intentionally not placed here — the terrain pond tile from
@@ -576,10 +917,13 @@ export function disposeStructures(batches: StructureGroup[]): void {
   for (const batch of batches) {
     for (const root of batch.roots) {
       // Detach from scene; free GPU instance buffers on InstancedMesh wrappers
-      // while keeping cached template geometries/materials alive.
+      // and freshly merged static geometries while keeping cached template
+      // geometries/materials alive.
       root.traverse((child) => {
         if ((child as THREE.InstancedMesh).isInstancedMesh) {
           (child as THREE.InstancedMesh).dispose();
+        } else if ((child as THREE.Mesh).isMesh && child.userData?.ownsGeometry) {
+          (child as THREE.Mesh).geometry.dispose();
         }
       });
       root.removeFromParent();

@@ -12,23 +12,37 @@ import * as THREE from 'three';
 
 export type VoxelMaterialRole = 'wood' | 'metal' | 'glass' | 'concrete' | 'mylar' | 'shell' | 'equipment';
 
-/** Shared GPU uniforms driving slow drifting cloud shadows across outdoor terrain & crops. */
+/** Shared GPU uniforms driving drifting cloud shadows and coupled weather wetness
+ *  across outdoor terrain, countryside, and foliage. */
 export const WORLD_SHADER_UNIFORMS = {
   uCloudTime: { value: 0 },
+  /** Real elapsed seconds for smooth GPU grass/foliage wind animation. */
+  uWorldTime: { value: 0 },
+  /** Wind intensity scalar (0.25 calm .. 1.35 gusty) derived from live weather. */
+  uWindStrength: { value: 0.45 },
   /** 0 indoors or at night; ~0.18..0.34 on sunlit outdoor days. */
   uCloudShadowStrength: { value: 0.22 },
+  /** 0 dry; up to 1 during rain/showers (darkens outdoor soil/wood & lowers roughness). */
+  uWetness: { value: 0 },
 };
 
-/** Advance drifting cloud-shadow uniforms in place (zero per-frame allocations). */
+/** Advance drifting cloud-shadow & surface-wetness uniforms in place (zero allocations). */
 export function updateWorldShaderUniforms(
   time: number,
   windSpeedKmh: number,
   cloudCoverPct: number,
   sunElevation: number,
   outdoor: boolean,
+  wetness01 = 0,
 ): void {
   const driftRate = 0.012 + Math.min(0.03, windSpeedKmh * 0.0008);
   WORLD_SHADER_UNIFORMS.uCloudTime.value = time * driftRate;
+  WORLD_SHADER_UNIFORMS.uWorldTime.value = time;
+  WORLD_SHADER_UNIFORMS.uWindStrength.value = outdoor
+    ? Math.max(0.22, Math.min(1.35, 0.28 + windSpeedKmh / 24))
+    : 0.06;
+  const targetWet = outdoor ? Math.max(0, Math.min(1, wetness01)) : 0;
+  WORLD_SHADER_UNIFORMS.uWetness.value += (targetWet - WORLD_SHADER_UNIFORMS.uWetness.value) * 0.08;
   if (!outdoor || sunElevation <= 0.04) {
     WORLD_SHADER_UNIFORMS.uCloudShadowStrength.value = 0;
     return;
@@ -165,18 +179,19 @@ float ffCloudFactor(vec2 xz) {
 `;
 
 /**
- * Attach drifting outdoor cloud shadows to a MeshStandardMaterial (ground tiles).
- * Attenuates ONLY direct sunlight (`reflectedLight.directDiffuse`), leaving sky
- * hemisphere bounce intact so shadowed grass stays cool sky-lit green.
+ * Attach world-space drifting cloud shadows, multi-scale organic surface grain
+ * (breaking up repeating 25 cm tiles & broad meadow triangles), specular AA,
+ * and coupled live rain wetness to a MeshStandardMaterial.
  */
 export function attachCloudShadows(mat: THREE.MeshStandardMaterial): THREE.MeshStandardMaterial {
-  mat.customProgramCacheKey = () => `ff-ground-cloud-std-v1:${mat.map ? 'm' : 'v'}`;
+  mat.customProgramCacheKey = () => `ff-ground-cloud-std-v2:${mat.map ? 'm' : 'v'}`;
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uCloudTime = WORLD_SHADER_UNIFORMS.uCloudTime;
     shader.uniforms.uCloudShadowStrength = WORLD_SHADER_UNIFORMS.uCloudShadowStrength;
+    shader.uniforms.uWetness = WORLD_SHADER_UNIFORMS.uWetness;
 
     shader.vertexShader = shader.vertexShader
-      .replace('void main() {', 'varying vec2 vCloudXZ;\nvoid main() {')
+      .replace('void main() {', 'varying vec2 vCloudXZ;\nvarying vec3 vWorldNormalG;\nvoid main() {')
       .replace(
         '#include <begin_vertex>',
         `#include <begin_vertex>
@@ -185,11 +200,49 @@ export function attachCloudShadows(mat: THREE.MeshStandardMaterial): THREE.MeshS
     ffGroundWPos = instanceMatrix * ffGroundWPos;
   #endif
   ffGroundWPos = modelMatrix * ffGroundWPos;
-  vCloudXZ = ffGroundWPos.xz;`,
+  vCloudXZ = ffGroundWPos.xz;
+  mat3 ffNMat = mat3(modelMatrix);
+  #ifdef USE_INSTANCING
+    ffNMat = ffNMat * mat3(instanceMatrix);
+  #endif
+  vWorldNormalG = normalize(ffNMat * objectNormal);`,
       );
 
     shader.fragmentShader = shader.fragmentShader
-      .replace('void main() {', `${CLOUD_SHADOW_GLSL_PARS}\nvoid main() {`)
+      .replace(
+        'void main() {',
+        `uniform float uWetness;
+varying vec3 vWorldNormalG;
+${CLOUD_SHADOW_GLSL_PARS}
+void main() {`,
+      )
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+  // World-space multi-scale organic macro/micro breakup: removes flat tiling
+  // monotony across beds, grass, and the surrounding valley skirt.
+  float ffMacro = ffNoise2(vCloudXZ * 0.22) * 0.65 + ffNoise2(vCloudXZ * 0.68 + 17.3) * 0.35;
+  float ffMicro = ffNoise2(vCloudXZ * 5.8 + 4.1);
+  float ffVar = (ffMacro - 0.5) * 0.15 + (ffMicro - 0.5) * 0.07;
+  diffuseColor.rgb *= (1.0 + ffVar);
+  float ffUp = clamp(vWorldNormalG.y, 0.0, 1.0);
+  float ffPuddle = smoothstep(0.56, 0.80, ffMacro) * ffUp * uWetness;
+  // Coupled rain wetness darkens absorbent soil/wood/turf surfaces smoothly
+  diffuseColor.rgb *= (1.0 - (0.24 * uWetness + 0.14 * ffPuddle) * ffUp);`,
+      )
+      .replace(
+        '#include <roughnessmap_fragment>',
+        `#include <roughnessmap_fragment>
+  // Subtle roughness texture + wet-surface glossy sheen + specular AA
+  float ffRoughVar = (ffNoise2(vCloudXZ * 3.4 + 9.2) - 0.5) * 0.10;
+  float ffUpR = clamp(vWorldNormalG.y, 0.0, 1.0);
+  float ffPuddleR = smoothstep(0.56, 0.80, ffNoise2(vCloudXZ * 0.22) * 0.65 + ffNoise2(vCloudXZ * 0.68 + 17.3) * 0.35) * ffUpR * uWetness;
+  roughnessFactor = clamp(roughnessFactor + ffRoughVar - (0.34 * uWetness + 0.38 * ffPuddleR) * ffUpR, 0.08, 0.98);
+  vec3 ffDNx = dFdx(vNormal);
+  vec3 ffDNy = dFdy(vNormal);
+  float ffSpecVar = max(dot(ffDNx, ffDNx), dot(ffDNy, ffDNy));
+  roughnessFactor = clamp(sqrt(roughnessFactor * roughnessFactor + ffSpecVar * 0.35), 0.08, 0.98);`,
+      )
       .replace(
         '#include <lights_fragment_end>',
         `#include <lights_fragment_end>

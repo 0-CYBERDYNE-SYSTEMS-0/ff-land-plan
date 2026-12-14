@@ -3,14 +3,72 @@ import CameraControls from 'camera-controls';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
+import { loadDaylightHdri } from '@/three/pbrAssets';
 
 export interface VisualMoodOptions {
   environmentIntensity?: number;
+  exposure?: number;
   bloomStrength?: number;
+  bloomThreshold?: number;
   vignetteStrength?: number;
+  aoIntensity?: number;
+}
+
+/**
+ * Half-resolution GTAO pass that excludes the sky dome and transparent/additive
+ * surfaces (greenhouse glazing, light shafts, decals) from its normal/depth
+ * pre-pass so contact ambient occlusion reaches cleanly through glass without
+ * creating horizon barcodes or muddy sky rings.
+ */
+class SceneSafeGTAOPass extends GTAOPass {
+  private _hiddenForGtao: THREE.Object3D[] = [];
+
+  override setSize(width: number, height: number): void {
+    super.setSize(
+      Math.max(1, Math.floor(width * 0.5)),
+      Math.max(1, Math.floor(height * 0.5)),
+    );
+  }
+
+  override render(
+    renderer: THREE.WebGLRenderer,
+    writeBuffer: THREE.WebGLRenderTarget,
+    readBuffer: THREE.WebGLRenderTarget,
+    deltaTime: number,
+    maskActive: boolean,
+  ): void {
+    this._hiddenForGtao.length = 0;
+    this.scene.traverse((obj) => {
+      if (!obj.visible) return;
+      if (obj.name === 'SkyDome') {
+        obj.visible = false;
+        this._hiddenForGtao.push(obj);
+        return;
+      }
+      const mesh = obj as THREE.Mesh;
+      if (!mesh.isMesh) return;
+      const mat = mesh.material;
+      const isSkip = Array.isArray(mat)
+        ? mat.every((m) => m.transparent || m.depthWrite === false)
+        : Boolean(mat && (mat.transparent || mat.depthWrite === false));
+      if (isSkip) {
+        obj.visible = false;
+        this._hiddenForGtao.push(obj);
+      }
+    });
+    try {
+      super.render(renderer, writeBuffer, readBuffer, deltaTime, maskActive);
+    } finally {
+      for (let i = 0; i < this._hiddenForGtao.length; i++) {
+        this._hiddenForGtao[i]!.visible = true;
+      }
+      this._hiddenForGtao.length = 0;
+    }
+  }
 }
 
 export interface Engine {
@@ -33,11 +91,12 @@ export interface Engine {
   resetView: (opts?: { distance?: number }) => void;
 }
 
-/** Subtle display-space finishing pass: soft edge vignette + gentle vibrance polish. */
+/** Display-space finishing pass: gamut-limited saturation (never clips or twists
+ *  foliage/soil hues) + gentle photographic cos-4 lens vignette. */
 const CinemaGradeShader = {
   uniforms: {
     tDiffuse: { value: null },
-    uVignette: { value: 0.13 },
+    uVignette: { value: 0.12 },
   },
   vertexShader: /* glsl */ `
     varying vec2 vUv;
@@ -50,16 +109,23 @@ const CinemaGradeShader = {
     uniform sampler2D tDiffuse;
     uniform float uVignette;
     varying vec2 vUv;
+
+    vec3 saturateInGamut(vec3 c, float amount) {
+      float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
+      vec3 d = c - vec3(l);
+      vec3 up = (vec3(1.0) - vec3(l)) / max(d, vec3(1e-5));
+      vec3 dn = vec3(l) / max(-d, vec3(1e-5));
+      float lim = min(min(min(up.x, up.y), up.z), min(min(dn.x, dn.y), dn.z));
+      float k = min(amount, max(lim, 1.0));
+      return clamp(vec3(l) + d * k, 0.0, 1.0);
+    }
+
     void main() {
       vec4 tex = texture2D(tDiffuse, vUv);
-      vec3 col = tex.rgb;
-      // Gentle vibrance boost (lifts muted midtones slightly without clipping saturated hues)
-      float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
-      float sat = max(col.r, max(col.g, col.b)) - min(col.r, min(col.g, col.b));
-      col = mix(vec3(luma), col, 1.0 + 0.06 * (1.0 - sat));
+      vec3 col = saturateInGamut(clamp(tex.rgb, 0.0, 1.0), 1.04);
       // Soft photographic lens vignette
-      vec2 centered = (vUv - 0.5) * vec2(1.15, 1.0);
-      float vig = smoothstep(0.42, 1.06, length(centered));
+      vec2 centered = (vUv - 0.5) * vec2(1.10, 1.0);
+      float vig = smoothstep(0.50, 1.14, length(centered));
       col *= 1.0 - vig * uVignette;
       gl_FragColor = vec4(col, tex.a);
     }
@@ -106,8 +172,8 @@ export function createEngine(canvas: HTMLCanvasElement, theme: 'light' | 'dark')
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
-  renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.04;
+  renderer.toneMapping = THREE.AgXToneMapping;
+  renderer.toneMappingExposure = 1.0;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
 
   let isSoftwareRenderer = false;
@@ -137,15 +203,22 @@ export function createEngine(canvas: HTMLCanvasElement, theme: 'light' | 'dark')
   scene.background = new THREE.Color(theme === 'dark' ? '#1a1f2e' : '#e8f4f8');
 
   // WebGL2 requires EXT_color_buffer_float for HalfFloatType render targets
-  // (and multisampled RGBA16F renderbuffers). Framebuffers are initialized
-  // lazily on first render, so probe upfront and fall back to direct rendering
-  // when support is absent.
+  // (and multisampled RGBA16F renderbuffers). On WebKit/Safari, GTAOPass's
+  // HalfFloat + DepthStencil FBO or multisampled HalfFloat composer targets
+  // can fail silently with INVALID_FRAMEBUFFER_OPERATION, so probe support
+  // conservatively and fall back gracefully on the first render if a GL error occurs.
   const supportsFloatColorBuffer = renderer.extensions.has('EXT_color_buffer_float');
+  const isSafari = typeof navigator !== 'undefined' &&
+    /safari/i.test(navigator.userAgent) &&
+    !/chrome|chromium|crios|android/i.test(navigator.userAgent);
+  const isMobileTouch = typeof navigator !== 'undefined' &&
+    /iphone|ipad|ipod|android/i.test(navigator.userAgent);
 
-  // --- Procedural PBR Reflection Environment (PMREM) ----------------------
-  // Gives greenhouse glass, brushed steel grow racks, reflective mylar, and
-  // concrete warehouse floors believable ambient reflections at zero runtime cost.
+  // --- PBR Reflection Environment (PMREM: immediate RoomEnvironment fallback,
+  // asynchronously upgraded to real CC0 Poly Haven daylight sky HDRI) ---------
   let envRT: THREE.WebGLRenderTarget | null = null;
+  let cancelHdriLoad: (() => void) | null = null;
+  let disposed = false;
   if (supportsFloatColorBuffer) {
     try {
       const pmrem = new THREE.PMREMGenerator(renderer);
@@ -158,17 +231,30 @@ export function createEngine(canvas: HTMLCanvasElement, theme: 'light' | 'dark')
     } catch {
       // Non-fatal fallback on constrained contexts
     }
+    cancelHdriLoad = loadDaylightHdri(renderer, (hdriTex, hdriRT) => {
+      if (disposed) {
+        hdriRT.dispose();
+        return;
+      }
+      const prevRT = envRT;
+      envRT = hdriRT;
+      scene.environment = hdriTex;
+      prevRT?.dispose();
+    });
   }
 
-  // --- HDR Post-Processing (Selective UnrealBloom + ACES + Subtle Vignette)
+  // --- HDR Post-Processing (Contact GTAO + Selective UnrealBloom + AgX + Grade)
   let composer: EffectComposer | null = null;
   let composerRT: THREE.WebGLRenderTarget | null = null;
+  let gtaoPass: SceneSafeGTAOPass | null = null;
   let bloomPass: UnrealBloomPass | null = null;
   let gradePass: ShaderPass | null = null;
   if (supportsFloatColorBuffer) {
     try {
       const pr = renderer.getPixelRatio();
-      const samples = isSoftwareRenderer ? 0 : Math.min(4, renderer.capabilities.maxSamples);
+      const samples = (isSoftwareRenderer || isSafari || isMobileTouch)
+        ? 0
+        : Math.min(4, renderer.capabilities.maxSamples);
       composerRT = new THREE.WebGLRenderTarget(
         Math.max(1, Math.floor(width * pr)),
         Math.max(1, Math.floor(height * pr)),
@@ -181,13 +267,44 @@ export function createEngine(canvas: HTMLCanvasElement, theme: 'light' | 'dark')
       composer.setPixelRatio(pr);
       composer.setSize(width, height);
       composer.addPass(new RenderPass(scene, camera));
-      // Threshold > 0.96 in linear HDR space: diffuse grass/walls never bloom;
+      // Hardware-only half-res contact GTAO for grounded bed corners, bench legs,
+      // rack shelves, and crop bases (skipped on software rasterizers & Safari/iOS
+      // WebKit where HalfFloat+DepthStencil FBOs can fail silently).
+      if (!isSoftwareRenderer && !isSafari && !isMobileTouch) {
+        gtaoPass = new SceneSafeGTAOPass(
+          scene,
+          camera,
+          Math.max(1, Math.floor(width * pr * 0.5)),
+          Math.max(1, Math.floor(height * pr * 0.5)),
+        );
+        gtaoPass.updateGtaoMaterial({
+          radius: 0.48,
+          distanceExponent: 1.9,
+          thickness: 0.85,
+          scale: 1.0,
+          samples: 12,
+          distanceFallOff: 1.0,
+        });
+        gtaoPass.updatePdMaterial({
+          lumaPhi: 10,
+          depthPhi: 2,
+          normalPhi: 3,
+          radius: 4,
+          radiusExponent: 2,
+          rings: 2,
+          samples: 12,
+        });
+        gtaoPass.output = GTAOPass.OUTPUT.Default;
+        gtaoPass.blendIntensity = 0.46;
+        composer.addPass(gtaoPass);
+      }
+      // Threshold > 1.02 in linear HDR space: diffuse grass/walls never bloom;
       // ONLY HDR LED bars, golden sun glints, water sparkles & dusk lanterns glow!
       bloomPass = new UnrealBloomPass(
         new THREE.Vector2(Math.max(1, width), Math.max(1, height)),
-        0.26,
-        0.48,
-        0.96,
+        0.18,
+        0.42,
+        1.02,
       );
       composer.addPass(bloomPass);
       composer.addPass(new OutputPass());
@@ -195,8 +312,10 @@ export function createEngine(canvas: HTMLCanvasElement, theme: 'light' | 'dark')
       composer.addPass(gradePass);
       renderer.info.autoReset = false;
     } catch {
+      gtaoPass?.dispose();
       composer?.dispose();
       composerRT?.dispose();
+      gtaoPass = null;
       composer = null;
       composerRT = null;
       bloomPass = null;
@@ -234,9 +353,25 @@ export function createEngine(canvas: HTMLCanvasElement, theme: 'light' | 'dark')
   // --- rAF loop -----------------------------------------------------------
   const timer = new THREE.Timer();
   let rafId = 0;
-  let disposed = false;
   const updateFns = new Set<(dt: number) => void>();
   let targetBounds: TargetBounds | null = null;
+
+  let composerVerified = false;
+
+  function disableComposerFallback(): void {
+    if (!composer) return;
+    gtaoPass?.dispose();
+    bloomPass?.dispose();
+    gradePass?.dispose();
+    composer.dispose();
+    composerRT?.dispose();
+    gtaoPass = null;
+    bloomPass = null;
+    gradePass = null;
+    composer = null;
+    composerRT = null;
+    renderer.info.autoReset = true;
+  }
 
   function animate() {
     if (disposed) return;
@@ -250,7 +385,7 @@ export function createEngine(canvas: HTMLCanvasElement, theme: 'light' | 'dark')
     if (controls.enabled && targetBounds) {
       controls.getTarget(tmpTarget);
       const cx = Math.min(targetBounds.maxX, Math.max(targetBounds.minX, tmpTarget.x));
-      const cy = Math.max(0, tmpTarget.y);
+      const cy = Math.max(0.24, tmpTarget.y);
       const cz = Math.min(targetBounds.maxZ, Math.max(targetBounds.minZ, tmpTarget.z));
       if (
         Math.abs(cx - tmpTarget.x) > TARGET_CLAMP_EPSILON ||
@@ -267,7 +402,25 @@ export function createEngine(canvas: HTMLCanvasElement, theme: 'light' | 'dark')
     for (const fn of updateFns) fn(delta);
     if (composer) {
       renderer.info.reset();
-      composer.render();
+      try {
+        const gl = !composerVerified ? renderer.getContext() : null;
+        if (gl) {
+          // Clear any stale GL errors before probing the first composer pass
+          while (gl.getError() !== gl.NO_ERROR) { /* drain */ }
+        }
+        composer.render();
+        if (gl) {
+          const glErr = gl.getError();
+          composerVerified = true;
+          if (glErr === gl.INVALID_FRAMEBUFFER_OPERATION) {
+            disableComposerFallback();
+            renderer.render(scene, camera);
+          }
+        }
+      } catch {
+        disableComposerFallback();
+        renderer.render(scene, camera);
+      }
     } else {
       renderer.render(scene, camera);
     }
@@ -290,11 +443,20 @@ export function createEngine(canvas: HTMLCanvasElement, theme: 'light' | 'dark')
     if (options.environmentIntensity !== undefined) {
       scene.environmentIntensity = options.environmentIntensity;
     }
+    if (options.exposure !== undefined) {
+      renderer.toneMappingExposure = options.exposure;
+    }
     if (options.bloomStrength !== undefined && bloomPass) {
       bloomPass.strength = options.bloomStrength;
     }
+    if (options.bloomThreshold !== undefined && bloomPass) {
+      bloomPass.threshold = options.bloomThreshold;
+    }
     if (options.vignetteStrength !== undefined && gradePass) {
       gradePass.uniforms.uVignette!.value = options.vignetteStrength;
+    }
+    if (options.aoIntensity !== undefined && gtaoPass) {
+      gtaoPass.blendIntensity = options.aoIntensity;
     }
   }
 
@@ -349,9 +511,12 @@ export function createEngine(canvas: HTMLCanvasElement, theme: 'light' | 'dark')
   // --- Dispose ------------------------------------------------------------
   function dispose() {
     disposed = true;
+    cancelHdriLoad?.();
+    cancelHdriLoad = null;
     cancelAnimationFrame(rafId);
     controls.dispose();
     if (composer) {
+      gtaoPass?.dispose();
       bloomPass?.dispose();
       gradePass?.dispose();
       composer.dispose();

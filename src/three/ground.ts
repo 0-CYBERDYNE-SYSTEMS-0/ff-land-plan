@@ -26,10 +26,13 @@ import { makePondCenterEntry } from '@/creative/terrain/water';
 import { makeFloorMylar, makeFloorConcrete, makeFloorGreenhouse } from '@/creative/terrain/floors';
 import { bakeFlatFloorTile, bakeHeightfieldTerrainTile, bakeTerrainTileWithRelief, optimizeVoxelGeometry } from '@/three/voxelOptimize';
 import { attachCloudShadows } from '@/three/materials';
+import { buildPhotorealOutdoorGround } from '@/three/realGround';
 
 export interface GroundBatch {
   mesh: THREE.InstancedMesh;
   count: number;
+  /** Optional custom teardown used by photoreal outdoor ground batches. */
+  dispose?: () => void;
 }
 
 // --- slug → tile-id mapping --------------------------------------------------
@@ -402,17 +405,52 @@ function buildTemplate(id: TileId, cellM: number, floorOnly: boolean): TileTempl
   }
   for (let i = 1; i < parts.length; i++) parts[i]?.dispose();
 
-  // Path 1: Interior flat floor tiles → 2-triangle crisp voxel-textured quad
-  // with calibrated PBR sheen (reflective mylar, satin concrete, greenhouse tile).
+  // Path 1: Interior flat floor tiles → 2-triangle crisp quad with calibrated
+  // architectural PBR sheen. Greenhouse floors use world-space brushed-concrete
+  // paving joints (eliminating 25 cm tile-repeat racing stripes).
   if (floorOnly) {
     const baked = bakeFlatFloorTile(merged);
     if (baked) {
       merged.dispose();
+      if (id === 'floor-greenhouse') {
+        baked.texture.dispose();
+        const material = attachCloudShadows(new THREE.MeshStandardMaterial({
+          color: 0xc2beb5,
+          roughness: 0.84,
+          metalness: 0.03,
+          envMapIntensity: 0.35,
+        }));
+        // Overlay crisp 1.0 m architectural concrete expansion joints & fine
+        // broom-finished mineral aggregate directly in world space.
+        const prevCompile = material.onBeforeCompile;
+        material.customProgramCacheKey = () => 'ff-greenhouse-paver-v1';
+        material.onBeforeCompile = (shader, renderer) => {
+          prevCompile(shader, renderer);
+          shader.fragmentShader = shader.fragmentShader.replace(
+            '#include <color_fragment>',
+            `#include <color_fragment>
+  vec2 ffSlabUv = fract(vCloudXZ * 1.0);
+  float ffSeamX = smoothstep(0.0, 0.016, ffSlabUv.x) * smoothstep(0.0, 0.016, 1.0 - ffSlabUv.x);
+  float ffSeamZ = smoothstep(0.0, 0.016, ffSlabUv.y) * smoothstep(0.0, 0.016, 1.0 - ffSlabUv.y);
+  float ffJoint = mix(0.76, 1.0, ffSeamX * ffSeamZ);
+  vec2 ffSlabId = floor(vCloudXZ * 1.0);
+  float ffSlabTone = 0.96 + ffHash2(ffSlabId) * 0.08;
+  float ffSpeck = 0.96 + ffNoise2(vCloudXZ * 18.0) * 0.08;
+  diffuseColor.rgb *= ffJoint * ffSlabTone * ffSpeck;`,
+          );
+        };
+        const template: TileTemplate = {
+          geometry: baked.geometry,
+          material,
+          baseScale: cellM / baked.tileWidth,
+          ownsMaterial: true,
+        };
+        templateCache.set(cacheKey, template);
+        return template;
+      }
       const floorPbr = id === 'floor-mylar'
-        ? { roughness: 0.28, metalness: 0.50, envMapIntensity: 1.2 }
-        : id === 'floor-concrete'
-          ? { roughness: 0.62, metalness: 0.08, envMapIntensity: 0.85 }
-          : { roughness: 0.72, metalness: 0.05, envMapIntensity: 0.65 };
+        ? { roughness: 0.44, metalness: 0.34, envMapIntensity: 0.50 }
+        : { roughness: 0.70, metalness: 0.06, envMapIntensity: 0.45 };
       const material = new THREE.MeshStandardMaterial({
         map: baked.texture,
         roughness: floorPbr.roughness,
@@ -506,41 +544,9 @@ function buildTemplate(id: TileId, cellM: number, floorOnly: boolean): TileTempl
   return template;
 }
 
-/**
- * Handcrafted earthen diorama plinth beneath outdoor plots. Since inter-cell
- * buried dirt skirts are culled from individual tiles, this single 12-triangle
- * rim restores the crisp Minecraft-diorama floating island edge at negligible
- * cost (0.001% of old skirt triangles).
- */
-function buildOutdoorPlinth(widthM: number, heightM: number, cellM: number): THREE.Mesh {
-  const depthM = Math.max(0.18, cellM * 0.44);
-  const geo = new THREE.BoxGeometry(widthM, depthM, heightM);
-  // Shift top face just below the grass surface plane (y = 0.45 * cellM ≈ 0.1125m)
-  // so it meets the grass edge seamlessly without ever z-fighting through ponds.
-  const topY = cellM * 0.34;
-  geo.translate(0, topY - depthM / 2, 0);
-  const mat = new THREE.MeshStandardMaterial({
-    color: 0x4a3525,
-    roughness: 0.98,
-    metalness: 0.0,
-  });
-  const mesh = new THREE.Mesh(geo, mat);
-  mesh.name = 'GroundPlinth';
-  mesh.receiveShadow = true;
-  mesh.castShadow = false;
-  return mesh;
-}
-
 // --- public API ----------------------------------------------------------------
 
 export function buildGround(plan: PlanState, scene: THREE.Scene, archetypeId?: ArchetypeId | null): GroundBatch[] {
-  const cols = Math.round(plan.widthM / plan.cellM);
-  const rows = Math.round(plan.heightM / plan.cellM);
-  const offsetX = -(plan.widthM / 2);
-  const offsetZ = -(plan.heightM / 2);
-  const cellM = plan.cellM;
-
-  // Group cells by resolved tile id
   const surface = plan.surface ?? 'outdoor';
   const archetype = archetypeId && Object.prototype.hasOwnProperty.call(archetypes, archetypeId)
     ? archetypes[archetypeId]
@@ -549,6 +555,21 @@ export function buildGround(plan: PlanState, scene: THREE.Scene, archetypeId?: A
     : typeof archetype?.floorTile === 'string' && Object.prototype.hasOwnProperty.call(TILE_MAKERS, archetype.floorTile)
       ? archetype.floorTile as TileId
       : undefined;
+
+  // Outdoor surfaces render with continuous photoreal PBR terrain, instanced
+  // 3D meadow grass, sculpted cedar raised beds, furrowed in-ground beds, and
+  // natural river-stone ponds. Enclosed surfaces retain the culled voxel floor path.
+  if (surface === 'outdoor' && !floorOverride) {
+    return buildPhotorealOutdoorGround(plan, scene);
+  }
+
+  const cols = Math.round(plan.widthM / plan.cellM);
+  const rows = Math.round(plan.heightM / plan.cellM);
+  const offsetX = -(plan.widthM / 2);
+  const offsetZ = -(plan.heightM / 2);
+  const cellM = plan.cellM;
+
+  // Group cells by resolved tile id
   const cellsByType = new Map<TileId, { x: number; z: number }[]>();
   for (let cz = 0; cz < rows; cz++) {
     for (let cx = 0; cx < cols; cx++) {
@@ -595,14 +616,6 @@ export function buildGround(plan: PlanState, scene: THREE.Scene, archetypeId?: A
     batches.push({ mesh, count });
   }
 
-  // Outdoor floating-island earth plinth (attached to first batch so disposeGround
-  // cleans it up cleanly without affecting ground.test.ts batch cell counts).
-  const isOutdoor = surface === 'outdoor' && !floorOverride;
-  if (isOutdoor && batches.length > 0 && plan.widthM > 0 && plan.heightM > 0) {
-    const plinth = buildOutdoorPlinth(plan.widthM, plan.heightM, cellM);
-    batches[0]!.mesh.add(plinth);
-  }
-
   return batches;
 }
 
@@ -617,12 +630,21 @@ export function updateGround(
 }
 
 /**
- * Detach and free the per-plan InstancedMesh instance buffers (and any outdoor
- * plinth child). Cached tile templates survive across plan edits so painting
- * does not re-bake terrain geometry on every brush stroke.
+ * Detach and free per-plan ground GPU resources. Photoreal outdoor ground runs
+ * its own scoped teardown (leaving shared cached PBR textures untouched);
+ * enclosed tile templates survive across plan edits until releaseGroundCache().
  */
 export function disposeGround(batches: GroundBatch[]): void {
   for (const batch of batches) {
+    if (batch.dispose) {
+      batch.dispose();
+      batch.mesh.removeFromParent();
+      batch.mesh.geometry.dispose();
+      if (Array.isArray(batch.mesh.material)) batch.mesh.material.forEach((m) => m.dispose());
+      else (batch.mesh.material as THREE.Material).dispose();
+      batch.mesh.dispose();
+      continue;
+    }
     for (const child of [...batch.mesh.children]) {
       const m = child as THREE.Mesh;
       if ((m as unknown as { isMesh?: boolean }).isMesh) {

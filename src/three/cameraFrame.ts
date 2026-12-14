@@ -243,6 +243,6 @@ export function cameraLimits(
     far: 500,
     minDistance: 2,
     maxDistance: homeDistanceM * 4,
-    maxPolarAngle: THREE.MathUtils.degToRad(88),
+    maxPolarAngle: THREE.MathUtils.degToRad(82),
   };
 }

@@ -82,22 +82,40 @@ const fragmentShader = /* glsl */ `
 
   void main() {
     vec3 dir = normalize(vWorldPosition);
-    // Smooth 3-band atmospheric curve: warm/misty horizon rising cleanly to zenith,
-    // soft ground-haze gradient below horizon so floating dioramas never hit a harsh cut.
-    float upper = pow(max(dir.y, 0.0), 0.58);
-    float lower = smoothstep(0.0, -0.38, dir.y);
-    vec3 skyColor = mix(uHorizonColor, uTopColor, upper);
-    skyColor = mix(skyColor, uBottomColor, lower * 0.72);
-
     vec3 sunDir = normalize(uSunDirection);
-    float sunVis = smoothstep(-0.08, 0.05, sunDir.y);
+    float elev = max(dir.y, 0.0);
 
+    // Physically motivated Rayleigh zenith-to-horizon scattering curve
+    float rayleighT = pow(elev, 0.48);
+    float zenithDeep = smoothstep(0.18, 0.92, elev);
+    vec3 skyColor = mix(uHorizonColor, uTopColor, rayleighT);
+    skyColor = mix(skyColor, uTopColor * vec3(0.86, 0.93, 1.04), zenithDeep * 0.28 * (1.0 - uNightWeight));
+
+    // Soft Mie atmospheric horizon haze (seamless match to daylight HDRI + horizon fog)
+    float mieHaze = exp(-elev * 7.8) * (1.0 - uNightWeight * 0.65);
+    vec3 hazeTint = mix(uHorizonColor * 1.06, uSunColor * 0.92 + uHorizonColor * 0.16, 0.22 * smoothstep(-0.04, 0.35, sunDir.y));
+    skyColor = mix(skyColor, hazeTint, mieHaze * 0.42 * (1.0 - uSealed));
+
+    // Soft ground-haze gradient below horizon so low angles never hit a harsh cut
+    float lower = smoothstep(0.0, -0.36, dir.y);
+    skyColor = mix(skyColor, uBottomColor, lower * 0.78);
+
+    float sunVis = smoothstep(-0.08, 0.05, sunDir.y);
     float sunDot = max(dot(dir, sunDir), 0.0);
-    float sunDisc = smoothstep(uSunSize * 0.992, uSunSize, sunDot);
-    float sunHalo = pow(sunDot, uSunGlow) * 0.24 + pow(sunDot, 3.0) * 0.08;
-    // Soft horizon glow concentrated around sun azimuth at dawn/dusk
-    float horizonBand = exp(-abs(dir.y) * 7.0) * pow(max(dot(normalize(vec3(dir.x, 0.0, dir.z)), normalize(vec3(sunDir.x, 0.0, sunDir.z))), 0.0), 3.0);
-    vec3 sunContribution = (sunDisc * 1.4 + sunHalo + horizonBand * 0.22 * (1.0 - smoothstep(0.05, 0.55, sunDir.y))) * uSunColor * sunVis;
+
+    // Crisp limb-darkened solar disc + tight solar corona + Mie forward-scattering aureole
+    float discEdge = max(uSunSize, 0.9990);
+    float sunDisc = smoothstep(discEdge - 0.00055, discEdge + 0.00025, sunDot);
+    float sunCorona = pow(sunDot, 220.0) * 0.48;
+    float sunHalo = pow(sunDot, uSunGlow) * 0.20 + pow(sunDot, 5.0) * 0.11;
+
+    // Warm horizon Mie scatter concentrated along the sun azimuth near dawn/dusk
+    vec2 dirH = normalize(vec2(dir.x, dir.z) + vec2(1e-5));
+    vec2 sunH = normalize(vec2(sunDir.x, sunDir.z) + vec2(1e-5));
+    float azGlow = pow(max(dot(dirH, sunH), 0.0), 3.0);
+    float horizonBand = exp(-abs(dir.y) * 6.8) * azGlow * (1.0 - smoothstep(0.06, 0.58, sunDir.y));
+
+    vec3 sunContribution = (sunDisc * 2.1 + sunCorona + sunHalo + horizonBand * 0.28) * uSunColor * sunVis;
     // Sealed interiors never see the outdoor sun, its halo, or the horizon band.
     sunContribution *= (1.0 - uSealed);
 
@@ -149,10 +167,11 @@ function pal(
 }
 
 // Key palettes blended continuously by update() weights.
-const PAL_NIGHT: PaletteKeys = pal('#070b18', '#141d38', '#0c1020', '#485d94', '#162040', '#181c2b', '#232e4f');
-const PAL_MORN: PaletteKeys = pal('#3c5ea6', '#ffb47b', '#d98f70', '#b5947a', '#ffad78', '#5e493b', '#ffe0c7');
-const PAL_EVE: PaletteKeys = pal('#2d4485', '#ff9852', '#9c5b53', '#967c7e', '#ffab52', '#4f3a34', '#ffd0a6');
-const PAL_DAY: PaletteKeys = pal('#4e8ce0', '#cbe4fa', '#9ec7eb', '#fff6e8', '#fff8e3', '#6b5a42', '#ffffff');
+// Ambient stays cool sky-tinted so shadow pockets separate naturally from warm sunlight.
+const PAL_NIGHT: PaletteKeys = pal('#070b18', '#141d38', '#0c1020', '#3d548c', '#162040', '#141824', '#232e4f');
+const PAL_MORN: PaletteKeys = pal('#385da8', '#ffb175', '#d48d6c', '#979dc4', '#ffa466', '#4a382c', '#ffe0c7');
+const PAL_EVE: PaletteKeys = pal('#284182', '#ff944d', '#94564e', '#8695c4', '#ff9e48', '#3e2d26', '#ffd0a6');
+const PAL_DAY: PaletteKeys = pal('#4485de', '#c8e3fa', '#99c4ea', '#b8d4f4', '#fff5de', '#4a3b28', '#ffffff');
 
 // Module-scratch objects: update() mutates these in place — zero per-frame allocations.
 const scratch = {
@@ -207,7 +226,7 @@ export function createSky(scene: THREE.Scene, opts?: { shadowMapSize?: number })
   scene.add(mesh);
 
   // THE sun — the only directional that tracks the sky (engine creates none).
-  const sunLight = new THREE.DirectionalLight(0xffffff, 1.25);
+  const sunLight = new THREE.DirectionalLight(0xffffff, 2.5);
   sunLight.castShadow = true;
   const shadowRes = opts?.shadowMapSize ?? 2048;
   sunLight.shadow.mapSize.set(shadowRes, shadowRes);
@@ -217,8 +236,9 @@ export function createSky(scene: THREE.Scene, opts?: { shadowMapSize?: number })
   sunLight.shadow.camera.right = 24;
   sunLight.shadow.camera.top = 24;
   sunLight.shadow.camera.bottom = -24;
-  sunLight.shadow.bias = -0.0005;
-  sunLight.shadow.normalBias = 0.035;
+  sunLight.shadow.bias = -0.00018;
+  sunLight.shadow.normalBias = 0.025;
+  sunLight.shadow.radius = 2.4;
   sunLight.name = 'SunLight';
   scene.add(sunLight);
   scene.add(sunLight.target);
@@ -248,15 +268,19 @@ export function createSky(scene: THREE.Scene, opts?: { shadowMapSize?: number })
 
   function fitShadowToPlot(widthM: number, heightM: number): void {
     // Tightly bound the directional shadow frustum to the plot's bounding radius
-    // + structure height margin so shadows stay crisp across small & large plots.
-    const radius = Math.max(8, Math.hypot(widthM * 0.5, heightM * 0.5) + 4);
+    // + structure height margin, scaling normalBias to world texel width so
+    // shadows anchor cleanly to posts/beds with zero peter-panning or acne.
+    const radius = Math.max(7, Math.hypot(widthM * 0.5, heightM * 0.5) + 3.5);
     const cam = sunLight.shadow.camera;
     cam.left = -radius;
     cam.right = radius;
     cam.top = radius;
     cam.bottom = -radius;
-    cam.near = Math.max(10, SUN_DISTANCE - radius * 2.2);
-    cam.far = SUN_DISTANCE + radius * 2.2;
+    cam.near = Math.max(10, SUN_DISTANCE - radius * 2.0);
+    cam.far = SUN_DISTANCE + radius * 2.0;
+    const texelW = (radius * 2) / Math.max(512, sunLight.shadow.mapSize.x);
+    sunLight.shadow.bias = -0.00018;
+    sunLight.shadow.normalBias = Math.max(0.014, Math.min(0.048, texelW * 1.15));
     cam.updateProjectionMatrix();
   }
 
@@ -304,11 +328,14 @@ export function createSky(scene: THREE.Scene, opts?: { shadowMapSize?: number })
     material.uniforms.uNightWeight!.value = wNight * (1 - cloudCover01 * 0.85);
     material.uniforms.uSealed!.value = sealed ? 1 : 0;
 
-    // Crisp sun intensity balanced with ACES Filmic + Hemisphere bounce
-    const sunI = Math.max(1.38 * dayF, 0.36 * glow * glow) * (1 - 0.55 * cloudCover01);
-    const ambientI = (0.34 + 0.12 * dayF) * (1 - 0.20 * cloudCover01);
-    const hemiI = (0.18 + 0.28 * dayF) * (1 - 0.18 * cloudCover01);
-    const moonI = 0.15 * (1 - THREE.MathUtils.smoothstep(yn, -0.12, 0.1));
+    // Physically calibrated clear-sky sun-to-sky irradiance ratio (diffuse/direct
+    // ~0.12-0.16 under AgX): strong warm directional sunlight casting readable
+    // shadows against cool sky-blue hemisphere fill; overcast smoothly shifts
+    // energy from direct sun into diffuse sky fill.
+    const sunI = Math.max(2.95 * dayF, 0.78 * glow * glow) * (1 - 0.62 * cloudCover01);
+    const ambientI = (0.09 + 0.04 * dayF) * (1 + 0.45 * cloudCover01);
+    const hemiI = (0.19 + 0.27 * dayF) * (1 + 0.18 * cloudCover01);
+    const moonI = 0.16 * (1 - THREE.MathUtils.smoothstep(yn, -0.12, 0.1));
 
     sunLight.position.copy(scratch.sunDir).multiplyScalar(SUN_DISTANCE);
     sunLight.color.copy(scratch.sun);
@@ -322,7 +349,8 @@ export function createSky(scene: THREE.Scene, opts?: { shadowMapSize?: number })
     state.sunColor.copy(scratch.sun);
     state.ambientColor.copy(scratch.ambient);
     state.horizonColor.copy(scratch.horizon);
-    state.hemiSkyColor.copy(scratch.horizon);
+    // Use sky dome top-to-horizon blend for cool overhead sky bounce (not white horizon)
+    state.hemiSkyColor.copy(scratch.top).lerp(scratch.horizon, 0.42);
     state.hemiGroundColor.copy(scratch.hemiGround);
     state.cloudColor.copy(scratch.cloud);
     state.sunIntensity = sealed ? 0 : sunI;

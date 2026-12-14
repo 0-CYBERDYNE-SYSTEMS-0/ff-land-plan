@@ -3,12 +3,13 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import type { PlanState, Crop, ScenarioType } from '@/types';
 import { parseKey } from '@/lib/plan';
 import { growthProgress, scenarioGrowthMod, stageForScale, SURFACE_PLANT_SCALE, type GrowthModCtx } from '@/lib/scenario-params';
-import { cropAssetMap, hasVoxelPathFor, makeCropFor, makeCropForCustom } from '@/creative/crops/map';
+import { cropAssetMap, hasVoxelPathFor } from '@/creative/crops/map';
 import { variationForCell, type PlantViewParams } from '@/lib/sim/view';
-import { STATE_HEIGHT_FACTOR, unitPadGeometry, type PlantStateVisual } from '@/creative/crops/shared';
+import type { PlantStateVisual } from '@/creative/crops/shared';
 import { hasStateBuilder } from '@/creative/crops/states';
-import { optimizeVoxelGeometry, buildChunkyVoxelLOD, enhanceFoliageGeometry } from '@/three/voxelOptimize';
 import { CLOUD_SHADOW_GLSL_PARS, WORLD_SHADER_UNIFORMS } from '@/three/materials';
+import { outdoorCellSurfaceY } from '@/three/pbrAssets';
+import { buildOrganicSoilPadGeometry, buildPhotorealCrop, getPhotorealPlantHeight } from '@/three/realPlants';
 
 /**
  * Plant rendering — one THREE.InstancedMesh per (crop, stage) template.
@@ -74,12 +75,21 @@ const FOLIAGE_UNIFORMS = {
   uSunTranslucency: { value: 0.35 },
 };
 
-/** Create a vertex-colored MeshLambertMaterial enhanced with GPU per-instance
- *  traveling wind sway + golden-hour backlit leaf translucency. Shares one
- *  compiled WebGL program (`ff-foliage-lambert-v1`) across all crops. */
-function createFoliageMaterial(swayAmp: number): THREE.MeshLambertMaterial {
-  const mat = new THREE.MeshLambertMaterial({ vertexColors: true });
-  mat.customProgramCacheKey = () => 'ff-foliage-lambert-v2';
+/** Create a calibrated PBR vertex-colored foliage material enhanced with GPU
+ *  per-instance traveling wind sway, procedural botanical leaf venation,
+ *  multi-finish roughness (waxy leaves / glossy fruits / matte bamboo stakes /
+ *  velvety petals), canopy-depth self-AO, drifting cloud shadows, rain wetness,
+ *  specular AA, and golden-hour backlit subsurface translucency. */
+function createFoliageMaterial(swayAmp: number, templateHeight: number): THREE.MeshStandardMaterial {
+  const mat = new THREE.MeshStandardMaterial({
+    vertexColors: true,
+    side: THREE.DoubleSide,
+    roughness: 0.54,
+    metalness: 0.0,
+    envMapIntensity: 0.52,
+  });
+  const normH = Math.max(0.18, templateHeight);
+  mat.customProgramCacheKey = () => 'ff-foliage-std-v4';
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uFoliageTime = FOLIAGE_UNIFORMS.uFoliageTime;
     shader.uniforms.uFoliageWind = FOLIAGE_UNIFORMS.uFoliageWind;
@@ -88,7 +98,9 @@ function createFoliageMaterial(swayAmp: number): THREE.MeshLambertMaterial {
     shader.uniforms.uSunTranslucency = FOLIAGE_UNIFORMS.uSunTranslucency;
     shader.uniforms.uCloudTime = WORLD_SHADER_UNIFORMS.uCloudTime;
     shader.uniforms.uCloudShadowStrength = WORLD_SHADER_UNIFORMS.uCloudShadowStrength;
+    shader.uniforms.uWetness = WORLD_SHADER_UNIFORMS.uWetness;
     shader.uniforms.uSwayAmp = { value: swayAmp };
+    shader.uniforms.uTemplateH = { value: normH };
 
     shader.vertexShader = shader.vertexShader
       .replace(
@@ -96,14 +108,17 @@ function createFoliageMaterial(swayAmp: number): THREE.MeshLambertMaterial {
         `uniform float uFoliageTime;
 uniform float uFoliageWind;
 uniform float uSwayAmp;
+uniform float uTemplateH;
 varying vec3 vFoliageWorldPos;
 varying float vCanopyHeight;
 varying vec2 vCloudXZ;
+varying vec2 vBotanicalUv;
 void main() {`,
       )
       .replace(
         '#include <begin_vertex>',
         `#include <begin_vertex>
+  vBotanicalUv = uv;
   vec2 ffInstXZ = vec2(0.0);
   #ifdef USE_INSTANCING
     ffInstXZ = instanceMatrix[3].xz;
@@ -111,7 +126,9 @@ void main() {`,
     ffInstXZ = vec2(modelMatrix[3].x, modelMatrix[3].z);
   #endif
   float ffH = clamp(transformed.y, 0.0, 2.5);
-  float ffBend = ffH * ffH * uSwayAmp * uFoliageWind;
+  // Stakes and woody stems flex less than soft foliage blades
+  float ffWoodStiff = (uv.x >= 2.5 && uv.x < 3.5) ? 0.35 : 1.0;
+  float ffBend = ffH * ffH * uSwayAmp * uFoliageWind * ffWoodStiff;
   float ffPhase = uFoliageTime * 1.9 + ffInstXZ.x * 0.52 + ffInstXZ.y * 0.37;
   float ffGust = sin(ffPhase) + 0.42 * sin(ffPhase * 2.13 + ffInstXZ.y * 0.85);
   transformed.x += ffGust * ffBend;
@@ -123,7 +140,7 @@ void main() {`,
   ffWPos = modelMatrix * ffWPos;
   vFoliageWorldPos = ffWPos.xyz;
   vCloudXZ = ffWPos.xz;
-  vCanopyHeight = clamp(transformed.y * 1.15, 0.0, 1.0);`,
+  vCanopyHeight = clamp(transformed.y / uTemplateH, 0.0, 1.0);`,
       );
 
     shader.fragmentShader = shader.fragmentShader
@@ -132,24 +149,78 @@ void main() {`,
         `uniform vec3 uSunDir;
 uniform vec3 uSunColor;
 uniform float uSunTranslucency;
+uniform float uWetness;
 varying vec3 vFoliageWorldPos;
 varying float vCanopyHeight;
+varying vec2 vBotanicalUv;
 ${CLOUD_SHADOW_GLSL_PARS}
 void main() {`,
+      )
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+  // Tactile world-space organic breakup + normalized base-to-crown canopy AO
+  float ffLeafGrain = ffNoise2(vFoliageWorldPos.xz * 14.0 + vFoliageWorldPos.y * 9.5) * 0.65
+    + ffNoise2(vFoliageWorldPos.xz * 34.0 - vFoliageWorldPos.y * 22.0) * 0.35;
+  float ffCanopyAO = mix(0.76, 1.07, smoothstep(0.0, 0.78, vCanopyHeight));
+  float ffDetailMod = 0.92 + ffLeafGrain * 0.16;
+  // Channel 0 (<1.5): sculpted botanical leaf blade -> crisp central midrib + lateral chevron veins
+  if (vBotanicalUv.x < 1.5) {
+    float ffLat = abs(vBotanicalUv.x - 0.5) * 2.0;
+    float ffMidrib = exp(-ffLat * ffLat * 58.0) * (1.0 - vBotanicalUv.y * 0.55);
+    float ffChevron = pow(max(0.0, cos((vBotanicalUv.y * 7.5 - ffLat * 2.6) * 6.28318)), 10.0) * (1.0 - ffLat * 0.65);
+    float ffVein = clamp(ffMidrib * 0.9 + ffChevron * 0.38, 0.0, 1.0);
+    ffDetailMod *= mix(0.97, 1.09, ffVein);
+  } else if (vBotanicalUv.x >= 2.5 && vBotanicalUv.x < 3.5) {
+    // Channel 3 (2.5..3.5): dry bamboo stake / woody stem longitudinal fiber grain
+    float ffFiber = ffNoise2(vec2(vFoliageWorldPos.x * 28.0 + vFoliageWorldPos.z * 28.0, vBotanicalUv.y * 5.0));
+    ffDetailMod *= (0.91 + ffFiber * 0.18);
+  }
+  diffuseColor.rgb *= ffCanopyAO * ffDetailMod * (1.0 - 0.09 * uWetness);`,
+      )
+      .replace(
+        '#include <roughnessmap_fragment>',
+        `#include <roughnessmap_fragment>
+  float ffRNoise = (ffNoise2(vFoliageWorldPos.xz * 18.0 + vFoliageWorldPos.y * 12.0) - 0.5) * 0.08;
+  if (vBotanicalUv.x < 1.5) {
+    // Waxy leaf cuticle (slightly softer along veins)
+    float ffLatR = abs(vBotanicalUv.x - 0.5) * 2.0;
+    float ffMidR = exp(-ffLatR * ffLatR * 48.0);
+    roughnessFactor = clamp(0.50 + ffMidR * 0.12 + ffRNoise, 0.28, 0.85);
+  } else if (vBotanicalUv.x < 2.5) {
+    // Glossy ripe fruit / root bulb / pod skin
+    roughnessFactor = clamp(0.22 + ffRNoise * 0.5, 0.14, 0.36);
+  } else if (vBotanicalUv.x < 3.5) {
+    // Dry matte bamboo stake / hemp twine / woody bark
+    roughnessFactor = clamp(0.88 + ffRNoise, 0.76, 0.96);
+  } else {
+    // Velvety blossom petals
+    roughnessFactor = clamp(0.66 + ffRNoise, 0.52, 0.82);
+  }
+  // Coupled rain sheen
+  roughnessFactor = clamp(roughnessFactor * (1.0 - 0.32 * uWetness), 0.12, 0.96);
+  #ifndef FLAT_SHADED
+    vec3 ffDNx = dFdx(vNormal);
+    vec3 ffDNy = dFdy(vNormal);
+    float ffSpecVar = max(dot(ffDNx, ffDNx), dot(ffDNy, ffDNy));
+    roughnessFactor = clamp(sqrt(roughnessFactor * roughnessFactor + ffSpecVar * 0.32), 0.12, 0.96);
+  #endif`,
       )
       .replace(
         '#include <lights_fragment_end>',
         `#include <lights_fragment_end>
   float ffCloudMod = ffCloudFactor(vCloudXZ);
-  reflectedLight.directDiffuse *= ffCloudMod;`,
+  reflectedLight.directDiffuse *= ffCloudMod;
+  reflectedLight.directSpecular *= ffCloudMod;`,
       )
       .replace(
         '#include <opaque_fragment>',
         `vec3 ffViewDir = normalize(cameraPosition - vFoliageWorldPos);
   float ffBack = pow(clamp(dot(ffViewDir, -uSunDir), 0.0, 1.0), 3.0);
-  float ffTop = smoothstep(0.12, 0.92, vCanopyHeight);
+  float ffTop = smoothstep(0.08, 0.92, vCanopyHeight);
   float ffSunUp = smoothstep(-0.02, 0.25, uSunDir.y);
-  outgoingLight += diffuseColor.rgb * uSunColor * (ffBack * 0.48 + 0.09) * ffTop * ffSunUp * uSunTranslucency * ffCloudMod;
+  float ffSssWeight = vBotanicalUv.x < 1.5 ? 1.0 : (vBotanicalUv.x < 2.5 ? 0.30 : (vBotanicalUv.x < 3.5 ? 0.0 : 1.35));
+  outgoingLight += diffuseColor.rgb * uSunColor * (ffBack * 0.55 + 0.09) * ffTop * ffSunUp * uSunTranslucency * ffCloudMod * ffSssWeight;
   #include <opaque_fragment>`,
       );
   };
@@ -157,15 +228,14 @@ void main() {`,
 }
 
 interface VoxelTemplate {
-  /** Merged, base-anchored lossless greedy-meshed geometry. */
+  /** Sculpted 3D photoreal botanical hero geometry. */
   geometry: THREE.BufferGeometry;
-  /** Lazily built chunky voxel LOD for high-density (>300 inst) fields. */
-  lodGeometry?: THREE.BufferGeometry;
-  /** Per-template material; stress tint is applied in place per update. */
-  material: THREE.MeshLambertMaterial;
-  /** World-space pad radii split out of the template (wave 4): the baked pad
-   *  is stripped at build time and re-instanced per cell by reconcilePads so
-   *  pads can darken with per-cell moisture. Absent ⇒ template has no pad. */
+  /** Lightweight silhouette botanical LOD for high-density (>300 inst) fields. */
+  lodGeometry: THREE.BufferGeometry;
+  /** Per-template PBR material; stress tint is applied in place per update. */
+  material: THREE.MeshStandardMaterial;
+  /** World-space pad radii split out of the template (wave 4): re-instanced per
+   *  cell by reconcilePads so pads darken with per-cell moisture. */
   padRx?: number;
   padRz?: number;
   padHilled?: boolean;
@@ -299,19 +369,6 @@ export interface PlantUpdateOptions {
   viewByCell?: Map<string, PlantViewParams>;
 }
 
-// Height ranges (meters) by crop category: [min, max] — scaled for world visibility
-const HEIGHT_RANGE: Record<string, [number, number]> = {
-  vegetable: [0.7, 1.4],
-  herb: [0.35, 0.7],
-  fruit: [1.4, 2.6],
-  grain: [0.8, 1.5],
-  flower: [0.5, 1.6],
-  cover_crop: [0.2, 0.45],
-  fungus: [0.35, 0.9],
-};
-
-const DEFAULT_HEIGHT_RANGE: [number, number] = [0.7, 1.4];
-
 /**
  * Canonical height fraction per growth stage: stage k's template is normalized
  * to `fullHeight * templateScaleT(k)`. Growth interpolation assumes this exact
@@ -356,12 +413,33 @@ function shelfForCell(cellX: number, cellY: number): number {
   return Math.abs((cellX * 73856093 ^ cellY * 19349663) | 0) % 3;
 }
 
-/** Map growthDays into a height range for a given crop category. */
+/** Honest physical mature botanical height in metres for a crop. */
 function getPlantHeight(crop: Crop): number {
-  const [minH, maxH] = HEIGHT_RANGE[crop.category] ?? DEFAULT_HEIGHT_RANGE;
-  // Normalize growthDays (clamp 50-100) to 0-1, then lerp.
-  const t = Math.max(0, Math.min(1, (crop.growthDays - 50) / 50));
-  return minH + t * (maxH - minH);
+  return getPhotorealPlantHeight(crop);
+}
+
+/**
+ * Resolve world Y base elevation for a planted cell:
+ *  - On outdoor ground cells (no saved rack elevation or vertical shelf slug),
+ *    root the plant 8 mm below the exact physical soil surface (`outdoorCellSurfaceY`)
+ *    so crops grow cleanly out of sculpted cedar raised-bed loam (0.40 m),
+ *    in-ground mounds (0.195 m), or outdoor grade / greenhouse soil (0.11 m).
+ *  - On enclosed surfaces or elevated rack/bench levels, preserve exact deck math.
+ */
+function resolveCellWorldY(
+  plan: PlanState,
+  key: string,
+  cellX: number,
+  cellY: number,
+  opts: PlantUpdateOptions | undefined,
+): number {
+  const elevationM = opts?.elevationM ?? 0;
+  const liftSlugs = elevationM > 0 ? undefined : SHELF_LIFTS[plan.ground[key] ?? ''];
+  const lift = liftSlugs ? liftSlugs[shelfForCell(cellX, cellY)]! : 0;
+  if ((plan.surface ?? 'outdoor') === 'outdoor' && elevationM === 0 && !liftSlugs) {
+    return outdoorCellSurfaceY(plan.ground[key], plan.cellM) - 0.008;
+  }
+  return 0.01 + elevationM + lift;
 }
 
 /** Deterministic pseudo-random jitter seeded by cell coordinates. */
@@ -510,106 +588,14 @@ function buildPlantGeometry(crop: Crop, height: number): THREE.BufferGeometry {
 }
 
 // ---------------------------------------------------------------------------
-// Voxel-asset templates → merged geometry + InstancedMesh batching
+// Photoreal botanical templates → single-draw-call InstancedMesh batching
 // ---------------------------------------------------------------------------
 
 /**
- * Build the raw voxel asset for a (crop, stage), normalized the same way as
- * before: scaled so its bounding-box height matches `targetWorldHeight`
- * metres with its base resting at local y=0. Returns null when the crop has
- * no creative asset.
- */
-function buildNormalizedVoxelRoot(
-  crop: Crop,
-  stage: number,
-  targetWorldHeightParam: number,
-  state?: PlantStateVisual,
-): THREE.Object3D | null {
-  const asset = makeCropFor(crop.name, stage, state)
-    ?? makeCropForCustom(crop.name, crop.category, crop.colorHex, stage, state);
-  if (!asset) return null;
-
-  // State templates scale by a per-state height factor (builder override via
-  // userData.heightFactor); alive stages use the passed ramp height directly.
-  const targetWorldHeight = state
-    ? targetWorldHeightParam *
-      ((asset.userData as { heightFactor?: number } | undefined)?.heightFactor ?? STATE_HEIGHT_FACTOR[state])
-    : targetWorldHeightParam;
-
-  const bbox = new THREE.Box3().setFromObject(asset);
-  const size = new THREE.Vector3();
-  bbox.getSize(size);
-
-  let scaleFactor = 1;
-  if (size.y > 1e-6) {
-    scaleFactor = targetWorldHeight / size.y;
-  }
-
-  const holder = new THREE.Group();
-  holder.name = state ? `voxel:${crop.name}:${state}` : `voxel:${crop.name}:s${stage}`;
-  holder.add(asset);
-  asset.scale.multiplyScalar(scaleFactor);
-  // Shift so the (scaled) base of the plant rests at local y = 0.
-  asset.position.y -= bbox.min.y * scaleFactor;
-
-  // Pad separation (SPEC-GROWTH-VISUAL wave 4): measure the named 'pad' child
-  // in world units, report it on userData, and strip it from the template —
-  // pads live in the shared instanced pad meshes with per-cell moisture tint.
-  const padChild = asset.children.find((c) => c.name === 'pad');
-  if (padChild) {
-    const padMesh = padChild as THREE.Mesh;
-    padMesh.geometry.computeBoundingBox();
-    const pb = padMesh.geometry.boundingBox;
-    const padHilled = pb ? pb.max.y - pb.min.y > 1.5 : false; // 2 voxel layers vs 1
-    holder.updateMatrixWorld(true);
-    const worldBox = new THREE.Box3().setFromObject(padChild);
-    const rx = Math.max(0.02, (worldBox.max.x - worldBox.min.x) / 2);
-    const rz = Math.max(0.02, (worldBox.max.z - worldBox.min.z) / 2);
-    (holder.userData as { pad?: { rx: number; rz: number; hilled: boolean } }).pad = { rx, rz, hilled: padHilled };
-    asset.remove(padChild);
-  }
-
-  return holder;
-}
-
-/**
- * Merge all vertex-colored meshes under `root` (world transforms baked) into
- * one BufferGeometry — the same technique ground.ts uses for terrain tiles.
- * Non-vertex-colored parts (animated/translucent extras) are skipped, exactly
- * like ground.ts skips the pond shimmer plate.
- */
-function mergeTemplateGeometry(root: THREE.Object3D): THREE.BufferGeometry | null {
-  root.updateMatrixWorld(true);
-
-  const parts: THREE.BufferGeometry[] = [];
-  root.traverse((obj) => {
-    const mesh = obj as THREE.Mesh;
-    if (!(mesh as unknown as { isMesh?: boolean }).isMesh) return;
-    const geo = mesh.geometry;
-    if (!geo.getAttribute('color')) return; // animated / non-voxel part
-    const clone = geo.clone();
-    clone.applyMatrix4(mesh.matrixWorld);
-    parts.push(clone);
-  });
-
-  if (parts.length === 0) return null;
-
-  const merged = parts.length === 1 ? parts[0]! : mergeGeometries(parts, false);
-  if (!merged) return null;
-  for (let i = 1; i < parts.length; i++) parts[i]?.dispose();
-
-  // Lossless hidden-face culling + 2D greedy quad meshing cuts dense foliage
-  // triangle count 3x-5x, then Nanite-inspired canopy AO & soft outward normal
-  // blending add sculpted lighting depth with zero extra vertices.
-  const optimized = optimizeVoxelGeometry(merged);
-  if (optimized !== merged) merged.dispose();
-  return enhanceFoliageGeometry(optimized);
-}
-
-/**
- * Module-cached template for a (crop, stage, templateHeight): merged geometry
- * + vertex-colored material, built once and reused across every rebuild for
- * the session (never disposed with batches — see header memory-bound note).
+ * Module-cached template for a (crop, stage, templateHeight): sculpted hero
+ * botanical geometry + fast silhouette LOD + PBR foliage material, built once
+ * and reused across every rebuild for the session (never disposed with batches
+ * — see header memory-bound note).
  */
 function getVoxelTemplate(
   crop: Crop,
@@ -621,17 +607,22 @@ function getVoxelTemplate(
   const cached = voxelTemplateCache.get(key);
   if (cached) return cached;
 
-  const voxelRoot = buildNormalizedVoxelRoot(crop, stage, templateHeight, state);
-  if (!voxelRoot) return null;
-  const geometry = mergeTemplateGeometry(voxelRoot);
-  if (!geometry) return null; // asset existed but had no mergeable static geometry
-
-  const material = createFoliageMaterial(swayAmountFor(crop) * 1.6);
-  const padMeta = (voxelRoot.userData as { pad?: { rx: number; rz: number; hilled: boolean } }).pad;
+  const built = buildPhotorealCrop(
+    crop.name,
+    crop.category,
+    crop.colorHex,
+    stage,
+    templateHeight,
+    state,
+  );
+  const material = createFoliageMaterial(swayAmountFor(crop) * 1.6, templateHeight);
   const tpl: VoxelTemplate = {
-    geometry,
+    geometry: built.geometry,
+    lodGeometry: built.lodGeometry,
     material,
-    ...(padMeta ? { padRx: padMeta.rx, padRz: padMeta.rz, padHilled: padMeta.hilled } : {}),
+    padRx: built.padRx,
+    padRz: built.padRz,
+    padHilled: built.padHilled,
   };
   voxelTemplateCache.set(key, tpl);
   return tpl;
@@ -647,7 +638,7 @@ function applyStressTint(batch: PlantBatch, stress: number): void {
   const b = 1 - stress * 0.55;
   for (const stageMesh of batch.stages.values()) {
     if (stageMesh.ownsGeometry) continue;
-    const mat = stageMesh.mesh.material as THREE.MeshLambertMaterial;
+    const mat = stageMesh.mesh.material as THREE.MeshStandardMaterial;
     mat.color.setRGB(r, g, b);
   }
 }
@@ -820,7 +811,6 @@ function ensureStageMesh(
     let heroGeometry: THREE.BufferGeometry | undefined;
     if (tpl) {
       if (highDensity) {
-        if (!tpl.lodGeometry) tpl.lodGeometry = buildChunkyVoxelLOD(tpl.geometry, 7);
         geometry = tpl.lodGeometry;
         if (tpl.lodGeometry !== tpl.geometry) heroGeometry = tpl.geometry;
       } else {
@@ -865,7 +855,6 @@ function ensureStageMesh(
       const templateHeight = state ? batch.fullHeight : batch.fullHeight * templateScaleT(stage);
       const tpl = getVoxelTemplate(crop, stage, templateHeight, state);
       if (tpl) {
-        if (!tpl.lodGeometry) tpl.lodGeometry = buildChunkyVoxelLOD(tpl.geometry, 7);
         nextGeo = tpl.lodGeometry;
         if (tpl.lodGeometry !== tpl.geometry) {
           sm.heroGeometry = tpl.geometry;
@@ -1002,11 +991,6 @@ function reconcileFallbackBatch(
     const stageTpl = ensureFallbackStage(batch, crop, stage, batch.fullHeight);
     const [cellX, cellY] = parseKey(key);
     const jitter = jitterForCell(cellX, cellY, plan.cellM);
-    // Saved growing-level elevations already carry the deck height; the
-    // SHELF_LIFTS ladder applies only to ground-level shelf slugs. Stacking
-    // both floats crops (and their soil pads) above the racks.
-    const liftSlugs = (opts?.elevationM ?? 0) > 0 ? undefined : SHELF_LIFTS[plan.ground[key] ?? ''];
-    const lift = liftSlugs ? liftSlugs[shelfForCell(cellX, cellY)]! : 0;
     const inst = stageTpl.root.clone(true);
     inst.name = `plant:${crop.name}:${key}`;
     inst.rotation.y = jitter.rotY;
@@ -1016,7 +1000,7 @@ function reconcileFallbackBatch(
     );
     inst.position.set(
       cellX * plan.cellM + plan.cellM / 2 + offsetX + jitter.offsetX,
-      0.01 + (opts?.elevationM ?? 0) + lift,
+      resolveCellWorldY(plan, key, cellX, cellY, opts),
       cellY * plan.cellM + plan.cellM / 2 + offsetZ + jitter.offsetZ,
     );
     batch.group.add(inst);
@@ -1085,18 +1069,13 @@ function reconcileVoxelBatch(
     // baked state palette carry the read.
     const shownProgress = state ? stage / 5 : progress;
     const jitter = jitterForCell(cellX, cellY, plan.cellM);
-    // Saved growing-level elevations already carry the deck height; the
-    // SHELF_LIFTS ladder applies only to ground-level shelf slugs. Stacking
-    // both floats crops (and their soil pads) above the racks.
-    const liftSlugs = (opts?.elevationM ?? 0) > 0 ? undefined : SHELF_LIFTS[plan.ground[key] ?? ''];
-    const lift = liftSlugs ? liftSlugs[shelfForCell(cellX, cellY)]! : 0;
     const tint = cellInstanceColor(key, state ? undefined : view);
     desired.set(key, {
       stage,
       state,
       progress: shownProgress,
       x: cellX * plan.cellM + plan.cellM / 2 + offsetX + jitter.offsetX,
-      y: 0.01 + (opts?.elevationM ?? 0) + lift,
+      y: resolveCellWorldY(plan, key, cellX, cellY, opts),
       z: cellY * plan.cellM + plan.cellM / 2 + offsetZ + jitter.offsetZ,
       rotY: jitter.rotY,
       baseScale: jitter.scaleY,
@@ -1206,7 +1185,7 @@ interface PadState {
   hilled: PadMesh;
   /** cellKey → which mesh + slot. */
   index: Map<string, { kind: 'flat' | 'hilled'; slot: number }>;
-  material: THREE.MeshLambertMaterial;
+  material: THREE.MeshStandardMaterial;
 }
 
 let padState: PadState | null = null;
@@ -1216,13 +1195,10 @@ let padState: PadState | null = null;
 let padGeoCache: { flat: THREE.BufferGeometry; hilled: THREE.BufferGeometry } | null = null;
 function padGeometries(): { flat: THREE.BufferGeometry; hilled: THREE.BufferGeometry } {
   if (!padGeoCache) {
-    const rawFlat = unitPadGeometry(false);
-    const flat = optimizeVoxelGeometry(rawFlat, { dropBottom: true });
-    if (flat !== rawFlat) rawFlat.dispose();
-    const rawHilled = unitPadGeometry(true);
-    const hilled = optimizeVoxelGeometry(rawHilled, { dropBottom: true });
-    if (hilled !== rawHilled) rawHilled.dispose();
-    padGeoCache = { flat, hilled };
+    padGeoCache = {
+      flat: buildOrganicSoilPadGeometry(false),
+      hilled: buildOrganicSoilPadGeometry(true),
+    };
   }
   return padGeoCache;
 }
@@ -1242,7 +1218,7 @@ function newPadMesh(geo: THREE.BufferGeometry, material: THREE.Material, name: s
   const mesh = new THREE.InstancedMesh(geo, material, 64);
   mesh.name = name;
   mesh.castShadow = false;
-  mesh.receiveShadow = false;
+  mesh.receiveShadow = true;
   mesh.count = 0;
   mesh.frustumCulled = false; // instances span the whole plan
   return { mesh, capacity: 64, count: 0, keys: new Array<string | undefined>(64) };
@@ -1250,7 +1226,12 @@ function newPadMesh(geo: THREE.BufferGeometry, material: THREE.Material, name: s
 
 function ensurePadState(scene: THREE.Scene): PadState {
   if (padState) return padState;
-  const material = new THREE.MeshLambertMaterial({ vertexColors: true });
+  const material = new THREE.MeshStandardMaterial({
+    vertexColors: true,
+    roughness: 0.94,
+    metalness: 0.0,
+    envMapIntensity: 0.22,
+  });
   const geo = padGeometries();
   padState = {
     flat: newPadMesh(geo.flat, material, 'soil-pads:flat'),
@@ -1268,7 +1249,7 @@ function growPadMesh(pm: PadMesh): void {
   const mesh = new THREE.InstancedMesh(pm.mesh.geometry, pm.mesh.material, newCap);
   mesh.name = pm.mesh.name;
   mesh.castShadow = false;
-  mesh.receiveShadow = false;
+  mesh.receiveShadow = true;
   mesh.count = pm.count;
   mesh.frustumCulled = false;
   (mesh.instanceMatrix.array as Float32Array).set(
