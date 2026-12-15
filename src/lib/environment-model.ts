@@ -112,6 +112,12 @@ export function normalizeEnvironment(environment: Environment, alignDimensions =
     ...(environment.setpoints ? { setpoints: { ...environment.setpoints } } : {}),
     ...(environment.parentEnvironmentId ? { parentEnvironmentId: environment.parentEnvironmentId } : {}),
     ...(environment.parentAnchor ? { parentAnchor: { ...environment.parentAnchor } } : {}),
+    ...(environment.brainstorm &&
+      (environment.brainstorm.pins.length > 0 ||
+        environment.brainstorm.strokes.length > 0 ||
+        environment.brainstorm.variants.length > 0)
+      ? { brainstorm: structuredClone(environment.brainstorm) }
+      : {}),
   };
 }
 

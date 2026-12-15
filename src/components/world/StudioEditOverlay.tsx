@@ -28,9 +28,10 @@ import {
 import type { PlanEditor, Tool } from '@/components/designer/usePlanEditor';
 import { assetLibrary } from '@/data/assets';
 import type { EnvironmentIssue } from '@/lib/environmentPhysics';
+import { growingTargetKey } from '@/lib/growingTargets';
 import type { MovableStructure } from '@/lib/spatialMutations';
 import type { StructurePortalCandidate } from '@/lib/structurePortals';
-import type { Environment } from '@/types';
+import type { Environment, GrowingSpace } from '@/types';
 
 export interface StudioEditOverlayProps {
   editor: PlanEditor;
@@ -41,6 +42,7 @@ export interface StudioEditOverlayProps {
   hoveredPortal: StructurePortalCandidate | null;
   selectedStructure: MovableStructure | null;
   selectedPortal: StructurePortalCandidate | null;
+  inspectedSpace: GrowingSpace | null;
   dragDimensionsLabel: string | null;
   liveAuditIssues: EnvironmentIssue[];
   onEnterPortal: (portal: StructurePortalCandidate) => void;
@@ -50,6 +52,8 @@ export interface StudioEditOverlayProps {
   onRotateSelected: () => void;
   onNudgeSizeSelected: (deltaWM: number, deltaHM: number) => void;
   onDeleteSelected: () => void;
+  onInspectSpace: (space: GrowingSpace | null) => void;
+  onPortalCardHoverChange?: (hovered: boolean) => void;
   onExitStudio: () => void;
 }
 
@@ -78,6 +82,7 @@ export function StudioEditOverlay({
   hoveredPortal,
   selectedStructure,
   selectedPortal,
+  inspectedSpace,
   dragDimensionsLabel,
   liveAuditIssues,
   onEnterPortal,
@@ -87,6 +92,8 @@ export function StudioEditOverlay({
   onRotateSelected,
   onNudgeSizeSelected,
   onDeleteSelected,
+  onInspectSpace,
+  onPortalCardHoverChange,
   onExitStudio,
 }: StudioEditOverlayProps) {
   const [drawerTab, setDrawerTab] = useState<'crops' | 'assets' | null>(null);
@@ -115,13 +122,31 @@ export function StudioEditOverlay({
   const warnCount = liveAuditIssues.filter((i) => i.severity === 'warning').length;
   const insideChildPortal = ancestry.length > 1;
 
+  const growingSpaces = editor.environment?.layout?.growingSpaces ?? [];
+  const matchingSelectedSpace = useMemo<GrowingSpace | null>(() => {
+    if (!selectedStructure || growingSpaces.length === 0) return null;
+    if (selectedStructure.instanceId) {
+      const byId = growingSpaces.find((s) => s.id === selectedStructure.instanceId);
+      if (byId) return byId;
+    }
+    const cx = selectedStructure.xM + selectedStructure.widthM / 2;
+    const cz = selectedStructure.yM + selectedStructure.heightM / 2;
+    return growingSpaces.find(
+      (s) => cx >= s.x - 0.15 && cx <= s.x + s.widthM + 0.15 && cz >= s.y - 0.15 && cz <= s.y + s.depthM + 0.15,
+    ) ?? null;
+  }, [growingSpaces, selectedStructure]);
+
+  const inspectedSpaceIndex = inspectedSpace
+    ? growingSpaces.findIndex((s) => s.id === inspectedSpace.id)
+    : -1;
+
   return (
     <>
-      {/* Second-row Spatial Portal Breadcrumb Bar — sits cleanly below the top utility pill with zero overlap */}
+      {/* Second-row Spatial Portal Breadcrumb Bar — left-aligned below top utility pill so it clears Perf HUD & Studio Dock */}
       {(insideChildPortal || xrayMode) && !dimmed && (
         <div
           data-testid="world-portal-breadcrumbs"
-          className="pointer-events-auto absolute left-1/2 top-14 z-20 flex max-w-[calc(100%-24px)] -translate-x-1/2 items-center gap-1 rounded-lg border border-border/80 bg-background/95 px-2.5 py-1.5 text-xs shadow-lg backdrop-blur-md"
+          className={`pointer-events-auto absolute top-14 z-20 flex max-w-[calc(100%-290px)] items-center gap-1 rounded-lg border border-border/80 bg-background/95 px-2.5 py-1.5 text-xs shadow-lg backdrop-blur-md ${studioMode ? 'left-24' : 'left-3'}`}
         >
           {insideChildPortal && (
             <>
@@ -152,9 +177,11 @@ export function StudioEditOverlay({
                         }`}
                       >
                         {env.label}
-                        <span className="ml-1 font-mono text-[10px] text-muted-foreground">
-                          {fmtM(env.widthM)}×{fmtM(env.heightM)}m
-                        </span>
+                        {!env.label.includes('×') && (
+                          <span className="ml-1 font-mono text-[10px] text-muted-foreground">
+                            {fmtM(env.widthM)}×{fmtM(env.heightM)}m
+                          </span>
+                        )}
                       </button>
                     </span>
                   );
@@ -175,6 +202,8 @@ export function StudioEditOverlay({
       {hoveredPortal && !dimmed && (!selectedStructure || selectedStructure.regionKey !== hoveredPortal.regionKey) && (
         <div
           data-testid="world-portal-hover-card"
+          onMouseEnter={() => onPortalCardHoverChange?.(true)}
+          onMouseLeave={() => onPortalCardHoverChange?.(false)}
           className="pointer-events-auto absolute bottom-16 right-3 z-20 flex items-center gap-2.5 rounded-xl border border-emerald-500/50 bg-background/95 px-3 py-2 text-xs shadow-lg backdrop-blur-md"
         >
           <div>
@@ -436,8 +465,88 @@ export function StudioEditOverlay({
         </>
       )}
 
-      {/* Selected Structure 3D Action Bar (Move / Resize / Rotate / Enter / Delete) */}
-      {selectedStructure && !dimmed && (
+      {/* Exploded Rack / Growing-System Tier Inspector Bar (bottom-center above dock) */}
+      {inspectedSpace && !dimmed && (
+        <div
+          data-testid="world-rack-tier-bar"
+          className="pointer-events-auto absolute bottom-16 left-1/2 z-20 flex max-w-[calc(100%-24px)] -translate-x-1/2 flex-wrap items-center gap-1.5 rounded-xl border border-sky-500/50 bg-background/95 px-3 py-2 text-xs shadow-xl backdrop-blur-md"
+        >
+          <div className="mr-1 flex items-center gap-1.5">
+            <Layers className="h-3.5 w-3.5 text-sky-600" />
+            <div>
+              <div className="font-semibold text-foreground">{inspectedSpace.label}</div>
+              <div className="font-mono text-[10px] text-muted-foreground">
+                {fmtM(inspectedSpace.widthM)} × {fmtM(inspectedSpace.depthM)} m · {inspectedSpace.levels.length} tier{inspectedSpace.levels.length === 1 ? '' : 's'}
+              </div>
+            </div>
+          </div>
+
+          {growingSpaces.length > 1 && (
+            <button
+              type="button"
+              title="Cycle next growing system"
+              onClick={() => {
+                const nextIdx = (inspectedSpaceIndex + 1) % growingSpaces.length;
+                onInspectSpace(growingSpaces[nextIdx] ?? null);
+              }}
+              className="rounded-md border border-border bg-muted/50 px-2 py-1 font-mono text-[10.5px] font-medium text-muted-foreground hover:bg-accent hover:text-foreground"
+            >
+              {inspectedSpaceIndex + 1}/{growingSpaces.length} ▸
+            </button>
+          )}
+
+          <div className="flex flex-wrap items-center gap-1">
+            {inspectedSpace.levels.map((level, idx) => {
+              const targetKey = growingTargetKey({
+                kind: 'growing-level',
+                growingSpaceId: inspectedSpace.id,
+                levelId: level.id,
+              });
+              const active = editor.activeTargetKey === targetKey;
+              const canonical = editor.canonicalPlanRef.current ?? editor.planRef.current;
+              const count = Object.keys(canonical?.targets?.[targetKey]?.planting ?? {}).length;
+              return (
+                <button
+                  key={level.id}
+                  type="button"
+                  data-testid={`rack-tier-btn-${idx}`}
+                  aria-pressed={active}
+                  onClick={() => editor.selectTarget(targetKey)}
+                  className={`flex items-center gap-1 rounded-md px-2 py-1 font-mono text-[11px] font-semibold transition-colors ${
+                    active
+                      ? 'bg-sky-600 text-white shadow-sm'
+                      : 'border border-border bg-muted/50 text-foreground hover:bg-accent'
+                  }`}
+                >
+                  <span>T{idx + 1}</span>
+                  <span className={`text-[10px] ${active ? 'text-white/80' : 'text-muted-foreground'}`}>
+                    {fmtM(level.elevationM)}m
+                  </span>
+                  {count > 0 && (
+                    <span className={`rounded px-1 text-[9.5px] ${active ? 'bg-white/20 text-white' : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'}`}>
+                      {count}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+
+          <button
+            type="button"
+            data-testid="rack-tier-exit-btn"
+            onClick={() => onInspectSpace(null)}
+            aria-label="Exit tier inspector"
+            className="ml-1 flex items-center gap-1 rounded-md border border-border bg-muted/60 px-2 py-1 text-xs font-medium text-foreground hover:bg-accent"
+          >
+            <span>Done</span>
+            <X className="h-3 w-3" />
+          </button>
+        </div>
+      )}
+
+      {/* Selected Structure 3D Action Bar (Move / Resize / Rotate / Enter / Inspect Tiers / Delete) */}
+      {selectedStructure && !inspectedSpace && !dimmed && (
         <div
           data-testid="world-selected-structure-bar"
           className="pointer-events-auto absolute bottom-16 left-1/2 z-20 flex max-w-[calc(100%-24px)] -translate-x-1/2 flex-wrap items-center gap-1.5 rounded-xl border border-primary/40 bg-background/95 px-3 py-2 text-xs shadow-xl backdrop-blur-md"
@@ -449,6 +558,18 @@ export function StudioEditOverlay({
               {selectedStructure.resizable ? ' · Drag handles to resize' : ''}
             </div>
           </div>
+
+          {matchingSelectedSpace && (
+            <button
+              type="button"
+              data-testid="world-inspect-tiers-btn"
+              onClick={() => onInspectSpace(matchingSelectedSpace)}
+              className="flex items-center gap-1 rounded-md bg-sky-600 px-2.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-sky-700"
+            >
+              <Layers className="h-3.5 w-3.5" />
+              <span>Inspect {matchingSelectedSpace.levels.length} Tiers</span>
+            </button>
+          )}
 
           {selectedPortal && (
             <button

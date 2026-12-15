@@ -45,6 +45,7 @@ export interface Use3DEditorOptions {
   onEnterPortal?: (portal: StructurePortalCandidate) => void;
   onDragStructurePreview?: (preview: StructureDragPreview | null) => void;
   onSetOrbitPaused?: (paused: boolean) => void;
+  onSketchClick?: (xM: number, yM: number, elevationM: number) => boolean;
 }
 
 // Module-level scratch set: reused by every pointer event so hover + paint +
@@ -598,6 +599,31 @@ export function use3DEditor(
     if (drag.kind === 'select-click') {
       const movedPx = Math.hypot(clientX - drag.downClientX, clientY - drag.downClientY);
       if (movedPx < 6) {
+        if (optionsRef.current.onSketchClick && ndcX !== undefined && ndcY !== undefined) {
+          const canonical = activeCanonicalPlan();
+          if (canonical) {
+            const baseY = optionsRef.current.getBaseY?.() ?? 0;
+            const target = editor.activeTarget;
+            const activeTargetElev = target.kind === 'growing-level'
+              ? (editor.environment?.layout?.growingSpaces
+                  .find((s) => s.id === target.growingSpaceId)
+                  ?.levels.find((l) => l.id === target.levelId)?.elevationM ?? 0)
+              : 0;
+            const elevationM = drag.downPick?.kind === 'growing-level'
+              ? drag.downPick.elevationM
+              : activeTargetElev;
+            sharedRaycaster.setFromCamera(sharedNDC.set(ndcX, ndcY), camera);
+            sharedGroundPlane.constant = -(baseY + elevationM);
+            if (sharedRaycaster.ray.intersectPlane(sharedGroundPlane, sharedHitPoint)) {
+              const xM = Math.max(0, Math.min(canonical.widthM, sharedHitPoint.x + canonical.widthM / 2));
+              const yM = Math.max(0, Math.min(canonical.heightM, sharedHitPoint.z + canonical.heightM / 2));
+              if (optionsRef.current.onSketchClick(xM, yM, elevationM)) {
+                dragRef.current = { kind: null, before: null, changed: false, startX: 0, startY: 0, lastX: 0, lastY: 0, downClientX: 0, downClientY: 0 };
+                return;
+              }
+            }
+          }
+        }
         const pick = drag.downPick;
         if (pick?.kind === 'growing-level') {
           selectTarget(growingTargetKey(pick.target));
@@ -644,8 +670,10 @@ export function use3DEditor(
   }, [
     applyLineCells,
     applyRect,
+    editor.activeTarget,
     editor.commitExternalEnvironmentMutation,
     editor.dragRef,
+    editor.environment,
     editor.featureEnabled,
     getCellFromRaycast,
     moveEquipmentInstance,

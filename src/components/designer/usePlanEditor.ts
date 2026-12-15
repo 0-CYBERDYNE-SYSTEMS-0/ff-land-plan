@@ -40,6 +40,7 @@ import {
 } from '@/lib/plan';
 import { growingTargetKey, planForTarget, planWithTarget } from '@/lib/growingTargets';
 import { auditEnvironmentGeometry } from '@/lib/environmentPhysics';
+import { emptyBrainstorm, hasBrainstormContent, type GhostArchitectProposal } from '@/lib/brainstorm';
 import {
   buildPortalAnchor,
   buildPortalEnvironmentInput,
@@ -385,6 +386,12 @@ function sameCell(a: string | null, b: string | null) {
 }
 
 // P1-3: integer Bresenham walk, inclusive of both endpoints.
+let nextBrainstormSeq = 1;
+
+function nextBrainstormId(prefix: 'pin' | 'stroke' | 'var', suffix: string): string {
+  return `${prefix}:${Date.now().toString(36)}:${(nextBrainstormSeq++).toString(36)}:${suffix}`;
+}
+
 export function bresenhamCells(x0: number, y0: number, x1: number, y1: number): Array<[number, number]> {
   const cells: Array<[number, number]> = [];
   let cx = x0;
@@ -2089,6 +2096,11 @@ export function usePlanEditor(farmId: number) {
         : current.parentEnvironmentId
           ? { parentEnvironmentId: current.parentEnvironmentId }
           : {}),
+      ...(proposed.brainstorm
+        ? { brainstorm: structuredClone(proposed.brainstorm) }
+        : current.brainstorm
+          ? { brainstorm: structuredClone(current.brainstorm) }
+          : {}),
       ...(current.instances ? { instances: current.instances.filter((item) => {
         const mount = item.mount;
         return item.x + item.widthM <= widthM && item.y + item.depthM <= heightM &&
@@ -3166,6 +3178,7 @@ export function usePlanEditor(farmId: number) {
     beforePlan: PlanState,
     portalSync?: { slug: string; oldBounds: GridBounds; newBounds: GridBounds },
   ) => {
+    await environmentMutationRef.current?.catch(() => undefined);
     const current = environmentRef.current;
     if (ENV_RECORDS_ENABLED && scopeRef.current.kind === 'env' && current) {
       await commitEnvironment({ ...current, plan: nextPlan });
@@ -3323,6 +3336,181 @@ export function usePlanEditor(farmId: number) {
     return result;
   }, [commitEnvironment]);
 
+  // --- Non-Destructive Brainstorming Layer (Phase 3 / Slice 03) ---
+  const [legacyBrainstorm, setLegacyBrainstorm] = useState(emptyBrainstorm);
+  const brainstorm = useMemo(
+    () => (ENV_RECORDS_ENABLED && environment ? (environment.brainstorm ?? emptyBrainstorm()) : legacyBrainstorm),
+    [environment, legacyBrainstorm],
+  );
+
+  const updateBrainstorm = useCallback(async (
+    updater: (prev: ReturnType<typeof emptyBrainstorm>) => ReturnType<typeof emptyBrainstorm>,
+  ) => {
+    await environmentMutationRef.current?.catch(() => undefined);
+    const current = environmentRef.current;
+    if (ENV_RECORDS_ENABLED && scopeRef.current.kind === 'env' && current) {
+      const nextB = updater(structuredClone(current.brainstorm ?? emptyBrainstorm()));
+      const nextEnv: Environment = {
+        ...current,
+        ...(hasBrainstormContent(nextB) ? { brainstorm: nextB } : { brainstorm: undefined }),
+      };
+      if (!hasBrainstormContent(nextB)) delete nextEnv.brainstorm;
+      await commitEnvironment(nextEnv);
+      return;
+    }
+    setLegacyBrainstorm((prev) => updater(structuredClone(prev)));
+  }, [commitEnvironment]);
+
+  const addBrainstormPin = useCallback(async (input: {
+    xM: number;
+    yM: number;
+    elevationM?: number;
+    text: string;
+    color?: 'amber' | 'sky' | 'emerald' | 'rose';
+  }) => {
+    const id = nextBrainstormId('pin', `${Math.round(input.xM * 100)}_${Math.round(input.yM * 100)}`);
+    await updateBrainstorm((prev) => ({
+      ...prev,
+      pins: [
+        ...prev.pins,
+        {
+          id,
+          xM: Math.round(input.xM * 100) / 100,
+          yM: Math.round(input.yM * 100) / 100,
+          ...(input.elevationM !== undefined ? { elevationM: input.elevationM } : {}),
+          text: input.text.trim() || 'Note',
+          color: input.color ?? 'amber',
+          createdAt: new Date().toISOString(),
+        },
+      ],
+    }));
+  }, [updateBrainstorm]);
+
+  const removeBrainstormPin = useCallback(async (pinId: string) => {
+    await updateBrainstorm((prev) => ({
+      ...prev,
+      pins: prev.pins.filter((p) => p.id !== pinId),
+    }));
+  }, [updateBrainstorm]);
+
+  const clearBrainstormPins = useCallback(async () => {
+    await updateBrainstorm((prev) => ({ ...prev, pins: [] }));
+  }, [updateBrainstorm]);
+
+  const addBrainstormStroke = useCallback(async (
+    points: Array<{ xM: number; yM: number }>,
+    opts?: { label?: string; color?: 'amber' | 'sky' | 'emerald' | 'rose'; elevationM?: number },
+  ) => {
+    if (points.length < 2) return;
+    const id = nextBrainstormId('stroke', String(points.length));
+    await updateBrainstorm((prev) => ({
+      ...prev,
+      strokes: [
+        ...prev.strokes,
+        {
+          id,
+          label: opts?.label,
+          color: opts?.color ?? 'sky',
+          ...(opts?.elevationM !== undefined && opts.elevationM > 0 ? { elevationM: opts.elevationM } : {}),
+          points: points.map((p) => ({
+            xM: Math.round(p.xM * 100) / 100,
+            yM: Math.round(p.yM * 100) / 100,
+          })),
+        },
+      ],
+    }));
+  }, [updateBrainstorm]);
+
+  const clearBrainstormStrokes = useCallback(async () => {
+    await updateBrainstorm((prev) => ({ ...prev, strokes: [] }));
+  }, [updateBrainstorm]);
+
+  const saveBrainstormVariant = useCallback(async (label: string, planOverride?: PlanState) => {
+    const source = planOverride ?? canonicalPlanRef.current ?? planRef.current;
+    if (!source) return null;
+    const id = nextBrainstormId('var', String(brainstorm.variants.length + 1));
+    const trimmed = label.trim() || `Variant ${brainstorm.variants.length + 1}`;
+    await updateBrainstorm((prev) => ({
+      ...prev,
+      variants: [
+        ...prev.variants.slice(-4),
+        { id, label: trimmed, plan: clonePlan(source), createdAt: new Date().toISOString() },
+      ],
+      activeVariantId: id,
+    }));
+    toast.success(`Saved design variant "${trimmed}"`);
+    return id;
+  }, [brainstorm.variants.length, updateBrainstorm]);
+
+  const deleteBrainstormVariant = useCallback(async (variantId: string) => {
+    await updateBrainstorm((prev) => ({
+      ...prev,
+      variants: prev.variants.filter((v) => v.id !== variantId),
+      activeVariantId: prev.activeVariantId === variantId ? null : prev.activeVariantId,
+    }));
+  }, [updateBrainstorm]);
+
+  const reconcileOrphanedPortalChildren = useCallback(async (parentEnv: Environment, nextPlan: PlanState) => {
+    const site = siteRef.current;
+    if (!site) return;
+    const nextPortals = extractStructurePortals(nextPlan, parentEnv.id, site.environments);
+    const children = site.environments.filter(
+      (e) => e.parentEnvironmentId === parentEnv.id && Boolean(e.parentAnchor),
+    );
+    for (const child of children) {
+      const anchor = child.parentAnchor!;
+      const stillExists = nextPortals.some(
+        (p) => p.regionKey === anchor.regionKey || (
+          p.slug === anchor.slug &&
+          Math.abs(p.xM - anchor.xM) <= parentEnv.cellM &&
+          Math.abs(p.yM - anchor.yM) <= parentEnv.cellM
+        ),
+      );
+      if (!stillExists) {
+        const detached: Environment = { ...child };
+        delete detached.parentEnvironmentId;
+        delete detached.parentAnchor;
+        try {
+          const saved = await apiFetch.saveEnvironment(detached);
+          const currentSite = siteRef.current;
+          if (currentSite) {
+            updateSiteCache({
+              ...currentSite,
+              environments: currentSite.environments.map((e) => (e.id === saved.id ? saved : e)),
+            });
+          }
+        } catch {
+          // non-fatal; child environment remains accessible from Site Overview
+        }
+      }
+    }
+  }, [updateSiteCache]);
+
+  const commitBrainstormVariant = useCallback(async (variantId: string) => {
+    const variant = brainstorm.variants.find((v) => v.id === variantId);
+    const basePlan = canonicalPlanRef.current ?? planRef.current;
+    if (!variant || !basePlan) return;
+    const nextPlan = clonePlan(variant.plan);
+    await commitFloorStructurePlan(nextPlan, clonePlan(basePlan));
+    const current = environmentRef.current;
+    if (ENV_RECORDS_ENABLED && current) {
+      await reconcileOrphanedPortalChildren(current, nextPlan);
+    }
+    toast.success(`Applied "${variant.label}" to active plan (Undo restores prior layout)`);
+  }, [brainstorm.variants, commitFloorStructurePlan, reconcileOrphanedPortalChildren]);
+
+  const applyGhostProposal = useCallback(async (proposal: GhostArchitectProposal) => {
+    const basePlan = canonicalPlanRef.current ?? planRef.current;
+    if (!basePlan) return;
+    const nextPlan = clonePlan(proposal.nextPlan);
+    await commitFloorStructurePlan(nextPlan, clonePlan(basePlan));
+    const current = environmentRef.current;
+    if (ENV_RECORDS_ENABLED && current) {
+      await reconcileOrphanedPortalChildren(current, nextPlan);
+    }
+    toast.success(`Applied proposal: ${proposal.summary}`);
+  }, [commitFloorStructurePlan, reconcileOrphanedPortalChildren]);
+
   return {
     // data
     farm,
@@ -3456,6 +3644,7 @@ export function usePlanEditor(farmId: number) {
     structurePortals,
     movableStructures,
     environmentIssues,
+    brainstorm,
 
     // operations
     mutateCell,
@@ -3494,6 +3683,15 @@ export function usePlanEditor(farmId: number) {
     rotateStructureRegion,
     deleteStructureRegion,
     moveEquipmentInstance,
+    addBrainstormPin,
+    removeBrainstormPin,
+    clearBrainstormPins,
+    addBrainstormStroke,
+    clearBrainstormStrokes,
+    saveBrainstormVariant,
+    deleteBrainstormVariant,
+    commitBrainstormVariant,
+    applyGhostProposal,
     growingSpaceRemovalPreview,
     removeGrowingSpace,
     removeEquipmentInstance,

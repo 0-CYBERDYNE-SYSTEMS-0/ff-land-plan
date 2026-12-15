@@ -1,5 +1,8 @@
-import { useMemo, useRef, useState, type PointerEvent } from 'react';
+import { lazy, Suspense, useMemo, useRef, useState, type PointerEvent } from 'react';
+import { Box, Map as MapIcon } from 'lucide-react';
 import { toast } from 'sonner';
+
+const SiteCampus3D = lazy(() => import('./SiteCampus3D'));
 
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
 import { Badge } from '@/components/ui/badge';
@@ -143,6 +146,7 @@ export function SiteOverview({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [deleteId, setDeleteId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [viewMode, setViewMode] = useState<'2d' | '3d'>('2d');
   const editing = environments.find((env) => env.id === editingId) ?? null;
   const deleting = environments.find((env) => env.id === deleteId) ?? null;
   const [editLabel, setEditLabel] = useState('');
@@ -302,9 +306,39 @@ export function SiteOverview({
         <CardHeader className="flex flex-row items-center justify-between gap-3 space-y-0 pb-3">
           <div>
             <CardTitle className="text-base">Site overview</CardTitle>
-            <p className="mt-1 text-xs text-muted-foreground">Drag a world to move its site footprint. Click a world to plan inside it.</p>
+            <p className="mt-1 text-xs text-muted-foreground">
+              {viewMode === '3d'
+                ? 'Orbit the shared 3D campus terrain. Click any structure to enter its interior.'
+                : 'Drag a world to move its site footprint. Click a world to plan inside it.'}
+            </p>
           </div>
-          <Button size="sm" onClick={() => onAddWorld()}>Add growing world</Button>
+          <div className="flex items-center gap-2">
+            {environments.length > 0 && (
+              <div className="inline-flex rounded-md border border-border bg-muted/40 p-0.5 text-xs">
+                <button
+                  type="button"
+                  data-testid="site-view-2d-btn"
+                  aria-pressed={viewMode === '2d'}
+                  onClick={() => setViewMode('2d')}
+                  className={`flex items-center gap-1 rounded px-2 py-1 font-medium transition-colors ${viewMode === '2d' ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}
+                >
+                  <MapIcon className="h-3.5 w-3.5" />
+                  <span>2D Map</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="site-view-3d-btn"
+                  aria-pressed={viewMode === '3d'}
+                  onClick={() => setViewMode('3d')}
+                  className={`flex items-center gap-1 rounded px-2 py-1 font-medium transition-colors ${viewMode === '3d' ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}
+                >
+                  <Box className="h-3.5 w-3.5" />
+                  <span>3D Campus</span>
+                </button>
+              </div>
+            )}
+            <Button size="sm" onClick={() => onAddWorld()}>Add growing world</Button>
+          </div>
         </CardHeader>
         <CardContent className="space-y-3">
           {environments.length === 0 ? (
@@ -313,6 +347,20 @@ export function SiteOverview({
               <p className="mt-1 text-xs text-muted-foreground">Choose a field, garden, greenhouse or other place to start planning.</p>
               <Button className="mt-4" onClick={() => onAddWorld()}>Create your first growing world</Button>
             </div>
+          ) : viewMode === '3d' ? (
+            <Suspense
+              fallback={
+                <div className="flex h-[58dvh] min-h-[340px] items-center justify-center rounded-lg border border-border bg-muted/20 text-xs text-muted-foreground">
+                  Loading 3D Site Campus…
+                </div>
+              }
+            >
+              <SiteCampus3D
+                environments={environments}
+                selectedEnvironmentId={selectedEnvironmentId}
+                onEnterWorld={onEnterWorld}
+              />
+            </Suspense>
           ) : (
             <>
               <div className="overflow-hidden rounded-lg border border-border bg-muted/20">

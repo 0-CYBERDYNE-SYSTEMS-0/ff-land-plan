@@ -445,6 +445,43 @@ export interface EnvironmentParentAnchor {
   regionKey: string;
 }
 
+export type BrainstormAccent = 'amber' | 'sky' | 'emerald' | 'rose';
+
+export interface BrainstormPin {
+  id: string;
+  /** Pin X coordinate in plan metres (0..widthM). */
+  xM: number;
+  /** Pin Y/Z coordinate in plan metres (0..heightM). */
+  yM: number;
+  /** Optional vertical mount elevation in metres. */
+  elevationM?: number;
+  text: string;
+  color?: BrainstormAccent;
+  createdAt: string;
+}
+
+export interface BrainstormStroke {
+  id: string;
+  label?: string;
+  color?: BrainstormAccent;
+  elevationM?: number;
+  points: Array<{ xM: number; yM: number }>;
+}
+
+export interface BrainstormVariant {
+  id: string;
+  label: string;
+  plan: PlanState;
+  createdAt: string;
+}
+
+export interface EnvironmentBrainstorm {
+  pins: BrainstormPin[];
+  strokes: BrainstormStroke[];
+  variants: BrainstormVariant[];
+  activeVariantId?: string | null;
+}
+
 export interface Environment {
   id: string;
   farmId: number;
@@ -464,6 +501,8 @@ export interface Environment {
   parentEnvironmentId?: string;
   /** Proportionate footprint & anchor inside the parent environment's plan. */
   parentAnchor?: EnvironmentParentAnchor;
+  /** Optional non-destructive 3D brainstorming layer (pins, chalk strokes, A/B design variants). */
+  brainstorm?: EnvironmentBrainstorm;
 }
 
 export type EnvironmentSnapshot = Omit<Environment, 'plan'>;
