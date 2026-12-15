@@ -5,9 +5,10 @@
 //   1. Past dates: Open-Meteo archive API (ERA5 reanalysis) observed daily
 //      tmin/tmax/precip/et0 → 'open-meteo-archive'. Cached in localStorage by
 //      (lat, lng, range), bounded entry count.
-//   2. No archive row (future dates, fetch failure, ERA5 gaps): synthesize a
+//   2. Forecast bridge from six days ago through day +15.
+//   3. No provider row: synthesize a
 //      deterministic day from ERA5 climate normals → 'era5-normals'.
-//   3. No normals either (offline, nothing cached): documented generic
+//   4. No normals either (offline, nothing cached): documented generic
 //      temperate default with a seeded seasonal sine → 'default'.
 //   ETO uses the observed archive value when present, else the normals monthly
 //   mean, else a documented Hargreaves-style temp-range proxy
@@ -80,7 +81,19 @@ export interface BuildEnvOpts {
   monthlyDli?: readonly number[] | null;
 }
 
+const dailyFields = {
+  solarRadiationMJm2Day: 'shortwave_radiation_sum',
+  windSpeedMaxKmh: 'wind_speed_10m_max',
+  windDirDominantDeg: 'wind_direction_10m_dominant',
+  snowfallCm: 'snowfall_sum',
+  rhMeanPct: 'relative_humidity_2m_mean',
+  cloudCoverMeanPct: 'cloud_cover_mean',
+  weatherCode: 'weather_code',
+  snowDepthM: 'snow_depth_max',
+} as const;
+
 interface ArchiveRow {
+  extras?: Partial<Record<keyof typeof dailyFields, number>>;
   tMinC: number;
   tMaxC: number;
   precipMm: number;
@@ -157,16 +170,22 @@ async function fetchArchiveDays(
   const key = `${CACHE_PREFIX}${lat.toFixed(2)},${lng.toFixed(2)}:${startISO}:${endISO}`;
   const cached = readArchiveCache(key, lat, lng, startISO, endISO);
   if (cached) return new Map(Object.entries(cached));
+  const days = await fetchDailyRows(
+    `${ARCHIVE_URL}?latitude=${lat}&longitude=${lng}&start_date=${startISO}&end_date=${endISO}`,
+  );
+  if (days) writeArchiveCache(key, lat, lng, startISO, endISO, Object.fromEntries(days));
+  return days;
+}
+
+async function fetchDailyRows(endpoint: string): Promise<Map<string, ArchiveRow> | null> {
   try {
-    const url =
-      `${ARCHIVE_URL}?latitude=${lat}&longitude=${lng}` +
-      `&start_date=${startISO}&end_date=${endISO}` +
-      `&daily=temperature_2m_max,temperature_2m_min,precipitation_sum,et0_fao_evapotranspiration` +
-      `&timezone=auto`;
+    const url = endpoint +
+      '&daily=temperature_2m_max,temperature_2m_min,precipitation_sum,et0_fao_evapotranspiration,' +
+      Object.values(dailyFields).join(',') + '&timezone=auto';
     const res = await fetch(url);
     if (!res.ok) return null;
     const json = (await res.json()) as {
-      daily?: Partial<{
+      daily?: Partial<Record<typeof dailyFields[keyof typeof dailyFields], (number | null)[]> & {
         time: unknown[];
         temperature_2m_max: (number | null)[];
         temperature_2m_min: (number | null)[];
@@ -180,19 +199,25 @@ async function fetchArchiveDays(
     const tmin = daily?.temperature_2m_min;
     const precip = daily?.precipitation_sum;
     const et0 = daily?.et0_fao_evapotranspiration;
-    if (!Array.isArray(time) || !tmax || !tmin || !precip || !et0) return null;
+    if (!Array.isArray(time) || !tmax || !tmin || !precip) return null;
     const days: Record<string, ArchiveRow> = {};
     for (let i = 0; i < time.length; i++) {
       const ds = time[i];
       const tx = tmax[i];
       const tn = tmin[i];
       const pr = precip[i];
-      const ev = et0[i];
+      const ev = et0?.[i];
       if (typeof ds !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(ds)) continue;
       if (typeof tx !== 'number' || typeof tn !== 'number') continue; // no temps → skip day
       if (!Number.isFinite(tx) || !Number.isFinite(tn)) continue;
       // null precip contributes 0 — gaps never fabricate rain (climate.ts policy)
+      const extras: NonNullable<ArchiveRow['extras']> = {};
+      for (const key of Object.keys(dailyFields) as (keyof typeof dailyFields)[]) {
+        const value = daily?.[dailyFields[key]]?.[i];
+        if (typeof value === 'number' && Number.isFinite(value)) extras[key] = value;
+      }
       days[ds] = {
+        extras,
         tMinC: round2(tn),
         tMaxC: round2(tx),
         precipMm: round2(typeof pr === 'number' && Number.isFinite(pr) ? pr : 0),
@@ -200,7 +225,6 @@ async function fetchArchiveDays(
       };
     }
     if (Object.keys(days).length === 0) return null;
-    writeArchiveCache(key, lat, lng, startISO, endISO, days);
     return new Map(Object.entries(days));
   } catch {
     return null; // never throw past the module boundary
@@ -335,6 +359,14 @@ export async function buildEnvSeries(
         )
       : null;
 
+  const bridgeStart = today - ARCHIVE_LAG_DAYS;
+  const bridgeEnd = today + 15;
+  const bridge = start <= bridgeEnd && start + dayCount - 1 >= bridgeStart
+    ? await fetchDailyRows(
+        `https://api.open-meteo.com/v1/forecast?latitude=${opts.lat}&longitude=${opts.lng}&past_days=7&forecast_days=16`,
+      )
+    : null;
+
   const series: DailyEnvironment[] = [];
   for (let i = 0; i < dayCount; i++) {
     const day = start + i;
@@ -351,7 +383,8 @@ export async function buildEnvSeries(
       }
     }
 
-    const row = archive?.get(date);
+    const archived = archive?.get(date);
+    const row = archived ?? (day >= bridgeStart && day <= bridgeEnd ? bridge?.get(date) : undefined);
     let tMinC: number;
     let tMaxC: number;
     let precipMm: number;
@@ -362,7 +395,8 @@ export async function buildEnvSeries(
       tMaxC = row.tMaxC;
       precipMm = row.precipMm;
       eto = row.etoMm;
-      source = 'open-meteo-archive';
+      source = archived ? 'open-meteo-archive'
+        : day < today ? 'open-meteo-historical-forecast' : 'open-meteo-forecast';
     } else {
       const synth =
         normals != null
@@ -381,6 +415,7 @@ export async function buildEnvSeries(
       precipMm: source,
       etoMm: eto !== null ? source : 'model-estimate',
     };
+    if (row?.extras?.solarRadiationMJm2Day !== undefined) provenance.solarRadiationMJm2Day = source;
     const dliMonth = opts.monthlyDli?.[Number(date.slice(5, 7)) - 1];
     const dliNaturalMol = typeof dliMonth === 'number' && Number.isFinite(dliMonth)
       ? round2(Math.max(0, dliMonth))
@@ -404,6 +439,7 @@ export async function buildEnvSeries(
     if (eto === null) eto = etoProxyMm(tMinC, tMaxC);
 
     series.push({
+      ...row?.extras,
       date,
       tMinC: round2(tMinC),
       tMaxC: round2(tMaxC),

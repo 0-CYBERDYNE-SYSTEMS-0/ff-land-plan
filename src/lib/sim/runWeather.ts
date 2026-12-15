@@ -12,6 +12,7 @@
  * byte-identically when no run is active.
  */
 
+import { wmoDescription } from '../weather';
 import type { WeatherCurrent } from '@/types';
 import type { DailyEnvironment } from './types';
 
@@ -33,11 +34,11 @@ export function envToWeatherCurrent(env: DailyEnvironment, base: WeatherCurrent)
   const aridity = Math.min(1, Math.max(0, (env.etoMm - precipMm * 0.5) / 8));
   // cloudCover is in PERCENT in WeatherCurrent (default 30) — rain storms in,
   // drought stays near-cloudless.
-  const cloudCover = Math.min(98, Math.max(4, 4 + precipMm * 7.5));
+  const cloudCover = env.cloudCoverMeanPct ?? Math.min(98, Math.max(4, 4 + precipMm * 7.5));
   // Humidity runs with rain and against drought — it gates the fog system
   // (weather-fx: fog above 70%), so drought days stay crisp and hazy-free.
-  const humidity = Math.min(96, Math.max(22, Math.round(42 + precipMm * 5.5 - aridity * 18)));
-  const windSpeedKmh = 6 + precipMm * 2.2 + aridity * 2;
+  const humidity = env.rhMeanPct ?? Math.min(96, Math.max(22, Math.round(42 + precipMm * 5.5 - aridity * 18)));
+  const windSpeedKmh = env.windSpeedMaxKmh ?? 6 + precipMm * 2.2 + aridity * 2;
 
   let weatherCode = CODE_CLEAR;
   let weatherDesc = 'Clear (sim)';
@@ -54,8 +55,16 @@ export function envToWeatherCurrent(env: DailyEnvironment, base: WeatherCurrent)
     weatherDesc = 'Overcast (sim)';
   }
 
+  if (env.weatherCode !== undefined) {
+    weatherCode = env.weatherCode;
+    weatherDesc = `${wmoDescription(weatherCode)} (sim)`;
+  }
+
   return {
     ...base,
+    ...(env.windDirDominantDeg !== undefined ? { windDirDeg: env.windDirDominantDeg } : {}),
+    ...(env.snowfallCm !== undefined ? { snowfallCm: env.snowfallCm } : {}),
+    ...(env.snowDepthM !== undefined ? { snowDepthM: env.snowDepthM } : {}),
     tempC,
     precipMm,
     cloudCover,
