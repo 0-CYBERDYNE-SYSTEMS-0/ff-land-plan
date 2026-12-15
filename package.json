@@ -4,7 +4,7 @@
   "description": "FarmFriend — farm planner and simulator for gardens and small farms",
   "private": true,
   "type": "module",
-  "license": "MIT",
+  "license": "AGPL-3.0-only",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/0-CYBERDYNE-SYSTEMS-0/ff-land-plan.git"
