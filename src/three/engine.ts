@@ -312,6 +312,7 @@ export function createEngine(canvas: HTMLCanvasElement, theme: 'light' | 'dark')
       composer.addPass(gradePass);
       renderer.info.autoReset = false;
     } catch {
+      renderer.setRenderTarget(null);
       gtaoPass?.dispose();
       composer?.dispose();
       composerRT?.dispose();
@@ -360,6 +361,9 @@ export function createEngine(canvas: HTMLCanvasElement, theme: 'light' | 'dark')
 
   function disableComposerFallback(): void {
     if (!composer) return;
+    // Restore default canvas framebuffer before disposing offscreen FBOs so a
+    // direct fallback render never writes into a stale/disposed render target.
+    renderer.setRenderTarget(null);
     gtaoPass?.dispose();
     bloomPass?.dispose();
     gradePass?.dispose();

@@ -62,7 +62,9 @@ export interface PbrTextureSet {
   roughnessMap: THREE.Texture | null;
 }
 
-const isBrowser = typeof window !== 'undefined' && typeof document !== 'undefined' && typeof Image !== 'undefined';
+function isBrowserEnv(): boolean {
+  return typeof window !== 'undefined' && typeof document !== 'undefined' && typeof Image !== 'undefined';
+}
 
 function baseUrlPrefix(): string {
   const base = (import.meta as { env?: { BASE_URL?: string } }).env?.BASE_URL ?? '/';
@@ -72,6 +74,7 @@ function baseUrlPrefix(): string {
 let sharedLoader: THREE.TextureLoader | null = null;
 const baseSetCache = new Map<PbrTextureSlot, PbrTextureSet>();
 const repeatSetCache = new Map<string, PbrTextureSet>();
+const pendingRepeatClones = new WeakMap<THREE.Texture, Set<THREE.Texture>>();
 
 function isImageReady(tex: THREE.Texture): boolean {
   const img = tex.image as { complete?: boolean; naturalWidth?: number; width?: number } | null | undefined;
@@ -100,17 +103,38 @@ function configureTexture(
   return tex;
 }
 
+function loadBaseTexture(url: string, isColor: boolean): THREE.Texture {
+  if (!sharedLoader) sharedLoader = new THREE.TextureLoader();
+  let baseTex: THREE.Texture | null = null;
+  baseTex = sharedLoader.load(
+    url,
+    (loaded) => {
+      const clones = pendingRepeatClones.get(loaded);
+      if (clones) {
+        for (const clone of clones) {
+          clone.needsUpdate = true;
+        }
+        pendingRepeatClones.delete(loaded);
+      }
+    },
+    undefined,
+    () => {
+      if (baseTex) pendingRepeatClones.delete(baseTex);
+    },
+  );
+  return configureTexture(baseTex, isColor, 1, 1);
+}
+
 function getBaseSet(slot: PbrTextureSlot): PbrTextureSet {
-  if (!isBrowser) return { map: null, normalMap: null, roughnessMap: null };
+  if (!isBrowserEnv()) return { map: null, normalMap: null, roughnessMap: null };
   const hit = baseSetCache.get(slot);
   if (hit) return hit;
 
-  if (!sharedLoader) sharedLoader = new THREE.TextureLoader();
   const root = `${baseUrlPrefix()}textures/pbr/${slot}`;
   const set: PbrTextureSet = {
-    map: configureTexture(sharedLoader.load(`${root}/diff.jpg`), true, 1, 1),
-    normalMap: configureTexture(sharedLoader.load(`${root}/nor.jpg`), false, 1, 1),
-    roughnessMap: configureTexture(sharedLoader.load(`${root}/rough.jpg`), false, 1, 1),
+    map: loadBaseTexture(`${root}/diff.jpg`, true),
+    normalMap: loadBaseTexture(`${root}/nor.jpg`, false),
+    roughnessMap: loadBaseTexture(`${root}/rough.jpg`, false),
   };
   baseSetCache.set(slot, set);
   return set;
@@ -126,7 +150,7 @@ export function getPbrTextureSet(
   repeatX = 1,
   repeatY = repeatX,
 ): PbrTextureSet {
-  if (!isBrowser) return { map: null, normalMap: null, roughnessMap: null };
+  if (!isBrowserEnv()) return { map: null, normalMap: null, roughnessMap: null };
   if (Math.abs(repeatX - 1) < 1e-4 && Math.abs(repeatY - 1) < 1e-4) {
     return getBaseSet(slot);
   }
@@ -142,13 +166,13 @@ export function getPbrTextureSet(
     configureTexture(c, isColor, repeatX, repeatY);
     if (!isImageReady(c)) {
       c.version = 0;
+      let pending = pendingRepeatClones.get(src);
+      if (!pending) {
+        pending = new Set<THREE.Texture>();
+        pendingRepeatClones.set(src, pending);
+      }
+      pending.add(c);
     }
-    // Sync when base image finishes loading asynchronously
-    const origOnUpdate = src.onUpdate;
-    src.onUpdate = (t) => {
-      origOnUpdate?.(t);
-      if (isImageReady(c)) c.needsUpdate = true;
-    };
     return c;
   };
   const set: PbrTextureSet = {
@@ -202,7 +226,7 @@ export function loadDaylightHdri(
   renderer: THREE.WebGLRenderer,
   onLoaded: (envTexture: THREE.Texture, renderTarget: THREE.WebGLRenderTarget) => void,
 ): () => void {
-  if (!isBrowser) return () => {};
+  if (!isBrowserEnv()) return () => {};
   let cancelled = false;
   const loader = new HDRLoader();
   const url = `${baseUrlPrefix()}textures/hdri/day_sky_1k.hdr`;
@@ -258,7 +282,7 @@ export type LeafCardVariant =
 const leafTextureCache = new Map<LeafCardVariant, THREE.CanvasTexture>();
 
 function makeCanvas(size = 256): { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D } | null {
-  if (!isBrowser) return null;
+  if (!isBrowserEnv()) return null;
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
@@ -350,7 +374,7 @@ function drawVeinedLeaf(
  * `alphaTest: 0.42` + `THREE.DoubleSide` foliage cards.
  */
 export function getLeafCardTexture(variant: LeafCardVariant): THREE.CanvasTexture | null {
-  if (!isBrowser) return null;
+  if (!isBrowserEnv()) return null;
   const hit = leafTextureCache.get(variant);
   if (hit) return hit;
 

@@ -29,12 +29,23 @@ import { attachCloudShadows } from '@/three/materials';
 import { buildPhotorealOutdoorGround } from '@/three/realGround';
 import { buildPhotorealEnclosedGround, resolveEnclosedFloorKind } from '@/three/realEnclosedGround';
 
-export interface GroundBatch {
+export interface InstancedGroundBatch {
+  kind: 'instanced';
   mesh: THREE.InstancedMesh;
   count: number;
-  /** Optional custom teardown used by photoreal outdoor ground batches. */
+  /** Optional custom teardown for extra owned textures/resources. */
   dispose?: () => void;
 }
+
+export interface CompositeGroundBatch {
+  kind: 'composite';
+  root: THREE.Group;
+  /** Logical plan cell coverage for non-instanced continuous terrain. */
+  cellCount: number;
+  dispose: () => void;
+}
+
+export type GroundBatch = InstancedGroundBatch | CompositeGroundBatch;
 
 // --- slug → tile-id mapping --------------------------------------------------
 //
@@ -621,7 +632,7 @@ export function buildGround(plan: PlanState, scene: THREE.Scene, archetypeId?: A
 
     mesh.instanceMatrix.needsUpdate = true;
     scene.add(mesh);
-    batches.push({ mesh, count });
+    batches.push({ kind: 'instanced', mesh, count });
   }
 
   return batches;
@@ -644,6 +655,11 @@ export function updateGround(
  */
 export function disposeGround(batches: GroundBatch[]): void {
   for (const batch of batches) {
+    if (batch.kind === 'composite') {
+      batch.dispose();
+      batch.root.removeFromParent();
+      continue;
+    }
     if (batch.dispose) {
       batch.dispose();
       batch.mesh.removeFromParent();

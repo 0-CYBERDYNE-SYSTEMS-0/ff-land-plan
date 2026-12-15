@@ -8,7 +8,7 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 
-import { buildEnvironmentAssets } from '@/three/structures';
+import { buildEnvironmentAssets, buildStructures, disposeStructures } from '@/three/structures';
 import { makeRealGrowBench, makeRealHydroChannel, makeRealHydroRaft } from '@/three/realEquipment';
 import { makeGrowBench, makeHydroChannel } from '@/creative/structures/equipment';
 import { makeHydroRaftAsset } from '@/creative/structures/envEquipment';
@@ -478,5 +478,81 @@ describe('buildEnvironmentAssets physical mounting', () => {
         expect(bbox.max.z, `${root.name} max.z`).toBeLessThanOrEqual(halfD + 0.05);
       }
     }
+  });
+});
+
+describe('buildStructures linear intersections', () => {
+  function countInstances(groups: ReturnType<typeof buildStructures>, rootName: string): number[] {
+    const counts: number[] = [];
+    for (const group of groups) {
+      for (const root of group.roots) {
+        if (root.name !== rootName) continue;
+        root.traverse((obj) => {
+          if (obj instanceof THREE.InstancedMesh) counts.push(obj.count);
+        });
+      }
+    }
+    return counts;
+  }
+
+  it('preserves all 4 connecting spans in a plus-shaped irrigation-line intersection', () => {
+    const scene = new THREE.Scene();
+    const crossPlan: PlanState = {
+      ...plan,
+      surface: 'outdoor',
+      ground: {
+        '5,5': 'irrigation-line',
+        '4,5': 'irrigation-line',
+        '6,5': 'irrigation-line',
+        '5,4': 'irrigation-line',
+        '5,6': 'irrigation-line',
+      },
+    };
+    const groups = buildStructures(crossPlan, scene);
+    const counts = countInstances(groups, 'struct-inst:irrigation-line');
+    expect(counts.length).toBeGreaterThan(0);
+    // Every span part should be instanced 4 times (W->C, C->E, N->C, C->S).
+    for (const c of counts) {
+      expect(c).toBe(4);
+    }
+    disposeStructures(groups);
+  });
+
+  it('preserves all 4 spans and the center junction post in a plus-shaped fence crossing', () => {
+    const scene = new THREE.Scene();
+    const crossPlan: PlanState = {
+      ...plan,
+      surface: 'outdoor',
+      ground: {
+        '5,5': 'fence',
+        '4,5': 'fence',
+        '6,5': 'fence',
+        '5,4': 'fence',
+        '5,6': 'fence',
+      },
+    };
+    const groups = buildStructures(crossPlan, scene);
+    const counts = countInstances(groups, 'struct-inst:fence');
+    // Span parts get 4 instances (the 4 arms), post parts get 5 instances (center + 4 endpoints).
+    expect(counts).toContain(4);
+    expect(counts).toContain(5);
+    disposeStructures(groups);
+  });
+
+  it('skips only 8-connected interior cells in a thick solid fence block while keeping the outer perimeter', () => {
+    const scene = new THREE.Scene();
+    const ground: Record<string, string> = {};
+    // 4x5 solid block: 14 perimeter cells (14 spans around the loop), 6 interior cells skipped.
+    for (let z = 2; z < 7; z++) {
+      for (let x = 2; x < 6; x++) {
+        ground[`${x},${z}`] = 'fence';
+      }
+    }
+    const blockPlan: PlanState = { ...plan, surface: 'outdoor', ground };
+    const groups = buildStructures(blockPlan, scene);
+    const counts = countInstances(groups, 'struct-inst:fence');
+    // Closed 4x5 perimeter has 14 adjacent boundary pairs (2*3 horizontal + 2*4 vertical = 14 spans).
+    expect(counts).toContain(14);
+    disposeStructures(groups);
   });
 });

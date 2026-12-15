@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { buildVoxelGeometry } from '@/creative/voxel';
 import { makeFloorConcrete, makeFloorGreenhouse, makeFloorMylar } from '@/creative/terrain/floors';
 import { makeGrass01 } from '@/creative/terrain/tiles';
-import { cullVoxelFaces, buildGround } from '@/three/ground';
+import { cullVoxelFaces, buildGround, disposeGround } from '@/three/ground';
 import { seedPlans } from '@/data/seed';
 
 function triangles(geometry: THREE.BufferGeometry): number {
@@ -132,10 +132,71 @@ describe('ground geometry budget', () => {
     const plan = seedPlans[farmId]!;
     const scene = new THREE.Scene();
     const batches = buildGround(plan, scene);
-    const total = batches.reduce((sum, batch) => sum + triangles(batch.mesh.geometry) * batch.count, 0);
+    let total = 0;
+    let covered = 0;
+    for (const batch of batches) {
+      expect(batch.kind).toBe('instanced');
+      if (batch.kind !== 'instanced') continue;
+      expect(batch.mesh.count).toBe(batch.count);
+      total += triangles(batch.mesh.geometry) * batch.count;
+      covered += batch.count;
+    }
     expect(total).toBeLessThan(budget.get(farmId)!);
-    expect(batches.reduce((sum, batch) => sum + batch.count, 0)).toBe(
+    expect(covered).toBe(
       Math.round(plan.widthM / plan.cellM) * Math.round(plan.heightM / plan.cellM),
     );
+    disposeGround(batches);
+  });
+
+  it('represents photoreal outdoor ground as an explicit composite batch and disposes cleanly', () => {
+    const plan = seedPlans[1]!;
+    const scene = new THREE.Scene();
+    const batches = buildGround(plan, scene);
+    expect(batches).toHaveLength(1);
+    const batch = batches[0]!;
+    expect(batch.kind).toBe('composite');
+    if (batch.kind === 'composite') {
+      expect(batch.root).toBeInstanceOf(THREE.Group);
+      expect(batch.root.parent).toBe(scene);
+      expect(batch.cellCount).toBe(
+        Math.round(plan.widthM / plan.cellM) * Math.round(plan.heightM / plan.cellM),
+      );
+    }
+    disposeGround(batches);
+    expect(batches).toHaveLength(0);
+    expect(scene.children).toHaveLength(0);
+  });
+
+  it('clamps extreme out-of-bounds target planting keys when building enclosed floor masks', () => {
+    const basePlan = seedPlans[9]!;
+    const extremeTargets = {
+      t1: {
+        id: 't1',
+        growingSpaceId: 's1',
+        levelId: 'l1',
+        planting: {
+          '-10000000000000000,0': 1,
+          '10000000000000000,10000000000000000': 1,
+        },
+        plantedAt: {},
+      },
+    };
+    for (const surface of ['warehouse', 'hoophouse'] as const) {
+      const scene = new THREE.Scene();
+      const plan = {
+        ...basePlan,
+        surface,
+        widthM: 4,
+        heightM: 4,
+        cellM: 0.25,
+        ground: {},
+        planting: {},
+        targets: extremeTargets,
+      };
+      const batches = buildGround(plan, scene);
+      expect(batches).toHaveLength(1);
+      expect(batches[0]!.kind).toBe('instanced');
+      disposeGround(batches);
+    }
   });
 });

@@ -152,8 +152,12 @@ function buildOpenFloorMask(plan: PlanState, cols: number, rows: number): THREE.
         if (cz > maxZ) maxZ = cz;
       }
       if (minX <= maxX && minZ <= maxZ) {
-        for (let cz = minZ; cz <= maxZ; cz++) {
-          for (let cx = minX; cx <= maxX; cx++) {
+        const x0 = Math.max(0, Math.floor(minX));
+        const x1 = Math.min(cols - 1, Math.floor(maxX));
+        const z0 = Math.max(0, Math.floor(minZ));
+        const z1 = Math.min(rows - 1, Math.floor(maxZ));
+        for (let cz = z0; cz <= z1; cz++) {
+          for (let cx = x0; cx <= x1; cx++) {
             occupiedCells.add(`${cx},${cz}`);
           }
         }
@@ -242,10 +246,10 @@ function buildHoophouseMask(plan: PlanState, cols: number, rows: number): THREE.
       // Reconstruct the full contiguous soil bed rectangle (including bare loam
       // shoulders 1 cell around planted rows — exact match to the 38×7 beds!).
       if (minX <= maxX && minZ <= maxZ) {
-        const x0 = Math.max(0, minX - 1);
-        const x1 = Math.min(cols - 1, maxX + 1);
-        const z0 = Math.max(0, minZ - 1);
-        const z1 = Math.min(rows - 1, maxZ + 1);
+        const x0 = Math.max(0, Math.floor(minX) - 1);
+        const x1 = Math.min(cols - 1, Math.floor(maxX) + 1);
+        const z0 = Math.max(0, Math.floor(minZ) - 1);
+        const z1 = Math.min(rows - 1, Math.floor(maxZ) + 1);
         for (let cz = z0; cz <= z1; cz++) {
           for (let cx = x0; cx <= x1; cx++) {
             bedCells.add(`${cx},${cz}`);
@@ -979,6 +983,7 @@ export function buildPhotorealEnclosedGround(
 
   return [
     {
+      kind: 'instanced',
       mesh,
       count,
       dispose: () => {

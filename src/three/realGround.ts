@@ -2377,32 +2377,27 @@ export function buildPhotorealOutdoorGround(plan: PlanState, scene: THREE.Scene)
     instanced: [],
   };
 
-  // Zero-instance anchor InstancedMesh keeps the GroundBatch contract 100%
-  // compatible while hosting all photoreal outdoor ground layers as children.
-  const anchorGeo = new THREE.BufferGeometry();
-  const anchorMat = new THREE.MeshBasicMaterial();
-  const rootAnchor = new THREE.InstancedMesh(anchorGeo, anchorMat, 0);
-  rootAnchor.name = 'PhotorealOutdoorGround';
-  rootAnchor.frustumCulled = false;
+  const rootGroup = new THREE.Group();
+  rootGroup.name = 'PhotorealOutdoorGround';
 
   const pondField = buildPondField(plan, cols, rows);
   const { mesh: terrainMesh, heightAt } = buildContinuousTerrain(plan, cols, rows, pondField, owned);
-  rootAnchor.add(terrainMesh);
+  rootGroup.add(terrainMesh);
 
   for (const obj of buildMeadowGrassAndFlowers(plan, cols, rows, pondField, heightAt, owned)) {
-    rootAnchor.add(obj);
+    rootGroup.add(obj);
   }
   for (const obj of buildRaisedBeds(plan, owned)) {
-    rootAnchor.add(obj);
+    rootGroup.add(obj);
   }
   for (const obj of buildIngroundBeds(plan, owned)) {
-    rootAnchor.add(obj);
+    rootGroup.add(obj);
   }
   for (const obj of buildPondFeatures(plan, pondField, heightAt, owned)) {
-    rootAnchor.add(obj);
+    rootGroup.add(obj);
   }
 
-  scene.add(rootAnchor);
+  scene.add(rootGroup);
 
   const dispose = (): void => {
     for (const im of owned.instanced) im.dispose();
@@ -2415,5 +2410,5 @@ export function buildPhotorealOutdoorGround(plan: PlanState, scene: THREE.Scene)
     owned.textures.length = 0;
   };
 
-  return [{ mesh: rootAnchor, count: cols * rows, dispose }];
+  return [{ kind: 'composite', root: rootGroup, cellCount: cols * rows, dispose }];
 }

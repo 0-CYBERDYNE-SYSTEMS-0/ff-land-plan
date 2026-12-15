@@ -476,11 +476,18 @@ export function buildStructures(plan: PlanState, scene: THREE.Scene): StructureG
       if (!kit) continue;
 
       const cellSet = new Set(keys);
+      // Only skip cells completely surrounded on all 8 sides (genuinely buried
+      // inside a solid painted block such as a multi-cell-wide fence strip), so
+      // 4-way `+` crossings and T-junctions keep every connecting span & post.
       const isInterior = (cx: number, cz: number): boolean =>
         cellSet.has(`${cx + 1},${cz}`) &&
         cellSet.has(`${cx - 1},${cz}`) &&
         cellSet.has(`${cx},${cz + 1}`) &&
-        cellSet.has(`${cx},${cz - 1}`);
+        cellSet.has(`${cx},${cz - 1}`) &&
+        cellSet.has(`${cx + 1},${cz + 1}`) &&
+        cellSet.has(`${cx + 1},${cz - 1}`) &&
+        cellSet.has(`${cx - 1},${cz + 1}`) &&
+        cellSet.has(`${cx - 1},${cz - 1}`);
 
       const spanPlacements: Array<{ x: number; y: number; z: number; rotY: number }> = [];
       const postPlacements: Array<{ x: number; y: number; z: number }> = [];
@@ -488,32 +495,32 @@ export function buildStructures(plan: PlanState, scene: THREE.Scene): StructureG
 
       for (const key of keys.sort()) {
         const [cx, cz] = parseKey(key);
-        const hasE = cellSet.has(`${cx + 1},${cz}`);
-        const hasW = cellSet.has(`${cx - 1},${cz}`);
-        const hasS = cellSet.has(`${cx},${cz + 1}`);
-        const hasN = cellSet.has(`${cx},${cz - 1}`);
-        const interior = hasE && hasW && hasS && hasN;
-        if (interior) continue;
+        if (isInterior(cx, cz)) continue;
+
+        const connE = cellSet.has(`${cx + 1},${cz}`) && !isInterior(cx + 1, cz);
+        const connW = cellSet.has(`${cx - 1},${cz}`) && !isInterior(cx - 1, cz);
+        const connS = cellSet.has(`${cx},${cz + 1}`) && !isInterior(cx, cz + 1);
+        const connN = cellSet.has(`${cx},${cz - 1}`) && !isInterior(cx, cz - 1);
 
         const wx = cx * cellM + cellM * 0.5 + offsetX;
         const wz = cz * cellM + cellM * 0.5 + offsetZ;
 
         // Emit one seamless span between each connected adjacent pair
-        if (hasE && !isInterior(cx + 1, cz)) {
+        if (connE) {
           spanPlacements.push({ x: wx + cellM * 0.5, y: yBase, z: wz, rotY: 0 });
         }
-        if (hasS && !isInterior(cx, cz + 1)) {
+        if (connS) {
           spanPlacements.push({ x: wx, y: yBase, z: wz + cellM * 0.5, rotY: Math.PI * 0.5 });
         }
-        if (!hasE && !hasW && !hasN && !hasS) {
+        if (!connE && !connW && !connN && !connS) {
           spanPlacements.push({ x: wx, y: yBase, z: wz, rotY: 0 });
         }
 
-        // Emit posts cleanly at endpoints, corners/T-junctions, and regular spacing
+        // Emit posts cleanly at endpoints, corners/T/+-junctions, and regular spacing
         if (kit.postParts.length > 0 && kit.postStride > 0) {
-          const deg = (hasE ? 1 : 0) + (hasW ? 1 : 0) + (hasN ? 1 : 0) + (hasS ? 1 : 0);
-          const horiz = hasE || hasW;
-          const vert = hasN || hasS;
+          const deg = (connE ? 1 : 0) + (connW ? 1 : 0) + (connN ? 1 : 0) + (connS ? 1 : 0);
+          const horiz = connE || connW;
+          const vert = connN || connS;
           const isCornerOrEnd = deg <= 1 || (horiz && vert);
           const isStride =
             (horiz && !vert && Math.abs(cx) % kit.postStride === 0) ||
