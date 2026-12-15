@@ -1954,7 +1954,7 @@ function buildRaisedBeds(
         normalScale: 1.05,
         envMapIntensity: 0.24,
       }),
-      { porosity: 0.96, snowCapScale: 1.0, cacheId: 'raised-bed-soil' },
+      { porosity: 0.96, snowCapScale: 1.0, cacheId: 'raised-bed-soil', worldSpaceNoise: true },
     );
     soilMat.vertexColors = true;
     owned.geos.push(mergedSoil);

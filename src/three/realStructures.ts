@@ -1123,6 +1123,23 @@ function buildPolytunnel(widthM: number, depthM: number): RealStructurePart[] {
 // 3. SHED — Architectural Board-and-Batten Cedar Garden Shed
 // ---------------------------------------------------------------------------
 
+function addStandingSeams(b: ArchBuilder, width: number, length: number, pitch: number, y: number, z: number): void {
+  const rise = Math.sin(pitch);
+  const run = Math.cos(pitch);
+  const bays = Math.ceil(width / 0.32);
+  for (let i = 1; i < bays; i++) {
+    b.box('roof', 0.024, 0.042, length, width * (i / bays - 0.5), y + 0.04 * run, z - 0.04 * rise,
+      COL.roofGalv, { rx: -pitch, groundAO: false });
+  }
+  // Fold the high edge over the fascia, exposing a sloped return toward the front.
+  const crestY = y + length * rise * 0.5;
+  const crestZ = z + length * run * 0.5;
+  b.box('roof', width + 0.04, 0.065, 0.16, 0, crestY + 0.046, crestZ - 0.055, COL.roofGalv,
+    { rx: -pitch, groundAO: false });
+  b.box('roof', width + 0.04, 0.065, 0.32, 0, crestY - 0.035, crestZ + 0.128, COL.roofGalv,
+    { rx: 0.62, groundAO: false });
+}
+
 function buildShed(widthM: number, depthM: number): RealStructurePart[] {
   const b = new ArchBuilder();
   const w = clamp(widthM - 0.14, 1.35, 3.2);
@@ -1262,6 +1279,7 @@ function buildShed(widthM: number, depthM: number): RealStructurePart[] {
     uvScale: 1.35,
     groundAO: false,
   });
+  addStandingSeams(b, roofW, roofSlopeLen, slopePitch, roofMidY, 0);
   // Crisp side bargeboard trim + front/rear metal drip flashing
   for (const sx of [-1, 1]) {
     b.box('cedar', 0.036, 0.11, roofSlopeLen + 0.02, sx * (roofW * 0.5 - 0.01), roofMidY - 0.03, 0, COL.cedarTrim, {
@@ -1363,6 +1381,8 @@ function buildChickenCoop(widthM: number, depthM: number): RealStructurePart[] {
     uvScale: 1.4,
     groundAO: false,
   });
+
+  addStandingSeams(b, span + 0.34, cRoofL, coopPitch, (coopRearH + coopFrontH) * 0.5 + 0.07, coopCenterZ);
 
   // --- Slatted Wooden Chicken Ramp with 7 Grip Cleats Descending Into Run ---
   const rampStart: [number, number, number] = [0, deckY + 0.03, coopZ1];

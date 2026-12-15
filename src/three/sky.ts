@@ -59,7 +59,7 @@ export interface Sky {
   sunLight: THREE.DirectionalLight;
   moonLight: THREE.DirectionalLight;
   state: SkyState;
-  fitShadowToPlot: (widthM: number, heightM: number) => void;
+  syncShadowToCamera: (cameraPos: THREE.Vector3, targetPos: THREE.Vector3, widthM: number, heightM: number, isEnclosed: boolean) => void;
   setSunDiscVisible: (visible: boolean) => void;
   update: (timeOfDay: number, cloudCover01?: number, sealed?: boolean) => void;
   updateFromWeather: (
@@ -300,15 +300,9 @@ export function createSky(scene: THREE.Scene, opts?: { shadowMapSize?: number })
   sunLight.castShadow = true;
   const shadowRes = opts?.shadowMapSize ?? 2048;
   sunLight.shadow.mapSize.set(shadowRes, shadowRes);
-  sunLight.shadow.camera.near = 20;
-  sunLight.shadow.camera.far = 220;
-  sunLight.shadow.camera.left = -24;
-  sunLight.shadow.camera.right = 24;
-  sunLight.shadow.camera.top = 24;
-  sunLight.shadow.camera.bottom = -24;
-  sunLight.shadow.bias = -0.00018;
-  sunLight.shadow.normalBias = 0.025;
-  sunLight.shadow.radius = 2.4;
+  sunLight.shadow.bias = 0;
+  sunLight.shadow.radius = 1.6;
+
   sunLight.name = 'SunLight';
   scene.add(sunLight);
   scene.add(sunLight.target);
@@ -337,18 +331,45 @@ export function createSky(scene: THREE.Scene, opts?: { shadowMapSize?: number })
     pmremSignature: 'init',
   };
 
-  function fitShadowToPlot(widthM: number, heightM: number): void {
-    const radius = Math.max(7, Math.hypot(widthM * 0.5, heightM * 0.5) + 3.5);
-    const cam = sunLight.shadow.camera;
-    cam.left = -radius;
-    cam.right = radius;
-    cam.top = radius;
-    cam.bottom = -radius;
-    cam.near = Math.max(10, SUN_DISTANCE - radius * 2.0);
-    cam.far = SUN_DISTANCE + radius * 2.0;
-    const texelW = (radius * 2) / Math.max(512, sunLight.shadow.mapSize.x);
-    sunLight.shadow.bias = -0.00018;
-    sunLight.shadow.normalBias = Math.max(0.014, Math.min(0.048, texelW * 1.15));
+  const dir = new THREE.Vector3();
+  const right = new THREE.Vector3();
+  const up = new THREE.Vector3();
+  const focus = new THREE.Vector3();
+
+  function syncShadowToCamera(
+    cameraPos: THREE.Vector3, targetPos: THREE.Vector3, widthM: number, heightM: number, isEnclosed: boolean,
+  ): void {
+    const shadow = sunLight.shadow;
+    const cam = shadow.camera;
+    const radius = Math.hypot(widthM, heightM) * 0.5;
+    // Quantize zoom as well as translation so a small dolly doesn't continuously resize texels.
+    const extent = THREE.MathUtils.clamp(Math.ceil(cameraPos.distanceTo(targetPos) * 0.62 * 8) / 8,
+      isEnclosed ? Math.min(6.5, radius) : 6.5, Math.max(6.5, radius));
+    const texel = 2 * extent / shadow.mapSize.x;
+    dir.copy(state.sunDirection).normalize();
+    if (Math.abs(dir.y) > 0.99999) cam.up.set(0, 0, 1);
+    else cam.up.set(0, 1, 0);
+    right.crossVectors(cam.up, dir).normalize();
+    up.crossVectors(dir, right);
+    focus.copy(targetPos);
+    focus.x = THREE.MathUtils.clamp(focus.x, -widthM / 2, widthM / 2);
+    focus.z = THREE.MathUtils.clamp(focus.z, -heightM / 2, heightM / 2);
+    focus.y = THREE.MathUtils.clamp(focus.y, 0, 6);
+    const x = focus.dot(right);
+    const y = focus.dot(up);
+    focus.addScaledVector(right, Math.round(x / texel) * texel - x);
+    focus.addScaledVector(up, Math.round(y / texel) * texel - y);
+    sunLight.target.position.copy(focus);
+    sunLight.position.copy(focus).addScaledVector(dir, SUN_DISTANCE);
+
+    // Project the local caster disk and [-2, 14] m height interval onto the sun axis.
+    const mid = SUN_DISTANCE + (focus.y - 6) * dir.y;
+    const depth = Math.max(12, extent * Math.hypot(dir.x, dir.z) + 8 * Math.abs(dir.y) + 0.5);
+    cam.near = mid - depth;
+    cam.far = mid + depth;
+    cam.left = cam.bottom = -extent;
+    cam.right = cam.top = extent;
+    shadow.normalBias = THREE.MathUtils.clamp(texel * 0.85, 0.006, 0.024);
     cam.updateProjectionMatrix();
   }
 
@@ -477,7 +498,7 @@ export function createSky(scene: THREE.Scene, opts?: { shadowMapSize?: number })
     const moonElevWeight = THREE.MathUtils.smoothstep(moonDir.y, -0.05, 0.25);
     const moonI = (0.16 + 0.38 * moonPhase * moonElevWeight) * (1 - THREE.MathUtils.smoothstep(yn, -0.08, 0.10)) * (1 - cloudCover01 * 0.55);
 
-    sunLight.position.copy(sunDir).multiplyScalar(SUN_DISTANCE);
+    sunLight.position.copy(sunDir).multiplyScalar(SUN_DISTANCE).add(sunLight.target.position);
     sunLight.color.copy(scratch.sun);
     if (lightningFlash > 0.05) {
       sunLight.color.lerp(state.moonColor, Math.min(0.82, lightningFlash * 0.85));
@@ -576,7 +597,7 @@ export function createSky(scene: THREE.Scene, opts?: { shadowMapSize?: number })
     sunLight,
     moonLight,
     state,
-    fitShadowToPlot,
+    syncShadowToCamera,
     setSunDiscVisible,
     update,
     updateFromWeather,

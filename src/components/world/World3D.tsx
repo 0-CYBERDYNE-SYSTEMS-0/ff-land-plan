@@ -81,7 +81,7 @@ import { buildGround, disposeGround, releaseGroundCache, updateGround, type Grou
 import { optimizeVoxelGeometry } from '@/three/voxelOptimize';
 import { buildShell, disposeShell, releaseShellCache, updateShellCutaway, type ShellGroup } from '@/three/shell';
 import { World3DErrorBoundary } from './World3DErrorBoundary';
-import { createSky, type Sky } from '@/three/sky';
+import { createSky } from '@/three/sky';
 import { buildEnvironmentAssets, buildStructures, disposeStructures, type StructureGroup } from '@/three/structures';
 import { createTour, generateTourWaypoints, type Tour } from '@/three/tour';
 import { use3DEditor } from '@/three/use3DEditor';
@@ -863,7 +863,6 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
   const ghostRunBatchesRef = useRef<GhostRunBatch[]>([]);
 
   // Systems
-  const skyRef = useRef<Sky | null>(null);
   const cloudsRef = useRef<Clouds | null>(null);
   const weatherFXRef = useRef<WeatherFX | null>(null);
   const animalsRef = useRef<AnimalSystem | null>(null);
@@ -1038,6 +1037,13 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
   // recompute when the DLI series lands (refs alone don't trigger renders).
   const [monthlyDli, setMonthlyDli] = useState<number[] | null>(null);
   const [showDebug, setShowDebug] = useState(() => readLaunchParams().get('ffdebug') === '1');
+  const launchCamera = useMemo(() => {
+    if (!import.meta.env.DEV) return null;
+    const parts = readLaunchParams().get('ffcam')?.split(',');
+    if (parts?.length !== 6 || parts.some(part => !part.trim())) return null;
+    const values = parts.map(Number);
+    return values.every(Number.isFinite) ? values : null;
+  }, []);
   const weatherOverrides = useMemo(() => parseWeatherUrlOverrides(readLaunchParams().toString()), []);
   const [weatherPreset, setWeatherPreset] = useState<'live' | WeatherGauntletPresetId>(
     () => weatherOverrides.preset ?? 'live',
@@ -1545,8 +1551,6 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
     const sky = createSky(engine.scene, {
       shadowMapSize: engine.isSoftwareRenderer ? 1024 : 2048,
     });
-    sky.fitShadowToPlot(plan.widthM, plan.heightM);
-    skyRef.current = sky;
 
     // Subtle atmospheric horizon fog for open / glazed worlds (sealed interiors clear it)
     const outdoorFog = new THREE.FogExp2(0xcbe4fa, 0.0056);
@@ -1639,7 +1643,7 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
     const framing = resolveWorldFraming(plan, shellRef.current, interiorHeightM, engine.camera.aspect);
     framingKeyRef.current = framing.key;
     const nav = worldNavBounds(plan, shellRef.current, interiorHeightM);
-    engine.setTargetBounds(nav.target);
+    engine.setTargetBounds(launchCamera ? null : nav.target);
     publishFramingProbe({
       framing: framing.interior ? 'interior' : 'exterior',
       surface: shellRef.current?.surface ?? plan.surface ?? 'outdoor',
@@ -1667,6 +1671,10 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
       maxDistance: framing.limits.maxDistance,
       maxPolarAngle: framing.limits.maxPolarAngle,
     });
+    if (launchCamera) {
+      const [px, py, pz, tx, ty, tz] = launchCamera;
+      engine.controls.setLookAt(px, py, pz, tx, ty, tz, false);
+    }
     engine.controls.update(0);
     updateShellCutaway(shellRef.current, engine.camera.position);
 
@@ -1713,6 +1721,7 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
     const greenhouseInput: GreenhouseActuationInput = {
       tempC: 0, rhPct: 0, vpdKPa: undefined, windSpeedKmh: 0, precipIntensity01: 0, directSolarWm2: 0,
     };
+    const shadowTarget = new THREE.Vector3();
     const exclRect = { minX: 0, minZ: 0, maxX: 0, maxZ: 0 };
 
     let previewProbeActive = false;
@@ -1811,10 +1820,10 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
       const livePlan = editor.planRef.current;
       let activeExcl: { minX: number; minZ: number; maxX: number; maxZ: number } | null = null;
       if (livePlan && !partitioned.interior.precipAllowed) {
-        exclRect.minX = -(livePlan.widthM / 2) + 0.10;
-        exclRect.maxX = livePlan.widthM / 2 - 0.10;
-        exclRect.minZ = -(livePlan.heightM / 2) + 0.10;
-        exclRect.maxZ = livePlan.heightM / 2 - 0.10;
+        exclRect.minX = -(livePlan.widthM / 2);
+        exclRect.maxX = livePlan.widthM / 2;
+        exclRect.minZ = -(livePlan.heightM / 2);
+        exclRect.maxZ = livePlan.heightM / 2;
         activeExcl = exclRect;
       }
 
@@ -1870,6 +1879,10 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
       // Sealed opaque shells vs open/glazed worlds + 5-term veil-audited fog density
       sky.mesh.visible = !sealedInterior;
       sky.sunLight.castShadow = !sealedInterior;
+      if (!sealedInterior && sky.sunLight.castShadow && livePlan) {
+        engine.controls.getTarget(shadowTarget, false);
+        sky.syncShadowToCamera(engine.camera.position, shadowTarget, livePlan.widthM, livePlan.heightM, isEnclosedSurface(surface));
+      }
       if (sealedInterior) {
         if (engine.scene.background !== STUDIO_INTERIOR_BG) engine.scene.background = STUDIO_INTERIOR_BG;
         if (engine.scene.fog !== null) engine.scene.fog = null;
@@ -2282,9 +2295,8 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
     // Keep the target clamp and navigation volume in sync with the built shell
     // (interior for enclosed worlds, plan-plus-margin outside).
     const interiorHeightM = shellInteriorHeightM(plan, shellRef.current, editor.archetype, editor.environment);
-    skyRef.current?.fitShadowToPlot(plan.widthM, plan.heightM);
     const nav = worldNavBounds(plan, shellRef.current, interiorHeightM);
-    engine.setTargetBounds(nav.target);
+    engine.setTargetBounds(launchCamera ? null : nav.target);
 
     // A surface swap or canvas resize changes the framing identity: re-apply
     // the interior/exterior load-in frame and its clip/zoom limits. A brush

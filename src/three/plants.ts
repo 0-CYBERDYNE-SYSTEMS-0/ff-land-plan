@@ -8,7 +8,7 @@ import { variationForCell, type PlantViewParams } from '@/lib/sim/view';
 import type { PlantStateVisual } from '@/creative/crops/shared';
 import { hasStateBuilder } from '@/creative/crops/states';
 import { CLOUD_SHADOW_GLSL_PARS } from '@/three/materials';
-import { bindWeatherSurfaceUniforms, WEATHER_SNOW_FIELD_GLSL } from '@/three/weatherSurface';
+import { attachStructureWeatherShader, bindWeatherSurfaceUniforms, WEATHER_SNOW_FIELD_GLSL } from '@/three/weatherSurface';
 import { outdoorCellSurfaceY } from '@/three/pbrAssets';
 import { buildOrganicSoilPadGeometry, buildPhotorealCrop, getPhotorealPlantHeight } from '@/three/realPlants';
 
@@ -1291,6 +1291,9 @@ function ensurePadState(scene: THREE.Scene): PadState {
     roughness: 0.94,
     metalness: 0.0,
     envMapIntensity: 0.22,
+  });
+  attachStructureWeatherShader(material, {
+    porosity: 0.96, snowCapScale: 1.0, cacheId: 'soil-pads', worldSpaceNoise: true,
   });
   const geo = padGeometries();
   padState = {
