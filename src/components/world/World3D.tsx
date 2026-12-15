@@ -520,9 +520,9 @@ function resolveWorldFraming(
     : surface === 'outdoor'
       ? fitCameraToBounds(bounds, aspect, {
           azimuth: Math.PI / 4.2,
-          polar: Math.PI / 2.40,
-          margin: 0.90,
-          targetYRatio: 0.40,
+          polar: Math.PI / 2.24,
+          margin: 0.88,
+          targetYRatio: 0.48,
         })
       : fitCameraToBounds(bounds, aspect);
   if (interiorEligible) {
@@ -648,6 +648,7 @@ const WEATHER_SANDBOX_OPTIONS: ReadonlyArray<{ id: 'live' | WeatherGauntletPrese
   { id: 'freezing-rain-glaze', label: 'Freezing Rain' },
   { id: 'heatwave-drought', label: 'Heatwave' },
   { id: 'clear-night-fullmoon', label: 'Full Moon' },
+  { id: 'greenhouse-storm-interior', label: 'Glass Storm' },
 ];
 
 /** DEV-only #ff-world-framing DOM probe: publishes the camera pose and the
@@ -1787,21 +1788,25 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
         if (weatherOverrides.veilFlags.fog) {
           if (engine.scene.fog !== outdoorFog) engine.scene.fog = outdoorFog;
           outdoorFog.color.copy(sky.state.horizonColor);
-          // Crisp clear air (0.0036) -> moderate rain haze (0.011) -> dense 120 m fog (0.028)
-          const visFog = Math.min(0.028, 3.0 / Math.max(95, canonical.visibilityM));
-          outdoorFog.density = Math.max(0.0034 + canonical.droughtDust01 * 0.0028, visFog * (0.45 + 0.55 * canonical.fogDensity01));
+          // Crisp clear air (0.0022) -> heatwave crystal dry (0.0018) -> rain haze (0.011) -> dense 120 m fog (0.030)
+          const visFog = Math.min(0.030, 3.1 / Math.max(95, canonical.visibilityM));
+          const clearFloor = canonical.droughtDust01 > 0.3 ? 0.0018 : 0.0026;
+          outdoorFog.density = Math.max(clearFloor, visFog * (0.42 + 0.58 * canonical.fogDensity01));
         } else if (engine.scene.fog !== null) {
           engine.scene.fog = null;
         }
         const day01 = Math.max(0, Math.min(1, (sky.state.sunDirection.y + 0.04) / 0.45));
-        const stormDim = 1 - canonical.convective01 * 0.28;
-        moodOpts.environmentIntensity = (0.08 + day01 * 0.48) * stormDim + fxRes.lightningFlash * 0.35;
-        moodOpts.exposure = 1.15 - canonical.snowCoverage01 * 0.08;
-        moodOpts.bloomStrength = 0.09 + (1 - day01) * 0.18 + fxRes.lightningFlash * 0.22;
+        const heavyRainDim = Math.max(0, (canonical.cloudTotal01 - 0.80) / 0.20) * (1 - canonical.snowCoverage01 * 0.58) * (1 - canonical.fogDensity01 * 0.65);
+        const stormDim = Math.max(0.28, 1 - canonical.convective01 * 0.48 - heavyRainDim * 0.38);
+        const moonEnvFloor = (1 - day01) * (0.09 + 0.14 * canonical.celestial.moonPhaseFrac);
+        // Keep clear-day IBL slightly tighter (0.34) so directional sun casts crisp rich ground shadows!
+        moodOpts.environmentIntensity = Math.max(moonEnvFloor, (0.06 + day01 * 0.32) * stormDim) + fxRes.lightningFlash * 0.65;
+        moodOpts.exposure = 1.12 - canonical.snowCoverage01 * 0.08 - canonical.convective01 * 0.10 - heavyRainDim * 0.06 + fxRes.lightningFlash * 0.22;
+        moodOpts.bloomStrength = 0.09 + (1 - day01) * 0.18 + fxRes.lightningFlash * 0.28;
         moodOpts.bloomThreshold = 1.38;
         moodOpts.bloomEnabled = weatherOverrides.veilFlags.bloom;
         moodOpts.gradeEnabled = weatherOverrides.veilFlags.grade;
-        moodOpts.vignetteStrength = 0.08 + (1 - day01) * 0.08;
+        moodOpts.vignetteStrength = 0.08 + (1 - day01) * 0.08 + canonical.convective01 * 0.06;
         moodOpts.aoIntensity = 0.44;
       }
       engine.setVisualMood(moodOpts);
@@ -1835,6 +1840,8 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
         weather: canonical,
         partitioned,
         sunColor: sky.state.sunColor,
+        skyHorizonColor: sky.state.horizonColor,
+        skyTopColor: sky.state.hemiSkyColor,
         moonIntensity: sky.state.moonIntensity,
         lightningFlash: fxRes.lightningFlash,
         lightningDir: fxRes.lightningDir,
@@ -1850,8 +1857,8 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
       // Water planes (live sky reflection + rain ripples + wind chop + winter ice)
       updateWaterPlanes(waterPlanesRef.current, t, sky.state);
 
-      // Living atmosphere (dusk lanterns + pollen/fireflies/dust motes)
-      atmosphereRef.current?.update(t, sky.state, surface);
+      // Living atmosphere (dusk lanterns + weather-gated pollen/fireflies/dust motes)
+      atmosphereRef.current?.update(t, sky.state, surface, canonical);
 
       // Animals
       if (animalsRef.current) updateAnimals(animalsRef.current, dt);
@@ -3057,9 +3064,14 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
           <span className="whitespace-nowrap tabular-nums">
             {new Date(`${displayDate}T00:00:00`).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}
             {seasonDay !== null && !runActive && <> · Day {Math.min(seasonDay, 365)}</>}
-            {!runActive && weather && (
-              <> · {editor.surface !== 'outdoor' ? `Sheltered · ${formatTemp(weather.tempC, units, 0)} out` : formatTemp(weather.tempC, units, 0)}</>
-            )}
+            {!runActive && (weatherPreset !== 'live' || weather) && (() => {
+              const chipTempC = weatherPreset !== 'live'
+                ? GAUNTLET_WEATHER_PRESETS[weatherPreset].tempC
+                : weather!.tempC;
+              return (
+                <> · {editor.surface !== 'outdoor' ? `Sheltered · ${formatTemp(chipTempC, units, 0)} out` : formatTemp(chipTempC, units, 0)}</>
+              );
+            })()}
             {runActive && <> · Day {Math.min(runDayIndex, runRecord?.envSeries.length ?? 0)}</>}
           </span>
           {weatherCached && (

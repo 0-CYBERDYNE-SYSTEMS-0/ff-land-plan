@@ -581,15 +581,15 @@ export function resolveCanonicalWeatherFromLive(
     ),
   );
   const iceGlaze01 = isFreezingPrecip
-    ? clamp01(0.45 + precipIntensity01 * 0.55)
+    ? clamp01(0.72 + precipIntensity01 * 0.28)
     : (tempC <= -0.5 && surfaceWetness01 > 0.2 && snowCoverage01 < 0.2 ? 0.35 : 0);
-  const frostRime01 = clamp01(
-    wmo.rimeFog
-      ? 0.85
-      : snowCoverage01 < 0.35 && tempC <= 1.2 && dewSpread < 2.2
-        ? smoothstep(1.5, -1.5, tempC) * smoothstep(2.5, 0.2, dewSpread) * (1 - smoothstep(18, 34, windSpeedKmh))
-        : 0,
-  );
+  const rawFrost = wmo.rimeFog
+    ? 0.85
+    : snowCoverage01 < 0.35 && tempC <= 1.2 && dewSpread < 2.2
+      ? smoothstep(1.5, -1.5, tempC) * smoothstep(2.5, 0.2, dewSpread) * (1 - smoothstep(18, 34, windSpeedKmh))
+      : 0;
+  // Liquid supercooled freezing rain forms a transparent glassy black-ice clearcoat glaze — ZERO opaque matte white frost!
+  const frostRime01 = isFreezingPrecip ? 0 : clamp01(rawFrost);
   const dewSheen01 = tempC > 1.0 && precipKind === 'none' && snowCoverage01 < 0.05
     ? clamp01(smoothstep(2.4, 0.2, dewSpread) * smoothstep(80, 96, rhPct) * dawnQuiet)
     : 0;
@@ -856,7 +856,7 @@ function makePreset(
 export const GAUNTLET_WEATHER_PRESETS: Record<WeatherGauntletPresetId, CanonicalWeatherState> = {
   'clear-noon': makePreset('clear-noon', {
     tempC: 22, feelsLikeC: 22, humidity: 48, dewPointC: 10.5, windSpeedKmh: 7, windGustsKmh: 10, windDirDeg: 245,
-    precipMm: 0, uvIndex: 7.5, cloudCover: 14, cloudCoverLow: 8, cloudCoverMid: 4, cloudCoverHigh: 18,
+    precipMm: 0, uvIndex: 7.5, cloudCover: 24, cloudCoverLow: 24, cloudCoverMid: 10, cloudCoverHigh: 28,
     soilTempC: 18, soilMoisture: 46, visibilityM: 32000, weatherCode: 1, weatherDesc: 'Mainly clear',
   }, { dateISO: '2026-06-21', timeOfDay01: 0.50, lat: 45.52, lng: -122.68 }),
 
@@ -904,14 +904,14 @@ export const GAUNTLET_WEATHER_PRESETS: Record<WeatherGauntletPresetId, Canonical
 
   'freezing-rain-glaze': makePreset('freezing-rain-glaze', {
     tempC: -1.4, feelsLikeC: -5.2, humidity: 94, dewPointC: -2.2, windSpeedKmh: 18, windGustsKmh: 28, windDirDeg: 75,
-    precipMm: 3.4, rainMm: 3.4, snowDepthM: 0.01, uvIndex: 0.5, cloudCover: 98, cloudCoverLow: 96, cloudCoverMid: 88, cloudCoverHigh: 50,
-    soilTempC: -0.8, soilMoisture: 76, visibilityM: 2200, weatherCode: 66, weatherDesc: 'Freezing rain',
+    precipMm: 5.8, rainMm: 5.8, snowDepthM: 0, uvIndex: 0.5, cloudCover: 96, cloudCoverLow: 94, cloudCoverMid: 84, cloudCoverHigh: 45,
+    soilTempC: -0.8, soilMoisture: 80, visibilityM: 3200, weatherCode: 67, weatherDesc: 'Heavy freezing rain',
   }, { dateISO: '2026-01-24', timeOfDay01: 0.44, lat: 45.52, lng: -122.68 }),
 
   'heatwave-drought': makePreset('heatwave-drought', {
     tempC: 39.2, feelsLikeC: 38.5, humidity: 18, dewPointC: 10.6, windSpeedKmh: 19, windGustsKmh: 30, windDirDeg: 170,
-    precipMm: 0, uvIndex: 10.5, cloudCover: 8, cloudCoverLow: 4, cloudCoverMid: 6, cloudCoverHigh: 14,
-    soilTempC: 34.0, soilMoisture: 10, visibilityM: 14000, weatherCode: 0, weatherDesc: 'Extreme heat & drought',
+    precipMm: 0, uvIndex: 10.5, cloudCover: 6, cloudCoverLow: 3, cloudCoverMid: 4, cloudCoverHigh: 10,
+    soilTempC: 34.0, soilMoisture: 10, visibilityM: 28000, weatherCode: 0, weatherDesc: 'Extreme heat & drought',
   }, { dateISO: '2026-08-08', timeOfDay01: 0.56, lat: 38.54, lng: -121.74 }),
 
   'clear-night-fullmoon': makePreset('clear-night-fullmoon', {

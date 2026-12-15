@@ -31,6 +31,7 @@ import {
 import {
   WEATHER_RIPPLE_SPARKLE_GLSL,
   WEATHER_SNOW_FIELD_GLSL,
+  attachStructureWeatherShader,
   bindWeatherSurfaceUniforms,
 } from '@/three/weatherSurface';
 import {
@@ -97,6 +98,16 @@ const SOIL_UNDERLAY_SLUGS = new Set([
   'compost-bin',
   'inground-bed',
   'raised-bed',
+  'grow-tent',
+]);
+
+const ROOFED_OUTDOOR_SLUGS = new Set([
+  'greenhouse',
+  'polytunnel',
+  'cold-frame',
+  'shed',
+  'barn',
+  'chicken-coop',
   'grow-tent',
 ]);
 
@@ -643,6 +654,7 @@ function buildContinuousTerrain(
   const positions = new Float32Array(vertCount * 3);
   const uvs = new Float32Array(vertCount * 2);
   const borderFade = new Float32Array(vertCount);
+  const roofCover = new Float32Array(vertCount);
 
   for (let iz = 0; iz < gzCount; iz++) {
     const isOuterZ = iz === 0 || iz === gzCount - 1;
@@ -674,6 +686,12 @@ function buildContinuousTerrain(
       uvs[idx * 2 + 0] = (wx + halfW) / Math.max(0.01, plan.widthM);
       uvs[idx * 2 + 1] = (wz + halfH) / Math.max(0.01, plan.heightM);
       borderFade[idx] = isApron ? 1 : 0;
+      if (!isApron) {
+        const cx = Math.min(cols - 1, Math.max(0, Math.floor((wx + halfW) / cellM)));
+        const cz = Math.min(rows - 1, Math.max(0, Math.floor((wz + halfH) / cellM)));
+        const slug = plan.ground[`${cx},${cz}`];
+        roofCover[idx] = slug && ROOFED_OUTDOOR_SLUGS.has(slug) ? 1 : 0;
+      }
     }
   }
 
@@ -693,6 +711,7 @@ function buildContinuousTerrain(
   geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   geo.setAttribute('aBorderFade', new THREE.Float32BufferAttribute(borderFade, 1));
+  geo.setAttribute('aRoofCover', new THREE.Float32BufferAttribute(roofCover, 1));
   geo.setIndex(indices);
   geo.computeVertexNormals();
 
@@ -730,7 +749,7 @@ function buildContinuousTerrain(
       metalness: 0.0,
       envMapIntensity: 0.36,
     });
-    mat.customProgramCacheKey = () => 'ff-photoreal-terrain-splat-v2';
+    mat.customProgramCacheKey = () => 'ff-photoreal-terrain-splat-v3';
     mat.onBeforeCompile = (shader) => {
       bindWeatherSurfaceUniforms(shader);
       shader.uniforms.uSplatMap = { value: splatTex };
@@ -747,6 +766,7 @@ function buildContinuousTerrain(
         .replace(
           'void main() {',
           `attribute float aBorderFade;
+attribute float aRoofCover;
 uniform float uGradeY;
 uniform float uSnowCoverage;
 uniform float uSnowDepthM;
@@ -757,6 +777,7 @@ varying vec3 vWPosT;
 varying float vWorldY;
 varying vec2 vSplatUv;
 varying float vBorderFade;
+varying float vRoofCover;
 varying vec3 vWorldNormalG;
 ${WEATHER_SNOW_FIELD_GLSL}
 void main() {`,
@@ -765,9 +786,9 @@ void main() {`,
           '#include <begin_vertex>',
           `#include <begin_vertex>
   vec4 ffTWPos0 = modelMatrix * vec4(transformed, 1.0);
-  // Single-source terrain snow displacement (suppressed inside recessed pond basin & enclosed footprints)
+  // Single-source terrain snow displacement (suppressed inside recessed pond basin, covered buildings & enclosed footprints)
   float ffAboveWater = smoothstep(uGradeY - 0.025, uGradeY + 0.004, ffTWPos0.y);
-  float ffOutTV = ffOutsideExcl(ffTWPos0.xz, uExclusionRect, uHasExclusion);
+  float ffOutTV = ffOutsideExcl(ffTWPos0.xz, uExclusionRect, uHasExclusion) * (1.0 - clamp(aRoofCover, 0.0, 1.0));
   float ffSnowLift = ffSnowHeightAt(ffTWPos0.xz, uSnowCoverage, uSnowDepthM) * ffAboveWater * ffOutTV;
   transformed.y += ffSnowLift;
   vec4 ffTWPos = modelMatrix * vec4(transformed, 1.0);
@@ -776,6 +797,7 @@ void main() {`,
   vWorldY = ffTWPos0.y;
   vSplatUv = uv;
   vBorderFade = aBorderFade;
+  vRoofCover = aRoofCover;
   vWorldNormalG = normalize(mat3(modelMatrix) * objectNormal);`,
         );
 
@@ -803,6 +825,8 @@ uniform float uIceGlaze;
 uniform float uDroughtDust;
 uniform vec3 uSunDir;
 uniform vec3 uSunColor;
+uniform vec3 uSkyHorizonColor;
+uniform vec3 uSkyTopColor;
 uniform vec4 uExclusionRect;
 uniform float uHasExclusion;
 uniform int uWeatherDebugMode;
@@ -810,6 +834,7 @@ varying vec3 vWPosT;
 varying float vWorldY;
 varying vec2 vSplatUv;
 varying float vBorderFade;
+varying float vRoofCover;
 varying vec3 vWorldNormalG;
 ${CLOUD_SHADOW_GLSL_PARS}
 ${WEATHER_SNOW_FIELD_GLSL}
@@ -868,27 +893,32 @@ void main() {`,
   float ffPondDeep = smoothstep(uGradeY - 0.030, uGradeY - 0.155, vWorldY);
   blendedAlbedo *= (1.0 - ffPondWet * 0.30 - ffPondDeep * 0.26);
 
-  // Coupled outdoor surface weather channels (strictly excluded inside glazed/sealed footprints)
-  float ffOutT = ffOutsideExcl(vCloudXZ, uExclusionRect, uHasExclusion);
+  // Coupled outdoor surface weather channels (strictly excluded inside glazed/sealed footprints & covered roofs)
+  float ffOutT = ffOutsideExcl(vCloudXZ, uExclusionRect, uHasExclusion) * (1.0 - smoothstep(0.35, 0.70, vRoofCover));
   float ffAbovePond = 1.0 - ffPondWet;
   float ffUp = clamp(vWorldNormalG.y, 0.0, 1.0);
   float ffPuddleNoise = ffWFbm3(vCloudXZ * 0.26 + vec2(4.1, -3.7));
-  float ffPuddleBias = wGravel * 0.14 + wSoil * 0.10 + wStone * 0.12 - wMulch * 0.06;
-  float ffPuddle = smoothstep(0.54 - ffPuddleBias, 0.78 - ffPuddleBias, ffPuddleNoise) * smoothstep(0.84, 0.98, ffUp) * uPuddleFill * ffAbovePond * ffOutT;
+  // Puddles pool preferentially in flat gravel/soil depressions with crisp dark shorelines (never milky blotches!)
+  float ffPuddleBias = wGravel * 0.16 + wSoil * 0.12 + wStone * 0.12 - wGrass * 0.04;
+  float ffPuddle = smoothstep(0.50 - ffPuddleBias, 0.59 - ffPuddleBias, ffPuddleNoise) * smoothstep(0.965, 0.996, ffUp) * uPuddleFill * ffAbovePond * ffOutT;
+  float ffPuddleRim = smoothstep(0.45 - ffPuddleBias, 0.52 - ffPuddleBias, ffPuddleNoise) * (1.0 - ffPuddle) * smoothstep(0.965, 0.996, ffUp) * uPuddleFill * ffAbovePond * ffOutT;
 
-  // Desiccated drought soil/turf brightening
-  vec3 ffDryCol = mix(blendedAlbedo * vec3(1.22, 1.12, 0.90) + vec3(0.03, 0.024, 0.014), vec3(0.38, 0.34, 0.22), wGrass * 0.28);
-  blendedAlbedo = mix(blendedAlbedo, ffDryCol, uDroughtDust * ffAbovePond * ffOutT * 0.58);
+  // Parched sun-baked golden-ochre drought meadow & cracked dry soil
+  vec3 ffDrySoil = blendedAlbedo * vec3(1.36, 1.18, 0.84) + vec3(0.05, 0.036, 0.016);
+  vec3 ffDryGrass = mix(blendedAlbedo * vec3(1.42, 1.08, 0.56) + vec3(0.05, 0.032, 0.008), vec3(0.46, 0.36, 0.18), 0.48);
+  vec3 ffDryCol = mix(ffDrySoil, ffDryGrass, wGrass);
+  blendedAlbedo = mix(blendedAlbedo, ffDryCol, uDroughtDust * ffAbovePond * ffOutT * 0.80);
 
-  // Porous rain wetness darkening (staggered: drizzle darkens pores; puddles deepen further)
-  float ffPorosityT = wSoil * 0.95 + wMulch * 0.92 + wGravel * 0.78 + wGrass * 0.65 + wStone * 0.72;
-  blendedAlbedo *= (1.0 - (0.30 * ffPorosityT * uWetness + 0.18 * ffPuddle) * ffUp * ffOutT);
+  // Porous rain wetness darkening + crisp dark-wet puddle rim + saturated dark clearcoat black ice!
+  float ffPorosityT = wSoil * 0.98 + wMulch * 0.94 + wGravel * 0.88 + wGrass * 0.68 + wStone * 0.78;
+  float ffIceDark = uIceGlaze * (0.28 + 0.18 * ffPorosityT) * ffUp * ffAbovePond * ffOutT;
+  blendedAlbedo *= (1.0 - min(0.68, (0.44 * ffPorosityT * uWetness + 0.34 * ffPuddle + 0.18 * ffPuddleRim + ffIceDark) * ffUp * ffOutT));
 
   // Hoarfrost rim + single-source drifted snow blanket
   float ffFrostMicro = ffWNoise2(vCloudXZ * 7.5 + 3.1);
   float ffFrostMask = smoothstep(0.42, 0.88, ffUp) * (0.42 + 0.58 * ffFrostMicro) * uFrostRime * ffAbovePond * ffOutT;
   float ffSnowMask = ffSnowMaskAt(vCloudXZ, uSnowCoverage) * smoothstep(0.45, 0.84, ffUp) * ffAbovePond * ffOutT;
-  blendedAlbedo = mix(blendedAlbedo, vec3(0.84, 0.91, 0.97), ffFrostMask * 0.58);
+  blendedAlbedo = mix(blendedAlbedo, vec3(0.84, 0.91, 0.97), ffFrostMask * 0.62);
   blendedAlbedo = mix(blendedAlbedo, vec3(0.89, 0.93, 0.98), ffSnowMask * 0.95);
 
   diffuseColor.rgb *= blendedAlbedo;
@@ -958,8 +988,34 @@ void main() {`,
   float ffCloudT = ffCloudFactor(vCloudXZ);
   reflectedLight.directDiffuse *= ffCloudT;
   reflectedLight.directSpecular *= ffCloudT;
+  vec3 ffViewT = normalize(cameraPosition - vWPosT);
+  // Crisp dielectric Schlick Fresnel sky mirror + concentric ripple glints on flat standing puddles
+  // AND glossy normal-perturbed clearcoat specular highlights on freezing-rain black ice (ZERO milky wash!)
+  float ffIceMaskT = uIceGlaze * ffUp * ffAbovePond * ffOutT;
+  if (ffPuddle > 0.02 && ffSnowMask < 0.5) {
+    vec3 ffReflNT = normalize(vec3(-ffRipGrad.x * 2.1, 1.0, -ffRipGrad.y * 2.1));
+    float ffNdotVT = clamp(dot(ffReflNT, ffViewT), 0.0, 1.0);
+    float ffFresT = 0.04 + 0.96 * pow(1.0 - ffNdotVT, 3.6);
+    vec3 ffSkyReflT = mix(uSkyHorizonColor, uSkyTopColor, clamp(ffNdotVT * 0.78, 0.0, 1.0));
+    float ffRipGlint = length(ffRipGrad) * 4.2;
+    // Deep mirror reflection blends sky over dark absorbed puddle water + bright ripple crests
+    reflectedLight.indirectDiffuse *= (1.0 - ffPuddle * 0.42);
+    reflectedLight.indirectSpecular += ffSkyReflT * (ffFresT * 1.15 + ffRipGlint) * ffPuddle * (1.0 - ffSnowMask);
+  }
+  if (ffIceMaskT > 0.02 && ffSnowMask < 0.5) {
+    // Broken glossy clearcoat ice micro-facets catch crisp sky & directional specular highlights without washing out color!
+    float ffIceM1 = ffWNoise2(vCloudXZ * 3.8 + vec2(1.4, -2.7));
+    float ffIceM2 = ffWNoise2(vCloudXZ * 11.5 - vec2(4.2, 3.1));
+    vec3 ffIceN = normalize(vec3((ffIceM1 - 0.5) * 0.24 + (ffIceM2 - 0.5) * 0.14, 1.0, (ffIceM2 - 0.5) * 0.24));
+    float ffNdotVI = clamp(dot(ffIceN, ffViewT), 0.0, 1.0);
+    float ffFresI = 0.03 + 0.97 * pow(1.0 - ffNdotVI, 4.4);
+    vec3 ffHalfI = normalize(normalize(uSunDir) + ffViewT);
+    float ffSpecGlint = pow(clamp(dot(ffIceN, ffHalfI), 0.0, 1.0), 84.0);
+    float ffIceSheet = smoothstep(0.28, 0.78, ffIceM1);
+    vec3 ffSkyIce = mix(uSkyHorizonColor, uSkyTopColor, 0.50) * vec3(0.88, 0.96, 1.10);
+    reflectedLight.indirectSpecular += ffSkyIce * ffFresI * (0.35 + 0.95 * ffIceSheet) * ffIceMaskT + uSunColor * ffSpecGlint * 1.65 * ffIceMaskT;
+  }
   if (ffSnowMask > 0.15) {
-    vec3 ffViewT = normalize(cameraPosition - vWPosT);
     float ffSpkT = ffSnowSparkle(vWPosT, ffSnowWorldN, ffViewT, normalize(uSunDir));
     reflectedLight.directSpecular += uSunColor * ffSpkT * ffSnowMask * 0.95;
   }`,
@@ -1167,8 +1223,12 @@ void main() {`,
 uniform float uSnowCoverage;
 uniform float uFrostRime;
 uniform float uDewSheen;
+uniform float uIceGlaze;
 uniform float uDroughtDust;
+uniform vec3 uSkyHorizonColor;
+uniform vec3 uSkyTopColor;
 uniform float uTipRim;
+uniform int uWeatherDebugMode;
 varying float vBladeH;
 ${CLOUD_SHADOW_GLSL_PARS}
 void main() {`,
@@ -1176,17 +1236,19 @@ void main() {`,
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
-  diffuseColor.rgb *= (1.0 - 0.16 * uWetness);
-  // Heatwave/drought warm golden-straw tips
-  diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.24, 1.06, 0.70), uDroughtDust * vBladeH * 0.58);
+  diffuseColor.rgb *= (1.0 - 0.30 * uWetness - 0.22 * uIceGlaze);
+  // Heatwave/drought parched golden-straw meadow grass
+  vec3 ffDryBlade = mix(diffuseColor.rgb * vec3(1.42, 1.06, 0.52) + vec3(0.04, 0.025, 0.005), vec3(0.48, 0.37, 0.18), 0.45);
+  diffuseColor.rgb = mix(diffuseColor.rgb, ffDryBlade, uDroughtDust * (0.52 + 0.48 * vBladeH) * 0.82);
   // Crisp white crystalline hoarfrost on blade tips + snow burial whitening
-  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.86, 0.92, 0.98), uFrostRime * smoothstep(0.32, 0.96, vBladeH) * 0.72);
-  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.90, 0.94, 0.98), uSnowCoverage * (0.55 + 0.45 * vBladeH) * 0.90);`,
+  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.86, 0.92, 0.98), uFrostRime * smoothstep(0.28, 0.92, vBladeH) * 0.76);
+  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.90, 0.94, 0.98), uSnowCoverage * (0.58 + 0.42 * vBladeH) * 0.92);`,
       )
       .replace(
         '#include <roughnessmap_fragment>',
         `#include <roughnessmap_fragment>
-  roughnessFactor = clamp(roughnessFactor * (1.0 - 0.34 * uWetness - 0.30 * uDewSheen * vBladeH), 0.16, 0.96);`,
+  roughnessFactor = clamp(roughnessFactor * (1.0 - 0.42 * uWetness - 0.32 * uDewSheen * vBladeH), 0.12, 0.96);
+  roughnessFactor = mix(roughnessFactor, 0.03, uIceGlaze * 0.92);`,
       )
       .replace(
         '#include <lights_fragment_end>',
@@ -1195,7 +1257,25 @@ void main() {`,
   reflectedLight.directDiffuse *= ffCloud;
   float ffTip = vBladeH * vBladeH;
   vec3 ffSunLit = reflectedLight.directDiffuse;
-  reflectedLight.directDiffuse += ffSunLit * vec3(0.20, 0.28, 0.08) * ffTip * uTipRim * (1.0 - uSnowCoverage * 0.85);`,
+  reflectedLight.directDiffuse += ffSunLit * vec3(0.20, 0.28, 0.08) * ffTip * uTipRim * (1.0 - uSnowCoverage * 0.85);
+  if (uIceGlaze > 0.05 || uWetness > 0.25) {
+    vec3 ffSkyB = mix(uSkyHorizonColor, uSkyTopColor, 0.45) * vec3(0.90, 0.96, 1.10);
+    // Crisp glassy ice tip glint ONLY on blade tips (no milky flat haze over grass!)
+    reflectedLight.indirectSpecular += ffSkyB * (uIceGlaze * 0.38 * ffTip + uWetness * 0.10 * ffTip) * (1.0 - uSnowCoverage);
+  }`,
+      )
+      .replace(
+        '#include <dithering_fragment>',
+        `#include <dithering_fragment>
+  if (uWeatherDebugMode == 1) {
+    gl_FragColor = vec4(uWetness, 0.0, 0.0, 1.0);
+  } else if (uWeatherDebugMode == 3) {
+    gl_FragColor = vec4(vec3(uSnowCoverage), 1.0);
+  } else if (uWeatherDebugMode == 5) {
+    gl_FragColor = vec4(vec3(0.2, 0.78, 1.0) * uFrostRime * (0.35 + 0.65 * vBladeH), 1.0);
+  } else if (uWeatherDebugMode == 6) {
+    gl_FragColor = vec4(vec3(ffCloud), 1.0);
+  }`,
       );
   };
   return mat;
@@ -1829,12 +1909,15 @@ function buildRaisedBeds(
 
   const mergedCedar = safeMerge(cedarGeos, true);
   if (mergedCedar) {
-    const cedarMat = attachCloudShadows(createPbrMaterial('cedar', {
-      color: 0xffffff,
-      roughness: 0.84,
-      normalScale: 0.9,
-      envMapIntensity: 0.38,
-    }));
+    const cedarMat = attachStructureWeatherShader(
+      createPbrMaterial('cedar', {
+        color: 0xffffff,
+        roughness: 0.84,
+        normalScale: 0.9,
+        envMapIntensity: 0.38,
+      }),
+      { porosity: 0.88, snowCapScale: 1.0, cacheId: 'raised-bed-cedar' },
+    );
     cedarMat.vertexColors = true;
     owned.geos.push(mergedCedar);
     owned.mats.push(cedarMat);
@@ -1864,12 +1947,15 @@ function buildRaisedBeds(
 
   const mergedSoil = safeMerge(soilGeos, true);
   if (mergedSoil) {
-    const soilMat = attachCloudShadows(createPbrMaterial('soil', {
-      color: 0x867260,
-      roughness: 0.94,
-      normalScale: 1.05,
-      envMapIntensity: 0.24,
-    }));
+    const soilMat = attachStructureWeatherShader(
+      createPbrMaterial('soil', {
+        color: 0x867260,
+        roughness: 0.94,
+        normalScale: 1.05,
+        envMapIntensity: 0.24,
+      }),
+      { porosity: 0.96, snowCapScale: 1.0, cacheId: 'raised-bed-soil' },
+    );
     soilMat.vertexColors = true;
     owned.geos.push(mergedSoil);
     owned.mats.push(soilMat);
@@ -1971,12 +2057,15 @@ function buildIngroundBeds(
 
   const mergedSoil = safeMerge(soilGeos, true);
   if (mergedSoil) {
-    const soilMat = attachCloudShadows(createPbrMaterial('soil', {
-      color: 0x826d5a,
-      roughness: 0.95,
-      normalScale: 1.1,
-      envMapIntensity: 0.22,
-    }));
+    const soilMat = attachStructureWeatherShader(
+      createPbrMaterial('soil', {
+        color: 0x826d5a,
+        roughness: 0.95,
+        normalScale: 1.1,
+        envMapIntensity: 0.22,
+      }),
+      { porosity: 0.96, snowCapScale: 1.0, cacheId: 'inground-bed-soil' },
+    );
     soilMat.vertexColors = true;
     owned.geos.push(mergedSoil);
     owned.mats.push(soilMat);
@@ -1989,12 +2078,15 @@ function buildIngroundBeds(
 
   const mergedTimber = safeMerge(timberGeos, true);
   if (mergedTimber) {
-    const timberMat = attachCloudShadows(createPbrMaterial('cedar', {
-      color: 0xffffff,
-      roughness: 0.88,
-      normalScale: 0.85,
-      envMapIntensity: 0.32,
-    }));
+    const timberMat = attachStructureWeatherShader(
+      createPbrMaterial('cedar', {
+        color: 0xffffff,
+        roughness: 0.88,
+        normalScale: 0.85,
+        envMapIntensity: 0.32,
+      }),
+      { porosity: 0.88, snowCapScale: 1.0, cacheId: 'inground-bed-edging' },
+    );
     timberMat.vertexColors = true;
     owned.geos.push(mergedTimber);
     owned.mats.push(timberMat);
@@ -2388,12 +2480,15 @@ function buildPondFeatures(
   // Instanced river boulders (1 draw call for all pond stones!)
   if (boulderTransforms.length > 0) {
     const boulderGeo = buildRiverBoulderGeometry(plan.farmId + 7);
-    const boulderMat = attachCloudShadows(createPbrMaterial('stone', {
-      color: 0xffffff,
-      roughness: 0.76,
-      normalScale: 0.95,
-      envMapIntensity: 0.38,
-    }));
+    const boulderMat = attachStructureWeatherShader(
+      createPbrMaterial('stone', {
+        color: 0xffffff,
+        roughness: 0.76,
+        normalScale: 0.95,
+        envMapIntensity: 0.38,
+      }),
+      { porosity: 0.82, snowCapScale: 0.95, cacheId: 'pond-boulder' },
+    );
     boulderMat.vertexColors = true;
     owned.geos.push(boulderGeo);
     owned.mats.push(boulderMat);

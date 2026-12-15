@@ -130,8 +130,14 @@ export function partitionEnclosureWeather(
       )
     : 0;
 
+  const rainChilledPaneBonus = exterior.rainImpact01 * smoothstep(1.0, 5.5, interiorTempC - exterior.tempC) * 0.44;
   const glassCondensation01 = glazedTranslucent
-    ? clamp01(smoothstep(-0.8, 4.5, condensationMarginC) * (0.45 + 0.55 * smoothstep(55, 88, interiorRhPct)))
+    ? clamp01(
+        Math.max(
+          smoothstep(-0.8, 4.5, condensationMarginC) * (0.45 + 0.55 * smoothstep(55, 88, interiorRhPct)),
+          rainChilledPaneBonus * smoothstep(55, 85, interiorRhPct),
+        ),
+      )
     : 0;
 
   const glassFrost01 = glazedTranslucent

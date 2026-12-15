@@ -20,8 +20,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { createPbrMaterial, getLeafCardTexture } from '@/three/pbrAssets';
-import { WORLD_SHADER_UNIFORMS } from '@/three/materials';
-import { attachGlazingWeatherShader, attachStructureWeatherShader } from '@/three/weatherSurface';
+import { attachCanopyWeatherShader, attachGlazingWeatherShader, attachStructureWeatherShader } from '@/three/weatherSurface';
 
 // ---------------------------------------------------------------------------
 // Public Types
@@ -244,47 +243,19 @@ export function getRealStructureMaterials(): Record<RealMaterialKey, THREE.Mater
   attachGlazingWeatherShader(poly, { isPoly: true, cacheId: 'struct-poly' });
 
   const orchardTex = getLeafCardTexture('orchard');
-  const orchardLeaf = new THREE.MeshStandardMaterial({
-    color: 0xffffff,
-    map: orchardTex ?? null,
-    alphaTest: 0.38,
-    side: THREE.DoubleSide,
-    vertexColors: true,
-    roughness: 0.62,
-    metalness: 0.0,
-    envMapIntensity: 0.42,
-  });
-  orchardLeaf.customProgramCacheKey = () => 'ff-orchard-leaf-wind-v1';
-  orchardLeaf.onBeforeCompile = (shader) => {
-    shader.uniforms.uWorldTime = WORLD_SHADER_UNIFORMS.uWorldTime;
-    shader.uniforms.uWindStrength = WORLD_SHADER_UNIFORMS.uWindStrength;
-    shader.vertexShader = shader.vertexShader
-      .replace(
-        'void main() {',
-        `uniform float uWorldTime;
-uniform float uWindStrength;
-void main() {`,
-      )
-      .replace(
-        '#include <begin_vertex>',
-        `#include <begin_vertex>
-  {
-    vec4 ffLeafW = vec4(transformed, 1.0);
-    #ifdef USE_INSTANCING
-      ffLeafW = instanceMatrix * ffLeafW;
-    #endif
-    ffLeafW = modelMatrix * ffLeafW;
-    // Petiole is anchored at uv.y = 0; only the leaf spray tips flutter.
-    float ffTip = uv.y * uv.y;
-    float ffPhase = ffLeafW.x * 2.1 + ffLeafW.z * 1.7 + ffLeafW.y * 1.3;
-    float ffGust = sin(uWorldTime * 2.1 + ffPhase) * 0.65 + sin(uWorldTime * 4.7 + ffPhase * 1.9) * 0.35;
-    float ffAmp = 0.026 * uWindStrength * ffTip;
-    transformed.x += ffGust * ffAmp;
-    transformed.z += cos(uWorldTime * 1.85 + ffPhase * 1.1) * ffAmp * 0.7;
-    transformed.y += sin(uWorldTime * 3.1 + ffPhase * 0.8) * ffAmp * 0.35;
-  }`,
-      );
-  };
+  const orchardLeaf = attachCanopyWeatherShader(
+    new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: orchardTex ?? null,
+      alphaTest: 0.38,
+      side: THREE.DoubleSide,
+      vertexColors: true,
+      roughness: 0.62,
+      metalness: 0.0,
+      envMapIntensity: 0.42,
+    }),
+    { cacheId: 'orchard-leaf', windFlutter: true },
+  );
 
   sharedMaterials = {
     cedar: tagMat(cedar, 'cedar'),

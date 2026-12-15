@@ -31,6 +31,8 @@ export const WORLD_SHADER_UNIFORMS = {
   // Wave 2/3/4 coupled meteorological uniforms (mutated in place — zero per-frame allocs)
   uSunDir: { value: new THREE.Vector3(0.5, 0.7, 0.3) },
   uSunColor: { value: new THREE.Color('#fff5de') },
+  uSkyHorizonColor: { value: new THREE.Color('#c6e2fa') },
+  uSkyTopColor: { value: new THREE.Color('#3c7fd8') },
   uMoonDir: { value: new THREE.Vector3(-0.4, 0.6, -0.5) },
   uMoonIntensity: { value: 0 },
   /** World-space horizontal advection velocity (m/s: +X East, +Z South). */
@@ -116,6 +118,8 @@ export function updateWeatherShaderUniforms(args: {
   weather: CanonicalWeatherState;
   partitioned: PartitionedEnclosureWeather;
   sunColor: THREE.Color;
+  skyHorizonColor?: THREE.Color;
+  skyTopColor?: THREE.Color;
   moonIntensity: number;
   lightningFlash: number;
   lightningDir?: THREE.Vector3;
@@ -123,7 +127,7 @@ export function updateWeatherShaderUniforms(args: {
   debugMode?: WeatherDebugMode;
   freezeClock?: boolean;
 }): void {
-  const { dt, time, weather, partitioned, sunColor, moonIntensity, lightningFlash, freezeClock = false } = args;
+  const { dt, time, weather, partitioned, sunColor, skyHorizonColor, skyTopColor, moonIntensity, lightningFlash, freezeClock = false } = args;
   const u = WORLD_SHADER_UNIFORMS;
   const { interior, boundary } = partitioned;
   const outdoor = interior.precipAllowed;
@@ -132,6 +136,8 @@ export function updateWeatherShaderUniforms(args: {
   u.uWorldTime.value = time;
   u.uSunDir.value.set(weather.celestial.sunDir.x, weather.celestial.sunDir.y, weather.celestial.sunDir.z);
   u.uSunColor.value.copy(sunColor);
+  if (skyHorizonColor) u.uSkyHorizonColor.value.copy(skyHorizonColor);
+  if (skyTopColor) u.uSkyTopColor.value.copy(skyTopColor);
   u.uMoonDir.value.set(weather.celestial.moonDir.x, weather.celestial.moonDir.y, weather.celestial.moonDir.z);
   u.uMoonIntensity.value = moonIntensity;
 

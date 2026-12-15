@@ -17,13 +17,21 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { PlanState, PlanSurface } from '@/types';
 import type { SkyState } from '@/three/sky';
+import type { CanonicalWeatherState } from '@/lib/weather/canonical';
 import { parseKey } from '@/lib/plan';
-import { CLOUD_SHADOW_GLSL_PARS, WORLD_SHADER_UNIFORMS, attachCloudShadows } from '@/three/materials';
+import { CLOUD_SHADOW_GLSL_PARS, attachCloudShadows } from '@/three/materials';
+import {
+  WEATHER_RIPPLE_SPARKLE_GLSL,
+  WEATHER_SNOW_FIELD_GLSL,
+  attachCanopyWeatherShader,
+  attachStructureWeatherShader,
+  bindWeatherSurfaceUniforms,
+} from '@/three/weatherSurface';
 import { getLeafCardTexture, getPbrTextureSet, outdoorGradeY } from '@/three/pbrAssets';
 
 export interface WorldAtmosphere {
   root: THREE.Group;
-  update: (time: number, sky: SkyState, surface: PlanSurface) => void;
+  update: (time: number, sky: SkyState, surface: PlanSurface, weather?: CanonicalWeatherState | null) => void;
   dispose: () => void;
 }
 
@@ -297,16 +305,64 @@ function buildCountrysideTerrain(
   });
   if (hasGrassMap) {
     // Use photographed grass_ground purely as micro-luminance detail over our
-    // lush spring pasture vertex colors so the valley matches realGround.ts cleanly.
-    mat.customProgramCacheKey = () => 'ff-countryside-pasture-v1';
+    // lush spring pasture vertex colors AND couple seamlessly with ALL weather
+    // channels (wetness, puddles, ripples, snow drifts/normals, frost, ice glaze,
+    // drought sun-baking, and Gauntlet debug masks) so the farm plot NEVER looks
+    // like a rectangular weather island inside green valley hills!
+    mat.customProgramCacheKey = () => 'ff-countryside-pasture-v2';
     mat.onBeforeCompile = (shader) => {
-      shader.uniforms.uCloudTime = WORLD_SHADER_UNIFORMS.uCloudTime;
-      shader.uniforms.uCloudShadowStrength = WORLD_SHADER_UNIFORMS.uCloudShadowStrength;
+      bindWeatherSurfaceUniforms(shader);
       shader.vertexShader = shader.vertexShader
-        .replace('void main() {', 'varying vec2 vCloudXZ;\nvoid main() {')
-        .replace('#include <begin_vertex>', '#include <begin_vertex>\n  vec4 ffCWPos = modelMatrix * vec4(transformed, 1.0);\n  vCloudXZ = ffCWPos.xz;');
+        .replace(
+          'void main() {',
+          `uniform float uSnowCoverage;
+uniform float uSnowDepthM;
+uniform vec4 uExclusionRect;
+uniform float uHasExclusion;
+varying vec2 vCloudXZ;
+varying vec3 vWPosV;
+varying vec3 vWNormV;
+${WEATHER_SNOW_FIELD_GLSL}
+void main() {`,
+        )
+        .replace(
+          '#include <begin_vertex>',
+          `#include <begin_vertex>
+  vec4 ffCWPos0 = modelMatrix * vec4(transformed, 1.0);
+  float ffOutVV = ffOutsideExcl(ffCWPos0.xz, uExclusionRect, uHasExclusion);
+  transformed.y += ffSnowHeightAt(ffCWPos0.xz, uSnowCoverage, uSnowDepthM) * ffOutVV;
+  vec4 ffCWPos = modelMatrix * vec4(transformed, 1.0);
+  vCloudXZ = ffCWPos.xz;
+  vWPosV = ffCWPos.xyz;
+  vWNormV = normalize(mat3(modelMatrix) * objectNormal);`,
+        );
       shader.fragmentShader = shader.fragmentShader
-        .replace('void main() {', `${CLOUD_SHADOW_GLSL_PARS}\nvoid main() {`)
+        .replace(
+          'void main() {',
+          `uniform float uWorldTime;
+uniform float uWetness;
+uniform float uPuddleFill;
+uniform float uRainRate;
+uniform float uSnowCoverage;
+uniform float uSnowDepthM;
+uniform float uFrostRime;
+uniform float uDewSheen;
+uniform float uIceGlaze;
+uniform float uDroughtDust;
+uniform vec3 uSunDir;
+uniform vec3 uSunColor;
+uniform vec3 uSkyHorizonColor;
+uniform vec3 uSkyTopColor;
+uniform vec4 uExclusionRect;
+uniform float uHasExclusion;
+uniform int uWeatherDebugMode;
+varying vec3 vWPosV;
+varying vec3 vWNormV;
+${CLOUD_SHADOW_GLSL_PARS}
+${WEATHER_SNOW_FIELD_GLSL}
+${WEATHER_RIPPLE_SPARKLE_GLSL}
+void main() {`,
+        )
         .replace(
           '#include <map_fragment>',
           `#ifdef USE_MAP
@@ -317,9 +373,104 @@ function buildCountrysideTerrain(
 #endif`,
         )
         .replace(
+          '#include <color_fragment>',
+          `#include <color_fragment>
+  float ffOutV = ffOutsideExcl(vCloudXZ, uExclusionRect, uHasExclusion);
+  float ffUpV = clamp(vWNormV.y, 0.0, 1.0);
+  // Standing valley puddles ONLY form on near-flat valley floor depressions (strict slope mask -> ZERO milky hillside blotches!)
+  float ffPudNoiseV = ffWFbm3(vCloudXZ * 0.22 + vec2(4.1, -3.7));
+  float ffFlatMaskV = smoothstep(0.992, 0.9995, ffUpV);
+  float ffPuddleV = smoothstep(0.55, 0.63, ffPudNoiseV) * ffFlatMaskV * uPuddleFill * ffOutV;
+  float ffPuddleRimV = smoothstep(0.50, 0.56, ffPudNoiseV) * (1.0 - ffPuddleV) * ffFlatMaskV * uPuddleFill * ffOutV;
+  // Parched golden-ochre summer drought meadow matching Farm 4 heatwave cleanly
+  vec3 ffDryV = mix(diffuseColor.rgb * vec3(1.38, 1.08, 0.58) + vec3(0.05, 0.032, 0.008), vec3(0.46, 0.36, 0.18), 0.45);
+  diffuseColor.rgb = mix(diffuseColor.rgb, ffDryV, uDroughtDust * ffOutV * 0.78);
+  // Porous rain darkening + dark wet puddle rim + saturated clearcoat black-ice darkening (matches plot seamlessly!)
+  diffuseColor.rgb *= (1.0 - min(0.65, (0.36 * uWetness + 0.32 * ffPuddleV + 0.16 * ffPuddleRimV + 0.34 * uIceGlaze) * ffUpV * ffOutV));
+  // Crisp dawn hoarfrost & seamless single-source drifted snow blanket
+  float ffFrostMicroV = ffWNoise2(vCloudXZ * 7.5 + 3.1);
+  float ffFrostMaskV = smoothstep(0.42, 0.88, ffUpV) * (0.42 + 0.58 * ffFrostMicroV) * uFrostRime * ffOutV;
+  float ffSnowMaskV = ffSnowMaskAt(vCloudXZ, uSnowCoverage) * smoothstep(0.45, 0.84, ffUpV) * ffOutV;
+  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.84, 0.91, 0.97), ffFrostMaskV * 0.62);
+  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.89, 0.93, 0.98), ffSnowMaskV * 0.95);`,
+        )
+        .replace(
+          '#include <roughnessmap_fragment>',
+          `#include <roughnessmap_fragment>
+  roughnessFactor = clamp(roughnessFactor + uDroughtDust * 0.06 - (0.38 * uWetness + 0.08 * uDewSheen) * ffUpV * ffOutV, 0.14, 0.98);
+  roughnessFactor = mix(roughnessFactor, 0.045, ffPuddleV * 0.95);
+  roughnessFactor = mix(roughnessFactor, 0.045, uIceGlaze * ffUpV * ffOutV * 0.92);
+  roughnessFactor = mix(roughnessFactor, 0.82, ffSnowMaskV);`,
+        )
+        .replace(
+          '#include <normal_fragment_maps>',
+          `#include <normal_fragment_maps>
+  vec2 ffRipGradV = vec2(0.0);
+  if (ffPuddleV > 0.02) {
+    ffRipGradV = ffRainRippleGrad(vCloudXZ, uWorldTime, uRainRate);
+    vec3 ffPudWV = normalize(vec3(-ffRipGradV.x, 1.0, -ffRipGradV.y));
+    vec3 ffPudVV = normalize((viewMatrix * vec4(ffPudWV, 0.0)).xyz);
+    normal = normalize(mix(normal, ffPudVV, ffPuddleV * 0.90));
+  }
+  vec3 ffSnowWV = vec3(0.0, 1.0, 0.0);
+  if (ffSnowMaskV > 0.02) {
+    ffSnowWV = ffSnowNormalAt(vCloudXZ, uSnowCoverage, uSnowDepthM);
+    vec3 ffSnowVV = normalize((viewMatrix * vec4(ffSnowWV, 0.0)).xyz);
+    normal = normalize(mix(normal, ffSnowVV, ffSnowMaskV * 0.92));
+  }`,
+        )
+        .replace(
           '#include <lights_fragment_end>',
           `#include <lights_fragment_end>
-  reflectedLight.directDiffuse *= ffCloudFactor(vCloudXZ);`,
+  float ffCloudV = ffCloudFactor(vCloudXZ);
+  reflectedLight.directDiffuse *= ffCloudV;
+  reflectedLight.directSpecular *= ffCloudV;
+  vec3 ffViewV = normalize(cameraPosition - vWPosV);
+  // Pure Fresnel sky-mirror reflection in flat valley puddles + crisp micro-facet ice glaze (ZERO milky flat wash!)
+  if (ffPuddleV > 0.02 && ffSnowMaskV < 0.5) {
+    vec3 ffReflNV = normalize(vec3(-ffRipGradV.x * 1.9, 1.0, -ffRipGradV.y * 1.9));
+    float ffNdotVV = clamp(dot(ffReflNV, ffViewV), 0.0, 1.0);
+    float ffFresV = 0.04 + 0.96 * pow(1.0 - ffNdotVV, 3.6);
+    vec3 ffSkyReflV = mix(uSkyHorizonColor, uSkyTopColor, clamp(ffNdotVV * 0.78, 0.0, 1.0));
+    float ffRipGlintV = length(ffRipGradV) * 3.8;
+    reflectedLight.indirectDiffuse *= (1.0 - ffPuddleV * 0.40);
+    reflectedLight.indirectSpecular += ffSkyReflV * (ffFresV * 1.05 + ffRipGlintV) * ffPuddleV * (1.0 - ffSnowMaskV);
+  }
+  float ffIceMaskV = uIceGlaze * ffUpV * ffOutV;
+  if (ffIceMaskV > 0.02 && ffSnowMaskV < 0.5) {
+    float ffIceM1V = ffWNoise2(vCloudXZ * 3.8 + vec2(1.4, -2.7));
+    float ffIceM2V = ffWNoise2(vCloudXZ * 11.5 - vec2(4.2, 3.1));
+    vec3 ffIceNV = normalize(vec3((ffIceM1V - 0.5) * 0.24 + (ffIceM2V - 0.5) * 0.14, 1.0, (ffIceM2V - 0.5) * 0.24));
+    float ffNdotVIV = clamp(dot(ffIceNV, ffViewV), 0.0, 1.0);
+    float ffFresIV = 0.03 + 0.97 * pow(1.0 - ffNdotVIV, 4.4);
+    vec3 ffHalfIV = normalize(normalize(uSunDir) + ffViewV);
+    float ffSpecGlintV = pow(clamp(dot(ffIceNV, ffHalfIV), 0.0, 1.0), 84.0);
+    float ffIceSheetV = smoothstep(0.28, 0.78, ffIceM1V);
+    vec3 ffSkyIceV = mix(uSkyHorizonColor, uSkyTopColor, 0.50) * vec3(0.88, 0.96, 1.10);
+    reflectedLight.indirectSpecular += ffSkyIceV * ffFresIV * (0.35 + 0.95 * ffIceSheetV) * ffIceMaskV + uSunColor * ffSpecGlintV * 1.55 * ffIceMaskV;
+  }
+  if (ffSnowMaskV > 0.15) {
+    float ffSpkV = ffSnowSparkle(vWPosV, ffSnowWV, ffViewV, normalize(uSunDir));
+    reflectedLight.directSpecular += uSunColor * ffSpkV * ffSnowMaskV * 0.85;
+  }`,
+        )
+        .replace(
+          '#include <dithering_fragment>',
+          `#include <dithering_fragment>
+  if (uWeatherDebugMode == 1) {
+    gl_FragColor = vec4(uWetness * ffOutV, ffPuddleV, 0.0, 1.0);
+  } else if (uWeatherDebugMode == 2) {
+    vec3 ffRipVisV = vec3(0.5 + ffRipGradV.x * 4.0, 0.5 + ffRipGradV.y * 4.0, 1.0);
+    gl_FragColor = vec4(mix(vec3(0.08), ffRipVisV, clamp(ffPuddleV * 1.4, 0.0, 1.0)), 1.0);
+  } else if (uWeatherDebugMode == 3) {
+    gl_FragColor = vec4(vec3(ffSnowMaskV), 1.0);
+  } else if (uWeatherDebugMode == 4) {
+    gl_FragColor = vec4(mix(vec3(0.1), ffSnowWV * 0.5 + 0.5, ffSnowMaskV), 1.0);
+  } else if (uWeatherDebugMode == 5) {
+    gl_FragColor = vec4(vec3(0.2, 0.78, 1.0) * ffFrostMaskV, 1.0);
+  } else if (uWeatherDebugMode == 6) {
+    gl_FragColor = vec4(vec3(ffCloudV), 1.0);
+  }`,
         );
     };
   } else {
@@ -675,16 +826,20 @@ function buildCountrysideTrees(
   });
 
   const crownGeo = buildTreeCrownGeometry(hasLeafCard);
-  const crownMat = new THREE.MeshStandardMaterial({
-    color: '#ffffff',
-    map: leafTex,
-    alphaTest: hasLeafCard ? 0.42 : 0,
-    vertexColors: true,
-    roughness: 0.82,
-    metalness: 0,
-    side: hasLeafCard ? THREE.DoubleSide : THREE.FrontSide,
-    envMapIntensity: 0.28,
-  });
+  const crownMat = attachCanopyWeatherShader(
+    new THREE.MeshStandardMaterial({
+      color: '#ffffff',
+      map: leafTex,
+      alphaTest: hasLeafCard ? 0.42 : 0,
+      vertexColors: true,
+      roughness: 0.82,
+      metalness: 0,
+      side: hasLeafCard ? THREE.DoubleSide : THREE.FrontSide,
+      envMapIntensity: 0.28,
+    }),
+    { cacheId: 'valley-crown', windFlutter: false },
+  );
+  attachStructureWeatherShader(trunkMat, { porosity: 0.88, snowCapScale: 0.65, cacheId: 'valley-trunk' });
 
   disposables.geos.push(trunkGeo, crownGeo);
   disposables.mats.push(trunkMat, crownMat);
@@ -1212,11 +1367,23 @@ export function buildAtmosphere(
 
   scene.add(root);
 
-  function update(time: number, sky: SkyState, currentSurface: PlanSurface): void {
+  function update(time: number, sky: SkyState, currentSurface: PlanSurface, weather?: CanonicalWeatherState | null): void {
     const isSealed = SEALED_SURFACES.has(currentSurface);
     const sunY = sky.sunDirection.y;
     // Smooth dusk/night factor: 0 in full day, ramps through golden hour -> 1 at night
     const nightWeight = isSealed ? 0 : Math.max(0, Math.min(1, (0.18 - sunY) / 0.22));
+
+    // Gate outdoor fireflies/pollen off in cold (<10°C), frost, snow, rain, dense fog, or strong wind!
+    const outdoorParticlesSuppressed =
+      !isSealed &&
+      weather != null &&
+      (weather.tempC < 10 ||
+        weather.precipIntensity01 > 0.05 ||
+        weather.snowCoverage01 > 0.05 ||
+        weather.frostRime01 > 0.10 ||
+        weather.fogDensity01 > 0.30 ||
+        weather.windSpeedKmh > 28);
+    particles.points.visible = !outdoorParticlesSuppressed;
 
     particles.mat.uniforms.uTime!.value = time;
     particles.mat.uniforms.uNightWeight!.value = nightWeight;

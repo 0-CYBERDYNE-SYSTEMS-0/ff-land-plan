@@ -102,7 +102,7 @@ const cirrusFragmentShader = /* glsl */ `
 
   void main() {
     vec3 dir = normalize(vWorldPos);
-    float horizonFade = smoothstep(0.03, 0.25, dir.y);
+    float horizonFade = smoothstep(0.012, 0.12, dir.y);
     if (horizonFade <= 0.001) discard;
 
     float cov = clamp(uCloudCover, 0.0, 1.0);
@@ -164,7 +164,7 @@ const altostratusFragmentShader = /* glsl */ `
 
   void main() {
     vec3 dir = normalize(vWorldPos);
-    float horizonFade = smoothstep(0.02, 0.23, dir.y);
+    float horizonFade = smoothstep(0.010, 0.11, dir.y);
     if (horizonFade <= 0.001) discard;
 
     float cov = clamp(uCloudCover, 0.0, 1.0);
@@ -253,19 +253,19 @@ const cumulusFragmentShader = /* glsl */ `
 
   void main() {
     vec3 dir = normalize(vWorldPos);
-    float horizonFade = smoothstep(0.015, 0.22, dir.y);
+    float horizonFade = smoothstep(0.008, 0.10, dir.y);
     if (horizonFade <= 0.001) discard;
 
     float cov = clamp(uCloudCover, 0.0, 1.0);
     if (cov <= 0.005) discard;
 
-    float detailFade = smoothstep(0.02, 0.26, dir.y);
-    float domeProj = 1.0 / (dir.y + 0.24);
-    vec2 p = dir.xz * domeProj * 1.48 + uOffset + uSharedOffset;
+    float detailFade = smoothstep(0.015, 0.20, dir.y);
+    float domeProj = 1.0 / (dir.y + 0.22);
+    vec2 p = dir.xz * domeProj * 1.38 + uOffset + uSharedOffset;
 
     float n0 = cumulusField(p, detailFade);
     float density = shapeDensity(n0, cov);
-    float alpha = density * horizonFade * mix(0.68, 0.94, cov) * smoothstep(0.0, 0.08, cov);
+    float alpha = density * horizonFade * mix(0.76, 0.96, cov) * smoothstep(0.0, 0.08, cov);
     if (alpha <= 0.003) discard;
 
     vec3 sunDir = normalize(uSunDir);
@@ -301,7 +301,7 @@ const cumulusFragmentShader = /* glsl */ `
     vec3 baseGolden = mix(baseDay, vec3(0.46, 0.38, 0.50), warmth * 0.72);
     vec3 baseCol = mix(baseGolden, vec3(0.40, 0.48, 0.58) * max(tintLum, 0.24), overcast * 0.55);
     // Deep brooding slate-indigo storm bases in cumulonimbus
-    baseCol = mix(baseCol, vec3(0.14, 0.18, 0.24) * max(tintLum, 0.25), uConvective * 0.78);
+    baseCol = mix(baseCol, vec3(0.08, 0.11, 0.16) * max(tintLum, 0.22), uConvective * 0.86);
     baseCol = mix(baseCol, uTint * vec3(0.42, 0.48, 0.62), nightF * 0.85);
 
     vec3 col = mix(baseCol, topCol, smoothstep(0.08, 0.92, litFactor));
