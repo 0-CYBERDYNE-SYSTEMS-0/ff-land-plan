@@ -432,6 +432,19 @@ export interface EnvironmentAssetInstance {
   mount: EnvironmentAssetMount;
 }
 
+export interface EnvironmentParentAnchor {
+  /** Asset slug of the structure on the parent plan (e.g. 'greenhouse', 'polytunnel', 'shed'). */
+  slug: string;
+  /** Top-left footprint corner on the parent plan, in metres. */
+  xM: number;
+  yM: number;
+  /** Exterior structure footprint dimensions on the parent plan, in metres. */
+  widthM: number;
+  heightM: number;
+  /** Deterministic contiguous-region identifier (`${slug}@${minCx},${minCz}`). */
+  regionKey: string;
+}
+
 export interface Environment {
   id: string;
   farmId: number;
@@ -447,6 +460,10 @@ export interface Environment {
   layout?: EnvironmentLayout;
   instances?: EnvironmentAssetInstance[];
   setpoints?: { heatC?: number; coolC?: number; rhMaxPct?: number; co2Ppm?: number; photoperiodH?: number };
+  /** Optional parent world when this environment is entered through a structure portal. */
+  parentEnvironmentId?: string;
+  /** Proportionate footprint & anchor inside the parent environment's plan. */
+  parentAnchor?: EnvironmentParentAnchor;
 }
 
 export type EnvironmentSnapshot = Omit<Environment, 'plan'>;
@@ -461,6 +478,8 @@ export interface CreateEnvironmentInput {
   usableHeightM?: number;
   cellM?: number;
   layout?: EnvironmentLayout;
+  parentEnvironmentId?: string;
+  parentAnchor?: EnvironmentParentAnchor;
 }
 
 export interface SitePlan {
