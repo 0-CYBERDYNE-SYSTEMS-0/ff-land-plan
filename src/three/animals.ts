@@ -36,6 +36,7 @@ import {
 } from '@/three/realAnimals';
 
 export interface AnimalSystem {
+  rand: () => number;
   creatures: Creature[];
   /** Running animation clock in seconds. */
   t: number;
@@ -153,8 +154,8 @@ function spawn(
 // ---------------------------------------------------------------------------
 
 export function buildAnimals(plan: PlanState, scene: THREE.Scene): AnimalSystem {
-  const system: AnimalSystem = { creatures: [], t: 0 };
-  const rand = rng(20260824); // deterministic spawns
+  const rand = rng(20260824); // deterministic spawns and wandering
+  const system: AnimalSystem = { creatures: [], t: 0, rand };
   const offsetX = -(plan.widthM / 2);
   const offsetZ = -(plan.heightM / 2);
   const isOutdoor = (plan.surface ?? 'outdoor') === 'outdoor';
@@ -264,11 +265,11 @@ export function updateAnimals(system: AnimalSystem, dt: number): void {
     c.wanderTimer -= dt;
     if (c.wanderTimer <= 0) {
       c.wanderTarget.set(
-        c.anchor.x + (Math.random() - 0.5) * 0.8,
+        c.anchor.x + (system.rand() - 0.5) * 0.8,
         c.obj.position.y,
-        c.anchor.z + (Math.random() - 0.5) * 0.8,
+        c.anchor.z + (system.rand() - 0.5) * 0.8,
       );
-      c.wanderTimer = 2 + Math.random() * 3;
+      c.wanderTimer = 2 + system.rand() * 3;
       const dx = c.wanderTarget.x - c.obj.position.x;
       const dz = c.wanderTarget.z - c.obj.position.z;
       if (dx * dx + dz * dz > 1e-6) c.obj.rotation.y = Math.atan2(dx, dz);

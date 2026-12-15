@@ -36,6 +36,10 @@ import type {
   SimEvent,
   SimState,
 } from './types';
+import {
+  hailDamageFrac, hasWindSupport, nextSnowpackDepthM, snowInsulatedMinTempC,
+  vpdMeanKPa, windEtMultiplier, windLodgingStress,
+} from './weatherBiology';
 import { assimilateObservations, canonicalizeObservations } from './observations';
 import {
   bucketCapacityMm,
@@ -80,6 +84,7 @@ import {
   mineralizationKgHa,
   nitrogenNeedKgHa,
   nitrogenStress,
+  type PestDayInput,
   stepPestPressure,
   soilborneGrowthFactor,
   uptakeDemandKgHa,
@@ -851,6 +856,7 @@ function sameCell(a: CellState, b: CellState): boolean {
       a.plantedAtDay === b.plantedAtDay &&
       a.moistureFrac === b.moistureFrac &&
       a.nitrogenKgHa === b.nitrogenKgHa &&
+      a.canopyDamageFrac === b.canopyDamageFrac &&
       a.gddAccumC === b.gddAccumC &&
       a.biomassFrac === b.biomassFrac &&
       a.dryMatterGPerM2 === b.dryMatterGPerM2 &&
@@ -1118,7 +1124,8 @@ export function stepDay(
               : (crop?.yieldKgPerPlant ?? 0) *
                 plantsPerCell(c.cropId, cellKey) *
                 (1 - 0.5 * seasonMean) *
-                (1 - 0.3 * (c.peakPestPressure ?? c.pestPressure));
+                (1 - 0.3 * (c.peakPestPressure ?? c.pestPressure)) *
+                (1 - 0.8 * (c.canopyDamageFrac ?? 0));
             ownCells();
             cells[cellKey] = { ...c, harvested: true };
             events.push({
@@ -1357,7 +1364,15 @@ export function stepDay(
   const climateResult = climateInputsFor(
     config, state, env, crops, archetype, surface, cells, environmentV2RootSteps?.steps,
   );
-  const env2 = climateResult.env;
+  const sheltered = surface !== 'outdoor' || archetypes[archetype].kind !== 'open';
+  const snowpackDepthM = sheltered ? 0 : nextSnowpackDepthM(state.snowpackDepthM ?? 0, env);
+  // Keep the frozen dry-matter models' FAO-56 inputs and production equations intact.
+  const weather = climateResult.env;
+  const wind = weather.windSpeedMaxKmh;
+  const etFactor = isDryMatter ? 1 : windEtMultiplier(wind, weather.provenance.etoMm, sheltered);
+  const env2 = etFactor === 1 ? weather : { ...weather, etoMm: weather.etoMm * etFactor };
+  const rhMeanPct = isDryMatter ? undefined : env2.climate?.rhPct ?? env2.rhMeanPct;
+  const vpd = archetypes[archetype].kind === 'sealed' ? undefined : vpdMeanKPa(env2.tMinC, env2.tMaxC, rhMeanPct);
   // The drought preset includes a +2 °C scenario delta. Without a guard, that
   // extra warmth can accelerate crops past their harvest threshold before the
   // rainfall deficit becomes limiting. Keep drought growth's thermal pace no
@@ -1379,7 +1394,9 @@ export function stepDay(
   const hasIrrigationToday = irrigationByCell.size > 0;
   const hasAssetPhysics = Boolean(config.assetPhysics);
   const defaultMinKgHa = mineralizationKgHa(floorOmRef, tMeanC);
-  const pestEnvScratch = {
+  const pestEnvScratch: PestDayInput = {
+    rhMeanPct,
+    leafWetHours: isDryMatter ? undefined : env2.climate?.leafWetHours,
     tMeanC,
     tMinShelteredC: env2.tMinC,
     precipMm: env2.precipMm,
@@ -1501,6 +1518,7 @@ export function stepDay(
         : waterStressFromMoisture(moistureFrac);
     }
 
+    let canopyDamageFrac = prev.canopyDamageFrac ?? 0;
     let gddAccumC = prev.gddAccumC;
     let biomassFrac = prev.biomassFrac;
     let dryMatterGPerM2 = prev.dryMatterGPerM2;
@@ -1591,19 +1609,46 @@ export function stepDay(
     if (growing && crop) {
       // env2 already carries the sheltered temps (idempotent with
       // shelteredTemps: raw handling reads env.raw, preserved by the spread).
-      const th = thermalStress(crop, env2.tMinC, env2.tMaxC);
+      const crownMinC = snowInsulatedMinTempC(env2.tMinC, snowpackDepthM, crop, sheltered);
+      const th = thermalStress(crop, crownMinC, env2.tMaxC);
       heat = th.heat;
       cold = th.cold;
       frost = th.frost;
-      const v1FrostKill = !isDryMatter && frost && env2.tMinC <= -2 && crop.frostTolerance === 'tender';
+      const v1FrostKill = !isDryMatter && frost && crownMinC <= -2 && crop.frostTolerance === 'tender';
       diedFromFrost = (isEstablishedModel && cold >= DEAD_FROST_COLD) || v1FrostKill;
       if (cellDli !== undefined) {
         light = lightStressFromDli(crop, cellDli);
       }
+      let lodging = 0;
+      if (!isDryMatter && !prev.harvested && !diedFromFrost) {
+        if (vpd !== undefined && vpd > 2.4 && moistureFrac < 0.55 && !hydro.required && crop.category !== 'fungus') {
+          water = Math.min(1, water + Math.min(0.18, (vpd - 2.4) * 0.1) * Math.min(1, (0.55 - moistureFrac) / 0.25));
+        }
+        const damageFrac = Math.min(0.75 - canopyDamageFrac, hailDamageFrac(crop, env2.weatherCode, env2.precipMm, sheltered));
+        if (damageFrac > 0) {
+          canopyDamageFrac += damageFrac;
+          if (prev.biomassFrac < 1) gddAccumC *= 1 - Math.min(0.08, damageFrac * 0.25);
+          events.push({
+            dayIndex, date, kind: 'hail-damage', cell: key, ...eventTarget(key), cropId: prev.cropId,
+            message: `Hail damaged ${crop.name} at ${displayCell(key)}`,
+            data: { damageFrac, weatherCode: env2.weatherCode! },
+          });
+        }
+        if (!sheltered && wind !== undefined && wind >= 42 && prev.biomassFrac >= 0.45) {
+          const supported = hasWindSupport(config.basePlan.ground, displayCell(key));
+          lodging = windLodgingStress(crop, prev.biomassFrac, wind, supported, sheltered);
+          if (wind >= 65) canopyDamageFrac = Math.min(0.75, canopyDamageFrac + 0.06 * lodging);
+          if (lodging >= 0.25) events.push({
+            dayIndex, date, kind: 'wind-lodging', cell: key, ...eventTarget(key), cropId: prev.cropId,
+            message: `Wind lodged ${crop.name} at ${displayCell(key)}`,
+            data: { windSpeedMaxKmh: wind, stress: lodging },
+          });
+        }
+      }
       const nb = neighbors?.[key];
       const maxStress = Math.min(
         1,
-        Math.max(water, heat, cold, nitrogen, light ?? 0) + antagonistStressAdd(nb),
+        Math.max(water, heat, cold, nitrogen, light ?? 0, lodging) + antagonistStressAdd(nb),
       );
       if (isDryMatter && modelParameters?.thermal) {
         const dailyThermal = isEstablishedModel
@@ -1726,11 +1771,12 @@ export function stepDay(
         const soilborneFactor = carry
           ? soilborneGrowthFactor(crop.family, carry.inoculum, dayIndex - prev.plantedAtDay, prev.biomassFrac)
           : 1;
-        gddAccumC = r2(prev.gddAccumC + dailyGdd * soilborneFactor);
+        gddAccumC = r2(gddAccumC + dailyGdd * soilborneFactor);
         biomassFrac = r4(biomassFromGdd(gddAccumC, required));
         stage = stageForBiomass(biomassFrac);
         floweringFrac = r4(floweringForBiomass(biomassFrac));
       }
+      pestEnvScratch.cropFamily = crop.family;
       pestEnvScratch.moistureFrac = moistureFrac;
       pestEnvScratch.hostRatio = (nb?.sameCrop ?? 0) / NEIGHBOR_WINDOW;
       pestPressure = stepPestPressure(
@@ -1778,7 +1824,8 @@ export function stepDay(
           : (crop?.yieldKgPerPlant ?? 0) *
             plantsPerCell(prev.cropId, key) *
             (1 - 0.5 * seasonMeanStress) *
-            (1 - 0.3 * peakPestPressure);
+            (1 - 0.3 * peakPestPressure) *
+            (1 - 0.8 * canopyDamageFrac);
         events.push({
           dayIndex,
           date,
@@ -1809,6 +1856,7 @@ export function stepDay(
       stressDaysCount,
       stress: nextStress,
     };
+    if (canopyDamageFrac > 0) next.canopyDamageFrac = canopyDamageFrac;
     if (prev.target) next.target = prev.target;
     if (dead) next.dead = true;
     if (isDryMatter) {
@@ -1956,6 +2004,7 @@ export function stepDay(
     dayIndex: dayIndex + 1,
     surface,
     archetype,
+    ...(snowpackDepthM > 0 ? { snowpackDepthM } : {}),
     ...(climateResult.climate ? { climate: climateResult.climate } : {}),
     ...(config.assetPhysics ? { waterStoreL: waterStoreL ?? 0 } : {}),
     cells, // previous ref when nothing changed; owned copy otherwise

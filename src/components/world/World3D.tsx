@@ -94,6 +94,7 @@ import {
   type CanonicalWeatherState,
   type WeatherGauntletPresetId,
 } from '@/lib/weather/canonical';
+import { updateGreenhouseActuators, type GreenhouseActuationInput } from '@/three/shells/greenhouse';
 import { partitionEnclosureWeather } from '@/lib/weather/enclosure';
 import { createGrowthFX, type GrowthFX } from '@/three/growth-fx';
 import { createPerfHUD, type PerfHUD } from '@/three/perf';
@@ -1654,6 +1655,9 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
     ) as THREE.HemisphereLight | undefined;
 
     // Pre-allocated exclusion rect for enclosed shells (zero rAF allocations)
+    const greenhouseInput: GreenhouseActuationInput = {
+      tempC: 0, rhPct: 0, vpdKPa: undefined, windSpeedKmh: 0, precipIntensity01: 0, directSolarWm2: 0,
+    };
     const exclRect = { minX: 0, minZ: 0, maxX: 0, maxZ: 0 };
 
     // Main update function
@@ -1733,6 +1737,18 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
       }
 
       const partitioned = partitionEnclosureWeather(canonical, surface, archetypeRef.current);
+      let actuation;
+      if (shellRef.current?.archetype === 'greenhouse-glass') {
+        const climate = simRec && activePreset === 'live'
+          ? simRunRef.current?.simStateRef.current?.climate ?? runEnvRef.current?.climate : undefined;
+        greenhouseInput.tempC = climate ? (climate.tMinC + climate.tMaxC) / 2 : partitioned.interior.interiorTempC;
+        greenhouseInput.rhPct = climate?.rhPct ?? partitioned.interior.interiorRhPct;
+        greenhouseInput.vpdKPa = climate?.vpdKPa;
+        greenhouseInput.windSpeedKmh = canonical.windSpeedKmh;
+        greenhouseInput.precipIntensity01 = canonical.precipIntensity01;
+        greenhouseInput.directSolarWm2 = canonical.directSolarWm2;
+        actuation = updateGreenhouseActuators(shellRef.current, greenhouseInput, dt, weatherOverrides.freezeClock);
+      }
       const livePlan = editor.planRef.current;
       let activeExcl: { minX: number; minZ: number; maxX: number; maxZ: number } | null = null;
       if (livePlan && !partitioned.interior.precipAllowed) {
@@ -1769,6 +1785,9 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
 
         const wp = ensureWeatherProbe();
         const diag = weatherFX.getDiagnostics();
+        wp.setAttribute('data-vent-open', (actuation?.ventOpen01 ?? 0).toFixed(2));
+        wp.setAttribute('data-shade', (actuation?.shadeDeploy01 ?? 0).toFixed(2));
+        wp.setAttribute('data-misting', (actuation?.misting01 ?? 0).toFixed(2));
         wp.setAttribute('data-regime', canonical.regime);
         wp.setAttribute('data-source', canonical.source);
         wp.setAttribute('data-wet', canonical.surfaceWetness01.toFixed(2));
