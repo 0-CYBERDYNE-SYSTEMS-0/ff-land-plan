@@ -238,8 +238,11 @@ export interface RunEnsembleResult {
 /** Provenance chip for one environment value. */
 export type EnvSourceTag =
   | 'open-meteo-archive' // observed ERA5 daily value (Open-Meteo archive API)
+  | 'open-meteo-historical-forecast' // recent NWP bridge covering the 6-day ERA5 ingest lag
   | 'nasa-power' // daily temperature/precipitation from NASA POWER
-  | 'open-meteo-forecast' // reserved for forecast-backed days (not produced yet)
+  | 'open-meteo-forecast' // live 16-day forecast-backed days
+  | 'nws-observation' // NOAA NWS / METAR station ground truth
+  | 'pws-assimilated' // NWP bias-corrected with on-farm personal weather station observations
   | 'era5-normals' // synthesized from ERA5 climate normals (monthly means)
   | 'model-estimate' // v1 proxy formula (documented fallback, e.g. ETO proxy)
   | 'scenario-delta' // = raw source value + run scenario perturbation (see `raw`)
@@ -262,6 +265,14 @@ export interface DailyEnvironment {
   dliNaturalMol?: number;
   /** Total solar radiation in MJ/m²/day; never inferred from DLI. */
   solarRadiationMJm2Day?: number | null;
+  /** Optional rich daily meteorology for photoreal diurnal 3D weather & digital-twin fidelity. */
+  rhMeanPct?: number;
+  windSpeedMaxKmh?: number;
+  windDirDominantDeg?: number;
+  cloudCoverMeanPct?: number;
+  snowfallCm?: number;
+  snowDepthM?: number;
+  weatherCode?: number;
   /** max(0, (tMin + tMax)/2 − 10), °C·day — computed from EFFECTIVE temps so
    * climate scenarios actually move the GDD clock. */
   gddBase10C: number;

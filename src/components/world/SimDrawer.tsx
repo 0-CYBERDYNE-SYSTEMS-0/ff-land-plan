@@ -47,8 +47,11 @@ export const MOISTURE_BANDS: { maxFrac: number; color: string; label: string }[]
 /** Short provenance labels for environment source tags (chip pattern). */
 const TAG_LABEL: Record<EnvSourceTag, string> = {
   'open-meteo-archive': 'ERA5 archive',
+  'open-meteo-historical-forecast': 'NWP recent',
   'nasa-power': 'NASA POWER',
   'open-meteo-forecast': 'forecast',
+  'nws-observation': 'NWS METAR',
+  'pws-assimilated': 'PWS calibrated',
   'era5-normals': 'ERA5 normals',
   'model-estimate': 'estimate',
   'scenario-delta': 'scenario',
@@ -57,8 +60,11 @@ const TAG_LABEL: Record<EnvSourceTag, string> = {
 
 const TAG_TITLE: Record<EnvSourceTag, string> = {
   'open-meteo-archive': 'Observed ERA5 reanalysis value (Open-Meteo archive)',
+  'open-meteo-historical-forecast': 'Recent NWP bridge covering the 6-day ERA5 ingest lag',
   'nasa-power': 'NASA POWER daily temperature or precipitation input',
-  'open-meteo-forecast': 'Forecast-backed day',
+  'open-meteo-forecast': 'Live 16-day forecast-backed day (Open-Meteo)',
+  'nws-observation': 'NOAA National Weather Service nearby station observation',
+  'pws-assimilated': 'NWP weather bias-calibrated against on-farm weather station observations',
   'era5-normals': 'Synthesized from ERA5 climate normals (monthly means)',
   'model-estimate': 'Documented v1 proxy formula',
   'scenario-delta': 'Run scenario applied on top of the raw source',

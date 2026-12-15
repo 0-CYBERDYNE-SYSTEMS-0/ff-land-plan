@@ -6,6 +6,7 @@ import type { RunConfig, SimEvent, SimState } from './types';
 
 const METRICS = new Set<Observation['metric']>([
   'airTempC', 'rhPct', 'vpdKPa', 'co2Ppm', 'dliMol', 'soilMoistureFrac', 'soilTempC', 'yieldKg', 'stage',
+  'precipMm', 'windSpeedKmh', 'windDirDeg', 'leafWetness01', 'snowDepthCm',
 ]);
 const SOURCES = new Set<Observation['source']>(['manual', 'csv', 'sensor', 'lab', 'photo']);
 

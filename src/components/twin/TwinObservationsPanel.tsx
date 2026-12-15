@@ -33,13 +33,19 @@ const CANONICAL_UNIT: Record<ObservationMetric, string> = {
   soilTempC: '°C',
   yieldKg: 'kg',
   stage: 'fraction',
+  precipMm: 'mm',
+  windSpeedKmh: 'km/h',
+  windDirDeg: '°',
+  leafWetness01: 'fraction',
+  snowDepthCm: 'cm',
 };
 
 function metricRangeError(metric: ObservationMetric, value: number): string | null {
   if (!Number.isFinite(value)) return 'Enter a finite number.';
-  if ((metric === 'soilMoistureFrac' || metric === 'stage') && (value < 0 || value > 1)) return 'Use a fraction from 0 to 1.';
+  if ((metric === 'soilMoistureFrac' || metric === 'stage' || metric === 'leafWetness01') && (value < 0 || value > 1)) return 'Use a fraction from 0 to 1.';
   if (metric === 'rhPct' && (value < 0 || value > 100)) return 'Relative humidity must be from 0 to 100%.';
-  if ((metric === 'vpdKPa' || metric === 'dliMol' || metric === 'yieldKg') && value < 0) return 'Enter a value of 0 or more.';
+  if (metric === 'windDirDeg' && (value < 0 || value > 360)) return 'Wind direction must be from 0 to 360°.';
+  if ((metric === 'vpdKPa' || metric === 'dliMol' || metric === 'yieldKg' || metric === 'precipMm' || metric === 'windSpeedKmh' || metric === 'snowDepthCm') && value < 0) return 'Enter a value of 0 or more.';
   return null;
 }
 

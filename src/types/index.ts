@@ -32,18 +32,64 @@ export interface WeatherCurrent {
   soilMoisture: number;
   weatherCode: number;
   weatherDesc: string;
+  // Extended meteorological & agrometeorological fields (optional for backward compatibility)
+  windDirDeg?: number;
+  windGustsKmh?: number;
+  dewPointC?: number;
+  vpdKPa?: number;
+  wetBulbC?: number;
+  pressureHpa?: number;
+  visibilityM?: number;
+  isDay?: boolean;
+  cloudCoverLow?: number;
+  cloudCoverMid?: number;
+  cloudCoverHigh?: number;
+  rainMm?: number;
+  showersMm?: number;
+  snowfallCm?: number;
+  snowDepthM?: number;
+  freezingLevelM?: number;
+  capeJkg?: number;
+  precipProbPct?: number;
+  shortwaveWm2?: number;
+  directNormalWm2?: number;
+  diffuseWm2?: number;
+  et0Mm?: number;
+  soilTemp6cmC?: number;
+  soilTemp18cmC?: number;
+  soilMoisture3to9Pct?: number;
+  soilMoisture9to27Pct?: number;
+  provider?: string;
+}
+
+export interface WeatherNowcastPoint {
+  time: string;
+  precipMm: number;
+  rainMm: number;
+  snowfallCm: number;
+  weatherCode: number;
+  windSpeedKmh: number;
+  windGustsKmh?: number;
+  visibilityM?: number;
+  shortwaveWm2?: number;
 }
 
 export interface Weather {
   current: WeatherCurrent;
   cached: boolean;
   timestamp: string;
+  nowcast15m?: WeatherNowcastPoint[];
+  provider?: string;
 }
 
 export interface WeatherHistoryPoint {
   tempC: number;
   humidity: number;
   soilMoisture: number;
+  time?: string;
+  precipMm?: number;
+  windSpeedKmh?: number;
+  vpdKPa?: number;
 }
 
 export interface ForecastDay {
@@ -52,10 +98,20 @@ export interface ForecastDay {
   minTempC: number;
   precipMm: number;
   weatherCode: number;
+  precipProbMaxPct?: number;
+  windSpeedMaxKmh?: number;
+  windGustsMaxKmh?: number;
+  windDirDominantDeg?: number;
+  shortwaveMJm2?: number;
+  et0Mm?: number;
+  snowfallCm?: number;
+  uvIndexMax?: number;
+  sunrise?: string;
+  sunset?: string;
 }
 
 export type AlertSeverity = 'critical' | 'warning' | 'info';
-export type AlertType = 'frost' | 'heat' | 'drought' | 'flood' | 'pest' | 'nutrient';
+export type AlertType = 'frost' | 'heat' | 'drought' | 'flood' | 'pest' | 'nutrient' | 'wind' | 'storm' | 'hail';
 
 export interface Alert {
   id: number;
@@ -90,7 +146,8 @@ export interface SensorReading {
 
 export type ObservationMetric =
   | 'airTempC' | 'rhPct' | 'vpdKPa' | 'co2Ppm' | 'dliMol'
-  | 'soilMoistureFrac' | 'soilTempC' | 'yieldKg' | 'stage';
+  | 'soilMoistureFrac' | 'soilTempC' | 'yieldKg' | 'stage'
+  | 'precipMm' | 'windSpeedKmh' | 'windDirDeg' | 'leafWetness01' | 'snowDepthCm';
 
 export interface Observation {
   id: string;

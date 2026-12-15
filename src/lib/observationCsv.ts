@@ -35,6 +35,11 @@ const METRIC_LABELS: Record<ObservationMetric, string> = {
   soilTempC: 'Soil temperature',
   yieldKg: 'Yield',
   stage: 'Stage / biomass fraction',
+  precipMm: 'Precipitation',
+  windSpeedKmh: 'Wind speed',
+  windDirDeg: 'Wind direction',
+  leafWetness01: 'Leaf wetness',
+  snowDepthCm: 'Snow depth',
 };
 
 export const OBSERVATION_METRICS = Object.keys(METRIC_LABELS) as ObservationMetric[];
@@ -52,8 +57,13 @@ export function observationUnits(metric: ObservationMetric): string[] {
     case 'co2Ppm': return ['ppm'];
     case 'dliMol': return ['mol/m²/day'];
     case 'soilMoistureFrac':
-    case 'stage': return ['fraction', '%'];
+    case 'stage':
+    case 'leafWetness01': return ['fraction', '%'];
     case 'yieldKg': return ['kg', 'g', 'tonne', 'lb', 'oz'];
+    case 'precipMm': return ['mm', 'in'];
+    case 'windSpeedKmh': return ['km/h', 'mph', 'm/s'];
+    case 'windDirDeg': return ['°'];
+    case 'snowDepthCm': return ['cm', 'in', 'm'];
   }
 }
 
@@ -290,6 +300,7 @@ function normalizeValue(value: number, metric: ObservationMetric, unit: string):
       break;
     case 'soilMoistureFrac':
     case 'stage':
+    case 'leafWetness01':
       normalized = unit === '%' ? value / 100 : value;
       if (normalized < 0 || normalized > 1) return null;
       canonicalUnit = 'fraction';
@@ -306,11 +317,30 @@ function normalizeValue(value: number, metric: ObservationMetric, unit: string):
               : value;
       canonicalUnit = 'kg';
       break;
+    case 'precipMm':
+      normalized = unit === 'in' ? value * 25.4 : value;
+      canonicalUnit = 'mm';
+      break;
+    case 'windSpeedKmh':
+      normalized = unit === 'mph' ? value * 1.609344 : unit === 'm/s' ? value * 3.6 : value;
+      canonicalUnit = 'km/h';
+      break;
+    case 'windDirDeg':
+      normalized = ((value % 360) + 360) % 360;
+      canonicalUnit = '°';
+      break;
+    case 'snowDepthCm':
+      normalized = unit === 'in' ? value * 2.54 : unit === 'm' ? value * 100 : value;
+      canonicalUnit = 'cm';
+      break;
   }
   if ((metric === 'rhPct' && (normalized < 0 || normalized > 100))
     || (metric === 'vpdKPa' && normalized < 0)
     || (metric === 'dliMol' && normalized < 0)
-    || (metric === 'yieldKg' && normalized < 0)) return null;
+    || (metric === 'yieldKg' && normalized < 0)
+    || (metric === 'precipMm' && normalized < 0)
+    || (metric === 'windSpeedKmh' && normalized < 0)
+    || (metric === 'snowDepthCm' && normalized < 0)) return null;
   return { value: normalized, unit: canonicalUnit };
 }
 
