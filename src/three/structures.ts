@@ -42,11 +42,10 @@ import type { Environment, PlanState } from '@/types';
 import { parseKey } from '@/lib/plan';
 import { assetBySlug } from '@/data/assets';
 import { entries as structureEntries } from '@/creative/structures/registry';
-import { makeGrowLightTierMount, makeGrowBench, makeHydroChannel, makePlantRack } from '@/creative/structures/equipment';
-import { makeHydroRaftAsset } from '@/creative/structures/envEquipment';
 import { optimizeVoxelGeometry } from '@/three/voxelOptimize';
 import { materialRoleForSlug, upgradeVoxelMaterial, type VoxelMaterialRole } from '@/three/materials';
 import { outdoorGradeY } from '@/three/pbrAssets';
+import { isRealEquipmentSlug, makeRealEquipment } from '@/three/realEquipment';
 import {
   getLinearStructureKit,
   getRealStructureParts,
@@ -198,6 +197,7 @@ interface InstancedTemplatePart {
 }
 
 interface Template {
+  cacheKey: string;
   obj: THREE.Object3D;
   /** Per-axis bbox size of the un-scaled template, in metres. */
   size: THREE.Vector3;
@@ -304,42 +304,64 @@ function getInstancedParts(tpl: Template, slug: string): InstancedTemplatePart[]
 
 const templateCache = new Map<string, Template>();
 
+/** Standalone photoreal utility props that also appear inside indoor environments. */
+const ENV_REAL_PROP_SLUGS = new Set(['crate-stack', 'water-tap', 'ibc-tote', 'signpost']);
+
 /**
  * Planner variants that bypass the registry's showcase makers. The registry
  * keeps the decorated showcase look (seedling trays, lettuce-filled
- * channels); planning renders fixtures clean so visible crops only ever
- * come from saved growing-level targets.
+ * channels); planning renders clean photoreal commercial CEA fixtures so
+ * visible crops only ever come from saved growing-level targets.
  */
 interface TemplateVariant {
   rackTiers?: number;
   rackLevelElevationsM?: number[];
   rackBayWidthM?: number;
   tierLightMount?: boolean;
+  channelLengthM?: number;
+}
+
+function buildRealPropTemplate(slug: string): THREE.Object3D | null {
+  const parts = getRealStructureParts(slug, 1, 1);
+  if (!parts || parts.length === 0) return null;
+  const inner = new THREE.Group();
+  inner.name = `real-prop:${slug}`;
+  for (const part of parts) {
+    const mesh = new THREE.Mesh(part.geometry, part.material);
+    mesh.castShadow = part.castShadow;
+    mesh.receiveShadow = part.receiveShadow;
+    inner.add(mesh);
+  }
+  // Lift outdoor subterranean footing skirt (-0.04 m) flush onto indoor floor y = 0.
+  const propBox = new THREE.Box3().setFromObject(inner);
+  if (propBox.min.y < 0) inner.position.y = -propBox.min.y;
+  const wrapper = new THREE.Group();
+  wrapper.name = `real-prop-root:${slug}`;
+  wrapper.add(inner);
+  return wrapper;
 }
 
 function getTemplate(entryId: string, variant?: TemplateVariant): Template | null {
   const cacheKey = variant
     ? `${entryId}|planned-tiers:${variant.rackTiers ?? ''}` +
       `|elev:${(variant.rackLevelElevationsM ?? []).map((value) => value.toFixed(2)).join(',')}` +
-      `|bay:${variant.rackBayWidthM?.toFixed(1) ?? ''}|tier-light:${variant.tierLightMount ? 1 : 0}`
+      `|bay:${variant.rackBayWidthM?.toFixed(1) ?? ''}|tier-light:${variant.tierLightMount ? 1 : 0}` +
+      `|ch:${variant.channelLengthM?.toFixed(1) ?? ''}`
     : entryId;
   const cached = templateCache.get(cacheKey);
   if (cached) return cached;
 
-  const entry = structureEntries.find((e) => e.id === entryId);
-  if (!entry) return null;
-
-  const obj = entryId === 'plant-rack' && variant?.rackTiers !== undefined
-    ? makePlantRack(variant.rackTiers, false, variant.rackLevelElevationsM, variant.rackBayWidthM)
-    : entryId === 'grow-light' && variant?.tierLightMount
-      ? makeGrowLightTierMount()
-      : entryId === 'hydro-channel'
-        ? makeHydroChannel(false)
-        : entryId === 'grow-bench'
-          ? makeGrowBench(false)
-          : entryId === 'hydro-raft'
-            ? makeHydroRaftAsset(false)
-            : entry.make();
+  let obj: THREE.Object3D | null = null;
+  if (isRealEquipmentSlug(entryId)) {
+    obj = makeRealEquipment(entryId, variant);
+  } else if (ENV_REAL_PROP_SLUGS.has(entryId)) {
+    obj = buildRealPropTemplate(entryId);
+  }
+  if (!obj) {
+    const entry = structureEntries.find((e) => e.id === entryId);
+    if (!entry) return null;
+    obj = entry.make();
+  }
   // Measure FIRST (object at identity), then re-centre: builders anchor voxels
   // at a corner (e.g. the polytunnel spans 0..+Z with tie-down pegs at −x), but
   // instances are placed at a region's centre, so the template's footprint
@@ -353,7 +375,7 @@ function getTemplate(entryId: string, variant?: TemplateVariant): Template | nul
   obj.position.x -= center.x;
   obj.position.z -= center.z;
   const sizeM = Math.max(size.x, size.z) || 1;
-  const tpl = { obj, size, sizeM };
+  const tpl: Template = { cacheKey, obj, size, sizeM };
   templateCache.set(cacheKey, tpl);
   return tpl;
 }
@@ -815,7 +837,12 @@ const ENV_MOUNT_DEFAULT_ELEVATION_M: Record<string, number> = {
 
 const envUpgradedMaterialCache = new WeakMap<THREE.Material, Map<VoxelMaterialRole, THREE.Material>>();
 
+function isPhotorealMaterial(mat: THREE.Material): boolean {
+  return Boolean((mat.userData as { photoreal?: boolean } | undefined)?.photoreal);
+}
+
 function getUpgradedEnvironmentMaterial(src: THREE.Material, role: VoxelMaterialRole): THREE.Material {
+  if (isPhotorealMaterial(src)) return src;
   let byRole = envUpgradedMaterialCache.get(src);
   if (!byRole) {
     byRole = new Map<VoxelMaterialRole, THREE.Material>();
@@ -828,11 +855,34 @@ function getUpgradedEnvironmentMaterial(src: THREE.Material, role: VoxelMaterial
   return upgraded;
 }
 
+function localMatrixRelativeTo(node: THREE.Object3D, ancestor: THREE.Object3D): THREE.Matrix4 {
+  const chain: THREE.Object3D[] = [];
+  let cur: THREE.Object3D | null = node;
+  while (cur && cur !== ancestor) {
+    cur.updateMatrix();
+    chain.push(cur);
+    cur = cur.parent;
+  }
+  const out = new THREE.Matrix4();
+  for (let i = chain.length - 1; i >= 0; i--) {
+    out.multiply(chain[i]!.matrix);
+  }
+  return out;
+}
+
 /** Render catalog-backed Environment.instances using their saved identities and mounts. */
 export function buildEnvironmentAssets(environment: Environment, plan: PlanState, scene: THREE.Scene): StructureGroup[] {
   const roots: THREE.Object3D[] = [];
+  const instancedRoots: THREE.Object3D[] = [];
   const offsetX = -(plan.widthM / 2);
   const offsetZ = -(plan.heightM / 2);
+
+  interface PlacedEnvItem {
+    root: THREE.Object3D;
+    slug: string;
+  }
+  const batchesByTemplate = new Map<string, PlacedEnvItem[]>();
+
   for (const instance of environment.instances ?? []) {
     const mapping = SLUG_MAP[instance.slug];
     if (!mapping) continue;
@@ -856,12 +906,14 @@ export function buildEnvironmentAssets(environment: Environment, plan: PlanState
         })
       : instance.slug === 'grow-light' && mount.kind === 'growing-level'
         ? getTemplate(mapping.entryId, { tierLightMount: true })
-        : getTemplate(mapping.entryId);
+        : instance.slug === 'hydro-channel' && instance.widthM > 2.5
+          ? getTemplate(mapping.entryId, { channelLengthM: instance.widthM })
+          : getTemplate(mapping.entryId);
     if (!template) continue;
     const root = template.obj.clone();
     root.name = `asset-instance:${instance.id}:${instance.slug}`;
-    // Upgrade creative Lambert/Basic materials to calibrated PBR sheen + HDR
-    // bloom via cached role map (keeps exact geometry vertex counts untouched).
+    // Preserve photoreal PBR/HDR materials untouched; upgrade legacy creative
+    // Lambert/Basic materials via cached role map.
     const role = materialRoleForSlug(instance.slug);
     root.traverse((child) => {
       const mesh = child as THREE.Mesh;
@@ -869,32 +921,44 @@ export function buildEnvironmentAssets(environment: Environment, plan: PlanState
       if (Array.isArray(mesh.material)) {
         mesh.material = mesh.material.map((m) => getUpgradedEnvironmentMaterial(m, role));
       } else if (mesh.material) {
-        mesh.material = getUpgradedEnvironmentMaterial(mesh.material, role);
-        mesh.castShadow = !mesh.material.transparent;
-        mesh.receiveShadow = !mesh.material.transparent;
+        if (!isPhotorealMaterial(mesh.material)) {
+          mesh.material = getUpgradedEnvironmentMaterial(mesh.material, role);
+          mesh.castShadow = !mesh.material.transparent;
+          mesh.receiveShadow = !mesh.material.transparent;
+        }
       }
     });
     // Footprint (x/z) stretches to the saved instance size. Y keeps physical
     // proportions: deck-bearing fixtures (plant racks, benches, hydro
     // channels and rafts) author their decks at absolute physical heights in
-    // 10 cm voxels — the plant rack at its saved GrowingSpaceLevel
-    // elevations — so decks land exactly on the saved levels whatever the
-    // instance footprint, and Y keeps the raw voxel→metre factor. Other
-    // equipment keeps its authored shape via the footprint fit so a mounted
-    // fan or HVAC box keeps its real proportions. Tier-mounted grow lights
-    // follow the length fit only: a suspended bar must never inflate into
-    // the tier above when its bay runs deep.
-    const scaleX = instance.widthM / Math.max(0.001, template.size.x);
-    const scaleZ = instance.depthM / Math.max(0.001, template.size.z);
-    const scaleY = instance.slug === 'plant-rack' || DECK_FIXTURE_SLUGS.has(instance.slug)
-      ? VOXEL_SIZE_M
-      : instance.slug === 'grow-light' && mount.kind === 'growing-level'
-        ? scaleX
-        : (scaleX + scaleZ) / 2;
+    // 10 cm units — the plant rack at its saved GrowingSpaceLevel elevations —
+    // so decks land exactly on the saved levels whatever the instance footprint,
+    // and Y keeps the raw 0.1 unit→metre factor. Other equipment keeps its
+    // authored shape via the footprint fit so a mounted fan or HVAC box keeps
+    // its real proportions. Tier-mounted grow lights follow the length fit
+    // only: a suspended bar must never inflate into the tier above when its
+    // bay runs deep. Standalone real utility props use uniform fit so tall
+    // slim items (signpost, water tap) never distort.
+    const rawScaleX = instance.widthM / Math.max(0.001, template.size.x);
+    const rawScaleZ = instance.depthM / Math.max(0.001, template.size.z);
+    let scaleX = rawScaleX;
+    let scaleZ = rawScaleZ;
+    let scaleY: number;
+    if (ENV_REAL_PROP_SLUGS.has(instance.slug)) {
+      const fit = Math.min(rawScaleX, rawScaleZ);
+      scaleX = fit;
+      scaleY = fit;
+      scaleZ = fit;
+    } else if (instance.slug === 'plant-rack' || DECK_FIXTURE_SLUGS.has(instance.slug)) {
+      scaleY = VOXEL_SIZE_M;
+    } else if (instance.slug === 'grow-light' && mount.kind === 'growing-level') {
+      scaleY = scaleX;
+    } else {
+      scaleY = (scaleX + scaleZ) / 2;
+    }
     root.scale.set(scaleX, scaleY, scaleZ);
     // Preserve getTemplate()'s horizontal re-centering offset so non-centered
-    // builders (hydro-channel, plant-rack, tier-mounted grow-light) stay
-    // aligned to their exact saved footprint instead of shifting +half-width.
+    // builders stay aligned to their exact saved footprint.
     const worldX = offsetX + instance.x + instance.widthM / 2 + template.obj.position.x * scaleX;
     const worldZ = offsetZ + instance.y + instance.depthM / 2 + template.obj.position.z * scaleZ;
     const mountY = level?.elevationM
@@ -902,10 +966,90 @@ export function buildEnvironmentAssets(environment: Environment, plan: PlanState
         ? mount.elevationM ?? ENV_MOUNT_DEFAULT_ELEVATION_M[instance.slug] ?? 0
         : mapping.yOffsetM ?? 0);
     root.position.set(worldX, mountY, worldZ);
-    scene.add(root);
+    root.updateMatrix();
     roots.push(root);
+
+    let list = batchesByTemplate.get(template.cacheKey);
+    if (!list) {
+      list = [];
+      batchesByTemplate.set(template.cacheKey, list);
+    }
+    list.push({ root, slug: instance.slug });
   }
-  return [{ roots }];
+
+  // Collapse repeated equipment templates into ONE GPU InstancedMesh per
+  // template material while keeping per-instance logical roots intact inside a
+  // hidden proxy container so geometry/Box3 inspection stays exact at 0 extra
+  // draw calls (collapses Farm 9's 1,300+ fixtures into ~25 draw calls!).
+  const proxyGroup = new THREE.Group();
+  proxyGroup.name = 'env-instance-proxies';
+  proxyGroup.visible = false;
+  const instMat = new THREE.Matrix4();
+  let batchIdx = 0;
+
+  for (const items of batchesByTemplate.values()) {
+    if (items.length === 1) {
+      scene.add(items[0]!.root);
+      continue;
+    }
+    const sampleRoot = items[0]!.root;
+    const parts: Array<{
+      geometry: THREE.BufferGeometry;
+      material: THREE.Material;
+      localMatrix: THREE.Matrix4;
+      castShadow: boolean;
+      receiveShadow: boolean;
+    }> = [];
+    sampleRoot.traverse((child) => {
+      const mesh = child as THREE.Mesh;
+      if (!(mesh as unknown as { isMesh?: boolean }).isMesh) return;
+      const mat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+      if (!mat || !mesh.geometry) return;
+      parts.push({
+        geometry: mesh.geometry,
+        material: mat,
+        localMatrix: localMatrixRelativeTo(mesh, sampleRoot),
+        castShadow: mesh.castShadow,
+        receiveShadow: mesh.receiveShadow,
+      });
+    });
+
+    if (parts.length === 0) {
+      for (const item of items) scene.add(item.root);
+      continue;
+    }
+
+    const holder = new THREE.Group();
+    holder.name = `env-inst:${items[0]!.slug}:${batchIdx++}`;
+    const allowShadow = items.length < 600;
+    for (const part of parts) {
+      const im = new THREE.InstancedMesh(part.geometry, part.material, items.length);
+      im.castShadow = part.castShadow && allowShadow;
+      im.receiveShadow = part.receiveShadow;
+      im.frustumCulled = false;
+      for (let i = 0; i < items.length; i++) {
+        instMat.multiplyMatrices(items[i]!.root.matrix, part.localMatrix);
+        im.setMatrixAt(i, instMat);
+      }
+      im.instanceMatrix.needsUpdate = true;
+      im.computeBoundingBox();
+      im.computeBoundingSphere();
+      holder.add(im);
+    }
+    scene.add(holder);
+    instancedRoots.push(holder);
+
+    for (const item of items) {
+      proxyGroup.add(item.root);
+    }
+  }
+
+  if (proxyGroup.children.length > 0) {
+    scene.add(proxyGroup);
+    instancedRoots.push(proxyGroup);
+  }
+
+  return instancedRoots.length > 0 ? [{ roots }, { roots: instancedRoots }] : [{ roots }];
 }
 
 export function updateStructures(batches: StructureGroup[], plan: PlanState, scene: THREE.Scene): StructureGroup[] {

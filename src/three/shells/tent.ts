@@ -21,6 +21,7 @@
  *   Controller 69 digital climate monitor with glowing LCD + probe cord.
  */
 import * as THREE from 'three';
+import { getPbrTextureSet } from '@/three/pbrAssets';
 import { getShellTextures } from '@/three/shellTextures';
 import {
   addBox,
@@ -39,6 +40,7 @@ export function makeArchTentShell(spec: ShellSpec): THREE.Group {
   const asm = createShellAssembly('arch:grow-tent', spec, H, 'south');
   const { root, frame, wallNorth, wallSouth, wallEast, wallWest, roof, widthM, depthM, halfW, halfD, scale } = asm;
   const tex = getShellTextures();
+  const fabricTex = getPbrTextureSet('fabric', 4, 4);
 
   // --- Calibrated PBR Materials ---------------------------------------------
   const steelMat = new THREE.MeshStandardMaterial({
@@ -71,14 +73,14 @@ export function makeArchTentShell(spec: ShellSpec): THREE.Group {
     side: THREE.DoubleSide,
   });
   const mylarInnerMat = new THREE.MeshStandardMaterial({
-    color: tex.mylar.map ? '#d4dce6' : '#c4ccd6',
+    color: tex.mylar.map ? '#e4ecf4' : '#d2dce6',
     map: tex.mylar.map,
     bumpMap: tex.mylar.bumpMap,
-    bumpScale: 0.012,
+    bumpScale: 0.018,
     roughnessMap: tex.mylar.roughnessMap,
-    metalness: 0.54,
+    metalness: 0.58,
     roughness: 0.42,
-    envMapIntensity: 0.52,
+    envMapIntensity: 0.85,
   });
   const pipingMat = new THREE.MeshStandardMaterial({
     color: '#2f855a',
@@ -121,36 +123,43 @@ export function makeArchTentShell(spec: ShellSpec): THREE.Group {
     envMapIntensity: 1.15,
   });
   const prefilterMat = new THREE.MeshStandardMaterial({
-    color: '#e5e8ec',
+    color: '#ebeef2',
+    normalMap: fabricTex.normalMap,
+    normalScale: new THREE.Vector2(0.35, 0.35),
+    roughnessMap: fabricTex.roughnessMap,
     roughness: 0.92,
     metalness: 0.02,
   });
   const fanHousingMat = new THREE.MeshStandardMaterial({
     color: '#1d2128',
-    roughness: 0.44,
-    metalness: 0.42,
-    envMapIntensity: 0.85,
+    roughness: 0.40,
+    metalness: 0.46,
+    envMapIntensity: 0.92,
   });
   const ductMat = new THREE.MeshStandardMaterial({
-    color: '#b8c1cc',
-    roughness: 0.42,
-    metalness: 0.68,
-    envMapIntensity: 0.58,
+    color: '#cdd6e0',
+    roughness: 0.30,
+    metalness: 0.82,
+    envMapIntensity: 0.95,
   });
   const ledFrameMat = new THREE.MeshStandardMaterial({
     color: '#22262e',
-    roughness: 0.46,
-    metalness: 0.65,
-    envMapIntensity: 0.55,
+    roughness: 0.42,
+    metalness: 0.68,
+    envMapIntensity: 0.68,
   });
   const driverMat = new THREE.MeshStandardMaterial({
-    color: '#7a828c',
-    roughness: 0.48,
-    metalness: 0.62,
-    envMapIntensity: 0.55,
+    color: '#8e97a3',
+    roughness: 0.38,
+    metalness: 0.72,
+    envMapIntensity: 0.78,
   });
   const ledGlowMat = new THREE.MeshBasicMaterial({
-    color: new THREE.Color(1.03, 1.00, 0.92),
+    color: new THREE.Color(1.42, 1.34, 1.18),
+    toneMapped: false,
+  });
+  const ledDeepRedMat = new THREE.MeshBasicMaterial({
+    color: new THREE.Color(1.36, 0.22, 0.18),
     toneMapped: false,
   });
   const cableMat = new THREE.MeshStandardMaterial({
@@ -392,15 +401,24 @@ export function makeArchTentShell(spec: ShellSpec): THREE.Group {
       addBox(frame, railW, railH, fixD, fx - fixW / 2, ledY, fz, ledFrameMat);
       addBox(frame, railW, railH, fixD, fx + fixW / 2, ledY, fz, ledFrameMat);
 
-      // Parallel thin LED light bars + HDR warm-white emissive diode underside strips
+      // Parallel thin LED light bars + bright HDR warm-white diode underside strips & 660 nm deep-red booster nodes
       for (let bi = 0; bi < barCount; bi++) {
         const bx = fx + ((bi + 0.5) / barCount - 0.5) * (fixW - 0.06);
-        addBox(frame, 0.024, 0.016, fixD - 0.02, bx, ledY - 0.002, fz, ledFrameMat);
-        // HDR bloom-triggering diode strip flush under each bar
-        addBox(frame, 0.018, 0.008, fixD - 0.04, bx, ledY - 0.012, fz, ledGlowMat, {
+        addBox(frame, 0.026, 0.016, fixD - 0.02, bx, ledY - 0.002, fz, ledFrameMat);
+        // Brushed aluminum top passive heatsink spine
+        addBox(frame, 0.012, 0.008, fixD - 0.03, bx, ledY + 0.009, fz, driverMat);
+        // HDR bloom-triggering full-spectrum warm-white diode strip flush under each bar
+        addBox(frame, 0.020, 0.010, fixD - 0.04, bx, ledY - 0.013, fz, ledGlowMat, {
           castShadow: false,
           receiveShadow: false,
         });
+        // Subtle 660 nm Osram deep-red photosynthesis accent diodes inset along each bar
+        for (const rOff of [-0.26, 0.26]) {
+          addBox(frame, 0.012, 0.005, 0.028, bx, ledY - 0.0165, fz + rOff * fixD, ledDeepRedMat, {
+            castShadow: false,
+            receiveShadow: false,
+          });
+        }
       }
 
       // Top MeanWell-style aluminum LED driver box

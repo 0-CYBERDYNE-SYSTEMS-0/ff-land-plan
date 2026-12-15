@@ -16,3 +16,6 @@ for commercial and non-commercial distribution.
 | `pbr/roof/` | `corrugated_iron_02` | CC0 | Corrugated metal roofing (shed, chicken coop) |
 | `pbr/stone/` | `dry_river_pebbles` | CC0 | Pond basin pebbles & stone pathways |
 | `pbr/bark/` | `bark_brown_01` | CC0 | Orchard fruit tree & countryside tree trunks |
+| `pbr/concrete/` | `concrete_floor_02` | CC0 | Greenhouse range, grow room, and vertical warehouse concrete floors |
+| `pbr/metal/` | `metal_plate_02` | CC0 | Industrial trays, hardware, wheelbarrows, and CEA steel frames |
+| `pbr/fabric/` | `hessian_230` | CC0 | Burlap seed bags and woven canvas micro-texture |

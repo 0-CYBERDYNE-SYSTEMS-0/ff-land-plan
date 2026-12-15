@@ -510,9 +510,9 @@ function resolveWorldFraming(
     : surface === 'outdoor'
       ? fitCameraToBounds(bounds, aspect, {
           azimuth: Math.PI / 4.2,
-          polar: Math.PI / 2.82,
+          polar: Math.PI / 2.40,
           margin: 0.90,
-          targetYRatio: 0.30,
+          targetYRatio: 0.40,
         })
       : fitCameraToBounds(bounds, aspect);
   if (interiorEligible) {

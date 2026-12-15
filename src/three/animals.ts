@@ -1,6 +1,6 @@
 /**
- * World animals — ambient creature life built from the Lane D creative voxel
- * creatures (src/creative/creatures/animals.ts).
+ * World animals — ambient creature life built from photoreal sculpted 3D
+ * creature rigs (src/three/realAnimals.ts).
  *
  * Spawn rules (kept modest, ≤ ~16 active creatures):
  *  - chicken-coop cell → 3 hens + 1 rooster wandering around the coop
@@ -9,14 +9,14 @@
  *  - planted cells     → up to 4 butterflies drifting over the crops
  *  - barn cell         → grazing livestock: cow + pig + sheep
  *
- * Each creature is a FRESH builder instance (the creative kit stores live
- * Object3D refs in userData.rig, so clones are not safe) with its part-rig
- * driven by the kit's tick(obj, t) every frame; this module owns placement
- * and locomotion (wander / orbit).
+ * Each creature is a FRESH builder instance (the rig stores live Object3D refs
+ * in `userData.rig`, so clones are not safe) with its part-rig driven by
+ * `tick(obj, t)` every frame; this module owns placement and locomotion
+ * (wander / orbit).
  *
- * Creative assets assume 1 voxel = 10 cm; every creature is normalized via
- * bounding-box measurement to a real-world target size. Spawn positions are
- * deterministic (seeded RNG) so rebuilds are stable.
+ * Every creature is normalized via bounding-box measurement to real-world
+ * metric targets. Spawn positions are deterministic (seeded RNG) so rebuilds
+ * are stable.
  */
 import * as THREE from 'three';
 import type { PlanState } from '@/types';
@@ -25,15 +25,15 @@ import { rng } from '@/creative/voxel';
 import { INGROUND_BED_SOIL_LIFT_M, outdoorGradeY, RAISED_BED_SOIL_LIFT_M } from '@/three/pbrAssets';
 import { waterSurfaceLayout } from '@/three/water';
 import {
-  buildHen, tickHen,
-  buildRooster, tickRooster,
-  buildCow, tickCow,
-  buildPig, tickPig,
-  buildSheep, tickSheep,
-  buildDuck, tickDuck,
-  buildBee, tickBee,
-  buildButterfly, tickButterfly,
-} from '@/creative/creatures/animals';
+  buildRealHen, tickRealHen,
+  buildRealRooster, tickRealRooster,
+  buildRealCow, tickRealCow,
+  buildRealPig, tickRealPig,
+  buildRealSheep, tickRealSheep,
+  buildRealDuck, tickRealDuck,
+  buildRealBee, tickRealBee,
+  buildRealButterfly, tickRealButterfly,
+} from '@/three/realAnimals';
 
 export interface AnimalSystem {
   creatures: Creature[];
@@ -57,31 +57,31 @@ export interface Creature {
   radius: number;
 }
 
-const KIND_BUILDERS: Record<CreatureKind, () => THREE.Group> = {
-  hen: buildHen,
-  rooster: buildRooster,
-  cow: buildCow,
-  pig: buildPig,
-  sheep: buildSheep,
-  duck: buildDuck,
-  bee: buildBee,
-  butterfly: buildButterfly,
+const KIND_BUILDERS: Record<CreatureKind, (variant: number) => THREE.Group> = {
+  hen: buildRealHen,
+  rooster: () => buildRealRooster(),
+  cow: () => buildRealCow(),
+  pig: () => buildRealPig(),
+  sheep: () => buildRealSheep(),
+  duck: buildRealDuck,
+  bee: () => buildRealBee(),
+  butterfly: buildRealButterfly,
 };
 
 const KIND_TICKS: Record<CreatureKind, (obj: THREE.Object3D, t: number) => void> = {
-  hen: tickHen,
-  rooster: tickRooster,
-  cow: tickCow,
-  pig: tickPig,
-  sheep: tickSheep,
-  duck: tickDuck,
-  bee: tickBee,
-  butterfly: tickButterfly,
+  hen: tickRealHen,
+  rooster: tickRealRooster,
+  cow: tickRealCow,
+  pig: tickRealPig,
+  sheep: tickRealSheep,
+  duck: tickRealDuck,
+  bee: tickRealBee,
+  butterfly: tickRealButterfly,
 };
 
 /**
- * Real-world target heights (metres), applied by measuring each freshly
- * built creature's bounding box and uniformly rescaling it.
+ * Real-world target sizes (metres): height for ground/water creatures, largest
+ * wingspan/length dimension for flying insects (`bee`, `butterfly`).
  */
 const KIND_HEIGHT_M: Record<CreatureKind, number> = {
   hen: 0.4,
@@ -91,23 +91,27 @@ const KIND_HEIGHT_M: Record<CreatureKind, number> = {
   sheep: 0.9,
   duck: 0.35,
   bee: 0.07,
-  butterfly: 0.12,
+  butterfly: 0.13,
 };
 
 const MAX_CREATURES = 16;
 
-/** Uniformly rescale `obj` so its bounding-box height equals `targetM`. */
-function normalizeHeight(obj: THREE.Object3D, targetM: number): void {
+/** Uniformly rescale `obj` to its real-world metric target size. */
+function normalizeCreatureSize(obj: THREE.Object3D, kind: CreatureKind): void {
   obj.updateMatrixWorld(true);
   const box = new THREE.Box3().setFromObject(obj);
-  const height = Math.max(box.max.y - box.min.y, 1e-6);
-  obj.scale.multiplyScalar(targetM / height);
+  const size = box.getSize(new THREE.Vector3());
+  const ref =
+    kind === 'bee' || kind === 'butterfly'
+      ? Math.max(size.x, size.y, size.z, 1e-6)
+      : Math.max(size.y, 1e-6);
+  obj.scale.multiplyScalar(KIND_HEIGHT_M[kind] / ref);
   obj.updateMatrixWorld(true);
 }
 
-function makeCreature(kind: CreatureKind): Creature {
-  const obj = KIND_BUILDERS[kind]();
-  normalizeHeight(obj, KIND_HEIGHT_M[kind]);
+function makeCreature(kind: CreatureKind, variant: number): Creature {
+  const obj = KIND_BUILDERS[kind](variant);
+  normalizeCreatureSize(obj, kind);
   return {
     kind,
     obj,
@@ -129,9 +133,10 @@ function spawn(
   z: number,
   scene: THREE.Scene,
   rand: () => number,
+  variant = 0,
 ): void {
   if (system.creatures.length >= MAX_CREATURES) return;
-  const c = makeCreature(kind);
+  const c = makeCreature(kind, variant);
   c.obj.position.set(x, y, z);
   c.anchor.set(x, y, z);
   c.wanderTarget.set(x, y, z);
@@ -162,12 +167,13 @@ export function buildAnimals(plan: PlanState, scene: THREE.Scene): AnimalSystem 
   };
 
   // Chickens around coops.
+  let henIdx = 0;
   for (const [key, slug] of Object.entries(plan.ground)) {
     if (slug !== 'chicken-coop') continue;
     const [wx, wz] = cellCenter(key);
     spawn(system, 'rooster', wx + 0.15, groundY, wz - 0.1, scene, rand);
     for (let i = 0; i < 3; i++) {
-      spawn(system, 'hen', wx + jitter(0.5), groundY, wz + jitter(0.5), scene, rand);
+      spawn(system, 'hen', wx + jitter(0.5), groundY, wz + jitter(0.5), scene, rand, henIdx++);
     }
   }
 
@@ -188,8 +194,8 @@ export function buildAnimals(plan: PlanState, scene: THREE.Scene): AnimalSystem 
     .sort(); // stable order regardless of key insertion order
   if (pondKeys.length > 0) {
     const [px, pz] = cellCenter(pondKeys[Math.floor(pondKeys.length / 2)]);
-    spawn(system, 'duck', px + 0.1, duckY, pz, scene, rand);
-    spawn(system, 'duck', px - 0.12, duckY, pz + 0.08, scene, rand);
+    spawn(system, 'duck', px + 0.1, duckY, pz, scene, rand, 0);
+    spawn(system, 'duck', px - 0.12, duckY, pz + 0.08, scene, rand, 1);
   }
 
   // Livestock around barns.
@@ -218,7 +224,7 @@ export function buildAnimals(plan: PlanState, scene: THREE.Scene): AnimalSystem 
           : cellSlug === 'inground-bed'
             ? INGROUND_BED_SOIL_LIFT_M
             : 0;
-      spawn(system, 'butterfly', bx, groundY + bedLift + 0.35 + rand() * 0.3, bz, scene, rand);
+      spawn(system, 'butterfly', bx, groundY + bedLift + 0.35 + rand() * 0.3, bz, scene, rand, i);
     }
   }
 
@@ -230,8 +236,8 @@ export function updateAnimals(system: AnimalSystem, dt: number): void {
   const t = system.t;
 
   for (const c of system.creatures) {
-    // Per-part idle animation from the creative kit (head/tail/wings/legs…).
-    c.tick(c.obj, t);
+    // Per-part idle animation offset by each creature's phase so flocks move naturally.
+    c.tick(c.obj, t + c.phase);
 
     if (c.kind === 'bee') {
       // Orbit the hive like a swarm member.
@@ -319,16 +325,25 @@ export function setFaunaPresence(system: AnimalSystem, presence: FaunaPresence):
 }
 
 export function disposeAnimals(system: AnimalSystem): void {
-  // Each creature owns its geometry/materials (fresh builder instances),
-  // so release GPU resources while detaching from the scene.
+  // Release creature-owned geometries (deduplicated) while preserving
+  // module-cached shared PBR materials (`userData.shared === true`).
+  const disposedGeos = new Set<THREE.BufferGeometry>();
+  const disposedMats = new Set<THREE.Material>();
+
   for (const c of system.creatures) {
     c.obj.traverse((o) => {
       const mesh = o as THREE.Mesh;
-      if (mesh.isMesh) {
+      if (!mesh.isMesh) return;
+      if (mesh.geometry && !mesh.geometry.userData?.shared && !disposedGeos.has(mesh.geometry)) {
+        disposedGeos.add(mesh.geometry);
         mesh.geometry.dispose();
-        const mat = mesh.material;
-        if (Array.isArray(mat)) mat.forEach((m) => m.dispose());
-        else mat.dispose();
+      }
+      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      for (const mat of mats) {
+        if (mat && !mat.userData?.shared && !disposedMats.has(mat)) {
+          disposedMats.add(mat);
+          mat.dispose();
+        }
       }
     });
     c.obj.removeFromParent();

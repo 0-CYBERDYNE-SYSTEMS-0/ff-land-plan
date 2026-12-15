@@ -102,6 +102,11 @@ function structureCentroids(plan: PlanState): Array<{ slug: string; x: number; z
   return out;
 }
 
+function smooth01(t: number): number {
+  const c = Math.max(0, Math.min(1, t));
+  return c * c * (3 - 2 * c);
+}
+
 /** Shared deterministic valley height function so terrain and hillside trees sit flush. */
 function valleyElevation(x: number, z: number, halfW: number, halfH: number, gradeY: number): number {
   const dx = Math.max(0, Math.abs(x) - halfW);
@@ -109,15 +114,49 @@ function valleyElevation(x: number, z: number, halfW: number, halfH: number, gra
   const edgeDist = Math.hypot(dx, dz);
   const seamY = gradeY - 0.01;
   if (edgeDist <= 0.30) return seamY;
-  const t = Math.min(1, (edgeDist - 0.30) / 165);
+
+  // Immediate farm apron (< 10 m) stays flat & natural (seamY -> +0.35..0.55 m)
   const n = smoothNoise2(x, z);
-  return seamY + Math.pow(t, 1.38) * (6.8 + n * 5.2) + Math.max(0, n) * Math.min(1, edgeDist / 24) * 1.32;
+  const apronT = smooth01((edgeDist - 0.30) / 11.7);
+  const apronLift = apronT * (0.30 + (0.5 + 0.5 * n) * 0.20);
+
+  // Broad, gentle rolling pastoral hills & distant ridge silhouettes (15-175 m)
+  const r = Math.max(1e-4, Math.hypot(x, z));
+  const ux = x / r;
+  const uz = z / r;
+
+  // Multi-scale long-wavelength swells keep slopes silky-smooth (avgNy > 0.96)
+  const broad1 = 0.5 + 0.5 * Math.sin(x * 0.021 + z * 0.015 + 0.85);
+  const broad2 = 0.5 + 0.5 * Math.cos(x * 0.016 - z * 0.023 - 1.05);
+  const roll = 0.5 + 0.5 * Math.sin(x * 0.036 - z * 0.029 + 2.15);
+
+  // Sculpt majestic twin rolling ridges framing back-left and back-right horizons
+  // behind the farm (default camera sits in +X,+Z looking toward -X,-Z)
+  const backWeight = Math.max(0, -(ux * 0.707 + uz * 0.707));
+  const backLeftRidge = Math.pow(Math.max(0, -ux * 0.92 + uz * 0.38), 2.0);
+  const backRightRidge = Math.pow(Math.max(0, -uz * 0.92 + ux * 0.38), 2.0);
+  const farBackdrop = Math.pow(backWeight, 1.45);
+
+  const hillT = Math.min(1, Math.max(0, (edgeDist - 8.0) / 145.0));
+  const hillCurve = Math.pow(hillT, 1.32);
+  const ridgePeak =
+    9.4 +
+    broad1 * 4.3 +
+    broad2 * 2.9 +
+    (backLeftRidge * 5.6 + backRightRidge * 5.2 + farBackdrop * 2.6) * (0.72 + 0.28 * roll);
+
+  // Soft mid-ground rolling pasture knolls (25-95 m)
+  const knollFade = smooth01((edgeDist - 12.0) / 34.0) * (1 - 0.35 * hillT);
+  const knoll = (roll - 0.38) * 1.45 * knollFade;
+
+  return seamY + apronLift + hillCurve * ridgePeak + knoll;
 }
 
 /**
  * Build a rolling pastoral valley landscape meeting the farm border seamlessly
  * at `outdoorGradeY - 0.01` (zero floating island drop) and flowing outward into
- * sun-dappled meadows and distant wooded hills with world-space CC0 grass PBR.
+ * sun-dappled meadows, hay pastures, hedgerows, and distant wooded hills with
+ * world-space CC0 grass PBR micro-detail.
  */
 function buildCountrysideTerrain(
   halfW: number,
@@ -125,10 +164,19 @@ function buildCountrysideTerrain(
   gradeY: number,
   disposables: { geos: THREE.BufferGeometry[]; mats: THREE.Material[] },
 ): THREE.Mesh {
-  const segsAround = 84;
-  const rings = 15;
+  const segsAround = 96;
+  const maxFarmHalf = Math.max(halfW, halfH);
+  // Keep outer horizon ridge cleanly inside the 175 m volumetric cloud canopy
+  const outerOffset = Math.max(136, 166 - maxFarmHalf);
   // Ring 0 tucks cleanly beneath the farm's beveled apron; Ring 1 meets farm grade smoothly
-  const ringOffsets = [-0.22, 0.25, 2.2, 6.0, 11.5, 19, 28, 39, 53, 69, 87, 107, 129, 152, 178];
+  const nearOffsets = [-0.22, 0.25, 1.8, 4.8, 9.2, 15.0];
+  const outerRingCount = 12;
+  const ringOffsets: number[] = [...nearOffsets];
+  for (let i = 1; i <= outerRingCount; i++) {
+    const u = i / outerRingCount;
+    ringOffsets.push(15.0 + (outerOffset - 15.0) * Math.pow(u, 1.42));
+  }
+  const rings = ringOffsets.length;
 
   const positions: number[] = [];
   const uvs: number[] = [];
@@ -139,12 +187,14 @@ function buildCountrysideTerrain(
   const hasGrassMap = Boolean(grassTex.map);
 
   // Linear-space colors calibrated to match realGround.ts's spring meadow border
-  // seamlessly, drifting into warm sunlit pasture bands and cool misty hills.
+  // seamlessly, drifting into sunlit hay-meadow patches, lush clover pastures,
+  // mossy hedgerow strips, and cool blue-green misty woodland hills in the distance.
   const meadowNear = new THREE.Color('#669242');
-  const meadowMid = new THREE.Color('#56823a');
-  const hillWarm = new THREE.Color('#78a048');
-  const cloverPatch = new THREE.Color('#6a9845');
-  const hillDistant = new THREE.Color('#4c7250');
+  const meadowMid = new THREE.Color('#558139');
+  const cloverLush = new THREE.Color('#619640');
+  const hayGold = new THREE.Color('#95a74d');
+  const hedgerowDark = new THREE.Color('#395c2d');
+  const woodlandMist = new THREE.Color('#476f58');
   const tmpColor = new THREE.Color();
 
   for (let r = 0; r < rings; r++) {
@@ -152,7 +202,7 @@ function buildCountrysideTerrain(
     const tRing = Math.max(0, (r - 1) / (rings - 2));
     // Morph cleanly from exact farm rectangle out to a wide circular horizon
     const roundness = r <= 1 ? 0 : Math.min(1, tRing * 1.72);
-    const baseRadius = Math.max(halfW, halfH) + Math.max(0, dist);
+    const baseRadius = maxFarmHalf + Math.max(0, dist);
 
     for (let s = 0; s < segsAround; s++) {
       const a = (s / segsAround) * Math.PI * 2;
@@ -184,13 +234,33 @@ function buildCountrysideTerrain(
       if (r <= 1) {
         tmpColor.copy(meadowNear);
       } else {
+        const edgeDist = Math.hypot(Math.max(0, Math.abs(x) - halfW), Math.max(0, Math.abs(z) - halfH));
+        const patchFade = smooth01((edgeDist - 8.0) / 22.0);
         const n = smoothNoise2(x, z);
-        const band = 0.5 + 0.5 * Math.sin(x * 0.068 - z * 0.052 + n * 2.2);
-        const patch = 0.5 + 0.5 * Math.cos(x * 0.11 + z * 0.095 - n * 1.6);
-        tmpColor.copy(meadowNear).lerp(meadowMid, tRing * 0.62);
-        tmpColor.lerp(hillWarm, band * 0.26 * (1 - tRing * 0.45));
-        tmpColor.lerp(cloverPatch, patch * 0.18 * (1 - tRing * 0.55));
-        tmpColor.lerp(hillDistant, Math.pow(tRing, 1.45) * 0.62);
+        // Rotated, organically warped field parcel coordinates (~24 deg tilt)
+        const px = x * 0.9135 - z * 0.4067 + n * 7.5;
+        const pz = x * 0.4067 + z * 0.9135 - n * 6.8;
+        const waveA = Math.sin(px * 0.052 + 0.6);
+        const waveB = Math.cos(pz * 0.044 - 0.9);
+        const fieldA = 0.5 + 0.5 * waveA;
+        const fieldB = 0.5 + 0.5 * waveB;
+
+        const hayMask = smooth01((fieldA * 0.62 + fieldB * 0.38 - 0.50) / 0.30);
+        const cloverMask = smooth01(((1 - fieldA) * 0.55 + fieldB * 0.45 - 0.46) / 0.32);
+
+        // Subtle hedgerow / fenceline boundary strips dividing mid-distant pastures
+        const hedgeA = 1 - smooth01(Math.abs(waveA) / 0.14);
+        const hedgeB = 1 - smooth01(Math.abs(Math.sin(pz * 0.044 - 0.9)) / 0.12);
+        const hedgeFade = smooth01((edgeDist - 18.0) / 26.0) * (1 - smooth01((edgeDist - 95.0) / 45.0));
+        const hedgeMask = Math.max(hedgeA, hedgeB) * hedgeFade;
+
+        const elev01 = Math.max(0, Math.min(1, (y - gradeY) / 20.0));
+
+        tmpColor.copy(meadowNear).lerp(meadowMid, tRing * 0.58);
+        tmpColor.lerp(hayGold, hayMask * patchFade * 0.34 * (1 - tRing * 0.42));
+        tmpColor.lerp(cloverLush, cloverMask * patchFade * 0.26 * (1 - tRing * 0.48));
+        tmpColor.lerp(hedgerowDark, hedgeMask * 0.28);
+        tmpColor.lerp(woodlandMist, Math.min(0.76, Math.pow(tRing, 1.38) * 0.62 + elev01 * 0.16));
       }
       colors.push(tmpColor.r, tmpColor.g, tmpColor.b);
     }
@@ -422,9 +492,10 @@ function buildTreeCrownGeometry(hasLeafCard: boolean): THREE.BufferGeometry {
 }
 
 /**
- * Scatter ~76 realistic deciduous & orchard hillside trees in 2 InstancedMeshes
- * (tapered bark trunks+boughs + organic alpha-tested leaf-card crowns) seated
- * cleanly on the rolling valley hills, keeping the near sightline open.
+ * Place ~150-170 deciduous & orchard hillside trees clustered naturally into
+ * organic pastoral groves, curved agricultural hedgerow windbreaks, and
+ * distant wooded ridge silhouettes (2 InstancedMeshes + contact shadows),
+ * keeping the near farm apron and front-right camera sightline cleanly open.
  */
 function buildCountrysideTrees(
   halfW: number,
@@ -434,17 +505,27 @@ function buildCountrysideTrees(
   disposables: { geos: THREE.BufferGeometry[]; mats: THREE.Material[] },
 ): THREE.Group {
   const rand = mulberry32(seed ^ 0x51a7f3);
-  const placements: Array<{ x: number; y: number; z: number; s: number; rotY: number; tint: THREE.Color }> = [];
+  interface TreePlacement {
+    x: number;
+    y: number;
+    z: number;
+    sx: number;
+    sy: number;
+    rotY: number;
+    tint: THREE.Color;
+  }
+  const placements: TreePlacement[] = [];
   const leafTex = getLeafCardTexture('orchard');
   const hasLeafCard = Boolean(leafTex);
 
   const palette = hasLeafCard
     ? [
         new THREE.Color('#cde3b4'),
-        new THREE.Color('#b8d69e'),
-        new THREE.Color('#dce9b8'),
-        new THREE.Color('#a9cb94'),
-        new THREE.Color('#c4ddaa'),
+        new THREE.Color('#b6d49b'),
+        new THREE.Color('#dce8b2'),
+        new THREE.Color('#a4c890'),
+        new THREE.Color('#c2dca8'),
+        new THREE.Color('#d2dfa4'),
       ]
     : [
         new THREE.Color('#3f6e33'),
@@ -452,23 +533,129 @@ function buildCountrysideTrees(
         new THREE.Color('#4f7c37'),
         new THREE.Color('#62843a'),
         new THREE.Color('#2f532c'),
+        new THREE.Color('#48723a'),
       ];
+  const distantMistTint = new THREE.Color(hasLeafCard ? '#9dbba4' : '#3a5c47');
 
   const outerMin = Math.max(halfW, halfH) + 10;
-  for (let attempt = 0; attempt < 460 && placements.length < 118; attempt++) {
-    const angle = rand() * Math.PI * 2;
-    const dist = outerMin + Math.pow(rand(), 0.78) * 78;
-    const x = Math.cos(angle) * dist;
-    const z = Math.sin(angle) * dist;
-    // Leave a generous grassy apron around the farm border
-    if (Math.abs(x) < halfW + 7 && Math.abs(z) < halfH + 7) continue;
-    // Keep front-right default camera sightline clean & uncluttered
-    if (x > 0 && z > 0 && dist < outerMin + 24) continue;
+  const maxTreeRadius = 152;
+
+  const tryPlaceTree = (x: number, z: number, sx: number, sy: number, minGap = 2.6): boolean => {
+    const dist = Math.hypot(x, z);
+    if (dist > maxTreeRadius) return false;
+    // Leave a generous open grassy apron around the farm border
+    if (Math.abs(x) < halfW + 8 && Math.abs(z) < halfH + 8) return false;
+    // Keep front-right (+X, +Z) default camera sightline completely clean & uncluttered
+    if (x > -2 && z > -2 && dist < outerMin + 34) return false;
+    const ux = x / Math.max(1e-4, dist);
+    const uz = z / Math.max(1e-4, dist);
+    if (ux > 0.34 && uz > 0.34 && dist < outerMin + 56) return false;
+
+    const minGapSq = minGap * minGap;
+    for (let i = 0; i < placements.length; i++) {
+      const p = placements[i]!;
+      const ddx = p.x - x;
+      const ddz = p.z - z;
+      if (ddx * ddx + ddz * ddz < minGapSq) return false;
+    }
 
     const groundY = valleyElevation(x, z, halfW, halfH, gradeY);
-    const s = 0.72 + rand() * 0.65;
+    const clampedSx = Math.max(0.75, Math.min(1.65, sx));
+    const clampedSy = Math.max(0.75, Math.min(1.65, sy));
     const tint = palette[Math.floor(rand() * palette.length)]!.clone();
-    placements.push({ x, y: groundY - 0.14, z, s, rotY: rand() * Math.PI * 2, tint });
+    // Subtle cool atmospheric blending on far ridge trees
+    const farBlend = smooth01((dist - 78) / 76) * 0.38;
+    if (farBlend > 0.01) tint.lerp(distantMistTint, farBlend);
+
+    placements.push({
+      x,
+      y: groundY - 0.16,
+      z,
+      sx: clampedSx,
+      sy: clampedSy,
+      rotY: rand() * Math.PI * 2,
+      tint,
+    });
+    return true;
+  };
+
+  // 1. Organic pastoral hillside groves (9 clusters distributed across scenic hills,
+  //    concentrated along back-left, back-center, and back-right slopes)
+  const groveAngles = [
+    -Math.PI * 0.94,
+    -Math.PI * 0.78,
+    -Math.PI * 0.61,
+    -Math.PI * 0.44,
+    -Math.PI * 0.22,
+    Math.PI * 0.86,
+    Math.PI * 0.68,
+    Math.PI * 0.50,
+    -Math.PI * 0.04,
+  ];
+  for (let g = 0; g < groveAngles.length; g++) {
+    const baseAngle = groveAngles[g]! + (rand() - 0.5) * 0.16;
+    const baseDist = outerMin + 14 + (g % 3) * 24 + rand() * 22;
+    const gx = Math.cos(baseAngle) * baseDist;
+    const gz = Math.sin(baseAngle) * baseDist;
+    const groveCount = 9 + Math.floor(rand() * 5);
+    const groveSpread = 8.5 + rand() * 5.5;
+
+    for (let t = 0; t < groveCount * 2 && placements.length < 102; t++) {
+      // Soft Gaussian-like core concentration via average of two uniform draws
+      const rNorm = (rand() + rand()) * 0.5;
+      const theta = rand() * Math.PI * 2;
+      const tx = gx + Math.cos(theta) * rNorm * groveSpread;
+      const tz = gz + Math.sin(theta) * rNorm * groveSpread;
+      // Modulate density subtly with smooth landscape noise so groves hug terrain folds
+      const fold = smoothNoise2(tx * 1.15, tz * 1.15);
+      if (fold < -0.52 && rand() > 0.35) continue;
+
+      // Taller mature canopy oaks/maples near grove cores, smaller saplings at fringes
+      const coreFactor = 1 - rNorm;
+      const sx = 0.80 + coreFactor * 0.58 + rand() * 0.28;
+      const sy = sx * (0.86 + rand() * 0.28);
+      if (tryPlaceTree(tx, tz, sx, sy, 2.7)) {
+        if (t >= groveCount) break;
+      }
+    }
+  }
+
+  // 2. Curved agricultural hedgerow windbreaks dividing mid-distant pastures
+  const hedgerows: ReadonlyArray<{ angleStart: number; angleSpan: number; dist: number; trees: number }> = [
+    { angleStart: -Math.PI * 0.96, angleSpan: 0.34, dist: outerMin + 24, trees: 11 },
+    { angleStart: -Math.PI * 0.56, angleSpan: 0.32, dist: outerMin + 28, trees: 10 },
+    { angleStart: Math.PI * 0.62, angleSpan: 0.32, dist: outerMin + 32, trees: 10 },
+    { angleStart: -Math.PI * 0.78, angleSpan: 0.28, dist: outerMin + 56, trees: 11 },
+  ];
+  for (const hr of hedgerows) {
+    for (let i = 0; i < hr.trees; i++) {
+      const f = hr.trees > 1 ? i / (hr.trees - 1) : 0.5;
+      const ang = hr.angleStart + f * hr.angleSpan + (rand() - 0.5) * 0.025;
+      const curveOffset = Math.sin(f * Math.PI) * 5.5 + (rand() - 0.5) * 2.4;
+      const dist = hr.dist + curveOffset;
+      const tx = Math.cos(ang) * dist;
+      const tz = Math.sin(ang) * dist;
+      const sx = 0.78 + rand() * 0.58;
+      const sy = sx * (0.85 + rand() * 0.32);
+      tryPlaceTree(tx, tz, sx, sy, 2.8);
+    }
+  }
+
+  // 3. Distant wooded ridge silhouettes crowning the back-left & back-right horizons
+  for (let attempt = 0; attempt < 95 && placements.length < 168; attempt++) {
+    // Arc spanning back-left (+0.62 PI -> PI) through back-center (-PI -> -0.15 PI)
+    const u = rand();
+    const ang = u < 0.32
+      ? Math.PI * (0.58 + rand() * 0.42)
+      : -Math.PI * (0.14 + rand() * 0.86);
+    const dist = Math.min(maxTreeRadius - 4, outerMin + 64 + rand() * 52);
+    const tx = Math.cos(ang) * dist;
+    const tz = Math.sin(ang) * dist;
+    // Cluster ridge trees into wooded patches rather than even speckles
+    if (smoothNoise2(tx * 0.9, tz * 0.9) < -0.18) continue;
+    const sx = 1.12 + rand() * 0.53;
+    const sy = sx * (0.90 + rand() * 0.24);
+    tryPlaceTree(tx, tz, sx, sy, 3.2);
   }
 
   const group = new THREE.Group();
@@ -530,7 +717,7 @@ function buildCountrysideTrees(
     const p = placements[i]!;
     dummy.position.set(p.x, p.y, p.z);
     dummy.rotation.set(0, p.rotY, 0);
-    dummy.scale.set(p.s, p.s * (0.92 + (i % 3) * 0.13), p.s);
+    dummy.scale.set(p.sx, p.sy, p.sx);
     dummy.updateMatrix();
     trunks.setMatrixAt(i, dummy.matrix);
     crowns.setMatrixAt(i, dummy.matrix);
@@ -538,7 +725,7 @@ function buildCountrysideTrees(
 
     dummy.position.set(p.x, p.y + 0.22, p.z);
     dummy.rotation.set(0, 0, 0);
-    dummy.scale.set(p.s, 1, p.s);
+    dummy.scale.set(p.sx, 1, p.sx);
     dummy.updateMatrix();
     shadows.setMatrixAt(i, dummy.matrix);
   }
@@ -552,10 +739,14 @@ function buildCountrysideTrees(
 }
 
 /**
- * Physically-grounded overhead PBR LED point lights for sealed indoor growing
- * facilities (tent, grow room, warehouse, container). Positioned cleanly
- * beneath the ceiling LED zone so diamond Mylar, steel racks, and crops catch
- * crisp specular highlights with zero floating volumetric cones.
+ * Physically-grounded overhead PBR LED lighting for sealed indoor growing
+ * facilities (tent, cleanroom grow room, vertical-farm warehouse):
+ * - Tent: crisp high-CRI 4000K warm-daylight SpotLight + warm canopy Mylar bounce.
+ * - Indoor grow room: dual 5000K commercial cleanroom shadow-casting LED SpotLights
+ *   + cool-clean aisle fill along the central corridor.
+ * - Warehouse: overhead high-bay aisle PointLights, warm full-spectrum rose-ivory
+ *   horticultural rack-face bounce lights at mid-height, and subtle high-bay
+ *   Fresnel light shafts + soft floor bounce pools.
  */
 function buildInteriorLighting(
   plan: PlanState,
@@ -566,194 +757,234 @@ function buildInteriorLighting(
   const group = new THREE.Group();
   group.name = 'InteriorLighting';
 
-  // Full-spectrum warm-white LED for grow tents, neutral-warm for grow rooms, crisp daylight for warehouses
-  const lightColor = surface === 'tent'
-    ? new THREE.Color('#fff5e4')
-    : surface === 'warehouse'
-      ? new THREE.Color('#d8eeff')
-      : new THREE.Color('#fdf8ef');
+  const alongX = plan.widthM >= plan.heightM;
+  const runM = alongX ? plan.widthM : plan.heightM;
+  const spanM = alongX ? plan.heightM : plan.widthM;
+  const aisleCoord = (frac: number): [number, number] =>
+    alongX ? [frac * runM, 0] : [0, frac * runM];
 
-  const cols = surface === 'tent'
-    ? Math.max(1, Math.min(2, Math.round(plan.widthM / 2.2)))
-    : Math.max(1, Math.min(3, Math.round(plan.widthM / 10)));
-  const rows = surface === 'tent'
-    ? 1
-    : Math.max(1, Math.min(4, Math.round(plan.heightM / 7)));
+  if (surface === 'tent') {
+    // High-CRI 4000K full-spectrum warm-daylight grow LED SpotLight
+    const lightY = Math.max(0.95, ceilingM - 0.50);
+    const lightDist = Math.max(5.5, Math.max(plan.widthM, plan.heightM) * 2.6);
+    const spot = new THREE.SpotLight(
+      '#fff6ea',
+      9.4,
+      lightDist,
+      Math.PI * 0.48,
+      0.86,
+      1.35,
+    );
+    spot.position.set(0, lightY, 0.04);
+    spot.target.position.set(0, 0, -0.06);
+    spot.castShadow = true;
+    spot.shadow.mapSize.set(1024, 1024);
+    spot.shadow.camera.near = 0.25;
+    spot.shadow.camera.far = Math.max(4, ceilingM + 2.5);
+    spot.shadow.bias = -0.00035;
+    spot.shadow.normalBias = 0.016;
+    spot.shadow.radius = 3.2;
+    group.add(spot, spot.target);
 
+    // Soft centered canopy fill bounce (kept well clear of back Mylar wall so no harsh circular glare spot forms)
+    const bounce = new THREE.PointLight(
+      '#fff2dc',
+      0.62,
+      Math.max(4.2, Math.max(plan.widthM, plan.heightM) * 1.9),
+      1.55,
+    );
+    bounce.position.set(0, Math.min(lightY * 0.54, 0.88), 0.34);
+    bounce.castShadow = false;
+    group.add(bounce);
+
+    return group;
+  }
+
+  if (surface === 'indoor') {
+    // Commercial cleanroom 5000K LED worklights distributed evenly along the long aisle
+    const spotY = Math.max(1.5, ceilingM - 0.36);
+    const spotDist = Math.max(12, runM * 0.92);
+    const spotIntensity = Math.max(9.0, Math.min(17.5, runM * 0.68));
+    const spotSpecs: ReadonlyArray<{ frac: number; color: string }> = [
+      { frac: -0.24, color: '#f7fbff' },
+      { frac: 0.24, color: '#fff8f0' },
+    ];
+    for (const spec of spotSpecs) {
+      const [fx, fz] = aisleCoord(spec.frac);
+      const spot = new THREE.SpotLight(
+        spec.color,
+        spotIntensity,
+        spotDist,
+        Math.PI * 0.47,
+        0.72,
+        1.15,
+      );
+      spot.position.set(fx, spotY, fz);
+      spot.target.position.set(fx, 0, fz);
+      spot.castShadow = true;
+      spot.shadow.mapSize.set(1024, 1024);
+      spot.shadow.camera.near = 0.3;
+      spot.shadow.camera.far = Math.max(8, runM * 0.65);
+      spot.shadow.bias = -0.00035;
+      spot.shadow.normalBias = 0.02;
+      spot.shadow.radius = 2.8;
+      group.add(spot, spot.target);
+    }
+
+    // Crisp cool-clean ceiling bounce fill along the central aisle so brushed
+    // stainless metro racks, hygienic FRP walls, and concrete floors read sharp & bright
+    const fillY = Math.max(1.4, ceilingM - 0.52);
+    const fillDist = Math.max(10, Math.max(runM * 0.55, spanM * 0.85));
+    for (const frac of [-0.36, 0, 0.36]) {
+      const [fx, fz] = aisleCoord(frac);
+      const fill = new THREE.PointLight('#eef6ff', 2.8, fillDist, 1.2);
+      fill.position.set(fx, fillY, fz);
+      fill.castShadow = false;
+      group.add(fill);
+    }
+
+    return group;
+  }
+
+  // Commercial vertical-farm warehouse hall:
+  // 1. Subtle high-bay Fresnel light shafts + warm-tinted floor bounce pools
+  const cols = Math.max(1, Math.min(3, Math.round(plan.widthM / 10)));
+  const rows = Math.max(1, Math.min(4, Math.round(plan.heightM / 7)));
   const positions: Array<[number, number]> = [];
   for (let r = 0; r < rows; r++) {
     for (let c = 0; c < cols; c++) {
-      const fx = ((c + 0.5) / cols - 0.5) * plan.widthM * (surface === 'tent' ? 0.65 : 0.72);
-      const fz = surface === 'tent'
-        ? Math.min(plan.heightM * 0.06, 0.12)
-        : ((r + 0.5) / rows - 0.5) * plan.heightM * 0.72;
+      const fx = ((c + 0.5) / cols - 0.5) * plan.widthM * 0.72;
+      const fz = ((r + 0.5) / rows - 0.5) * plan.heightM * 0.72;
       positions.push([fx, fz]);
     }
   }
 
-  // Tall commercial warehouse halls keep whisper-subtle high-bay Fresnel light shafts
-  // and soft floor bounce pools; compact grow tents & indoor grow rooms use clean
-  // overhead warm-white PBR point lights only (zero floating purple cylinder cones!).
-  if (surface === 'warehouse') {
-    const shaftH = Math.max(1.6, Math.min(ceilingM * 0.82, 3.8));
-    const coneGeo = new THREE.CylinderGeometry(0.45, 2.1, shaftH, 16, 1, true);
-    coneGeo.translate(0, -shaftH / 2, 0);
+  const shaftColor = new THREE.Color('#eef6ff');
+  const poolColor = new THREE.Color('#ffe8dc');
 
-    const coneMat = new THREE.ShaderMaterial({
-      transparent: true,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-      side: THREE.DoubleSide,
-      uniforms: {
-        uColor: { value: lightColor },
-        uOpacity: { value: 0.042 },
-      },
-      vertexShader: /* glsl */ `
-        varying vec2 vUv;
-        varying vec3 vNormalV;
-        varying vec3 vViewPos;
-        void main() {
-          vUv = uv;
-          vec4 mvPos = modelViewMatrix * instanceMatrix * vec4(position, 1.0);
-          vViewPos = -mvPos.xyz;
-          mat3 nMat = mat3(modelViewMatrix * instanceMatrix);
-          vNormalV = normalize(nMat * normal);
-          gl_Position = projectionMatrix * mvPos;
-        }
-      `,
-      fragmentShader: /* glsl */ `
-        uniform vec3 uColor;
-        uniform float uOpacity;
-        varying vec2 vUv;
-        varying vec3 vNormalV;
-        varying vec3 vViewPos;
-        void main() {
-          vec3 V = normalize(vViewPos);
-          float edge = pow(abs(dot(normalize(vNormalV), V)), 1.85);
-          float vert = smoothstep(0.0, 0.72, vUv.y) * smoothstep(1.0, 0.88, vUv.y);
-          gl_FragColor = vec4(uColor, edge * vert * uOpacity);
-        }
-      `,
-    });
+  const shaftH = Math.max(1.6, Math.min(ceilingM * 0.82, 3.8));
+  const coneGeo = new THREE.CylinderGeometry(0.45, 2.1, shaftH, 16, 1, true);
+  coneGeo.translate(0, -shaftH / 2, 0);
 
-    const poolGeo = new THREE.PlaneGeometry(5.0, 5.0);
-    poolGeo.rotateX(-Math.PI / 2);
-    const poolMat = new THREE.ShaderMaterial({
-      transparent: true,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-      uniforms: {
-        uColor: { value: lightColor },
-        uOpacity: { value: 0.075 },
-      },
-      vertexShader: /* glsl */ `
-        varying vec2 vUv;
-        void main() {
-          vUv = uv;
-          gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.0);
-        }
-      `,
-      fragmentShader: /* glsl */ `
-        uniform vec3 uColor;
-        uniform float uOpacity;
-        varying vec2 vUv;
-        void main() {
-          float d = length((vUv - 0.5) * 2.0);
-          float glow = exp(-d * d * 2.8) * smoothstep(1.0, 0.2, d);
-          gl_FragColor = vec4(uColor, glow * uOpacity);
-        }
-      `,
-    });
+  const coneMat = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    uniforms: {
+      uColor: { value: shaftColor },
+      uOpacity: { value: 0.022 },
+    },
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      varying vec3 vNormalV;
+      varying vec3 vViewPos;
+      void main() {
+        vUv = uv;
+        vec4 mvPos = modelViewMatrix * instanceMatrix * vec4(position, 1.0);
+        vViewPos = -mvPos.xyz;
+        mat3 nMat = mat3(modelViewMatrix * instanceMatrix);
+        vNormalV = normalize(nMat * normal);
+        gl_Position = projectionMatrix * mvPos;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform vec3 uColor;
+      uniform float uOpacity;
+      varying vec2 vUv;
+      varying vec3 vNormalV;
+      varying vec3 vViewPos;
+      void main() {
+        vec3 V = normalize(vViewPos);
+        float edge = pow(abs(dot(normalize(vNormalV), V)), 1.85);
+        float vert = smoothstep(0.0, 0.72, vUv.y) * smoothstep(1.0, 0.88, vUv.y);
+        gl_FragColor = vec4(uColor, edge * vert * uOpacity);
+      }
+    `,
+  });
 
-    disposables.geos.push(coneGeo, poolGeo);
-    disposables.mats.push(coneMat, poolMat);
+  const poolGeo = new THREE.PlaneGeometry(5.2, 5.2);
+  poolGeo.rotateX(-Math.PI / 2);
+  const poolMat = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    uniforms: {
+      uColor: { value: poolColor },
+      uOpacity: { value: 0.082 },
+    },
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform vec3 uColor;
+      uniform float uOpacity;
+      varying vec2 vUv;
+      void main() {
+        float d = length((vUv - 0.5) * 2.0);
+        float glow = exp(-d * d * 2.8) * smoothstep(1.0, 0.2, d);
+        gl_FragColor = vec4(uColor, glow * uOpacity);
+      }
+    `,
+  });
 
-    const shafts = new THREE.InstancedMesh(coneGeo, coneMat, positions.length);
-    shafts.name = 'InteriorLightShafts';
-    shafts.frustumCulled = false;
-    shafts.renderOrder = 3;
+  disposables.geos.push(coneGeo, poolGeo);
+  disposables.mats.push(coneMat, poolMat);
 
-    const pools = new THREE.InstancedMesh(poolGeo, poolMat, positions.length);
-    pools.name = 'InteriorFloorPools';
-    pools.frustumCulled = false;
-    pools.renderOrder = 1;
+  const shafts = new THREE.InstancedMesh(coneGeo, coneMat, positions.length);
+  shafts.name = 'InteriorLightShafts';
+  shafts.frustumCulled = false;
+  shafts.renderOrder = 3;
 
-    const dummy = new THREE.Object3D();
-    const topY = Math.max(1.8, ceilingM - 0.36);
-    for (let i = 0; i < positions.length; i++) {
-      const [fx, fz] = positions[i]!;
-      dummy.position.set(fx, topY, fz);
-      dummy.rotation.set(0, 0, 0);
-      dummy.scale.set(1, 1, 1);
-      dummy.updateMatrix();
-      shafts.setMatrixAt(i, dummy.matrix);
+  const pools = new THREE.InstancedMesh(poolGeo, poolMat, positions.length);
+  pools.name = 'InteriorFloorPools';
+  pools.frustumCulled = false;
+  pools.renderOrder = 1;
 
-      dummy.position.set(fx, 0.018, fz);
-      dummy.updateMatrix();
-      pools.setMatrixAt(i, dummy.matrix);
-    }
-    shafts.instanceMatrix.needsUpdate = true;
-    pools.instanceMatrix.needsUpdate = true;
-    group.add(shafts, pools);
+  const dummy = new THREE.Object3D();
+  const topY = Math.max(1.8, ceilingM - 0.36);
+  for (let i = 0; i < positions.length; i++) {
+    const [fx, fz] = positions[i]!;
+    dummy.position.set(fx, topY, fz);
+    dummy.rotation.set(0, 0, 0);
+    dummy.scale.set(1, 1, 1);
+    dummy.updateMatrix();
+    shafts.setMatrixAt(i, dummy.matrix);
+
+    dummy.position.set(fx, 0.018, fz);
+    dummy.updateMatrix();
+    pools.setMatrixAt(i, dummy.matrix);
+  }
+  shafts.instanceMatrix.needsUpdate = true;
+  pools.instanceMatrix.needsUpdate = true;
+  group.add(shafts, pools);
+
+  // 2. Clean overhead high-bay aisle PointLights positioned cleanly below the
+  //    roof purlins so they light the corridor & ducts without ceiling glare streaks
+  const highBayY = Math.max(2.0, ceilingM - 1.05);
+  const highBayDist = Math.max(14, runM * 0.58);
+  for (const frac of [-0.30, 0, 0.30]) {
+    const [fx, fz] = aisleCoord(frac);
+    const highBay = new THREE.PointLight('#f4f8ff', 2.4, highBayDist, 1.15);
+    highBay.position.set(fx, highBayY, fz);
+    highBay.castShadow = false;
+    group.add(highBay);
   }
 
-  // Physically-grounded overhead lighting for sealed indoor facilities:
-  // Grow tents and compact grow rooms use wide shadow-casting downward SpotLights
-  // centered beneath the LED bars (casting real soft shadows under racks/trays
-  // with ZERO ceiling duct glare hotspot!). Large warehouses use clean aisle
-  // point fills plus subtle high-bay light shafts above.
-  const lightCount = surface === 'tent' ? 1 : Math.min(3, positions.length);
-  const lightY = surface === 'tent'
-    ? Math.max(0.95, ceilingM - 0.56)
-    : Math.max(1.5, ceilingM - 0.55);
-  const lightDist = surface === 'tent'
-    ? Math.max(5.0, Math.max(plan.widthM, plan.heightM) * 2.4)
-    : Math.max(8, Math.max(plan.widthM, plan.heightM) * 0.85);
-
-  if (surface === 'tent' || surface === 'indoor') {
-    const spotCount = surface === 'tent' ? 1 : Math.min(2, positions.length);
-    for (let i = 0; i < spotCount; i++) {
-      const idx = Math.floor(((i + 0.5) / spotCount) * positions.length);
-      const [fx, fz] = surface === 'tent'
-        ? [0, 0]
-        : positions[Math.min(positions.length - 1, idx)]!;
-      const spot = new THREE.SpotLight(
-        lightColor,
-        surface === 'tent' ? 6.2 : 5.0,
-        lightDist,
-        Math.PI * 0.44,
-        0.86,
-        1.5,
-      );
-      spot.position.set(fx, lightY, fz);
-      spot.target.position.set(fx, 0, fz);
-      spot.castShadow = true;
-      spot.shadow.mapSize.set(1024, 1024);
-      spot.shadow.camera.near = 0.25;
-      spot.shadow.camera.far = Math.max(4, ceilingM + 2.5);
-      spot.shadow.bias = -0.00035;
-      spot.shadow.normalBias = 0.018;
-      spot.shadow.radius = 3.0;
-      group.add(spot, spot.target);
-    }
-    // Gentle warm upward/side canopy bounce inside tents so Mylar walls catch
-    // realistic soft wrap-light without any mirror-like hotspot on the ducting.
-    if (surface === 'tent') {
-      const bounce = new THREE.PointLight('#fff0d6', 0.42, Math.max(3.5, Math.max(plan.widthM, plan.heightM) * 1.5), 1.8);
-      bounce.position.set(0, Math.min(lightY * 0.52, 0.78), 0.1);
-      bounce.castShadow = false;
-      group.add(bounce);
-    }
-  } else {
-    const intensity = 1.85;
-    for (let i = 0; i < lightCount; i++) {
-      const idx = Math.floor(((i + 0.5) / lightCount) * positions.length);
-      const [fx, fz] = positions[Math.min(positions.length - 1, idx)]!;
-      const pl = new THREE.PointLight(lightColor, intensity, lightDist, 1.45);
-      pl.position.set(fx, lightY, fz);
-      pl.castShadow = false;
-      group.add(pl);
-    }
+  // 3. Warm full-spectrum horticultural rack-face bounce lights (rose-ivory
+  //    at rack mid-height y = 1.6 m) radiating believable vertical-farm LED glow
+  //    across the stainless rack tiers and satin concrete aisle floor
+  const rackMidY = Math.min(1.6, Math.max(0.9, ceilingM * 0.45));
+  for (const frac of [-0.32, 0, 0.32]) {
+    const [fx, fz] = aisleCoord(frac);
+    const rackGlow = new THREE.PointLight('#ffe6d8', 2.1, 10, 1.1);
+    rackGlow.position.set(fx, rackMidY, fz);
+    rackGlow.castShadow = false;
+    group.add(rackGlow);
   }
 
   return group;

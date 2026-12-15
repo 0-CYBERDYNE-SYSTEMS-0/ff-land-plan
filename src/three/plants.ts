@@ -419,6 +419,22 @@ function getPlantHeight(crop: Crop): number {
 }
 
 /**
+ * Resolve effective batch fullHeight for a surface/archetype plantScale.
+ * Since `getPhotorealPlantHeight` already returns honest physical botanical
+ * heights (e.g. 0.26–0.30 m lettuce/spinach/mushrooms vs. 1.25 m tomatoes),
+ * blindly multiplying short greens by `0.35` shrinks them to 8 cm specks inside
+ * warehouse racks. Treat `plantScale < 0.99` as a physical tier ceiling cap so
+ * low greens/herbs/mushrooms stay lush at true scale while tall vines cap
+ * cleanly underneath overhead LED bars.
+ */
+function resolvePhotorealBatchHeight(crop: Crop, rawScale: number): number {
+  const naturalH = getPlantHeight(crop);
+  if (rawScale >= 0.99) return naturalH;
+  const ceilingM = rawScale <= 0.40 ? 0.34 : rawScale <= 0.78 ? 0.62 : 1.35;
+  return Math.min(naturalH, ceilingM);
+}
+
+/**
  * Resolve world Y base elevation for a planted cell:
  *  - On outdoor ground cells (no saved rack elevation or vertical shelf slug),
  *    root the plant 8 mm below the exact physical soil surface (`outdoorCellSurfaceY`)
@@ -1436,7 +1452,8 @@ export function buildPlants(
   for (const [cropId, keys] of cellsByCropId) {
     const crop = cropById.get(cropId);
     if (!crop) continue;
-    const fullHeight = getPlantHeight(crop) * (opts?.plantScale ?? SURFACE_PLANT_SCALE[plan.surface ?? 'outdoor']);
+    const rawScale = opts?.plantScale ?? SURFACE_PLANT_SCALE[plan.surface ?? 'outdoor'];
+    const fullHeight = resolvePhotorealBatchHeight(crop, rawScale);
     const batch = createBatch(cropId, crop, plan, fullHeight, scene);
     if (batch.fallback) {
       reconcileFallbackBatch(batch, crop, plan, keys, currentDate, scenario, growthCtx, opts);
@@ -1488,7 +1505,8 @@ export function updatePlants(
     const crop = cropById.get(cropId);
     if (!crop) continue;
 
-    const fullHeight = getPlantHeight(crop) * (opts?.plantScale ?? SURFACE_PLANT_SCALE[plan.surface ?? 'outdoor']);
+    const rawScale = opts?.plantScale ?? SURFACE_PLANT_SCALE[plan.surface ?? 'outdoor'];
+    const fullHeight = resolvePhotorealBatchHeight(crop, rawScale);
     let batch = reusable.get(cropId);
     reusable.delete(cropId);
 

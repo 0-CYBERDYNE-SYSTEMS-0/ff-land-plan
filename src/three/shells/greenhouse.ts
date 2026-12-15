@@ -2,20 +2,25 @@
  * Architectural PBR Venlo Glass Greenhouse Shell.
  *
  * Features:
- * - Weathered brick knee wall (0.55 m) with cast-stone sill coping (interrupted
- *   cleanly at the south double entrance doorway).
- * - Slim 4 cm white/anodized-aluminum mullions at ~0.65 m pitch & smooth
- *   low-roughness architectural glass panes (zero 10 cm voxel stair-steps).
- * - Automatic multi-bay Venlo gutter-connected pitched roofs when widthM >= 10 m
- *   with valley gutters, interior columns, and real standing headroom everywhere.
- * - Hinged open ridge ventilation sashes on galvanized push-rod stays.
- * - Glazed aluminum double entrance door on south (+Z) wall.
+ * - Automatically orients Venlo ridge bays along the LONG axis (`alongX = widthM > depthM`)
+ *   with an odd bay count (1, 3, 5…) so the central glazed nave spans directly over the
+ *   central walkway with ZERO structural columns obstructing the interior sightline!
+ * - Weathered brick knee wall (0.55 m) topped with CC0 Poly Haven cast-stone concrete
+ *   coping sill (interrupted cleanly at the glazed double entrance doorway).
+ * - Slim 4 cm anodized satin silver-aluminum mullions at ~0.65 m pitch, overhead
+ *   galvanized heating/irrigation boom rails, and crystal-clear sky-reflecting low-iron
+ *   horticultural glass panes.
+ * - Multi-bay Venlo gutter-connected pitched roofs with valley gutters, truss tie-chords,
+ *   and alternating hinged open ridge ventilation sashes on push-rod stays.
+ * - Glazed aluminum double entrance doors propped neatly ajar at the far gable end.
  * - ZERO floor slab covering `ground.ts`.
  */
 import * as THREE from 'three';
+import { getPbrTextureSet } from '@/three/pbrAssets';
 import { getShellTextures } from '@/three/shellTextures';
 import {
   addBox,
+  addCylinder,
   addPlane,
   addStrut,
   createShellAssembly,
@@ -28,113 +33,183 @@ export function makeArchGreenhouseShell(spec: ShellSpec): THREE.Group {
   const asm = createShellAssembly('arch:greenhouse', spec, H, 'south');
   const { root, frame, wallNorth, wallSouth, wallEast, wallWest, roof, widthM, depthM, halfW, halfD, scale } = asm;
   const tex = getShellTextures();
+  const concreteTex = getPbrTextureSet('concrete', 1, 1);
 
-  // Multi-bay Venlo gutter-connected roofs when width >= 14 m. Always choose an
-  // odd bay count (1, 3, 5…) so the central bay spans cleanly over the doorway
-  // and central walkway at X = 0 instead of dropping a column in the sightline.
-  const rawBays = widthM >= 14 ? Math.max(3, Math.round(widthM / 6.5)) : 1;
+  // Orient Venlo ridges along the LONG axis so valley columns parallel the benches
+  // and the central walkway stays 100% column-free.
+  const alongX = widthM > depthM;
+  const runM = alongX ? widthM : depthM;
+  const spanM = alongX ? depthM : widthM;
+  const halfRun = runM / 2;
+  const halfSpan = spanM / 2;
+
+  const endNegWall = alongX ? wallWest : wallNorth;
+  const endPosWall = alongX ? wallEast : wallSouth;
+
+  // Multi-bay Venlo gutter-connected roofs when span >= 10 m, ALWAYS odd (1, 3, 5…)
+  // so the central bay spans cleanly over the center aisle (cross = 0).
+  const rawBays = spanM >= 10 ? Math.max(3, Math.round(spanM / 5.0)) : 1;
   const bays = rawBays > 1 && rawBays % 2 === 0 ? rawBays + 1 : rawBays;
-  const bayW = widthM / bays;
-  const ridgeRise = Math.min(0.65, Math.max(0.28, bayW * 0.16));
-  const eaveH = Math.max(1.2, Math.min(H - 0.28, Math.max(2.0 * scale, H - ridgeRise)));
+  const baySpan = spanM / bays;
+  const ridgeRise = Math.min(0.68, Math.max(0.28, baySpan * 0.16));
+  const eaveH = Math.max(1.2, Math.min(H - 0.28, Math.max(2.05 * scale, H - ridgeRise)));
   const actualRise = Math.max(0.25, H - eaveH);
   const kneeH = Math.min(0.55, eaveH * 0.26);
   const wallT = 0.08 * (0.65 + 0.35 * scale);
   const mullionW = 0.04 * (0.7 + 0.3 * scale);
+
+  // Coordinate mappers from canonical (s = across bays, y = height, r = along ridges) → world (x, y, z)
+  const pt = (s: number, y: number, r: number): THREE.Vector3 =>
+    alongX ? new THREE.Vector3(r, y, s) : new THREE.Vector3(s, y, r);
+
+  const boxSR = (
+    parent: THREE.Object3D,
+    wS: number,
+    hY: number,
+    dR: number,
+    s: number,
+    y: number,
+    r: number,
+    mat: THREE.Material,
+  ) => {
+    if (alongX) {
+      addBox(parent, dR, hY, wS, r, y, s, mat);
+    } else {
+      addBox(parent, wS, hY, dR, s, y, r, mat);
+    }
+  };
+
+  const runCyl = (
+    parent: THREE.Object3D,
+    rad: number,
+    len: number,
+    segs: number,
+    s: number,
+    y: number,
+    r: number,
+    mat: THREE.Material,
+  ) => {
+    if (alongX) {
+      addCylinder(parent, rad, rad, len, segs, r, y, s, mat, { rotZ: Math.PI / 2 });
+    } else {
+      addCylinder(parent, rad, rad, len, segs, s, y, r, mat, { rotX: Math.PI / 2 });
+    }
+  };
 
   // --- Calibrated PBR Materials ---------------------------------------------
   const brickMat = new THREE.MeshStandardMaterial({
     color: tex.brick.map ? '#ffffff' : '#8c4a38',
     map: tex.brick.map,
     bumpMap: tex.brick.bumpMap,
-    bumpScale: 0.010,
-    roughness: 0.88,
+    bumpScale: 0.014,
+    roughness: 0.86,
     metalness: 0.02,
+    envMapIntensity: 0.38,
   });
   const sillMat = new THREE.MeshStandardMaterial({
-    color: '#c7ccd2',
-    roughness: 0.74,
-    metalness: 0.06,
+    color: concreteTex.map ? '#dedcd4' : '#cfd3d8',
+    map: concreteTex.map,
+    normalMap: concreteTex.normalMap,
+    normalScale: new THREE.Vector2(0.42, 0.42),
+    roughness: 0.72,
+    metalness: 0.05,
+    envMapIntensity: 0.50,
   });
   const aluMat = new THREE.MeshStandardMaterial({
-    color: '#e2e7ee',
-    roughness: 0.32,
-    metalness: 0.64,
-    envMapIntensity: 1.15,
+    color: '#e8edf2',
+    roughness: 0.24,
+    metalness: 0.72,
+    envMapIntensity: 1.35,
   });
   const darkAluMat = new THREE.MeshStandardMaterial({
-    color: '#9aa4b0',
-    roughness: 0.36,
-    metalness: 0.72,
-    envMapIntensity: 1.1,
+    color: '#9fa9b6',
+    roughness: 0.28,
+    metalness: 0.78,
+    envMapIntensity: 1.25,
   });
   const glassMat = new THREE.MeshStandardMaterial({
-    color: '#d8f0fb',
+    color: '#dcf2fd',
     transparent: true,
-    opacity: 0.24,
-    roughness: 0.08,
-    metalness: 0.14,
-    envMapIntensity: 1.55,
+    opacity: 0.22,
+    roughness: 0.06,
+    metalness: 0.16,
+    envMapIntensity: 1.72,
     depthWrite: false,
     side: THREE.DoubleSide,
   });
 
-  // --- 1. Always-Visible Structural Aluminum Skeleton (`frame`) -------------
+  // --- 1. Always-Visible Structural Anodized Aluminum Skeleton (`frame`) ----
   const colSz = 0.065 * (0.7 + 0.3 * scale);
-  const rafterCount = Math.max(2, Math.min(14, Math.round(depthM / 1.8) + 1));
+  const rafterCount = Math.max(2, Math.min(16, Math.round(runM / 1.85) + 1));
 
-  // Corner & valley gutter posts + top eave/valley beams
+  // Corner & valley gutter posts + top eave/valley beams running along `runM`
   for (let b = 0; b <= bays; b++) {
-    const gx = -halfW + b * bayW;
+    const gs = -halfSpan + b * baySpan;
     const isOuter = b === 0 || b === bays;
-    const beamX = isOuter ? gx + (b === 0 ? colSz / 2 : -colSz / 2) : gx;
+    const beamS = isOuter ? gs + (b === 0 ? colSz / 2 : -colSz / 2) : gs;
 
-    // Longitudinal eave / Venlo valley gutter beam along Z
-    addBox(frame, isOuter ? colSz : 0.11, 0.075, depthM, beamX, eaveH, 0, isOuter ? aluMat : darkAluMat);
+    // Longitudinal eave / Venlo valley gutter beam
+    boxSR(frame, isOuter ? colSz : 0.11, 0.078, runM, beamS, eaveH, 0, isOuter ? aluMat : darkAluMat);
 
-    // Structural stanchion columns along Z (fewer interior posts so growing bays stay clear)
+    // Structural stanchion columns along the gutter line (outer walls & bay boundaries, NEVER center aisle)
     const postStep = isOuter ? Math.max(1, Math.floor((rafterCount - 1) / 6)) : Math.max(2, Math.floor((rafterCount - 1) / 3));
     for (let i = 0; i < rafterCount; i++) {
       if (i !== 0 && i !== rafterCount - 1 && i % postStep !== 0) continue;
-      const gz = -halfD + (i / (rafterCount - 1)) * depthM;
-      const pz = gz === -halfD ? gz + colSz / 2 : gz === halfD ? gz - colSz / 2 : gz;
-      addBox(frame, colSz, eaveH, colSz, beamX, eaveH / 2, pz, aluMat);
+      const gr = -halfRun + (i / (rafterCount - 1)) * runM;
+      const pr = gr === -halfRun ? gr + colSz / 2 : gr === halfRun ? gr - colSz / 2 : gr;
+      boxSR(frame, colSz, eaveH, colSz, beamS, eaveH / 2, pr, aluMat);
+      // Anodized steel baseplate anchor
+      boxSR(frame, colSz + 0.04, 0.016, colSz + 0.04, beamS, 0.008, pr, darkAluMat);
     }
   }
 
-  // Per-bay ridge beams, pitched roof rafters & horizontal tie-chord trusses
-  const slopeHalfW = bayW / 2;
+  // Per-bay ridge beams, pitched roof rafters, Venlo truss tie-chords & overhead rail pipes
+  const slopeHalfW = baySpan / 2;
   const slopeLen = Math.hypot(slopeHalfW, actualRise);
   const slopeAngle = Math.atan2(actualRise, slopeHalfW);
 
   for (let b = 0; b < bays; b++) {
-    const bayCx = -halfW + (b + 0.5) * bayW;
-    const leftX = -halfW + b * bayW;
-    const rightX = leftX + bayW;
+    const bayCs = -halfSpan + (b + 0.5) * baySpan;
+    const negS = -halfSpan + b * baySpan;
+    const posS = negS + baySpan;
 
-    // Ridge beam running along Z
-    addBox(frame, 0.06, 0.07, depthM, bayCx, H - 0.02, 0, aluMat);
+    // Ridge beam running along `runM`
+    boxSR(frame, 0.06, 0.072, runM, bayCs, H - 0.02, 0, aluMat);
+
+    // Slender overhead galvanized Dutch Venlo heating/irrigation rail pipes tucked high under eave
+    if (baySpan >= 2.6 && eaveH >= 1.9) {
+      runCyl(frame, 0.014, runM - 0.12, 8, bayCs - baySpan * 0.28, eaveH - 0.045, 0, darkAluMat);
+      runCyl(frame, 0.014, runM - 0.12, 8, bayCs + baySpan * 0.28, eaveH - 0.045, 0, darkAluMat);
+    }
 
     for (let i = 0; i < rafterCount; i++) {
-      const rz = -halfD + (i / (rafterCount - 1)) * depthM;
-      const zAdj = i === 0 ? rz + 0.025 : i === rafterCount - 1 ? rz - 0.025 : rz;
-      // Left & right pitched rafters
-      addBox(frame, slopeLen, 0.045, 0.04, bayCx - slopeHalfW / 2, eaveH + actualRise / 2, zAdj, aluMat, { rotZ: slopeAngle });
-      addBox(frame, slopeLen, 0.045, 0.04, bayCx + slopeHalfW / 2, eaveH + actualRise / 2, zAdj, aluMat, { rotZ: -slopeAngle });
-      // Slim Venlo truss tie chord + central king-post on interior frames
-      if (bayW >= 2.2) {
-        addBox(frame, bayW - 0.08, 0.026, 0.026, bayCx, eaveH + 0.02, zAdj, darkAluMat);
-        addBox(frame, 0.026, actualRise - 0.06, 0.026, bayCx, eaveH + actualRise / 2, zAdj, darkAluMat);
+      const rr = -halfRun + (i / (rafterCount - 1)) * runM;
+      const rAdj = i === 0 ? rr + 0.025 : i === rafterCount - 1 ? rr - 0.025 : rr;
+
+      // Left & right pitched aluminum rafters
+      if (alongX) {
+        addBox(frame, 0.04, 0.045, slopeLen, rAdj, eaveH + actualRise / 2, bayCs - slopeHalfW / 2, aluMat, { rotX: -slopeAngle });
+        addBox(frame, 0.04, 0.045, slopeLen, rAdj, eaveH + actualRise / 2, bayCs + slopeHalfW / 2, aluMat, { rotX: slopeAngle });
+      } else {
+        addBox(frame, slopeLen, 0.045, 0.04, bayCs - slopeHalfW / 2, eaveH + actualRise / 2, rAdj, aluMat, { rotZ: slopeAngle });
+        addBox(frame, slopeLen, 0.045, 0.04, bayCs + slopeHalfW / 2, eaveH + actualRise / 2, rAdj, aluMat, { rotZ: -slopeAngle });
       }
-      // Subtle diagonal purlin rods
+
+      // Slim Venlo truss tie chord + central king-post on interior frames
+      if (baySpan >= 2.2) {
+        boxSR(frame, baySpan - 0.08, 0.026, 0.026, bayCs, eaveH + 0.02, rAdj, darkAluMat);
+        boxSR(frame, 0.026, actualRise - 0.06, 0.026, bayCs, eaveH + actualRise / 2, rAdj, darkAluMat);
+      }
+
+      // Diagonal gable bracing rods at both ends
       if (i === 0 || i === rafterCount - 1) {
-        addStrut(frame, new THREE.Vector3(leftX + 0.06, eaveH, zAdj), new THREE.Vector3(bayCx, H - 0.04, zAdj), 0.008, darkAluMat);
-        addStrut(frame, new THREE.Vector3(rightX - 0.06, eaveH, zAdj), new THREE.Vector3(bayCx, H - 0.04, zAdj), 0.008, darkAluMat);
+        addStrut(frame, pt(negS + 0.06, eaveH, rAdj), pt(bayCs, H - 0.04, rAdj), 0.008, darkAluMat);
+        addStrut(frame, pt(posS - 0.06, eaveH, rAdj), pt(bayCs, H - 0.04, rAdj), 0.008, darkAluMat);
       }
     }
   }
 
-  // Helper: add glazed wall segment with brick knee wall, stone coping sill, 0.65m mullions & smooth glass
+  // Helper: add glazed wall segment with brick knee wall, stone coping sill, 0.65m mullions & glass
   const addGlazedSegment = (
     parent: THREE.Object3D,
     side: 'north' | 'south' | 'east' | 'west',
@@ -152,12 +227,9 @@ export function makeArchGreenhouseShell(spec: ShellSpec): THREE.Group {
       const sign = side === 'south' ? -1 : 1;
       const wallZ = outerCoord + sign * (wallT / 2);
       const glassZ = outerCoord + sign * (wallT * 0.5);
-      // Weathered brick knee wall + cast-stone sill cap
       addBox(parent, spanLen, kneeH, wallT, spanCenter, kneeH / 2, wallZ, brickMat, { tilesPerMeter: 1.6 });
-      addBox(parent, spanLen + 0.01, 0.032, wallT + 0.022, spanCenter, kneeH + 0.016, wallZ, sillMat);
-      // Smooth crystal-clear glass glazing sheet
+      addBox(parent, spanLen + 0.01, 0.034, wallT + 0.024, spanCenter, kneeH + 0.017, wallZ, sillMat, { tilesPerMeter: 0.7 });
       addPlane(parent, spanLen, glassH, spanCenter, glassMidY, glassZ, glassMat, { rotY: side === 'south' ? 0 : Math.PI });
-      // Slim 4 cm vertical aluminum mullions + horizontal transom bar
       addBox(parent, spanLen, 0.032, 0.032, spanCenter, kneeH + glassH * 0.55, glassZ, aluMat);
       for (let i = 0; i <= mCount; i++) {
         const mx = spanCenter - spanLen / 2 + i * step;
@@ -168,7 +240,7 @@ export function makeArchGreenhouseShell(spec: ShellSpec): THREE.Group {
       const wallX = outerCoord + sign * (wallT / 2);
       const glassX = outerCoord + sign * (wallT * 0.5);
       addBox(parent, wallT, kneeH, spanLen, wallX, kneeH / 2, spanCenter, brickMat, { tilesPerMeter: 1.6 });
-      addBox(parent, wallT + 0.022, 0.032, spanLen + 0.01, wallX, kneeH + 0.016, spanCenter, sillMat);
+      addBox(parent, wallT + 0.024, 0.034, spanLen + 0.01, wallX, kneeH + 0.017, spanCenter, sillMat, { tilesPerMeter: 0.7 });
       addPlane(parent, spanLen, glassH, glassX, glassMidY, spanCenter, glassMat, { rotY: side === 'east' ? Math.PI / 2 : -Math.PI / 2 });
       addBox(parent, 0.032, 0.032, spanLen, glassX, kneeH + glassH * 0.55, spanCenter, aluMat);
       for (let i = 0; i <= mCount; i++) {
@@ -178,10 +250,10 @@ export function makeArchGreenhouseShell(spec: ShellSpec): THREE.Group {
     }
   };
 
-  // Helper: triangular glazed Venlo gable pediment for each bay on North & South walls
-  const addGableTriangles = (parent: THREE.Object3D, zPos: number) => {
+  // Helper: triangular glazed Venlo gable pediment for each bay on the two gable end-walls
+  const addGableTriangles = (parent: THREE.Object3D, rPos: number) => {
     for (let b = 0; b < bays; b++) {
-      const bayCx = -halfW + (b + 0.5) * bayW;
+      const bayCs = -halfSpan + (b + 0.5) * baySpan;
       const shape = new THREE.Shape();
       shape.moveTo(-slopeHalfW, 0);
       shape.lineTo(slopeHalfW, 0);
@@ -189,114 +261,170 @@ export function makeArchGreenhouseShell(spec: ShellSpec): THREE.Group {
       shape.closePath();
       const geo = new THREE.ShapeGeometry(shape);
       const mesh = new THREE.Mesh(geo, glassMat);
-      mesh.position.set(bayCx, eaveH, zPos);
+      if (alongX) {
+        mesh.position.set(rPos, eaveH, bayCs);
+        mesh.rotation.y = -Math.PI / 2;
+      } else {
+        mesh.position.set(bayCs, eaveH, rPos);
+      }
       parent.add(mesh);
 
       // Vertical gable mullions inside triangle
-      const gSteps = Math.max(2, Math.min(8, Math.round(bayW / 0.85)));
+      const gSteps = Math.max(2, Math.min(8, Math.round(baySpan / 0.85)));
       for (let k = 1; k < gSteps; k++) {
         const frac = k / gSteps;
-        const gx = -slopeHalfW + frac * bayW;
-        const gh = actualRise * (1 - Math.abs(gx) / slopeHalfW);
+        const gs = -slopeHalfW + frac * baySpan;
+        const gh = actualRise * (1 - Math.abs(gs) / slopeHalfW);
         if (gh > 0.06) {
-          addBox(parent, mullionW * 0.85, gh, 0.032, bayCx + gx, eaveH + gh / 2, zPos, aluMat);
+          boxSR(parent, mullionW * 0.85, gh, 0.032, bayCs + gs, eaveH + gh / 2, rPos, aluMat);
         }
       }
     }
   };
 
-  // --- 2. Four Glazed Walls with Brick Knee Wall ----------------------------
-  addGlazedSegment(wallNorth, 'north', 0, widthM, -halfD);
-  addGableTriangles(wallNorth, -halfD + wallT * 0.5);
+  // --- 2. Four Glazed Walls with Brick Knee Wall & Entrance Double Doors ----
+  const doorW = Math.min(1.45, spanM * 0.42);
+  const doorH = Math.min(eaveH - 0.10, 2.08);
+  const sideSpan = (spanM - doorW) / 2;
 
-  addGlazedSegment(wallEast, 'east', 0, depthM, halfW);
-  addGlazedSegment(wallWest, 'west', 0, depthM, -halfW);
+  if (alongX) {
+    // Long brick+glass sidewalls on North & South; gabled end-walls on West & East (doors on East)
+    addGlazedSegment(wallNorth, 'north', 0, widthM, -halfD);
+    addGlazedSegment(wallSouth, 'south', 0, widthM, halfD);
+    addGlazedSegment(wallWest, 'west', 0, depthM, -halfW);
+    addGableTriangles(endNegWall, -halfW + wallT * 0.5);
 
-  // South (+Z) wall with glazed double entrance door centered in bay 0 (or center)
-  const doorW = Math.min(1.35, widthM * 0.42);
-  const doorH = Math.min(eaveH - 0.10, 2.05);
-  const leftSpan = (widthM - doorW) / 2;
-  if (leftSpan > 0.15) {
-    addGlazedSegment(wallSouth, 'south', -halfW + leftSpan / 2, leftSpan, halfD);
-    addGlazedSegment(wallSouth, 'south', halfW - leftSpan / 2, leftSpan, halfD);
-    // Transom glass above double door
-    if (eaveH - doorH > 0.08) {
-      addPlane(wallSouth, doorW, eaveH - doorH, 0, doorH + (eaveH - doorH) / 2, halfD - wallT * 0.5, glassMat);
+    if (sideSpan > 0.15) {
+      addGlazedSegment(wallEast, 'east', -halfD + sideSpan / 2, sideSpan, halfW);
+      addGlazedSegment(wallEast, 'east', halfD - sideSpan / 2, sideSpan, halfW);
+      if (eaveH - doorH > 0.08) {
+        addPlane(wallEast, doorW, eaveH - doorH, halfW - wallT * 0.5, doorH + (eaveH - doorH) / 2, 0, glassMat, { rotY: Math.PI / 2 });
+      }
+    } else {
+      addGlazedSegment(wallEast, 'east', 0, depthM, halfW);
+    }
+    addGableTriangles(endPosWall, halfW - wallT * 0.5);
+
+    // Glazed double entrance door jambs & propped-open leaves on East (+X) end-wall
+    const doorX = halfW - wallT * 0.5;
+    addBox(frame, 0.055, doorH, 0.055, doorX, doorH / 2, -doorW / 2, aluMat);
+    addBox(frame, 0.055, doorH, 0.055, doorX, doorH / 2, doorW / 2, aluMat);
+    addBox(frame, 0.055, 0.055, doorW + 0.06, doorX, doorH, 0, aluMat);
+    const leafW = doorW * 0.48;
+    for (const side of [-1, 1]) {
+      const leafGroup = new THREE.Group();
+      leafGroup.position.set(doorX, 0, side * (doorW / 2 - 0.025));
+      leafGroup.rotation.y = side * 1.15; // swung inward cleanly toward -X
+      const cz = -side * (leafW / 2);
+      addBox(leafGroup, 0.032, 0.045, leafW, 0, 0.04, cz, aluMat);
+      addBox(leafGroup, 0.032, 0.045, leafW, 0, doorH - 0.03, cz, aluMat);
+      addBox(leafGroup, 0.032, 0.032, leafW, 0, kneeH, cz, aluMat);
+      addBox(leafGroup, 0.032, doorH - 0.04, 0.04, 0, doorH / 2, -side * (leafW - 0.02), aluMat);
+      addBox(leafGroup, 0.032, doorH - 0.04, 0.04, 0, doorH / 2, -side * 0.02, aluMat);
+      addPlane(leafGroup, leafW - 0.06, doorH - 0.12, 0, doorH / 2, cz, glassMat, { rotY: Math.PI / 2 });
+      addBox(leafGroup, 0.045, 0.14, 0.018, 0, 1.0, -side * (leafW - 0.07), darkAluMat);
+      wallEast.add(leafGroup);
     }
   } else {
-    addGlazedSegment(wallSouth, 'south', 0, widthM, halfD);
-  }
-  addGableTriangles(wallSouth, halfD - wallT * 0.5);
+    // Classic Z-oriented orientation for square / portrait footprints
+    addGlazedSegment(wallNorth, 'north', 0, widthM, -halfD);
+    addGableTriangles(wallNorth, -halfD + wallT * 0.5);
+    addGlazedSegment(wallEast, 'east', 0, depthM, halfW);
+    addGlazedSegment(wallWest, 'west', 0, depthM, -halfW);
 
-  // Glazed double entrance door jambs & open leaves (in `frame` so doorway reads crisp)
-  const doorZ = halfD - wallT * 0.5;
-  addBox(frame, 0.055, doorH, 0.055, -doorW / 2, doorH / 2, doorZ, aluMat);
-  addBox(frame, 0.055, doorH, 0.055, doorW / 2, doorH / 2, doorZ, aluMat);
-  addBox(frame, doorW + 0.06, 0.055, 0.055, 0, doorH, doorZ, aluMat);
-  // Twin glazed door leaves standing neatly ajar inside the jambs (inside footprint so Box3 stays exact!)
-  const leafW = doorW * 0.48;
-  for (const side of [-1, 1]) {
-    const leafGroup = new THREE.Group();
-    leafGroup.position.set(side * (doorW / 2 - 0.025), 0, doorZ);
-    leafGroup.rotation.y = side * -1.15; // swung inward cleanly inside footprint
-    const cx = -side * (leafW / 2);
-    addBox(leafGroup, leafW, 0.045, 0.032, cx, 0.04, 0, aluMat);
-    addBox(leafGroup, leafW, 0.045, 0.032, cx, doorH - 0.03, 0, aluMat);
-    addBox(leafGroup, leafW, 0.032, 0.032, cx, kneeH, 0, aluMat);
-    addBox(leafGroup, 0.04, doorH - 0.04, 0.032, -side * (leafW - 0.02), doorH / 2, 0, aluMat);
-    addBox(leafGroup, 0.04, doorH - 0.04, 0.032, -side * 0.02, doorH / 2, 0, aluMat);
-    addPlane(leafGroup, leafW - 0.06, doorH - 0.12, cx, doorH / 2, 0, glassMat);
-    // Stainless door handle pull
-    addBox(leafGroup, 0.018, 0.14, 0.045, -side * (leafW - 0.07), 1.0, 0, darkAluMat);
-    wallSouth.add(leafGroup);
+    if (sideSpan > 0.15) {
+      addGlazedSegment(wallSouth, 'south', -halfW + sideSpan / 2, sideSpan, halfD);
+      addGlazedSegment(wallSouth, 'south', halfW - sideSpan / 2, sideSpan, halfD);
+      if (eaveH - doorH > 0.08) {
+        addPlane(wallSouth, doorW, eaveH - doorH, 0, doorH + (eaveH - doorH) / 2, halfD - wallT * 0.5, glassMat);
+      }
+    } else {
+      addGlazedSegment(wallSouth, 'south', 0, widthM, halfD);
+    }
+    addGableTriangles(wallSouth, halfD - wallT * 0.5);
+
+    const doorZ = halfD - wallT * 0.5;
+    addBox(frame, 0.055, doorH, 0.055, -doorW / 2, doorH / 2, doorZ, aluMat);
+    addBox(frame, 0.055, doorH, 0.055, doorW / 2, doorH / 2, doorZ, aluMat);
+    addBox(frame, doorW + 0.06, 0.055, 0.055, 0, doorH, doorZ, aluMat);
+    const leafW = doorW * 0.48;
+    for (const side of [-1, 1]) {
+      const leafGroup = new THREE.Group();
+      leafGroup.position.set(side * (doorW / 2 - 0.025), 0, doorZ);
+      leafGroup.rotation.y = side * -1.15;
+      const cx = -side * (leafW / 2);
+      addBox(leafGroup, leafW, 0.045, 0.032, cx, 0.04, 0, aluMat);
+      addBox(leafGroup, leafW, 0.045, 0.032, cx, doorH - 0.03, 0, aluMat);
+      addBox(leafGroup, leafW, 0.032, 0.032, cx, kneeH, 0, aluMat);
+      addBox(leafGroup, 0.04, doorH - 0.04, 0.032, -side * (leafW - 0.02), doorH / 2, 0, aluMat);
+      addBox(leafGroup, 0.04, doorH - 0.04, 0.032, -side * 0.02, doorH / 2, 0, aluMat);
+      addPlane(leafGroup, leafW - 0.06, doorH - 0.12, cx, doorH / 2, 0, glassMat);
+      addBox(leafGroup, 0.018, 0.14, 0.045, -side * (leafW - 0.07), 1.0, 0, darkAluMat);
+      wallSouth.add(leafGroup);
+    }
   }
 
   // --- 3. Multi-Bay Venlo Sloped Glass Roof + Hinged Open Ridge Vents -------
-  const roofBarCount = Math.max(3, Math.min(24, Math.round(depthM / 0.85)));
-  const roofBarStep = depthM / roofBarCount;
+  const roofBarCount = Math.max(3, Math.min(26, Math.round(runM / 0.85)));
+  const roofBarStep = runM / roofBarCount;
   const ventPitch = 0.36; // ~21° propped-open ridge vent tilt
 
   for (let b = 0; b < bays; b++) {
-    const bayCx = -halfW + (b + 0.5) * bayW;
-    // Left and right smooth roof glazing panes
+    const bayCs = -halfSpan + (b + 0.5) * baySpan;
     for (const side of [-1, 1]) {
-      const midX = bayCx + side * (slopeHalfW / 2);
+      const midS = bayCs + side * (slopeHalfW / 2);
       const midY = eaveH + actualRise / 2;
       const paneGroup = new THREE.Group();
-      paneGroup.position.set(midX, midY, 0);
-      paneGroup.rotation.z = -side * slopeAngle;
-      addPlane(paneGroup, slopeLen, depthM, 0, 0, 0, glassMat, { rotX: -Math.PI / 2 });
-
-      // Crisp 3.5 cm aluminum roof glazing bars along the slope
-      for (let i = 1; i < roofBarCount; i++) {
-        const bz = -halfD + i * roofBarStep;
-        addBox(paneGroup, slopeLen, 0.026, 0.026, 0, 0.01, bz, aluMat);
+      if (alongX) {
+        paneGroup.position.set(0, midY, midS);
+        paneGroup.rotation.x = side * slopeAngle;
+        addPlane(paneGroup, runM, slopeLen, 0, 0, 0, glassMat, { rotX: -Math.PI / 2 });
+        for (let i = 1; i < roofBarCount; i++) {
+          const bx = -halfRun + i * roofBarStep;
+          addBox(paneGroup, 0.026, 0.026, slopeLen, bx, 0.01, 0, aluMat);
+        }
+      } else {
+        paneGroup.position.set(midS, midY, 0);
+        paneGroup.rotation.z = -side * slopeAngle;
+        addPlane(paneGroup, slopeLen, runM, 0, 0, 0, glassMat, { rotX: -Math.PI / 2 });
+        for (let i = 1; i < roofBarCount; i++) {
+          const bz = -halfRun + i * roofBarStep;
+          addBox(paneGroup, slopeLen, 0.026, 0.026, 0, 0.01, bz, aluMat);
+        }
       }
       roof.add(paneGroup);
 
       // Alternating hinged open ridge vents propped up on slender galvanized stays
-      const ventCount = Math.max(1, Math.min(4, Math.floor(depthM / 3.2)));
-      const ventLen = Math.min(1.3, depthM * 0.28);
+      const ventCount = Math.max(1, Math.min(5, Math.floor(runM / 3.4)));
+      const ventLen = Math.min(1.35, runM * 0.28);
       const ventDepth = Math.min(0.62, slopeLen * 0.42);
       for (let v = 0; v < ventCount; v++) {
         if ((v + b + (side > 0 ? 1 : 0)) % 2 !== 0 && ventCount > 1) continue;
-        const vz = ((v + 0.5) / ventCount - 0.5) * (depthM - 1.2);
+        const vr = ((v + 0.5) / ventCount - 0.5) * (runM - 1.2);
         const ventPivot = new THREE.Group();
-        ventPivot.position.set(bayCx, H, vz);
-        ventPivot.rotation.z = -side * (slopeAngle - ventPitch);
-        const vx = side * (ventDepth / 2);
-        addBox(ventPivot, ventDepth, 0.024, 0.026, vx, 0, -ventLen / 2, aluMat);
-        addBox(ventPivot, ventDepth, 0.024, 0.026, vx, 0, ventLen / 2, aluMat);
-        addBox(ventPivot, 0.026, 0.024, ventLen, side * ventDepth, 0, 0, aluMat);
-        addPlane(ventPivot, ventDepth - 0.03, ventLen - 0.03, vx, 0, 0, glassMat, { rotX: -Math.PI / 2 });
+        const vs = side * (ventDepth / 2);
+        if (alongX) {
+          ventPivot.position.set(vr, H, bayCs);
+          ventPivot.rotation.x = side * (slopeAngle - ventPitch);
+          addBox(ventPivot, 0.026, 0.024, ventDepth, -ventLen / 2, 0, vs, aluMat);
+          addBox(ventPivot, 0.026, 0.024, ventDepth, ventLen / 2, 0, vs, aluMat);
+          addBox(ventPivot, ventLen, 0.024, 0.026, 0, 0, side * ventDepth, aluMat);
+          addPlane(ventPivot, ventLen - 0.03, ventDepth - 0.03, 0, 0, vs, glassMat, { rotX: -Math.PI / 2 });
+        } else {
+          ventPivot.position.set(bayCs, H, vr);
+          ventPivot.rotation.z = -side * (slopeAngle - ventPitch);
+          addBox(ventPivot, ventDepth, 0.024, 0.026, vs, 0, -ventLen / 2, aluMat);
+          addBox(ventPivot, ventDepth, 0.024, 0.026, vs, 0, ventLen / 2, aluMat);
+          addBox(ventPivot, 0.026, 0.024, ventLen, side * ventDepth, 0, 0, aluMat);
+          addPlane(ventPivot, ventDepth - 0.03, ventLen - 0.03, vs, 0, 0, glassMat, { rotX: -Math.PI / 2 });
+        }
         roof.add(ventPivot);
 
-        // Slender push-rod vent stay connecting eave slope to propped sash tip
-        const tipX = bayCx + side * Math.cos(slopeAngle - ventPitch) * ventDepth;
+        const tipS = bayCs + side * Math.cos(slopeAngle - ventPitch) * ventDepth;
         const tipY = H - Math.sin(slopeAngle - ventPitch) * ventDepth;
-        const baseX = bayCx + side * Math.cos(slopeAngle) * ventDepth;
+        const baseS = bayCs + side * Math.cos(slopeAngle) * ventDepth;
         const baseY = H - Math.sin(slopeAngle) * ventDepth;
-        addStrut(roof, new THREE.Vector3(baseX, baseY, vz), new THREE.Vector3(tipX, tipY, vz), 0.006, darkAluMat);
+        addStrut(roof, pt(baseS, baseY, vr), pt(tipS, tipY, vr), 0.006, darkAluMat);
       }
     }
   }

@@ -27,6 +27,7 @@ import { makeFloorMylar, makeFloorConcrete, makeFloorGreenhouse } from '@/creati
 import { bakeFlatFloorTile, bakeHeightfieldTerrainTile, bakeTerrainTileWithRelief, optimizeVoxelGeometry } from '@/three/voxelOptimize';
 import { attachCloudShadows } from '@/three/materials';
 import { buildPhotorealOutdoorGround } from '@/three/realGround';
+import { buildPhotorealEnclosedGround, resolveEnclosedFloorKind } from '@/three/realEnclosedGround';
 
 export interface GroundBatch {
   mesh: THREE.InstancedMesh;
@@ -558,9 +559,16 @@ export function buildGround(plan: PlanState, scene: THREE.Scene, archetypeId?: A
 
   // Outdoor surfaces render with continuous photoreal PBR terrain, instanced
   // 3D meadow grass, sculpted cedar raised beds, furrowed in-ground beds, and
-  // natural river-stone ponds. Enclosed surfaces retain the culled voxel floor path.
+  // natural river-stone ponds.
   if (surface === 'outdoor' && !floorOverride) {
     return buildPhotorealOutdoorGround(plan, scene);
+  }
+
+  // Enclosed surfaces render with continuous world-space CC0 PBR floors
+  // (2-triangle instanced quads, 1 draw call, zero cell seams).
+  const enclosedKind = resolveEnclosedFloorKind(surface, floorOverride);
+  if (enclosedKind) {
+    return buildPhotorealEnclosedGround(plan, scene, enclosedKind);
   }
 
   const cols = Math.round(plan.widthM / plan.cellM);

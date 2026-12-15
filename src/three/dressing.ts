@@ -1,6 +1,6 @@
 /**
  * World dressing — ambient tool props scattered near their real-world anchors,
- * built from the Lane D creative voxel tools (src/creative/creatures/tools.ts).
+ * built from photoreal sculpted PBR garden props (src/three/realDressing.ts).
  *
  * Scene life, NOT planning data: dressing never writes to the plan and never
  * sits on planted cells. Spawn rules (deterministic — every pick is a hash or
@@ -10,11 +10,12 @@
  *  - rain-barrel regions → watering can + bucket when no tap exists
  *  - bed edges           → seed bag / hoe alternately, resting against the bed
  *
- * Tools are STATIC still-lifes (the creative kit gives them no tick rig), so
- * unlike animals.ts we can cache one template per kind, `Object3D.clone()` per
- * placement (clones share geometry/materials) and dispose everything on
- * rebuild. Each template is bbox-measured and uniformly rescaled to honest
- * real-world dimensions (1 voxel = 10 cm in the kit):
+ * Tools are STATIC still-lifes (no tick rig), so unlike animals.ts we cache
+ * one template per kind per build, `Object3D.clone()` per placement (clones
+ * share template geometry and module-cached PBR materials), and safely dispose
+ * deduplicated template geometries on rebuild without disposing shared PBR
+ * materials/textures. Each template is bbox-measured and uniformly rescaled to
+ * honest real-world dimensions:
  *   wheelbarrow 1.2 m · hoe/pitchfork 1.5 m (leaning ~15°) ·
  *   watering-can 0.35 m · bucket 0.28 m · seed-bag 0.45 m.
  */
@@ -23,13 +24,13 @@ import type { PlanState } from '@/types';
 import { parseKey } from '@/lib/plan';
 import { outdoorGradeY } from '@/three/pbrAssets';
 import {
-  buildWateringCan,
-  buildWheelbarrow,
-  buildHoe,
-  buildPitchfork,
-  buildSeedBag,
-  buildBucket,
-} from '@/creative/creatures/tools';
+  buildRealWateringCan,
+  buildRealWheelbarrow,
+  buildRealHoe,
+  buildRealPitchfork,
+  buildRealSeedBag,
+  buildRealBucket,
+} from '@/three/realDressing';
 
 export interface DressingSystem {
   /** Placed static props (clones owned by this system). */
@@ -39,12 +40,12 @@ export interface DressingSystem {
 type PropKind = 'wheelbarrow' | 'pitchfork' | 'watering-can' | 'bucket' | 'seed-bag' | 'hoe';
 
 const PROP_BUILDERS: Record<PropKind, () => THREE.Group> = {
-  'wheelbarrow': buildWheelbarrow,
-  'pitchfork': buildPitchfork,
-  'watering-can': buildWateringCan,
-  'bucket': buildBucket,
-  'seed-bag': buildSeedBag,
-  'hoe': buildHoe,
+  'wheelbarrow': buildRealWheelbarrow,
+  'pitchfork': buildRealPitchfork,
+  'watering-can': buildRealWateringCan,
+  'bucket': buildRealBucket,
+  'seed-bag': buildRealSeedBag,
+  'hoe': buildRealHoe,
 };
 
 /** Real-world target size (metres) for each prop's largest dimension. */
@@ -177,6 +178,14 @@ function getPropTemplate(kind: PropKind, templates: Map<PropKind, PropTemplate>)
   if (cached) return cached;
 
   const obj = PROP_BUILDERS[kind]();
+  obj.traverse((child) => {
+    const mesh = child as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    const mat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+    const isTransparent = Boolean(mat && (mat as THREE.MeshStandardMaterial).transparent);
+    mesh.castShadow = !isTransparent;
+    mesh.receiveShadow = true;
+  });
   obj.updateMatrixWorld(true);
   // Normalize to the real-world target using the LARGEST bbox dimension.
   const pre = new THREE.Box3().setFromObject(obj);
@@ -351,16 +360,27 @@ export function updateDressing(_system: DressingSystem): void {
 }
 
 export function disposeDressing(system: DressingSystem): void {
-  // Clones share this system's template geometry/materials; releasing them
-  // here frees every GPU resource the system owns (fresh builds re-make them).
+  // Clones share this system's template geometry and module-cached PBR
+  // materials (`userData.shared === true`). Deduplicate template geometry
+  // disposal so shared buffers are freed once without touching shared PBR
+  // materials or CC0 textures.
+  const disposedGeos = new Set<THREE.BufferGeometry>();
+  const disposedMats = new Set<THREE.Material>();
+
   for (const prop of system.props) {
     prop.traverse((o) => {
       const mesh = o as THREE.Mesh;
-      if (mesh.isMesh) {
+      if (!mesh.isMesh) return;
+      if (mesh.geometry && !mesh.geometry.userData?.shared && !disposedGeos.has(mesh.geometry)) {
+        disposedGeos.add(mesh.geometry);
         mesh.geometry.dispose();
-        const mat = mesh.material;
-        if (Array.isArray(mat)) mat.forEach((m) => m.dispose());
-        else mat.dispose();
+      }
+      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      for (const mat of mats) {
+        if (mat && !mat.userData?.shared && !disposedMats.has(mat)) {
+          disposedMats.add(mat);
+          mat.dispose();
+        }
       }
     });
     prop.removeFromParent();

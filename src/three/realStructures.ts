@@ -2383,30 +2383,30 @@ function buildCrateStack(): RealStructurePart[] {
 
 function buildWaterTap(): RealStructurePart[] {
   const b = new ArchBuilder();
-  // Square stone splash pad (-0.04 .. 0.04 m)
-  b.box('stone', 0.26, 0.08, 0.26, 0, 0.0, 0, COL.stoneBase);
-  // Cedar frost-post brace
-  b.box('cedar', 0.075, 0.86, 0.075, 0, 0.39, -0.045, COL.cedarDark);
-  // Galvanized vertical standpipe riser + pipe straps
-  b.cyl('metal', 0.018, 0.018, 0.78, 10, 0, 0.38, 0.018, COL.galvBright);
-  b.box('metal', 0.082, 0.024, 0.038, 0, 0.32, -0.01, COL.galvMid);
-  b.box('metal', 0.082, 0.024, 0.038, 0, 0.66, -0.01, COL.galvMid);
+  // Low chamfered stone splash pad (0.46 × 0.46 m footprint so 0.5 m greenhouse/outdoor
+  // instances scale ~1:1 to an honest 0.82 m waist-high commercial irrigation hydrant!)
+  b.box('stone', 0.46, 0.07, 0.46, 0, -0.005, 0, COL.stoneBase);
+  // Cast-iron bolted floor flange collar
+  b.cyl('metal', 0.068, 0.074, 0.036, 12, 0, 0.048, 0, COL.galvMid);
+  // Galvanized commercial vertical standpipe riser + reinforcing bracket
+  b.cyl('metal', 0.024, 0.026, 0.74, 12, 0, 0.42, 0, COL.galvBright);
+  b.cyl('metal', 0.034, 0.034, 0.036, 10, 0, 0.77, 0, COL.galvMid);
   // Curved brass hose bibcock spout
   b.tube(
     'metal',
     [
-      new THREE.Vector3(0, 0.75, 0.018),
-      new THREE.Vector3(0, 0.75, 0.095),
-      new THREE.Vector3(0, 0.69, 0.125),
+      new THREE.Vector3(0, 0.74, 0.015),
+      new THREE.Vector3(0, 0.74, 0.115),
+      new THREE.Vector3(0, 0.67, 0.155),
     ],
-    0.015,
+    0.016,
     8,
     6,
     COL.brass,
   );
-  // Classic red valve wheel handle on top
-  b.cyl('metal', 0.008, 0.008, 0.045, 6, 0, 0.785, 0.065, COL.brass);
-  b.cyl('accent', 0.044, 0.044, 0.014, 12, 0, 0.81, 0.065, COL.redValve, { groundAO: false });
+  // Classic red valve wheel handle on top + neat coiled dark hose ring resting on stone pad
+  b.cyl('metal', 0.009, 0.009, 0.048, 6, 0, 0.775, 0.065, COL.brass);
+  b.cyl('accent', 0.048, 0.048, 0.015, 12, 0, 0.805, 0.065, COL.redValve, { groundAO: false });
   return b.finalize();
 }
 

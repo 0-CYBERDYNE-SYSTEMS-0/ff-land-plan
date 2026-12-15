@@ -95,22 +95,22 @@ function buildMylarTextures(): TextureTriplet {
 
       // Dual-phase diamond lattice so both inner & corner diamonds share identical geometry
       const d = manhattan <= 1 ? 1 - manhattan : manhattan - 1;
-      // Smooth faceted pyramid bevel
-      const height = Math.pow(Math.max(0, Math.min(1, d)), 0.72);
-      const crease = d < 0.14 ? 1 - d / 0.14 : 0;
+      // Sharper faceted diamond pyramid bevel with authentic quilted reflection glint
+      const height = Math.pow(Math.max(0, Math.min(1, d)), 0.66);
+      const crease = d < 0.16 ? 1 - d / 0.16 : 0;
 
-      // Subtle directional bevel highlight (top-left catches light, bottom-right shades slightly)
+      // Crisp directional bevel highlight (top-left catches light, bottom-right shades)
       const cellX = Math.floor(x / pitch);
       const cellY = Math.floor(y / pitch);
-      const grain = (hash2d(x, y) - 0.5) * 8;
-      const cellVar = (hash2d(cellX * 7 + 3, cellY * 11 + 5) - 0.5) * 6;
+      const grain = (hash2d(x, y) - 0.5) * 6;
+      const cellVar = (hash2d(cellX * 7 + 3, cellY * 11 + 5) - 0.5) * 8;
       const facetSign = (u + v) * (manhattan <= 1 ? -1 : 1);
-      const bevel = facetSign * 14;
+      const bevel = facetSign * 22;
 
-      // Cool reflective silver base (#d8dde4) with crisp facet gleam
-      const baseR = 212 + bevel + height * 16 - crease * 34 + grain + cellVar;
-      const baseG = 218 + bevel + height * 16 - crease * 32 + grain + cellVar;
-      const baseB = 226 + bevel + height * 18 - crease * 28 + grain + cellVar;
+      // Gleaming quilted silver Mylar (#e0e6ee) with crisp dark pressed diamond seams
+      const baseR = 220 + bevel + height * 20 - crease * 46 + grain + cellVar;
+      const baseG = 226 + bevel + height * 20 - crease * 44 + grain + cellVar;
+      const baseB = 234 + bevel + height * 22 - crease * 40 + grain + cellVar;
 
       const idx = (y * size + x) * 4;
       aImg.data[idx + 0] = Math.max(0, Math.min(255, Math.round(baseR)));
@@ -118,14 +118,14 @@ function buildMylarTextures(): TextureTriplet {
       aImg.data[idx + 2] = Math.max(0, Math.min(255, Math.round(baseB)));
       aImg.data[idx + 3] = 255;
 
-      const bVal = Math.max(0, Math.min(255, Math.round(height * 230 + 18 + grain * 0.6)));
+      const bVal = Math.max(0, Math.min(255, Math.round(height * 242 + 8 + grain * 0.5)));
       bImg.data[idx + 0] = bVal;
       bImg.data[idx + 1] = bVal;
       bImg.data[idx + 2] = bVal;
       bImg.data[idx + 3] = 255;
 
-      // Smooth reflective facets (~0.20) with slightly rougher valley seams (~0.48)
-      const rVal = Math.max(0, Math.min(255, Math.round(52 + crease * 76 + (1 - height) * 26 + grain * 0.5)));
+      // Glossy specular diamond crowns (~0.16) vs satin pressed valley seams (~0.56)
+      const rVal = Math.max(0, Math.min(255, Math.round(40 + crease * 102 + (1 - height) * 28 + grain * 0.5)));
       rImg.data[idx + 0] = rVal;
       rImg.data[idx + 1] = rVal;
       rImg.data[idx + 2] = rVal;
@@ -156,26 +156,27 @@ function buildOxfordCanvasTextures(): TexturePair {
 
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
-      // Tight 4px heavy basketweave pattern (1680D ripstop Oxford feel)
+      // Tight 4px heavy basketweave + 32px ripstop reinforcement grid (1680D Oxford feel)
       const bx = x & 3;
       const by = y & 3;
       const cellAlt = ((x >> 2) + (y >> 2)) & 1;
       const strand = cellAlt === 0 ? Math.sin((bx / 4) * Math.PI) : Math.sin((by / 4) * Math.PI);
+      const ripstop = (x % 32 === 0 || y % 32 === 0) ? 1 : 0;
       const micro = (hash2d(x, y) - 0.5) * 4;
 
-      // Subtle reinforced panel seam along x = 4..6 and y = 126..128
-      const vSeam = x >= 2 && x <= 5 ? 1 : 0;
-      const hSeam = y >= 126 && y <= 129 ? 1 : 0;
-      const stitch = ((vSeam && (y % 8 < 4)) || (hSeam && (x % 8 < 4))) ? 1 : 0;
+      // Reinforced double-stitched panel seam along x = 2..6 and y = 126..130
+      const vSeam = x >= 2 && x <= 6 ? 1 : 0;
+      const hSeam = y >= 126 && y <= 130 ? 1 : 0;
+      const stitch = ((x === 3 || x === 5) && (y % 8 < 4)) || ((y === 127 || y === 129) && (x % 8 < 4)) ? 1 : 0;
 
-      const base = 26 + strand * 7 + micro - (vSeam || hSeam ? 5 : 0) + stitch * 12;
+      const base = 24 + strand * 8 + ripstop * 5 + micro - (vSeam || hSeam ? 6 : 0) + stitch * 16;
       const idx = (y * size + x) * 4;
       aImg.data[idx + 0] = Math.max(0, Math.min(255, Math.round(base)));
       aImg.data[idx + 1] = Math.max(0, Math.min(255, Math.round(base + 2)));
       aImg.data[idx + 2] = Math.max(0, Math.min(255, Math.round(base + 6)));
       aImg.data[idx + 3] = 255;
 
-      const bVal = Math.max(0, Math.min(255, Math.round(95 + strand * 95 + (vSeam || hSeam ? 35 : 0) + stitch * 25)));
+      const bVal = Math.max(0, Math.min(255, Math.round(88 + strand * 105 + ripstop * 28 + (vSeam || hSeam ? 32 : 0) + stitch * 32)));
       bImg.data[idx + 0] = bVal;
       bImg.data[idx + 1] = bVal;
       bImg.data[idx + 2] = bVal;
@@ -265,19 +266,19 @@ function buildBrickTextures(): TexturePair {
   const aCtx = albedo.ctx;
   const bCtx = bump.ctx;
 
-  // Sandy lime mortar background
-  aCtx.fillStyle = '#b4aa9a';
+  // Sandy lime mortar background with deep recessed bump valley
+  aCtx.fillStyle = '#bfb6a5';
   aCtx.fillRect(0, 0, size, size);
-  bCtx.fillStyle = '#383838';
+  bCtx.fillStyle = '#222222';
   bCtx.fillRect(0, 0, size, size);
 
   const rows = 8;
   const cols = 4;
   const rowH = size / rows;
   const colW = size / cols;
-  const mortar = 3;
+  const mortar = 3.5;
 
-  const palette = ['#8f4b39', '#7f4131', '#9a5440', '#743b2e', '#864836'];
+  const palette = ['#964d3a', '#824130', '#a35842', '#73382a', '#8c4936', '#7b3e2e'];
 
   for (let r = 0; r < rows; r++) {
     const offset = (r % 2) * (colW * 0.5);
@@ -290,13 +291,13 @@ function buildBrickTextures(): TexturePair {
       aCtx.fillStyle = palette[Math.floor(h * palette.length)]!;
       aCtx.fillRect(bx, by, bw, bh);
 
-      // Subtle weathered highlight on top edge & soot shade on bottom edge
-      aCtx.fillStyle = 'rgba(255,235,215,0.10)';
+      // Subtle sunlit chamfer highlight on top edge & mortar shadow underlip on bottom edge
+      aCtx.fillStyle = 'rgba(255,238,220,0.14)';
       aCtx.fillRect(bx, by, bw, 3);
-      aCtx.fillStyle = 'rgba(30,15,10,0.14)';
+      aCtx.fillStyle = 'rgba(26,12,8,0.20)';
       aCtx.fillRect(bx, by + bh - 3, bw, 3);
 
-      const bumpShade = Math.round(188 + h * 36);
+      const bumpShade = Math.round(196 + h * 44);
       bCtx.fillStyle = `rgb(${bumpShade},${bumpShade},${bumpShade})`;
       bCtx.fillRect(bx, by, bw, bh);
     }
@@ -398,19 +399,22 @@ function buildFrpPanelTextures(): TexturePair {
 
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
-      // Crisp vertical PVC H-channel seam every 128px
-      const nearSeam = (x % 128) < 4 || (x % 128) > 125;
-      const seamCenter = (x % 128) === 1 || (x % 128) === 2;
-      const pebble = (hash2d(x >> 1, y >> 1) - 0.5) * 6;
-      const base = seamCenter ? 204 : nearSeam ? 222 : 238 + pebble;
+      // Crisp vertical cleanroom PVC H-channel divider molding every 128px
+      const mod = x % 128;
+      const dividerLip = mod < 5 || mod > 124;
+      const dividerEdge = mod === 4 || mod === 125;
+      const dividerCenter = mod === 0 || mod === 1 || mod === 2;
+      // Subtle cleanroom fiberglass orange-peel pebble micro-texture
+      const pebble = (hash2d(x >> 1, y >> 1) - 0.5) * 4.5 + (hash2d(x, y) - 0.5) * 2.5;
+      const base = dividerEdge ? 196 : dividerCenter ? 228 : dividerLip ? 236 : 246 + pebble;
 
       const idx = (y * size + x) * 4;
       aImg.data[idx + 0] = Math.max(0, Math.min(255, Math.round(base)));
-      aImg.data[idx + 1] = Math.max(0, Math.min(255, Math.round(base + 2)));
-      aImg.data[idx + 2] = Math.max(0, Math.min(255, Math.round(base + 5)));
+      aImg.data[idx + 1] = Math.max(0, Math.min(255, Math.round(base + 1)));
+      aImg.data[idx + 2] = Math.max(0, Math.min(255, Math.round(base + 3)));
       aImg.data[idx + 3] = 255;
 
-      const bVal = seamCenter ? 195 : nearSeam ? 155 : Math.round(122 + pebble * 4);
+      const bVal = dividerEdge ? 68 : dividerCenter ? 220 : dividerLip ? 185 : Math.round(128 + pebble * 6);
       bImg.data[idx + 0] = Math.max(0, Math.min(255, bVal));
       bImg.data[idx + 1] = Math.max(0, Math.min(255, bVal));
       bImg.data[idx + 2] = Math.max(0, Math.min(255, bVal));

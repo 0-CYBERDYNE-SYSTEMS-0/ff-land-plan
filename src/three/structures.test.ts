@@ -9,6 +9,7 @@ import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 
 import { buildEnvironmentAssets } from '@/three/structures';
+import { makeRealGrowBench, makeRealHydroChannel, makeRealHydroRaft } from '@/three/realEquipment';
 import { makeGrowBench, makeHydroChannel } from '@/creative/structures/equipment';
 import { makeHydroRaftAsset } from '@/creative/structures/envEquipment';
 import { seedDemoSites } from '@/data/demoWorlds';
@@ -387,11 +388,11 @@ describe('buildEnvironmentAssets physical mounting', () => {
 
     // Planner fixtures drop the baked lettuce / pots / seed trays entirely.
     expect(geometryVertexCount(channel)).toBeLessThan(plantedChannel);
-    expect(geometryVertexCount(channel)).toBe(geometryVertexCount(makeHydroChannel(false)));
+    expect(geometryVertexCount(channel)).toBe(geometryVertexCount(makeRealHydroChannel()));
     expect(geometryVertexCount(bench)).toBeLessThan(plantedBench);
-    expect(geometryVertexCount(bench)).toBe(geometryVertexCount(makeGrowBench(false)));
+    expect(geometryVertexCount(bench)).toBe(geometryVertexCount(makeRealGrowBench()));
     expect(geometryVertexCount(raft)).toBeLessThan(plantedRaft);
-    expect(geometryVertexCount(raft)).toBe(geometryVertexCount(makeHydroRaftAsset(false)));
+    expect(geometryVertexCount(raft)).toBe(geometryVertexCount(makeRealHydroRaft()));
 
     // The clean fixtures keep their full structure: the bench still stands
     // ~0.68 m tall with deck and legs, and the channel keeps its sloped body.

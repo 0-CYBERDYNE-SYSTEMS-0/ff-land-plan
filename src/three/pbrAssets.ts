@@ -51,7 +51,10 @@ export type PbrTextureSlot =
   | 'cedar'
   | 'roof'
   | 'stone'
-  | 'bark';
+  | 'bark'
+  | 'concrete'
+  | 'metal'
+  | 'fabric';
 
 export interface PbrTextureSet {
   map: THREE.Texture | null;
@@ -70,6 +73,13 @@ let sharedLoader: THREE.TextureLoader | null = null;
 const baseSetCache = new Map<PbrTextureSlot, PbrTextureSet>();
 const repeatSetCache = new Map<string, PbrTextureSet>();
 
+function isImageReady(tex: THREE.Texture): boolean {
+  const img = tex.image as { complete?: boolean; naturalWidth?: number; width?: number } | null | undefined;
+  if (!img) return false;
+  if (typeof img.complete === 'boolean') return img.complete && (img.naturalWidth ?? 0) > 0;
+  return (img.width ?? 0) > 0;
+}
+
 function configureTexture(
   tex: THREE.Texture,
   isColor: boolean,
@@ -84,9 +94,9 @@ function configureTexture(
   tex.generateMipmaps = true;
   tex.minFilter = THREE.LinearMipmapLinearFilter;
   tex.magFilter = THREE.LinearFilter;
-  // Only mark for upload if image data is already decoded; TextureLoader sets
+  // Only mark for upload if image data is genuinely decoded; TextureLoader sets
   // needsUpdate = true automatically in its onLoad callback.
-  if (tex.image) tex.needsUpdate = true;
+  if (isImageReady(tex)) tex.needsUpdate = true;
   return tex;
 }
 
@@ -130,12 +140,14 @@ export function getPbrTextureSet(
     const c = src.clone();
     c.source = src.source;
     configureTexture(c, isColor, repeatX, repeatY);
-    if (!c.image) c.needsUpdate = false;
+    if (!isImageReady(c)) {
+      c.version = 0;
+    }
     // Sync when base image finishes loading asynchronously
     const origOnUpdate = src.onUpdate;
     src.onUpdate = (t) => {
       origOnUpdate?.(t);
-      if (c.image) c.needsUpdate = true;
+      if (isImageReady(c)) c.needsUpdate = true;
     };
     return c;
   };
