@@ -173,7 +173,7 @@ function nextEnvironmentId(farmId: number, environments: Environment[]): string 
   return `env:${farmId}:${seq}`;
 }
 
-function cloneEnvironmentWithNewIds(source: Environment, id: string): Environment {
+export function cloneEnvironmentWithNewIds(source: Environment, id: string): Environment {
   const copied = structuredClone(source);
   copied.id = id;
   copied.label = `${source.label} copy`;
@@ -216,7 +216,7 @@ function cloneEnvironmentWithNewIds(source: Environment, id: string): Environmen
   return copied;
 }
 
-function climateEquipment(terms: ReturnType<typeof equipmentTermsFor>): ClimateEquipmentInput {
+export function climateEquipment(terms: ReturnType<typeof equipmentTermsFor>): ClimateEquipmentInput {
   return {
     ppfdUmol: terms.ppfdUmol,
     lightingW: terms.lightingW,
@@ -312,7 +312,7 @@ function hydroRequiredCellsForTarget(
   return cells;
 }
 
-function runAssetPhysicsSnapshot(environment: Environment, plan: PlanState): RunAssetPhysicsSnapshot {
+export function runAssetPhysicsSnapshot(environment: Environment, plan: PlanState): RunAssetPhysicsSnapshot {
   const archetype = archetypes[environment.archetype];
   const targets: GrowingTargetRef[] = [
     { kind: 'floor' },
@@ -338,7 +338,7 @@ function runAssetPhysicsSnapshot(environment: Environment, plan: PlanState): Run
   return { model: 'assets-v1', room, targets: targetTerms, soillessCells, hydroRequiredCells };
 }
 
-function soilCarryInputsForRun(
+export function soilCarryInputsForRun(
   carryByTarget: CreateSimRunInput['soilCarryByTarget'],
   environment: Environment | undefined,
 ): RunConfig['soilCarryByTarget'] {

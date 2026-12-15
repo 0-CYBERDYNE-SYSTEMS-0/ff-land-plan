@@ -127,7 +127,7 @@ function writeLastGood(lat: number, lng: number, data: FarmWeather) {
   }
 }
 
-export async function fetchFarmWeather(lat: number, lng: number): Promise<FarmWeather> {
+export async function fetchFarmWeather(this: void | { fetchImpl: typeof fetch }, lat: number, lng: number): Promise<FarmWeather> {
   const url = new URL('https://api.open-meteo.com/v1/forecast');
   url.searchParams.set('latitude', String(lat));
   url.searchParams.set('longitude', String(lng));
@@ -151,10 +151,11 @@ export async function fetchFarmWeather(lat: number, lng: number): Promise<FarmWe
 
   let json: OpenMeteoResponse;
   try {
-    const res = await fetch(url);
+    const res = import.meta.env.SSR && this?.fetchImpl ? await this.fetchImpl(url) : await fetch(url);
     if (!res.ok) throw new Error(`Open-Meteo ${res.status}`);
     json = (await res.json()) as OpenMeteoResponse;
   } catch (err) {
+    if (import.meta.env.SSR && this?.fetchImpl) throw err;
     const cached = readLastGood(lat, lng);
     if (cached) {
       return { ...cached, weather: { ...cached.weather, cached: true } };
@@ -271,7 +272,7 @@ export async function fetchFarmWeather(lat: number, lng: number): Promise<FarmWe
   }
 
   const result = { weather, forecast, history };
-  writeLastGood(lat, lng, result);
+  if (!import.meta.env.SSR || !this?.fetchImpl) writeLastGood(lat, lng, result);
   return result;
 }
 

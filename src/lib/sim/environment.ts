@@ -70,6 +70,7 @@ export function extractWeatherOverrides(
 }
 
 export interface BuildEnvOpts {
+  fetchImpl?: typeof fetch;
   siteBias?: SiteWeatherBias | null;
   lat: number;
   lng: number;
@@ -179,12 +180,12 @@ async function fetchArchiveDays(
   return days;
 }
 
-async function fetchDailyRows(endpoint: string): Promise<Map<string, ArchiveRow> | null> {
+async function fetchDailyRows(this: void | BuildEnvOpts, endpoint: string): Promise<Map<string, ArchiveRow> | null> {
   try {
     const url = endpoint +
       '&daily=temperature_2m_max,temperature_2m_min,precipitation_sum,et0_fao_evapotranspiration,' +
       Object.values(dailyFields).join(',') + '&timezone=auto';
-    const res = await fetch(url);
+    const res = import.meta.env.SSR && this?.fetchImpl ? await this.fetchImpl(url) : await fetch(url);
     if (!res.ok) return null;
     const json = (await res.json()) as {
       daily?: Partial<Record<typeof dailyFields[keyof typeof dailyFields], (number | null)[]> & {
@@ -353,7 +354,9 @@ export async function buildEnvSeries(
   const archiveStart = Math.max(start, isoDayNumber(ARCHIVE_EARLIEST));
   const archive =
     archiveEnd >= archiveStart
-      ? await fetchArchiveDays(
+      ? import.meta.env.SSR && opts.fetchImpl
+        ? await fetchDailyRows.call(opts, `${ARCHIVE_URL}?latitude=${opts.lat}&longitude=${opts.lng}&start_date=${isoFromDayNumber(archiveStart)}&end_date=${isoFromDayNumber(archiveEnd)}`)
+        : await fetchArchiveDays(
           opts.lat,
           opts.lng,
           isoFromDayNumber(archiveStart),
@@ -364,7 +367,7 @@ export async function buildEnvSeries(
   const bridgeStart = today - ARCHIVE_LAG_DAYS;
   const bridgeEnd = today + 15;
   const bridge = start <= bridgeEnd && start + dayCount - 1 >= bridgeStart
-    ? await fetchDailyRows(
+    ? await (import.meta.env.SSR && opts.fetchImpl ? fetchDailyRows.bind(opts) : fetchDailyRows)(
         `https://api.open-meteo.com/v1/forecast?latitude=${opts.lat}&longitude=${opts.lng}&past_days=7&forecast_days=16`,
       )
     : null;
