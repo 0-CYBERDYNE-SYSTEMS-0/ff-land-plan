@@ -14,6 +14,8 @@ export interface VisualMoodOptions {
   exposure?: number;
   bloomStrength?: number;
   bloomThreshold?: number;
+  bloomEnabled?: boolean;
+  gradeEnabled?: boolean;
   vignetteStrength?: number;
   aoIntensity?: number;
 }
@@ -88,6 +90,10 @@ export interface Engine {
   setFov: (fovDeg: number) => void;
   setTargetBounds: (bounds: { minX: number; maxX: number; minZ: number; maxZ: number } | null) => void;
   setVisualMood: (options: VisualMoodOptions) => void;
+  /** Re-bake a throttled sun-stripped PMREM environment map from the live sky + cloud
+   *  materials so puddles, pond water, glass, and metal reflect real weather skies.
+   *  Safe no-op on Safari/iOS WebKit & software renderers (keeps HDRI / RoomEnvironment). */
+  syncDynamicSkyIBL: (skyMaterial: THREE.ShaderMaterial, cloudMaterial: THREE.ShaderMaterial | null, signature: string) => void;
   resetView: (opts?: { distance?: number }) => void;
 }
 
@@ -215,8 +221,17 @@ export function createEngine(canvas: HTMLCanvasElement, theme: 'light' | 'dark')
     /iphone|ipad|ipod|android/i.test(navigator.userAgent);
 
   // --- PBR Reflection Environment (PMREM: immediate RoomEnvironment fallback,
-  // asynchronously upgraded to real CC0 Poly Haven daylight sky HDRI) ---------
+  // asynchronously upgraded to CC0 Poly Haven daylight HDRI, and on hardware
+  // desktop GPUs dynamically re-baked from the sun-stripped sky + cloud dome) -
   let envRT: THREE.WebGLRenderTarget | null = null;
+  let hdriBaseRT: THREE.WebGLRenderTarget | null = null;
+  let dynEnvRT: THREE.WebGLRenderTarget | null = null;
+  let dynPmremGen: THREE.PMREMGenerator | null = null;
+  let dynPmremScene: THREE.Scene | null = null;
+  let dynSkyMesh: THREE.Mesh | null = null;
+  let dynCloudMesh: THREE.Mesh | null = null;
+  let lastDynamicSig = '';
+  let lastDynamicBakeMs = 0;
   let cancelHdriLoad: (() => void) | null = null;
   let disposed = false;
   if (supportsFloatColorBuffer) {
@@ -236,11 +251,76 @@ export function createEngine(canvas: HTMLCanvasElement, theme: 'light' | 'dark')
         hdriRT.dispose();
         return;
       }
-      const prevRT = envRT;
-      envRT = hdriRT;
-      scene.environment = hdriTex;
-      prevRT?.dispose();
+      const prevHdri = hdriBaseRT;
+      hdriBaseRT = hdriRT;
+      if (!dynEnvRT) {
+        const prevEnv = envRT;
+        envRT = null;
+        scene.environment = hdriTex;
+        prevEnv?.dispose();
+      }
+      prevHdri?.dispose();
     });
+  }
+
+  function syncDynamicSkyIBL(
+    skyMaterial: THREE.ShaderMaterial,
+    cloudMaterial: THREE.ShaderMaterial | null,
+    signature: string,
+  ): void {
+    if (disposed || !supportsFloatColorBuffer || isSoftwareRenderer || isSafari || isMobileTouch) return;
+    if (signature === 'sealed') {
+      if (hdriBaseRT && scene.environment !== hdriBaseRT.texture) {
+        scene.environment = hdriBaseRT.texture;
+      }
+      lastDynamicSig = 'sealed';
+      return;
+    }
+    const now = performance.now();
+    if (signature === lastDynamicSig) return;
+    if (lastDynamicBakeMs > 0 && now - lastDynamicBakeMs < 900) return;
+
+    try {
+      if (!dynPmremGen) {
+        dynPmremGen = new THREE.PMREMGenerator(renderer);
+        dynPmremGen.compileCubemapShader();
+      }
+      if (!dynPmremScene) {
+        dynPmremScene = new THREE.Scene();
+        dynSkyMesh = new THREE.Mesh(new THREE.SphereGeometry(20, 18, 10), skyMaterial);
+        dynPmremScene.add(dynSkyMesh);
+        if (cloudMaterial) {
+          const cGeo = new THREE.SphereGeometry(18, 18, 10, 0, Math.PI * 2, 0, Math.PI * 0.53);
+          cGeo.scale(1, 0.52, 1);
+          dynCloudMesh = new THREE.Mesh(cGeo, cloudMaterial);
+          dynPmremScene.add(dynCloudMesh);
+        }
+      } else {
+        if (dynSkyMesh && dynSkyMesh.material !== skyMaterial) dynSkyMesh.material = skyMaterial;
+        if (dynCloudMesh && cloudMaterial && dynCloudMesh.material !== cloudMaterial) dynCloudMesh.material = cloudMaterial;
+      }
+
+      // Strip the physical solar disc during PMREM baking so reflections & sky fill
+      // match live zenith/horizon/storm clouds with ZERO shadowless second sun!
+      const showSunUniform = skyMaterial.uniforms.uShowSunDisc;
+      const prevShowSun = showSunUniform ? showSunUniform.value : 1.0;
+      if (showSunUniform) showSunUniform.value = 0.0;
+      const nextRT = dynPmremGen.fromScene(dynPmremScene, 0.02, 0.1, 100);
+      if (showSunUniform) showSunUniform.value = prevShowSun;
+
+      const prevDyn = dynEnvRT;
+      dynEnvRT = nextRT;
+      scene.environment = nextRT.texture;
+      prevDyn?.dispose();
+      if (envRT) {
+        envRT.dispose();
+        envRT = null;
+      }
+      lastDynamicSig = signature;
+      lastDynamicBakeMs = now;
+    } catch {
+      // Non-fatal — keep HDRI / RoomEnvironment
+    }
   }
 
   // --- HDR Post-Processing (Contact GTAO + Selective UnrealBloom + AgX + Grade)
@@ -456,6 +536,12 @@ export function createEngine(canvas: HTMLCanvasElement, theme: 'light' | 'dark')
     if (options.bloomThreshold !== undefined && bloomPass) {
       bloomPass.threshold = options.bloomThreshold;
     }
+    if (options.bloomEnabled !== undefined && bloomPass) {
+      bloomPass.enabled = options.bloomEnabled;
+    }
+    if (options.gradeEnabled !== undefined && gradePass) {
+      gradePass.enabled = options.gradeEnabled;
+    }
     if (options.vignetteStrength !== undefined && gradePass) {
       gradePass.uniforms.uVignette!.value = options.vignetteStrength;
     }
@@ -526,6 +612,27 @@ export function createEngine(canvas: HTMLCanvasElement, theme: 'light' | 'dark')
       composer.dispose();
       composerRT?.dispose();
     }
+    if (dynSkyMesh) {
+      dynSkyMesh.geometry.dispose();
+      dynSkyMesh = null;
+    }
+    if (dynCloudMesh) {
+      dynCloudMesh.geometry.dispose();
+      dynCloudMesh = null;
+    }
+    dynPmremGen?.dispose();
+    dynPmremGen = null;
+    dynPmremScene = null;
+    if (dynEnvRT) {
+      scene.environment = null;
+      dynEnvRT.dispose();
+      dynEnvRT = null;
+    }
+    if (hdriBaseRT) {
+      scene.environment = null;
+      hdriBaseRT.dispose();
+      hdriBaseRT = null;
+    }
     if (envRT) {
       scene.environment = null;
       envRT.dispose();
@@ -554,6 +661,7 @@ export function createEngine(canvas: HTMLCanvasElement, theme: 'light' | 'dark')
     setFov,
     setTargetBounds,
     setVisualMood,
+    syncDynamicSkyIBL,
     resetView,
   };
 }
