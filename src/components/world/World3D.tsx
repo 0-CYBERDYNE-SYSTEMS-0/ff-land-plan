@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import {
   Activity,
+  CloudRain,
   Compass,
   Footprints,
   History,
@@ -82,7 +83,16 @@ import { createTour, generateTourWaypoints, type Tour } from '@/three/tour';
 import { use3DEditor } from '@/three/use3DEditor';
 import { buildWaterPlanes, disposeWaterPlanes, updateWaterPlanes, type WaterPlane } from '@/three/water';
 import { buildAtmosphere, type WorldAtmosphere } from '@/three/atmosphere';
-import { updateWorldShaderUniforms } from '@/three/materials';
+import { updateWeatherShaderUniforms } from '@/three/materials';
+import {
+  GAUNTLET_WEATHER_PRESETS,
+  parseWeatherUrlOverrides,
+  resolveCanonicalWeatherFromLive,
+  resolveCanonicalWeatherFromSimDay,
+  type CanonicalWeatherState,
+  type WeatherGauntletPresetId,
+} from '@/lib/weather/canonical';
+import { partitionEnclosureWeather } from '@/lib/weather/enclosure';
 import { createGrowthFX, type GrowthFX } from '@/three/growth-fx';
 import { createPerfHUD, type PerfHUD } from '@/three/perf';
 import { createWeatherFX, type WeatherFX } from '@/three/weather-fx';
@@ -613,6 +623,33 @@ function ensureBridgeProbe(): HTMLElement {
   return bridgeProbeEl;
 }
 
+/** DEV-only #ff-weather-probe DOM probe for the 12-scenario Weather Gauntlet. */
+let weatherProbeEl: HTMLElement | null = null;
+function ensureWeatherProbe(): HTMLElement {
+  if (!weatherProbeEl) {
+    weatherProbeEl = document.createElement('span');
+    weatherProbeEl.id = 'ff-weather-probe';
+    weatherProbeEl.style.display = 'none';
+    document.body.appendChild(weatherProbeEl);
+  }
+  return weatherProbeEl;
+}
+
+const WEATHER_SANDBOX_OPTIONS: ReadonlyArray<{ id: 'live' | WeatherGauntletPresetId; label: string }> = [
+  { id: 'live', label: 'Live Weather' },
+  { id: 'clear-noon', label: 'Clear Noon' },
+  { id: 'golden-hour', label: 'Golden Hour' },
+  { id: 'dawn-frost-dew', label: 'Dawn Frost' },
+  { id: 'dense-fog', label: 'Dense Fog' },
+  { id: 'light-drizzle', label: 'Light Drizzle' },
+  { id: 'heavy-rainstorm', label: 'Rainstorm' },
+  { id: 'thunderstorm-hail', label: 'Storm + Hail' },
+  { id: 'snowfall-accumulation', label: 'Snowfall' },
+  { id: 'freezing-rain-glaze', label: 'Freezing Rain' },
+  { id: 'heatwave-drought', label: 'Heatwave' },
+  { id: 'clear-night-fullmoon', label: 'Full Moon' },
+];
+
 /** DEV-only #ff-world-framing DOM probe: publishes the camera pose and the
  * framing decision it came from, so a headless gate can assert the
  * interior-first pose (camera inside the shell at eye height, confined bounds)
@@ -963,6 +1000,23 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
   // recompute when the DLI series lands (refs alone don't trigger renders).
   const [monthlyDli, setMonthlyDli] = useState<number[] | null>(null);
   const [showDebug, setShowDebug] = useState(() => readLaunchParams().get('ffdebug') === '1');
+  const weatherOverrides = useMemo(() => parseWeatherUrlOverrides(readLaunchParams().toString()), []);
+  const [weatherPreset, setWeatherPreset] = useState<'live' | WeatherGauntletPresetId>(
+    () => weatherOverrides.preset ?? 'live',
+  );
+  const weatherPresetRef = useRef<'live' | WeatherGauntletPresetId>(weatherPreset);
+  weatherPresetRef.current = weatherPreset;
+  const farmCoordsRef = useRef<{ lat: number; lng: number }>({
+    lat: editor.farm?.lat ?? 45.52,
+    lng: editor.farm?.lng ?? -122.68,
+  });
+  farmCoordsRef.current = {
+    lat: editor.farm?.lat ?? 45.52,
+    lng: editor.farm?.lng ?? -122.68,
+  };
+  const archetypeRef = useRef<ArchetypeId | undefined>(editor.archetype);
+  archetypeRef.current = editor.archetype;
+  const canonicalCacheRef = useRef<{ key: string; state: CanonicalWeatherState } | null>(null);
   // The Perf HUD is a developer tool: the Debug button only renders when the
   // HUD was requested (?ffdebug=1) or already opened — default UI hides it.
   const debugLaunch = showDebug || readLaunchParams().get('ffdebug') === '1';
@@ -1428,6 +1482,8 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
       exposure: 1.0,
       bloomStrength: 0.18,
       bloomThreshold: 1.02,
+      bloomEnabled: weatherOverrides.veilFlags.bloom,
+      gradeEnabled: weatherOverrides.veilFlags.grade,
       vignetteStrength: 0.12,
       aoIntensity: 0.46,
     };
@@ -1443,8 +1499,9 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
     const clouds = createClouds(engine.scene);
     cloudsRef.current = clouds;
 
-    // Weather FX
+    // Weather FX (GPU precipitation, sky-occluded splashes, ground mist, lightning)
     const weatherFX = createWeatherFX(engine.scene);
+    weatherFX.setPlanContext(plan, isEnclosedSurface(plan.surface ?? surfaceRef.current));
     weatherFXRef.current = weatherFX;
 
     // 3D voxel ground blocks (replaces flat texture plane)
@@ -1579,9 +1636,12 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
       (c) => c instanceof THREE.HemisphereLight,
     ) as THREE.HemisphereLight | undefined;
 
+    // Pre-allocated exclusion rect for enclosed shells (zero rAF allocations)
+    const exclRect = { minX: 0, minZ: 0, maxX: 0, maxZ: 0 };
+
     // Main update function
     const update = (dt: number) => {
-      const t = performance.now() * 0.001;
+      const t = weatherOverrides.freezeClock ? 12.5 : performance.now() * 0.001;
 
       // Sim clock — rAF-dt accumulation. rAF pauses in hidden tabs, so the
       // clock pauses with the world (the old setInterval kept ticking and
@@ -1616,18 +1676,71 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
       // View-aware 4-wall dynamic shell cutaway (inside = sealed 4 walls+roof; outside = open near walls)
       updateShellCutaway(shellRef.current, engine.camera.position);
 
-      // Sky — use ref value for rAF, sync to state periodically. Under an
-      // active sim run the env bridge also dims the sun/ambient with the run
-      // day's cloud cover; the live path passes 0 (byte-identical behavior).
-      // The bridged WeatherCurrent is cached day-keyed in runWeatherRef —
-      // recomputing it here would allocate a fresh object every frame.
+      // Resolve CanonicalWeatherState (cached by key — zero per-frame SunCalc allocations)
       const runWeather = runWeatherRef.current;
-      sky.update(timeRef.current, runWeather ? runWeather.cloudCover / 100 : 0, sealedInterior);
-      // DEV-only env-bridge probe (?ffdebug=1): machine-assertable DOM text so
-      // headless gates can prove WHICH weather the world is rendering with.
-      if (import.meta.env.DEV && (visDemo !== null || showDebugRef.current)) {
-        // Written every frame (display:none span — no layout cost) so
-        // virtual-time headless captures can never miss it.
+      const activePreset = weatherPresetRef.current;
+      const liveW = runWeather ?? weatherRef.current ?? DEFAULT_WEATHER;
+      const coords = farmCoordsRef.current;
+      const timeBucket = Math.round(timeRef.current * 240);
+      const simRec = simRunRef.current?.record ?? null;
+      const simDayIdx = simRunRef.current?.dayIndex ?? 0;
+      const dateIso = simRec ? (simRec.envSeries[simDayIdx]?.date ?? scrubDateRef.current) : scrubDateRef.current;
+      const canonKey = activePreset !== 'live'
+        ? `preset:${activePreset}`
+        : simRec && runWeather
+          ? `sim:${simRec.id}:${simDayIdx}:${timeBucket}:${coords.lat.toFixed(2)},${coords.lng.toFixed(2)}`
+          : `live:${liveW.weatherCode}:${liveW.tempC.toFixed(1)}:${liveW.precipMm.toFixed(2)}:${liveW.cloudCover}:${liveW.windSpeedKmh.toFixed(1)}:${liveW.windDirDeg ?? 235}:${dateIso}:${timeBucket}:${coords.lat.toFixed(2)},${coords.lng.toFixed(2)}`;
+
+      let canonical: CanonicalWeatherState;
+      if (canonicalCacheRef.current?.key === canonKey) {
+        canonical = canonicalCacheRef.current.state;
+      } else {
+        if (activePreset !== 'live') {
+          canonical = GAUNTLET_WEATHER_PRESETS[activePreset];
+        } else if (simRec && runWeather && simRec.envSeries.length > 0) {
+          canonical = resolveCanonicalWeatherFromSimDay(simRec.envSeries, simDayIdx, timeRef.current, {
+            lat: coords.lat,
+            lng: coords.lng,
+          });
+        } else {
+          canonical = resolveCanonicalWeatherFromLive(liveW, {
+            dateISO: dateIso,
+            timeOfDay01: timeRef.current,
+            lat: coords.lat,
+            lng: coords.lng,
+            source: weatherRef.current ? 'live' : 'default',
+          });
+        }
+        canonicalCacheRef.current = { key: canonKey, state: canonical };
+      }
+
+      const partitioned = partitionEnclosureWeather(canonical, surface, archetypeRef.current);
+      const livePlan = editor.planRef.current;
+      let activeExcl: { minX: number; minZ: number; maxX: number; maxZ: number } | null = null;
+      if (livePlan && !partitioned.interior.precipAllowed) {
+        exclRect.minX = -(livePlan.widthM / 2) + 0.10;
+        exclRect.maxX = livePlan.widthM / 2 - 0.10;
+        exclRect.minZ = -(livePlan.heightM / 2) + 0.10;
+        exclRect.maxZ = livePlan.heightM / 2 - 0.10;
+        activeExcl = exclRect;
+      }
+
+      // GPU Precipitation, sky-occluded splashes, valley mist & branching HDR lightning
+      const fxRes = weatherFX.updateFromWeather({
+        dt,
+        time: t,
+        partitioned,
+        cameraPos: engine.camera.position,
+        skyLuminance: Math.max(0.18, canonical.celestial.daylight01 * (1 - canonical.cloudTotal01 * 0.45) + canonical.celestial.twilight01 * 0.45),
+        fogEnabled: weatherOverrides.veilFlags.fog,
+        freezeClock: weatherOverrides.freezeClock,
+      });
+
+      // Sky — physically calibrated Rayleigh+Mie+Ozone + suncalc + dynamic sun-stripped PMREM IBL
+      sky.updateFromWeather(canonical, timeRef.current, sealedInterior, fxRes.lightningFlash, weatherOverrides.veilFlags);
+
+      // DEV-only probes
+      if (import.meta.env.DEV && (visDemo !== null || showDebugRef.current || activePreset !== 'live')) {
         const el = ensureBridgeProbe();
         const padInfo = __padProbe();
         const padTxt = padInfo ? ` ff-pads flat=${padInfo.flat} hilled=${padInfo.hilled} c=[${padInfo.sample}] ${padInfo.dbg}` : ' ff-pads none';
@@ -1635,12 +1748,27 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
         el.textContent = runWeather
           ? `ff-env-bridge ${runWeather.weatherDesc} c=${runWeather.cloudCover.toFixed(0)} h=${runWeather.humidity} w=${runWeather.windSpeedKmh.toFixed(1)}${stats ? ` ff-viscells n=${stats.n} wLo=${stats.wLo.toFixed(2)} wHi=${stats.wHi.toFixed(2)} mLo=${stats.mLo.toFixed(2)} mHi=${stats.mHi.toFixed(2)}` : ''}${padTxt}`
           : `ff-env-bridge off (live)${stats ? ` ff-viscells n=${stats.n} wLo=${stats.wLo.toFixed(2)} wHi=${stats.wHi.toFixed(2)} mLo=${stats.mLo.toFixed(2)} mHi=${stats.mHi.toFixed(2)}` : ''}${padTxt}`;
+
+        const wp = ensureWeatherProbe();
+        const diag = weatherFX.getDiagnostics();
+        wp.setAttribute('data-regime', canonical.regime);
+        wp.setAttribute('data-source', canonical.source);
+        wp.setAttribute('data-wet', canonical.surfaceWetness01.toFixed(2));
+        wp.setAttribute('data-puddle', canonical.puddleFill01.toFixed(2));
+        wp.setAttribute('data-snow', canonical.snowCoverage01.toFixed(2));
+        wp.setAttribute('data-frost', canonical.frostRime01.toFixed(2));
+        wp.setAttribute('data-ice', canonical.iceGlaze01.toFixed(2));
+        wp.setAttribute('data-rain-n', String(diag.activeRainCount));
+        wp.setAttribute('data-snow-n', String(diag.activeSnowCount));
+        wp.setAttribute('data-hail-n', String(diag.activeHailCount));
+        wp.setAttribute('data-splash-n', String(diag.activeSplashCount));
+        wp.setAttribute('data-excluded', diag.excluded ? '1' : '0');
+        wp.setAttribute('data-glass-drops', partitioned.boundary.glassRaindrops01.toFixed(2));
+        wp.setAttribute('data-glass-cond', partitioned.boundary.glassCondensation01.toFixed(2));
+        wp.textContent = `ff-weather regime=${canonical.regime} sunElev=${canonical.celestial.sunElevationDeg.toFixed(1)} wet=${canonical.surfaceWetness01.toFixed(2)} pud=${canonical.puddleFill01.toFixed(2)} snow=${canonical.snowCoverage01.toFixed(2)} rainN=${diag.activeRainCount} snowN=${diag.activeSnowCount} hailN=${diag.activeHailCount} excl=${diag.excluded ? 1 : 0}`;
       }
 
-      // Sealed opaque shells (tent / indoor / warehouse) render against a clean
-      // architectural slate studio backdrop instead of letting outdoor clouds
-      // blast through cutaway roofs; skip shadow-map pass indoors where baked
-      // LED glow carries the mood.
+      // Sealed opaque shells vs open/glazed worlds + 5-term veil-audited fog density
       sky.mesh.visible = !sealedInterior;
       sky.sunLight.castShadow = !sealedInterior;
       if (sealedInterior) {
@@ -1650,27 +1778,35 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
         moodOpts.exposure = 1.0;
         moodOpts.bloomStrength = 0.09;
         moodOpts.bloomThreshold = 1.22;
+        moodOpts.bloomEnabled = weatherOverrides.veilFlags.bloom;
+        moodOpts.gradeEnabled = weatherOverrides.veilFlags.grade;
         moodOpts.vignetteStrength = 0.15;
         moodOpts.aoIntensity = 0.56;
       } else {
         if (engine.scene.background !== null) engine.scene.background = null;
-        if (engine.scene.fog !== outdoorFog) engine.scene.fog = outdoorFog;
-        outdoorFog.color.copy(sky.state.horizonColor);
-        // Scale real daylight HDRI IBL smoothly by sun elevation so glass,
-        // galvanized metal roofs, leaves, and pond water catch crisp sky light.
+        if (weatherOverrides.veilFlags.fog) {
+          if (engine.scene.fog !== outdoorFog) engine.scene.fog = outdoorFog;
+          outdoorFog.color.copy(sky.state.horizonColor);
+          // Crisp clear air (0.0036) -> moderate rain haze (0.011) -> dense 120 m fog (0.028)
+          const visFog = Math.min(0.028, 3.0 / Math.max(95, canonical.visibilityM));
+          outdoorFog.density = Math.max(0.0034 + canonical.droughtDust01 * 0.0028, visFog * (0.45 + 0.55 * canonical.fogDensity01));
+        } else if (engine.scene.fog !== null) {
+          engine.scene.fog = null;
+        }
         const day01 = Math.max(0, Math.min(1, (sky.state.sunDirection.y + 0.04) / 0.45));
-        moodOpts.environmentIntensity = 0.08 + day01 * 0.48;
-        moodOpts.exposure = 1.15;
-        moodOpts.bloomStrength = 0.09 + (1 - day01) * 0.18;
+        const stormDim = 1 - canonical.convective01 * 0.28;
+        moodOpts.environmentIntensity = (0.08 + day01 * 0.48) * stormDim + fxRes.lightningFlash * 0.35;
+        moodOpts.exposure = 1.15 - canonical.snowCoverage01 * 0.08;
+        moodOpts.bloomStrength = 0.09 + (1 - day01) * 0.18 + fxRes.lightningFlash * 0.22;
         moodOpts.bloomThreshold = 1.38;
+        moodOpts.bloomEnabled = weatherOverrides.veilFlags.bloom;
+        moodOpts.gradeEnabled = weatherOverrides.veilFlags.grade;
         moodOpts.vignetteStrength = 0.08 + (1 - day01) * 0.08;
         moodOpts.aoIntensity = 0.44;
       }
       engine.setVisualMood(moodOpts);
 
       if (sealedInterior) {
-        // Sealed 24/7 LED interiors keep ambient low enough that overhead grow
-        // lights carve genuine directional shadows and grounded dark corners.
         if (ambientLight) {
           ambientLight.color.copy(SEALED_AMBIENT_COLOR);
           ambientLight.intensity = 0.22;
@@ -1682,8 +1818,6 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
         }
       } else {
         if (ambientLight) {
-          // Sky owns the full lighting model: hue from the palette, strength
-          // with a legible night floor. Glazed surfaces slightly soften ambient.
           ambientLight.color.copy(sky.state.ambientColor);
           ambientLight.intensity = sky.state.ambientIntensity * SURFACE_AMBIENT[surface];
         }
@@ -1694,25 +1828,26 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
         }
       }
 
-      // Clouds / weather FX / audio — live weather via ref, defaults until it
-      // arrives (and forever when offline); a run's env day OVERRIDES it. No
-      // per-frame allocations on either path.
-      const w = runWeather ?? weatherRef.current ?? DEFAULT_WEATHER;
-      clouds.update(dt, w.windSpeedKmh, w.cloudCover, sky.state.cloudColor, !sealedInterior);
+      // Update ALL shared GPU weather uniforms BEFORE clouds/IBL/water/foliage read them
+      updateWeatherShaderUniforms({
+        dt,
+        time: t,
+        weather: canonical,
+        partitioned,
+        sunColor: sky.state.sunColor,
+        moonIntensity: sky.state.moonIntensity,
+        lightningFlash: fxRes.lightningFlash,
+        lightningDir: fxRes.lightningDir,
+        exclusionRect: activeExcl,
+        debugMode: weatherOverrides.debugMode,
+        freezeClock: weatherOverrides.freezeClock,
+      });
 
-      // Weather — rain/snow only outdoors; enclosed canvases are climate-controlled.
-      if (surfaceRef.current === 'outdoor') {
-        weatherFX.update(dt, w);
-      }
+      // 3-layer meteorological clouds & throttled sun-stripped dynamic PMREM IBL
+      clouds.updateFromWeather(canonical, sky.state, !sealedInterior, fxRes.lightningFlash, weatherOverrides.veilFlags.cloudHaze);
+      engine.syncDynamicSkyIBL(sky.material, clouds.layers[2]?.material ?? null, sky.state.pmremSignature);
 
-      // Drifting world-space cloud shadows + coupled live rain wetness (outdoors only)
-      const isRainy = /rain|drizzle|shower|storm/i.test(w.weatherDesc) || w.precipMm > 0.2;
-      const wetness01 = surface === 'outdoor'
-        ? (isRainy ? Math.min(1, 0.55 + w.precipMm * 0.12) : w.humidity > 88 ? 0.22 : 0)
-        : 0;
-      updateWorldShaderUniforms(t, w.windSpeedKmh, w.cloudCover, sky.state.sunDirection.y, surface === 'outdoor', wetness01);
-
-      // Water planes (live sky reflection + sun glint)
+      // Water planes (live sky reflection + rain ripples + wind chop + winter ice)
       updateWaterPlanes(waterPlanesRef.current, t, sky.state);
 
       // Living atmosphere (dusk lanterns + pollen/fireflies/dust motes)
@@ -1722,7 +1857,7 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
       if (animalsRef.current) updateAnimals(animalsRef.current, dt);
 
       // Plant sway + GPU backlit leaf translucency + camera-distance Hero↔Voxel LOD
-      const windStr = w.windSpeedKmh / 20;
+      const windStr = canonical.windSpeedKmh / 20;
       foliageEnv.sunIntensity = sealedInterior ? 0 : sky.state.sunIntensity;
       foliageEnv.indoor = surface !== 'outdoor';
       swayPlants(plantBatchesRef.current, cropByIdRef.current, t, windStr, foliageEnv);
@@ -1739,8 +1874,6 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
       for (const targetBatches of levelPlantBatchesRef.current.values()) {
         advancePlantGrowth(targetBatches.batches, dt);
       }
-      // Ghost-run plants ease under the same contract (wave 4) — no-op when
-      // no ghost is loaded.
       if (ghostRunBatchesRef.current.length > 0) {
         advanceGhostGrowth(ghostRunBatchesRef.current, dt);
       }
@@ -1748,8 +1881,7 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
       // Growth FX
       growthFXRef.current?.update(dt);
 
-      // Tour — progress drives the top bar; throttle to ~1% steps so a 60 fps
-      // tour doesn't re-render the HUD every frame.
+      // Tour
       if (tourRef.current?.active) {
         tourRef.current.update(dt);
         const p = tourRef.current.progress;
@@ -1777,13 +1909,21 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
       // Perf HUD
       perfHUDRef.current?.update(engine.renderer, dt);
 
-      // Audio
+      // Surface-aware procedural weather audio + distance-delayed thunder
       if (audioOnRef.current && audioRef.current) {
         audioRef.current.updateParams({
-          windSpeed: w.windSpeedKmh,
-          precipMm: w.precipMm,
-          tempC: w.tempC,
+          windSpeed: canonical.windSpeedKmh,
+          precipMm: canonical.precipRateMmH,
+          tempC: canonical.tempC,
+          gustiness01: canonical.gustiness01,
+          precipKind: canonical.precipKind,
+          acousticSurface: partitioned.boundary.acousticSurface,
+          rainMuffleFactor: partitioned.boundary.rainMuffleFactor,
+          isNight: canonical.celestial.night01 > 0.55,
         });
+        if (fxRes.thunderEvent) {
+          audioRef.current.triggerThunder(fxRes.thunderEvent.distanceM, fxRes.thunderEvent.intensity);
+        }
       }
 
       // Achievement checks (time-based) — use ref for rAF-time. Both ids are
@@ -2025,6 +2165,7 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
     // the interior/exterior load-in frame and its clip/zoom limits. A brush
     // dab leaves the key unchanged, so the user's camera is never yanked.
     const currentSurface = shellRef.current?.surface ?? surfaceRef.current;
+    weatherFXRef.current?.setPlanContext(plan, isEnclosedSurface(currentSurface));
     engine.setFov(isEnclosedSurface(currentSurface) ? 56 : 45);
     const framing = resolveWorldFraming(plan, shellRef.current, interiorHeightM, engine.camera.aspect);
     if (framingKeyRef.current !== null && framingKeyRef.current !== framing.key) {
@@ -2836,6 +2977,29 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
           <SunMoodIcon className="h-3.5 w-3.5 text-amber-500" />
           <span className="hidden sm:inline tabular-nums">{formatTimeOfDay(timeOfDay)}</span>
         </button>
+        <label
+          title="Weather condition (Live Open-Meteo / Sim or photoreal sandbox preset)"
+          className="pointer-events-auto flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+        >
+          <CloudRain className="h-3.5 w-3.5 shrink-0 text-sky-500" />
+          <select
+            aria-label="Weather condition"
+            value={weatherPreset}
+            onChange={(e) => {
+              const next = e.target.value as 'live' | WeatherGauntletPresetId;
+              setWeatherPreset(next);
+              weatherPresetRef.current = next;
+              canonicalCacheRef.current = null;
+            }}
+            className="max-w-[116px] cursor-pointer bg-transparent text-xs font-medium text-foreground outline-none"
+          >
+            {WEATHER_SANDBOX_OPTIONS.map((opt) => (
+              <option key={opt.id} value={opt.id} className="bg-background text-foreground">
+                {opt.label}
+              </option>
+            ))}
+          </select>
+        </label>
         <button
           type="button"
           onClick={() => setShowHistory((s) => !s)}
