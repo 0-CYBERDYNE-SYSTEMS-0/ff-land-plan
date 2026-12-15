@@ -10,6 +10,7 @@
  * - ZERO floor slab covering `ground.ts`.
  */
 import * as THREE from 'three';
+import { attachGlazingWeatherShader } from '@/three/weatherSurface';
 import {
   addBox,
   addPlane,
@@ -80,16 +81,19 @@ export function makeArchColdFrameShell(spec: ShellSpec): THREE.Group {
     roughness: 0.32,
     metalness: 0.72,
   });
-  const polycarbMat = new THREE.MeshStandardMaterial({
-    color: '#dcf1fa',
-    transparent: true,
-    opacity: 0.28,
-    roughness: 0.09,
-    metalness: 0.14,
-    envMapIntensity: 1.5,
-    depthWrite: false,
-    side: THREE.DoubleSide,
-  });
+  const polycarbMat = attachGlazingWeatherShader(
+    new THREE.MeshStandardMaterial({
+      color: '#dcf1fa',
+      transparent: true,
+      opacity: 0.28,
+      roughness: 0.09,
+      metalness: 0.14,
+      envMapIntensity: 1.5,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    }),
+    { isPoly: true, cacheId: 'shell-coldframe' },
+  );
 
   // --- 1. Corner Posts, Iron Brackets & Hinges (`frame`) --------------------
   for (const sx of [-1, 1]) {

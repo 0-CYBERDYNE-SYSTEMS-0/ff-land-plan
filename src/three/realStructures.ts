@@ -21,6 +21,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { createPbrMaterial, getLeafCardTexture } from '@/three/pbrAssets';
 import { WORLD_SHADER_UNIFORMS } from '@/three/materials';
+import { attachGlazingWeatherShader, attachStructureWeatherShader } from '@/three/weatherSurface';
 
 // ---------------------------------------------------------------------------
 // Public Types
@@ -231,6 +232,16 @@ export function getRealStructureMaterials(): Record<RealMaterialKey, THREE.Mater
     side: THREE.DoubleSide,
     vertexColors: true,
   });
+
+  attachStructureWeatherShader(cedar, { porosity: 0.88, snowCapScale: 1.0, cacheId: 'cedar' });
+  attachStructureWeatherShader(roof, { porosity: 0.25, snowCapScale: 1.0, cacheId: 'roof' });
+  attachStructureWeatherShader(stone, { porosity: 0.82, snowCapScale: 0.95, cacheId: 'stone' });
+  attachStructureWeatherShader(soil, { porosity: 0.95, snowCapScale: 1.0, cacheId: 'soil' });
+  attachStructureWeatherShader(bark, { porosity: 0.90, snowCapScale: 0.85, cacheId: 'bark' });
+  attachStructureWeatherShader(metal, { porosity: 0.18, snowCapScale: 0.65, cacheId: 'metal' });
+  attachStructureWeatherShader(accent, { porosity: 0.45, snowCapScale: 0.80, cacheId: 'accent' });
+  attachGlazingWeatherShader(glass, { isPoly: false, cacheId: 'struct-glass' });
+  attachGlazingWeatherShader(poly, { isPoly: true, cacheId: 'struct-poly' });
 
   const orchardTex = getLeafCardTexture('orchard');
   const orchardLeaf = new THREE.MeshStandardMaterial({

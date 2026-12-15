@@ -20,6 +20,7 @@
  */
 import * as THREE from 'three';
 import { getPbrTextureSet } from '@/three/pbrAssets';
+import { attachGlazingWeatherShader } from '@/three/weatherSurface';
 import {
   addBox,
   addCylinder,
@@ -203,16 +204,19 @@ export function makeArchHoophouseShell(spec: ShellSpec): THREE.Group {
     metalness: 0.02,
     envMapIntensity: 0.42,
   });
-  const polyMat = new THREE.MeshStandardMaterial({
-    color: '#f2f8fc',
-    transparent: true,
-    opacity: 0.20,
-    roughness: 0.26,
-    metalness: 0.04,
-    envMapIntensity: 1.25,
-    depthWrite: false,
-    side: THREE.DoubleSide,
-  });
+  const polyMat = attachGlazingWeatherShader(
+    new THREE.MeshStandardMaterial({
+      color: '#f2f8fc',
+      transparent: true,
+      opacity: 0.20,
+      roughness: 0.26,
+      metalness: 0.04,
+      envMapIntensity: 1.25,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    }),
+    { isPoly: true, cacheId: 'shell-hoophouse' },
+  );
   const rolledPolyMat = new THREE.MeshStandardMaterial({
     color: '#e9f1f7',
     roughness: 0.38,

@@ -18,6 +18,7 @@
 import * as THREE from 'three';
 import { getPbrTextureSet } from '@/three/pbrAssets';
 import { getShellTextures } from '@/three/shellTextures';
+import { attachGlazingWeatherShader } from '@/three/weatherSurface';
 import {
   addBox,
   addCylinder,
@@ -127,16 +128,19 @@ export function makeArchGreenhouseShell(spec: ShellSpec): THREE.Group {
     metalness: 0.78,
     envMapIntensity: 1.25,
   });
-  const glassMat = new THREE.MeshStandardMaterial({
-    color: '#dcf2fd',
-    transparent: true,
-    opacity: 0.22,
-    roughness: 0.06,
-    metalness: 0.16,
-    envMapIntensity: 1.72,
-    depthWrite: false,
-    side: THREE.DoubleSide,
-  });
+  const glassMat = attachGlazingWeatherShader(
+    new THREE.MeshStandardMaterial({
+      color: '#dcf2fd',
+      transparent: true,
+      opacity: 0.22,
+      roughness: 0.06,
+      metalness: 0.16,
+      envMapIntensity: 1.72,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    }),
+    { isPoly: false, cacheId: 'shell-greenhouse' },
+  );
 
   // --- 1. Always-Visible Structural Anodized Aluminum Skeleton (`frame`) ----
   const colSz = 0.065 * (0.7 + 0.3 * scale);

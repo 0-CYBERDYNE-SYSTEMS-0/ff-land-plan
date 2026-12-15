@@ -7,7 +7,8 @@ import { cropAssetMap, hasVoxelPathFor } from '@/creative/crops/map';
 import { variationForCell, type PlantViewParams } from '@/lib/sim/view';
 import type { PlantStateVisual } from '@/creative/crops/shared';
 import { hasStateBuilder } from '@/creative/crops/states';
-import { CLOUD_SHADOW_GLSL_PARS, WORLD_SHADER_UNIFORMS } from '@/three/materials';
+import { CLOUD_SHADOW_GLSL_PARS } from '@/three/materials';
+import { bindWeatherSurfaceUniforms, WEATHER_SNOW_FIELD_GLSL } from '@/three/weatherSurface';
 import { outdoorCellSurfaceY } from '@/three/pbrAssets';
 import { buildOrganicSoilPadGeometry, buildPhotorealCrop, getPhotorealPlantHeight } from '@/three/realPlants';
 
@@ -89,16 +90,14 @@ function createFoliageMaterial(swayAmp: number, templateHeight: number): THREE.M
     envMapIntensity: 0.52,
   });
   const normH = Math.max(0.18, templateHeight);
-  mat.customProgramCacheKey = () => 'ff-foliage-std-v4';
+  mat.customProgramCacheKey = () => 'ff-foliage-std-v5';
   mat.onBeforeCompile = (shader) => {
+    bindWeatherSurfaceUniforms(shader);
     shader.uniforms.uFoliageTime = FOLIAGE_UNIFORMS.uFoliageTime;
     shader.uniforms.uFoliageWind = FOLIAGE_UNIFORMS.uFoliageWind;
     shader.uniforms.uSunDir = FOLIAGE_UNIFORMS.uSunDir;
     shader.uniforms.uSunColor = FOLIAGE_UNIFORMS.uSunColor;
     shader.uniforms.uSunTranslucency = FOLIAGE_UNIFORMS.uSunTranslucency;
-    shader.uniforms.uCloudTime = WORLD_SHADER_UNIFORMS.uCloudTime;
-    shader.uniforms.uCloudShadowStrength = WORLD_SHADER_UNIFORMS.uCloudShadowStrength;
-    shader.uniforms.uWetness = WORLD_SHADER_UNIFORMS.uWetness;
     shader.uniforms.uSwayAmp = { value: swayAmp };
     shader.uniforms.uTemplateH = { value: normH };
 
@@ -107,9 +106,13 @@ function createFoliageMaterial(swayAmp: number, templateHeight: number): THREE.M
         'void main() {',
         `uniform float uFoliageTime;
 uniform float uFoliageWind;
+uniform vec2 uWindVec;
+uniform float uGustPhase;
+uniform float uSnowCoverage;
 uniform float uSwayAmp;
 uniform float uTemplateH;
 varying vec3 vFoliageWorldPos;
+varying vec3 vFoliageWorldNormal;
 varying float vCanopyHeight;
 varying vec2 vCloudXZ;
 varying vec2 vBotanicalUv;
@@ -126,13 +129,19 @@ void main() {`,
     ffInstXZ = vec2(modelMatrix[3].x, modelMatrix[3].z);
   #endif
   float ffH = clamp(transformed.y, 0.0, 2.5);
-  // Stakes and woody stems flex less than soft foliage blades
+  // Stakes and woody stems flex less; heavy snow load slightly stiffens stems
   float ffWoodStiff = (uv.x >= 2.5 && uv.x < 3.5) ? 0.35 : 1.0;
-  float ffBend = ffH * ffH * uSwayAmp * uFoliageWind * ffWoodStiff;
-  float ffPhase = uFoliageTime * 1.9 + ffInstXZ.x * 0.52 + ffInstXZ.y * 0.37;
-  float ffGust = sin(ffPhase) + 0.42 * sin(ffPhase * 2.13 + ffInstXZ.y * 0.85);
-  transformed.x += ffGust * ffBend;
-  transformed.z += cos(ffPhase * 0.87 + ffInstXZ.x * 0.41) * ffBend * 0.55;
+  float ffFreezeStiff = 1.0 - uSnowCoverage * 0.35;
+  float ffWLen = max(length(uWindVec), 0.05);
+  vec2 ffWDir = uWindVec / ffWLen;
+  vec2 ffWPerp = vec2(-ffWDir.y, ffWDir.x);
+  float ffBend = ffH * ffH * uSwayAmp * uFoliageWind * uGustPhase * ffWoodStiff * ffFreezeStiff;
+  float ffPhase = uFoliageTime * (1.7 + ffWLen * 0.14) - dot(ffInstXZ, ffWDir * 0.56);
+  float ffGust = sin(ffPhase) + 0.42 * sin(ffPhase * 2.13 + dot(ffInstXZ, ffWPerp * 0.78));
+  vec2 ffDisplaceXZ = ffWDir * (ffGust * 0.72 + 0.28) * ffBend + ffWPerp * cos(ffPhase * 0.87 + ffInstXZ.x * 0.41) * ffBend * 0.38;
+  transformed.x += ffDisplaceXZ.x;
+  transformed.z += ffDisplaceXZ.y;
+  transformed.y -= abs(ffBend) * 0.14;
   vec4 ffWPos = vec4(transformed, 1.0);
   #ifdef USE_INSTANCING
     ffWPos = instanceMatrix * ffWPos;
@@ -140,6 +149,11 @@ void main() {`,
   ffWPos = modelMatrix * ffWPos;
   vFoliageWorldPos = ffWPos.xyz;
   vCloudXZ = ffWPos.xz;
+  mat3 ffFNMat = mat3(modelMatrix);
+  #ifdef USE_INSTANCING
+    ffFNMat = ffFNMat * mat3(instanceMatrix);
+  #endif
+  vFoliageWorldNormal = normalize(ffFNMat * objectNormal);
   vCanopyHeight = clamp(transformed.y / uTemplateH, 0.0, 1.0);`,
       );
 
@@ -150,21 +164,29 @@ void main() {`,
 uniform vec3 uSunColor;
 uniform float uSunTranslucency;
 uniform float uWetness;
+uniform float uSnowCoverage;
+uniform float uFrostRime;
+uniform float uDewSheen;
+uniform float uIceGlaze;
+uniform float uDroughtDust;
+uniform vec4 uExclusionRect;
+uniform float uHasExclusion;
+uniform int uWeatherDebugMode;
 varying vec3 vFoliageWorldPos;
+varying vec3 vFoliageWorldNormal;
 varying float vCanopyHeight;
 varying vec2 vBotanicalUv;
 ${CLOUD_SHADOW_GLSL_PARS}
+${WEATHER_SNOW_FIELD_GLSL}
 void main() {`,
       )
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
-  // Tactile world-space organic breakup + normalized base-to-crown canopy AO
   float ffLeafGrain = ffNoise2(vFoliageWorldPos.xz * 14.0 + vFoliageWorldPos.y * 9.5) * 0.65
     + ffNoise2(vFoliageWorldPos.xz * 34.0 - vFoliageWorldPos.y * 22.0) * 0.35;
   float ffCanopyAO = mix(0.76, 1.07, smoothstep(0.0, 0.78, vCanopyHeight));
   float ffDetailMod = 0.92 + ffLeafGrain * 0.16;
-  // Channel 0 (<1.5): sculpted botanical leaf blade -> crisp central midrib + lateral chevron veins
   if (vBotanicalUv.x < 1.5) {
     float ffLat = abs(vBotanicalUv.x - 0.5) * 2.0;
     float ffMidrib = exp(-ffLat * ffLat * 58.0) * (1.0 - vBotanicalUv.y * 0.55);
@@ -172,38 +194,48 @@ void main() {`,
     float ffVein = clamp(ffMidrib * 0.9 + ffChevron * 0.38, 0.0, 1.0);
     ffDetailMod *= mix(0.97, 1.09, ffVein);
   } else if (vBotanicalUv.x >= 2.5 && vBotanicalUv.x < 3.5) {
-    // Channel 3 (2.5..3.5): dry bamboo stake / woody stem longitudinal fiber grain
     float ffFiber = ffNoise2(vec2(vFoliageWorldPos.x * 28.0 + vFoliageWorldPos.z * 28.0, vBotanicalUv.y * 5.0));
     ffDetailMod *= (0.91 + ffFiber * 0.18);
   }
-  diffuseColor.rgb *= ffCanopyAO * ffDetailMod * (1.0 - 0.09 * uWetness);`,
+  float ffOutF = ffOutsideExcl(vFoliageWorldPos.xz, uExclusionRect, uHasExclusion);
+  float ffUpF = clamp(vFoliageWorldNormal.y, 0.0, 1.0);
+  diffuseColor.rgb *= ffCanopyAO * ffDetailMod * (1.0 - 0.11 * uWetness * ffOutF);
+  // Drought dust mute on arid hot days
+  diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.06, 0.98, 0.84) + vec3(0.02, 0.018, 0.01), uDroughtDust * ffUpF * ffOutF * 0.35);
+  // Upward-facing leaf hoarfrost rim + light snow dusting on canopy crown
+  float ffFrostF = smoothstep(0.32, 0.85, ffUpF) * (0.45 + 0.55 * vCanopyHeight) * uFrostRime * ffOutF;
+  float ffSnowF = smoothstep(0.50, 0.88, ffUpF) * smoothstep(0.25, 0.85, vCanopyHeight) * smoothstep(0.25, 0.80, ffLeafGrain) * uSnowCoverage * ffOutF;
+  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.84, 0.91, 0.97), ffFrostF * 0.58);
+  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.91, 0.95, 0.99), ffSnowF * 0.88);`,
       )
       .replace(
         '#include <roughnessmap_fragment>',
         `#include <roughnessmap_fragment>
   float ffRNoise = (ffNoise2(vFoliageWorldPos.xz * 18.0 + vFoliageWorldPos.y * 12.0) - 0.5) * 0.08;
   if (vBotanicalUv.x < 1.5) {
-    // Waxy leaf cuticle (slightly softer along veins)
     float ffLatR = abs(vBotanicalUv.x - 0.5) * 2.0;
     float ffMidR = exp(-ffLatR * ffLatR * 48.0);
     roughnessFactor = clamp(0.50 + ffMidR * 0.12 + ffRNoise, 0.28, 0.85);
   } else if (vBotanicalUv.x < 2.5) {
-    // Glossy ripe fruit / root bulb / pod skin
     roughnessFactor = clamp(0.22 + ffRNoise * 0.5, 0.14, 0.36);
   } else if (vBotanicalUv.x < 3.5) {
-    // Dry matte bamboo stake / hemp twine / woody bark
     roughnessFactor = clamp(0.88 + ffRNoise, 0.76, 0.96);
   } else {
-    // Velvety blossom petals
     roughnessFactor = clamp(0.66 + ffRNoise, 0.52, 0.82);
   }
-  // Coupled rain sheen
-  roughnessFactor = clamp(roughnessFactor * (1.0 - 0.32 * uWetness), 0.12, 0.96);
+  float ffOutFR = ffOutsideExcl(vFoliageWorldPos.xz, uExclusionRect, uHasExclusion);
+  float ffUpFR = clamp(vFoliageWorldNormal.y, 0.0, 1.0);
+  // Coupled rain sheen, morning dew micro-gloss, freezing-rain glaze & snowy matte lift
+  float ffSheen = clamp(uWetness * 0.36 + uDewSheen * 0.28 * ffUpFR, 0.0, 0.65) * ffOutFR;
+  roughnessFactor = clamp(roughnessFactor * (1.0 - ffSheen), 0.10, 0.96);
+  roughnessFactor = mix(roughnessFactor, 0.07, uIceGlaze * ffUpFR * ffOutFR * 0.85);
+  float ffSnowFR = smoothstep(0.50, 0.88, ffUpFR) * smoothstep(0.25, 0.85, vCanopyHeight) * uSnowCoverage * ffOutFR;
+  roughnessFactor = mix(roughnessFactor, 0.82, ffSnowFR * 0.85);
   #ifndef FLAT_SHADED
     vec3 ffDNx = dFdx(vNormal);
     vec3 ffDNy = dFdy(vNormal);
     float ffSpecVar = max(dot(ffDNx, ffDNx), dot(ffDNy, ffDNy));
-    roughnessFactor = clamp(sqrt(roughnessFactor * roughnessFactor + ffSpecVar * 0.32), 0.12, 0.96);
+    roughnessFactor = clamp(sqrt(roughnessFactor * roughnessFactor + ffSpecVar * 0.32), 0.10, 0.96);
   #endif`,
       )
       .replace(
@@ -222,6 +254,18 @@ void main() {`,
   float ffSssWeight = vBotanicalUv.x < 1.5 ? 1.0 : (vBotanicalUv.x < 2.5 ? 0.30 : (vBotanicalUv.x < 3.5 ? 0.0 : 1.35));
   outgoingLight += diffuseColor.rgb * uSunColor * (ffBack * 0.55 + 0.09) * ffTop * ffSunUp * uSunTranslucency * ffCloudMod * ffSssWeight;
   #include <opaque_fragment>`,
+      )
+      .replace(
+        '#include <dithering_fragment>',
+        `#include <dithering_fragment>
+  if (uWeatherDebugMode == 1) {
+    gl_FragColor = vec4(vec3(uWetness * ffOutFR), 1.0);
+  } else if (uWeatherDebugMode == 3) {
+    gl_FragColor = vec4(vec3(ffSnowFR), 1.0);
+  } else if (uWeatherDebugMode == 5) {
+    float ffDbgFF = smoothstep(0.32, 0.85, ffUpFR) * uFrostRime * ffOutFR;
+    gl_FragColor = vec4(vec3(0.25, 0.80, 1.0) * ffDbgFF, 1.0);
+  }`,
       );
   };
   return mat;
