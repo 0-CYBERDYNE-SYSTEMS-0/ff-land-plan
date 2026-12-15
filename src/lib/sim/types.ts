@@ -527,6 +527,7 @@ export type SimEvent = {
 }[SimEventKind];
 
 export interface RunConfig {
+  siteWeatherBias?: import('../weather/assimilation').SiteWeatherBias;
   farmId: number;
   /** Missing on historical records, which retain the v1 equations. */
   cropModelVersion?: CropModelVersion;
@@ -581,6 +582,7 @@ export interface RunConfig {
 }
 
 export interface RunSummary {
+  twinScorecards?: import('./scorecard').TwinScorecard[];
   daysSimulated: number;
   rainMm: number;
   irrigatedMm: number;
@@ -642,6 +644,7 @@ export interface RunRecord {
 /** Body for Api.createSimRun. The plan is resolved from the store server-side
  * (localApi) / by the backend (rest) — callers never ship a PlanState. */
 export interface CreateSimRunInput {
+  assimilateObservations?: boolean;
   farmId: number;
   /** Omission preserves the ordinary v1 default; v2 is an explicit opt-in. */
   cropModelVersion?: 'crop-model-v1' | 'crop-model-v2';

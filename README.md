@@ -108,6 +108,9 @@ The API seam mirrors these logical endpoints:
 - `PATCH  /api/farms/:id`
 - `DELETE /api/farms/:id`
 - `GET    /api/farms/:id/weather`
+- `GET    /api/farms/:farmId/weather-bias` returns the saved `SiteWeatherBiasRecord` or 404 when unset.
+- `PUT    /api/farms/:farmId/weather-bias` saves `deltaTMinC`, `deltaTMaxC`, `deltaRhPct`, nonnegative `windShelterFactor`, optional `pairedDays` and `source`, and returns the timestamped record.
+- `DELETE /api/farms/:farmId/weather-bias` clears the calibration.
 - `GET    /api/farms/:id/forecast`
 - `GET    /api/farms/:id/weather/history?limit=24`
 - `GET    /api/farms/:id/alerts`

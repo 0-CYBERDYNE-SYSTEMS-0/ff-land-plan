@@ -82,6 +82,17 @@ export function createRestApi(baseUrl: string): Api {
     },
 
     // Weather -----------------------------------------------------------------
+    getSiteWeatherBias: async (farmId) => {
+      try {
+        return await request<import('./weather/assimilation').SiteWeatherBiasRecord>(`/farms/${farmId}/weather-bias`);
+      } catch (err) {
+        if (err instanceof Error && err.message.startsWith('404:')) return null;
+        throw err;
+      }
+    },
+    saveSiteWeatherBias: (farmId, bias) =>
+      request(`/farms/${farmId}/weather-bias`, { method: 'PUT', body: JSON.stringify(bias) }),
+    deleteSiteWeatherBias: (farmId) => request<void>(`/farms/${farmId}/weather-bias`, { method: 'DELETE' }),
     getWeather: (farmId) => request<Weather>(`/farms/${farmId}/weather`),
     getForecast: (farmId) => request<ForecastDay[]>(`/farms/${farmId}/forecast`),
     getWeatherHistory: (farmId, limit) =>

@@ -24,6 +24,7 @@
 import { fetchClimateNormals, type ClimateNormals } from '@/lib/climate';
 import type { Intervention } from './types';
 import type { DailyEnvironment, EnvSourceTag } from './types';
+import { applySiteWeatherBias, isNeutralSiteWeatherBias, type SiteWeatherBias } from '../weather/assimilation';
 import { uniform01 } from './rng';
 
 const MS_DAY = 86_400_000;
@@ -69,6 +70,7 @@ export function extractWeatherOverrides(
 }
 
 export interface BuildEnvOpts {
+  siteBias?: SiteWeatherBias | null;
   lat: number;
   lng: number;
   tempDeltaC: number;
@@ -423,8 +425,22 @@ export async function buildEnvSeries(
     if (dliNaturalMol !== undefined) provenance.dliNaturalMol = 'open-meteo-archive';
 
     let raw: DailyEnvironment['raw'];
+    let extras = row?.extras;
+    if (opts.siteBias && !isNeutralSiteWeatherBias(opts.siteBias)) {
+      const adjusted = applySiteWeatherBias({
+        ...extras, date, tMinC, tMaxC, precipMm, provenance,
+        etoMm: eto ?? etoProxyMm(tMinC, tMaxC), gddBase10C: Math.max(0, (tMinC + tMaxC) / 2 - 10),
+      }, opts.siteBias);
+      ({ tMinC, tMaxC, raw } = adjusted);
+      Object.assign(provenance, adjusted.provenance);
+      if (extras) extras = {
+        ...extras,
+        ...(adjusted.rhMeanPct !== undefined ? { rhMeanPct: adjusted.rhMeanPct } : {}),
+        ...(adjusted.windSpeedMaxKmh !== undefined ? { windSpeedMaxKmh: adjusted.windSpeedMaxKmh } : {}),
+      };
+    }
     if (tempDeltaC !== 0 || precipMultiplier !== 1) {
-      raw = { tMinC, tMaxC, precipMm, source };
+      raw ??= { tMinC, tMaxC, precipMm, source };
     }
     if (tempDeltaC !== 0) {
       tMinC += tempDeltaC;
@@ -439,7 +455,7 @@ export async function buildEnvSeries(
     if (eto === null) eto = etoProxyMm(tMinC, tMaxC);
 
     series.push({
-      ...row?.extras,
+      ...extras,
       date,
       tMinC: round2(tMinC),
       tMaxC: round2(tMaxC),

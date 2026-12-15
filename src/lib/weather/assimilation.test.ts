@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import type { DailyEnvironment } from '../sim/types';
-import { applySiteWeatherBias, fitSiteWeatherBias, parseEcowitt, parseTempest } from './assimilation';
+import { applySiteWeatherBiasToLive, isNeutralSiteWeatherBias, applySiteWeatherBias, fitSiteWeatherBias, parseEcowitt, parseTempest } from './assimilation';
 
 const tag = 'open-meteo-forecast';
 const day: DailyEnvironment = {
@@ -45,4 +45,23 @@ it('normalizes Ambient JSON and Ecowitt CSV units and rejects bad readings', () 
     .map(o => o.value)).toEqual([18, 0]);
   expect(parseTempest('{bad', 2)).toEqual([]);
   expect(parseEcowitt('date,tempf\ninvalid,10', 2)).toEqual([]);
+});
+
+it('preserves identity without calibration and recalculates optional live fields immutably', () => {
+  const live = Object.freeze({
+    tempC: 20, feelsLikeC: 19, windSpeedKmh: 12, windGustsKmh: 16, humidity: 90,
+    precipMm: 1, uvIndex: 0, cloudCover: 30, soilTempC: 11, soilMoisture: 0.3,
+    weatherCode: 0, weatherDesc: 'Clear', dewPointC: 12, vpdKPa: 1,
+  });
+  for (const bias of [null, undefined, fitSiteWeatherBias([], [])]) {
+    expect(isNeutralSiteWeatherBias(bias)).toBe(true);
+    expect(applySiteWeatherBiasToLive(live, bias)).toBe(live);
+  }
+  const bias = { deltaTMinC: 1, deltaTMaxC: 3, deltaRhPct: 20, windShelterFactor: 0.5 };
+  expect(isNeutralSiteWeatherBias(bias)).toBe(false);
+  const result = applySiteWeatherBiasToLive(live, bias);
+  expect(result).toMatchObject({ tempC: 22, feelsLikeC: 21, humidity: 100, windSpeedKmh: 6, windGustsKmh: 8, vpdKPa: 0 });
+  expect(result.dewPointC).toBeCloseTo(22);
+  expect(applySiteWeatherBiasToLive(live, { ...bias, deltaRhPct: -100, windShelterFactor: -2 }))
+    .toMatchObject({ humidity: 1, windSpeedKmh: 0, windGustsKmh: 0 });
 });

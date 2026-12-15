@@ -34,6 +34,7 @@ const METRIC_LABELS: Record<ObservationMetric, string> = {
   soilMoistureFrac: 'Soil moisture',
   soilTempC: 'Soil temperature',
   yieldKg: 'Yield',
+  ndvi: 'NDVI',
   stage: 'Stage / biomass fraction',
   precipMm: 'Precipitation',
   windSpeedKmh: 'Wind speed',
@@ -56,6 +57,7 @@ export function observationUnits(metric: ObservationMetric): string[] {
     case 'vpdKPa': return ['kPa', 'hPa', 'Pa'];
     case 'co2Ppm': return ['ppm'];
     case 'dliMol': return ['mol/m²/day'];
+    case 'ndvi': return ['fraction', 'index'];
     case 'soilMoistureFrac':
     case 'stage':
     case 'leafWetness01': return ['fraction', '%'];
@@ -145,6 +147,7 @@ function normalizedHeader(header: string): string {
 
 export function guessObservationMetric(header: string): ObservationMetric | null {
   const value = normalizedHeader(header);
+  if (/\bndvi\b/.test(value)) return 'ndvi';
   if (/soil.*(moisture|water)|moisture.*soil/.test(value)) return 'soilMoistureFrac';
   if (/vpd|vapor pressure deficit|vapour pressure deficit/.test(value)) return 'vpdKPa';
   if (/\bco2\b|carbon dioxide/.test(value)) return 'co2Ppm';
@@ -297,6 +300,10 @@ function normalizeValue(value: number, metric: ObservationMetric, unit: string):
       break;
     case 'dliMol':
       canonicalUnit = 'mol/m²/day';
+      break;
+    case 'ndvi':
+      normalized = Math.max(0, Math.min(1, value));
+      canonicalUnit = unit;
       break;
     case 'soilMoistureFrac':
     case 'stage':

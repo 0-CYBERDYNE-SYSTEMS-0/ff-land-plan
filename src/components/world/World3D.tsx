@@ -24,6 +24,8 @@ import {
 import type { PlanEditor } from '@/components/designer/usePlanEditor';
 import { useUnits } from '@/hooks/useUnits';
 import { createAchievementSystem } from '@/lib/achievements';
+import { useQuery } from '@tanstack/react-query';
+import { applySiteWeatherBiasToLive } from '@/lib/weather/assimilation';
 import { apiFetch } from '@/lib/api';
 import { fetchClimateNormals } from '@/lib/climate';
 import { DEFAULT_BASELINE_TEMP_C, growthProgress, scenarioGrowthMod, stageForScale, SURFACE_PLANT_SCALE, type GrowthModCtx } from '@/lib/scenario-params';
@@ -1434,6 +1436,20 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
    */
   const sceneReady = Boolean(editor.planRef.current && editor.cropById.size > 0);
   const farmId = editor.farm?.id;
+  const { data: siteBias } = useQuery({
+    queryKey: ['site-weather-bias', farmId],
+    queryFn: () => apiFetch.getSiteWeatherBias(farmId!),
+    enabled: farmId !== undefined,
+    staleTime: 5 * 60_000,
+  });
+  const calibratedWeather = useMemo(
+    () => weather ? applySiteWeatherBiasToLive(weather, siteBias) : runWeatherPreview,
+    [weather, siteBias, runWeatherPreview],
+  );
+  const siteBiasRef = useRef(siteBias);
+  siteBiasRef.current = siteBias;
+  const biasKeyRef = useRef('');
+  biasKeyRef.current = useMemo(() => JSON.stringify(siteBias ?? null), [siteBias]);
   useEffect(() => {
     const container = containerRef.current;
     if (!container || !sceneReady) return;
@@ -1690,7 +1706,7 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
         ? `preset:${activePreset}`
         : simRec && runWeather
           ? `sim:${simRec.id}:${simDayIdx}:${timeBucket}:${coords.lat.toFixed(2)},${coords.lng.toFixed(2)}`
-          : `live:${liveW.weatherCode}:${liveW.tempC.toFixed(1)}:${liveW.precipMm.toFixed(2)}:${liveW.cloudCover}:${liveW.windSpeedKmh.toFixed(1)}:${liveW.windDirDeg ?? 235}:${dateIso}:${timeBucket}:${coords.lat.toFixed(2)},${coords.lng.toFixed(2)}`;
+          : `live:${biasKeyRef.current}:${liveW.weatherCode}:${liveW.tempC.toFixed(1)}:${liveW.precipMm.toFixed(2)}:${liveW.cloudCover}:${liveW.windSpeedKmh.toFixed(1)}:${liveW.windDirDeg ?? 235}:${dateIso}:${timeBucket}:${coords.lat.toFixed(2)},${coords.lng.toFixed(2)}`;
 
       let canonical: CanonicalWeatherState;
       if (canonicalCacheRef.current?.key === canonKey) {
@@ -1704,7 +1720,8 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
             lng: coords.lng,
           });
         } else {
-          canonical = resolveCanonicalWeatherFromLive(liveW, {
+          const calibrated = runWeather || !weatherRef.current ? liveW : applySiteWeatherBiasToLive(liveW, siteBiasRef.current);
+          canonical = resolveCanonicalWeatherFromLive(calibrated, {
             dateISO: dateIso,
             timeOfDay01: timeRef.current,
             lat: coords.lat,
@@ -3067,7 +3084,7 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
             {!runActive && (weatherPreset !== 'live' || weather) && (() => {
               const chipTempC = weatherPreset !== 'live'
                 ? GAUNTLET_WEATHER_PRESETS[weatherPreset].tempC
-                : weather!.tempC;
+                : calibratedWeather!.tempC;
               return (
                 <> · {editor.surface !== 'outdoor' ? `Sheltered · ${formatTemp(chipTempC, units, 0)} out` : formatTemp(chipTempC, units, 0)}</>
               );
@@ -3236,7 +3253,7 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
         scenario={scenario}
         onScenario={setScenario}
         scenarioLocked={runActive}
-        weather={weather ?? runWeatherPreview}
+        weather={calibratedWeather}
         weatherCached={weatherCached}
         climateBaseline={climateBaseline}
         cropProgress={runActive ? runProgressRows : cropProgress}

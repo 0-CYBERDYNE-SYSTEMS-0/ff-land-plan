@@ -147,7 +147,7 @@ export interface SensorReading {
 export type ObservationMetric =
   | 'airTempC' | 'rhPct' | 'vpdKPa' | 'co2Ppm' | 'dliMol'
   | 'soilMoistureFrac' | 'soilTempC' | 'yieldKg' | 'stage'
-  | 'precipMm' | 'windSpeedKmh' | 'windDirDeg' | 'leafWetness01' | 'snowDepthCm';
+  | 'precipMm' | 'windSpeedKmh' | 'windDirDeg' | 'leafWetness01' | 'snowDepthCm' | 'ndvi';
 
 export interface Observation {
   id: string;

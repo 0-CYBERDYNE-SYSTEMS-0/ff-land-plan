@@ -33,6 +33,7 @@ const CANONICAL_UNIT: Record<ObservationMetric, string> = {
   soilTempC: '°C',
   yieldKg: 'kg',
   stage: 'fraction',
+  ndvi: 'index',
   precipMm: 'mm',
   windSpeedKmh: 'km/h',
   windDirDeg: '°',
@@ -326,7 +327,7 @@ export function TwinObservationsPanel({ farmId }: { farmId: number }) {
               <Input type="date" value={manualDate} onChange={(event) => setManualDate(event.target.value)} className="h-8 text-xs" aria-label="Observation date" />
             </div>
           </div>
-          {(metric === 'soilMoistureFrac' || metric === 'soilTempC' || metric === 'yieldKg' || metric === 'stage') && levels.length > 0 && (
+          {(metric === 'soilMoistureFrac' || metric === 'soilTempC' || metric === 'yieldKg' || metric === 'stage' || metric === 'ndvi') && levels.length > 0 && (
             <div className="max-w-sm space-y-1">
               <Label className="text-[10px]">Growing target</Label>
               <Select value={targetKey} onValueChange={setTargetKey}>
