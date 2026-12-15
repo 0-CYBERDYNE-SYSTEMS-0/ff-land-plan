@@ -900,6 +900,7 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
   const orbitPausedRef = useRef(false);
   const studioModeRef = useRef(studioMode);
   studioModeRef.current = studioMode;
+  const prevStudioModeRef = useRef(studioMode);
   const [xrayMode, setXrayMode] = useState(false);
   const xrayModeRef = useRef(false);
   xrayModeRef.current = xrayMode;
@@ -1586,7 +1587,7 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
         sub: pick?.kind === 'structure' && pick.structure.enterable
           ? 'Double-click or press E to enter'
           : pick?.kind === 'structure'
-            ? 'Click to select & move/resize'
+            ? (studioModeRef.current ? 'Click to select & move/resize' : 'Click to inspect')
             : '',
       });
       return;
@@ -1654,6 +1655,7 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
       }
     },
     selectedStructure,
+    allowStructureEdit: studioMode,
     onSelectStructure: (structure) => {
       setSelectedStructureId(structure?.id ?? null);
     },
@@ -1735,17 +1737,35 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
   const sceneReady = Boolean(editor.planRef.current && editor.cropById.size > 0);
 
   // Sync Studio free-maneuver WASD navigator whenever Studio Edit Mode toggles.
+  // Exiting Studio Edit Mode always resets tool/sketch state back to read-only 3D orbit.
   useEffect(() => {
     studioNavRef.current?.setEnabled(studioMode);
+    if (prevStudioModeRef.current && !studioMode) {
+      handlersRef.current.cancel();
+      if (editor.tool !== 'select') editor.setTool('select');
+      setSketchTool('none');
+      setChalkPoints([]);
+      setChalkElevationM(0);
+    }
+    prevStudioModeRef.current = studioMode;
     if (import.meta.env.DEV && framingProbeEl) {
       framingProbeEl.setAttribute('data-studio', studioMode ? '1' : '0');
     }
-  }, [studioMode, sceneReady]);
+  }, [editor.setTool, editor.tool, studioMode, sceneReady]);
+
+  // Publish read-only status probe so automated gates confirm default 3D is strictly read-only.
+  useEffect(() => {
+    if (import.meta.env.DEV && framingProbeEl) {
+      const readOnly = !studioMode && editor.tool === 'select' && sketchTool === 'none';
+      framingProbeEl.setAttribute('data-readonly', readOnly ? '1' : '0');
+    }
+  }, [editor.tool, sceneReady, sketchTool, studioMode]);
 
   // Sync 3D hover portal cage, X-Ray portal outlines, and selected structure gizmo.
+  // Transform gizmo handles ONLY appear when 3D Studio Edit Mode is explicitly active.
   useEffect(() => {
-    portalHighlightRef.current?.setTarget(hoveredPortal, activeBaseY());
-  }, [hoveredPortal, activeBaseY, editor.planVersion]);
+    portalHighlightRef.current?.setTarget(hoveredPortal ?? (!studioMode ? selectedPortal : null), activeBaseY());
+  }, [hoveredPortal, selectedPortal, studioMode, activeBaseY, editor.planVersion]);
 
   useEffect(() => {
     const showOutdoorXRay = xrayMode && activeSurface === 'outdoor';
@@ -1762,8 +1782,8 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
       : issues.some((i) => i.severity === 'warning')
         ? 'warning'
         : 'ok';
-    studioGizmoRef.current?.setSelected(selectedStructure, activeBaseY(), status);
-  }, [selectedStructure, editor.environmentIssues, dragAuditIssues, activeBaseY, sceneReady]);
+    studioGizmoRef.current?.setSelected(studioMode ? selectedStructure : null, activeBaseY(), status);
+  }, [studioMode, selectedStructure, editor.environmentIssues, dragAuditIssues, activeBaseY, sceneReady]);
 
   // Sync 3D Brainstorm Overlays (pins, chalk loops, companion auras, ghost architect, A/B split wipe)
   useEffect(() => {
@@ -1884,13 +1904,14 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
           handleEnterPortal(portalTarget);
           return;
         }
-        if (lower === 'r' && selectedStructure?.kind === 'ground-region') {
+        if (studioModeRef.current && lower === 'r' && selectedStructure?.kind === 'ground-region') {
           e.preventDefault();
           e.stopImmediatePropagation();
           handleRotateSelected();
           return;
         }
         if (
+          studioModeRef.current &&
           e.key === 'Delete' &&
           selectedStructure &&
           !(selectedStructure.kind === 'equipment-instance' && selectedStructure.slug === 'plant-rack')
@@ -1898,6 +1919,14 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
           e.preventDefault();
           e.stopImmediatePropagation();
           handleDeleteSelected();
+          return;
+        }
+        // Default 3D mode is strictly read-only unless an edit mode/tool is explicitly selected:
+        // swallow stray bare-letter blueprint tool shortcuts so bumping B/E/A/R/L/G/I while
+        // orbiting never silently switches into click-to-draw or erase mode.
+        if (!studioModeRef.current && (lower === 'b' || lower === 'r' || lower === 'l' || lower === 'g' || lower === 'i' || lower === 'a' || lower === 'e')) {
+          e.stopImmediatePropagation();
+          return;
         }
       }
     };
@@ -3987,6 +4016,7 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
         onNudgeSizeSelected={handleNudgeSizeSelected}
         onDeleteSelected={handleDeleteSelected}
         onInspectSpace={handleInspectSpace}
+        onEnterStudio={onToggleStudioMode}
         onPortalCardHoverChange={(over) => {
           portalCardHoveredRef.current = over;
           if (!over && portalHoverClearTimerRef.current === null) {

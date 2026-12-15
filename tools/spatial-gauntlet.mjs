@@ -158,7 +158,16 @@ async function run() {
     });
     await page.waitForSelector('canvas', { timeout: 20000 });
     await page.waitForTimeout(opts.settleMs);
-    // Dismiss any first-visit modal or ensure clean focus
+    // Verify default 3D view starts strictly read-only and ignores stray B/E tool hotkeys
+    const p1Init = await readFramingProbe(page);
+    await page.keyboard.press('b');
+    await page.keyboard.press('e');
+    await page.waitForTimeout(200);
+    const p1AfterKeys = await readFramingProbe(page);
+    const readOnlyHeld = p1Init?.attrs?.['data-readonly'] === '1'
+      && p1Init?.attrs?.['data-studio'] === '0'
+      && p1AfterKeys?.attrs?.['data-readonly'] === '1';
+
     const xrayBtn = page.getByRole('button', { name: /X-Ray/i }).first();
     await xrayBtn.click();
     await page.waitForTimeout(600);
@@ -170,8 +179,8 @@ async function run() {
     const e1 = resetErrors();
     record(
       'G1-outdoor-xray',
-      p1?.attrs?.['data-xray'] === '1' && p1?.attrs?.['data-framing'] === 'exterior' && ov1.overlaps.length === 0 && e1.console.length === 0 && e1.page.length === 0,
-      { xray: p1?.attrs?.['data-xray'], framing: p1?.attrs?.['data-framing'], overlaps: ov1.overlaps, errors: e1 },
+      readOnlyHeld && p1?.attrs?.['data-xray'] === '1' && p1?.attrs?.['data-framing'] === 'exterior' && ov1.overlaps.length === 0 && e1.console.length === 0 && e1.page.length === 0,
+      { readOnlyHeld, xray: p1?.attrs?.['data-xray'], framing: p1?.attrs?.['data-framing'], overlaps: ov1.overlaps, errors: e1 },
       g1Png,
     );
 

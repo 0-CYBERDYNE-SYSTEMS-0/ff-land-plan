@@ -479,7 +479,7 @@ export function PlotDesigner({ farmId }: { farmId: number }) {
       setCinema(false);
       setStudioMode(false);
     }
-  }, [viewMode, editor.setTool]);
+  }, [viewMode, farmId, editor.setTool]);
 
   // `h` toggles cinema and `Tab` toggles full-bleed 3D Studio Edit mode in the world view;
   // Escape stays reserved for flight/walk.

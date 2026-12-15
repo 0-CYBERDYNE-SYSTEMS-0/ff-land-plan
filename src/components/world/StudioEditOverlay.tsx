@@ -54,6 +54,7 @@ export interface StudioEditOverlayProps {
   onDeleteSelected: () => void;
   onInspectSpace: (space: GrowingSpace | null) => void;
   onPortalCardHoverChange?: (hovered: boolean) => void;
+  onEnterStudio?: () => void;
   onExitStudio: () => void;
 }
 
@@ -94,6 +95,7 @@ export function StudioEditOverlay({
   onDeleteSelected,
   onInspectSpace,
   onPortalCardHoverChange,
+  onEnterStudio,
   onExitStudio,
 }: StudioEditOverlayProps) {
   const [drawerTab, setDrawerTab] = useState<'crops' | 'assets' | null>(null);
@@ -545,7 +547,7 @@ export function StudioEditOverlay({
         </div>
       )}
 
-      {/* Selected Structure 3D Action Bar (Move / Resize / Rotate / Enter / Inspect Tiers / Delete) */}
+      {/* Selected Structure 3D Action Bar (Read-only Inspect by default; Move / Resize / Rotate / Delete only in 3D Studio Edit Mode) */}
       {selectedStructure && !inspectedSpace && !dimmed && (
         <div
           data-testid="world-selected-structure-bar"
@@ -554,8 +556,10 @@ export function StudioEditOverlay({
           <div className="mr-1">
             <div className="font-semibold text-foreground">{selectedStructure.label}</div>
             <div className="font-mono text-[10.5px] text-muted-foreground">
-              {fmtM(selectedStructure.widthM)} × {fmtM(selectedStructure.heightM)} m · Drag box to move
-              {selectedStructure.resizable ? ' · Drag handles to resize' : ''}
+              {fmtM(selectedStructure.widthM)} × {fmtM(selectedStructure.heightM)} m
+              {studioMode
+                ? ` · Drag box to move${selectedStructure.resizable ? ' · Drag handles to resize' : ''}`
+                : ' · Read-only inspect'}
             </div>
           </div>
 
@@ -585,7 +589,18 @@ export function StudioEditOverlay({
             </button>
           )}
 
-          {selectedStructure.kind === 'ground-region' && (
+          {!studioMode && onEnterStudio && (
+            <button
+              type="button"
+              data-testid="world-enter-studio-from-selection"
+              onClick={onEnterStudio}
+              className="flex items-center gap-1 rounded-md border border-border bg-muted/60 px-2 py-1.5 text-xs font-medium text-foreground hover:bg-accent"
+            >
+              <span>Edit in 3D</span>
+            </button>
+          )}
+
+          {studioMode && selectedStructure.kind === 'ground-region' && (
             <button
               type="button"
               onClick={onRotateSelected}
@@ -597,7 +612,7 @@ export function StudioEditOverlay({
             </button>
           )}
 
-          {selectedStructure.resizable && (
+          {studioMode && selectedStructure.resizable && (
             <div className="flex items-center gap-1 rounded-md border border-border bg-muted/40 px-1.5 py-1">
               <span className="font-mono text-[10px] text-muted-foreground">W</span>
               <button
@@ -637,7 +652,7 @@ export function StudioEditOverlay({
             </div>
           )}
 
-          {!(selectedStructure.kind === 'equipment-instance' && selectedStructure.slug === 'plant-rack') && (
+          {studioMode && !(selectedStructure.kind === 'equipment-instance' && selectedStructure.slug === 'plant-rack') && (
             <button
               type="button"
               onClick={onDeleteSelected}

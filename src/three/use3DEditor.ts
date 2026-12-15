@@ -41,6 +41,7 @@ export interface Use3DEditorOptions {
   onHoverPick?: (pick: SpatialPickResult | null) => void;
   onHoverPortal?: (portal: StructurePortalCandidate | null) => void;
   selectedStructure?: MovableStructure | null;
+  allowStructureEdit?: boolean;
   onSelectStructure?: (structure: MovableStructure | null) => void;
   onEnterPortal?: (portal: StructurePortalCandidate) => void;
   onDragStructurePreview?: (preview: StructureDragPreview | null) => void;
@@ -208,8 +209,12 @@ export function use3DEditor(
     }
 
     // 1. Select mode: check gizmo handles on the currently selected structure FIRST
+    //    ONLY when direct 3D structure editing is explicitly enabled (3D Studio Edit Mode).
+    //    Default 3D mode stays strictly read-only so left-drag always orbits the camera.
     if (tool === 'select') {
-      const selectedStructure = optionsRef.current.selectedStructure ?? null;
+      const selectedStructure = optionsRef.current.allowStructureEdit
+        ? (optionsRef.current.selectedStructure ?? null)
+        : null;
       if (selectedStructure) {
         const handle = hitTestGizmoHandle(sharedRaycaster.ray, selectedStructure, baseY);
         if (handle) {
