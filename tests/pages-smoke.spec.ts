@@ -5,7 +5,7 @@ import { targetCellKey } from '../src/lib/growingTargets';
 import { freezeEnvironmentModelInputsV2, freezeRunModelInputsV4 } from '../src/lib/sim/model-inputs';
 import type { FrozenCropModelParametersV4, RunConfig, RunRecord } from '../src/lib/sim/types';
 
-const previewOrigin = 'http://127.0.0.1:4173';
+const previewOrigin = `http://127.0.0.1:${Number(process.env.PORT ?? 4173)}`;
 const unsupportedRunId = 'run:1:a08-environment-v2-unsupported';
 const unsupportedRunLabel = 'A-08 unsupported environment-v2 fixture';
 const storedSummaryYield = '42.42 kg DM';
