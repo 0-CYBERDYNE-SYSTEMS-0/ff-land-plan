@@ -32,7 +32,7 @@ export interface CrossWorldCouplingReport {
   cisternRunwayDays: number | null;
 }
 
-const ROOF_CATCHMENT_SLUGS = new Set(['barn', 'shed', 'greenhouse', 'polytunnel', 'chicken-coop']);
+const ROOF_CATCHMENT_SLUGS = new Set(['barn', 'shed', 'greenhouse', 'polytunnel', 'chicken-coop', 'container-farm']);
 
 /** Compute approximate solar elevation (deg) and azimuth (rad, 0 = East, PI/2 = South, PI = West). */
 export function solarAnglesFor(timeOfDay01: number, solstice: SolsticePreset): {

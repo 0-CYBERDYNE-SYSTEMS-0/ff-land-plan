@@ -134,7 +134,7 @@ The API seam mirrors these logical endpoints:
 - `GET    /api/farms/:id/environments`
 - `POST   /api/farms/:id/environments`
 - `GET    /api/farms/:id/environments/:environmentId`
-- `PATCH  /api/farms/:id/environments/:environmentId`
+- `PATCH  /api/farms/:id/environments/:environmentId` (persists optional `parentEnvironmentId`, `parentAnchor`, and non-destructive `brainstorm` layer)
 - `DELETE /api/farms/:id/environments/:environmentId`
 - `POST   /api/farms/:id/environments/:environmentId/duplicate`
 - `GET    /api/farms/:id/environments/:environmentId/plan`

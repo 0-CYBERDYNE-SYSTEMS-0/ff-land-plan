@@ -555,4 +555,36 @@ describe('buildStructures linear intersections', () => {
     expect(counts).toContain(14);
     disposeStructures(groups);
   });
+
+  it('renders new photoreal CEA fixtures and outdoor container-farm with grounded non-empty geometry', () => {
+    const scene = new THREE.Scene();
+    const ground: Record<string, string> = {
+      '1,1': 'humidifier',
+      '4,1': 'heater-unit',
+      '8,1': 'exhaust-fan',
+      '12,1': 'nutrient-reservoir',
+      '16,1': 'sensor-node',
+    };
+    for (let x = 2; x < 14; x++) {
+      for (let z = 6; z < 14; z++) ground[`${x},${z}`] = 'container-farm';
+    }
+    const groups = buildStructures({ ...plan, surface: 'outdoor', ground }, scene);
+    let meshCount = 0;
+    const box = new THREE.Box3();
+    for (const g of groups) {
+      for (const root of g.roots) {
+        root.updateMatrixWorld(true);
+        root.traverse((obj) => {
+          if (obj instanceof THREE.Mesh) {
+            meshCount += 1;
+            box.expandByObject(obj);
+          }
+        });
+      }
+    }
+    expect(meshCount).toBeGreaterThanOrEqual(6);
+    expect(box.isEmpty()).toBe(false);
+    expect(box.max.y).toBeGreaterThan(2.0);
+    disposeStructures(groups);
+  });
 });

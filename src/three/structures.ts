@@ -102,6 +102,7 @@ const SLUG_MAP: Record<string, SlugMapping> = {
   'water-tap':     { entryId: 'water-tap' },
   beehive:         { entryId: 'beehive' },
   'grow-tent':     { entryId: 'grow-tent' },
+  'container-farm':{ entryId: 'container-farm' },
   'fruit-tree':    { entryId: 'fruit-tree' },
   // Equipment — light bars & NFT channels are linear so rows tile; racks,
   // benches, fans and HVAC are one instance per contiguous region.
@@ -115,6 +116,11 @@ const SLUG_MAP: Record<string, SlugMapping> = {
   'fish-tank':     { entryId: 'fish-tank' },
   'hydro-raft':    { entryId: 'hydro-raft' },
   'dehumidifier':  { entryId: 'dehumidifier' },
+  'humidifier':    { entryId: 'humidifier' },
+  'heater-unit':   { entryId: 'heater-unit' },
+  'exhaust-fan':   { entryId: 'exhaust-fan' },
+  'nutrient-reservoir': { entryId: 'nutrient-reservoir' },
+  'sensor-node':   { entryId: 'sensor-node' },
   'seedling-tray': { entryId: 'seedling-tray' },
   'co2-tank':      { entryId: 'co2-tank' },
   // Linear — connective per-cell placement so runs read continuously.
@@ -838,8 +844,13 @@ const DECK_FIXTURE_SLUGS = new Set(['grow-bench', 'hydro-channel', 'hydro-raft']
 const ENV_MOUNT_DEFAULT_ELEVATION_M: Record<string, number> = {
   'clip-fan': 1.2,
   'hvac-unit': 1.8,
+  'heater-unit': 1.35,
+  'exhaust-fan': 1.5,
   'grow-light': 1.2,
   'co2-tank': 0,
+  humidifier: 0,
+  'nutrient-reservoir': 0,
+  'sensor-node': 0,
 };
 
 const envUpgradedMaterialCache = new WeakMap<THREE.Material, Map<VoxelMaterialRole, THREE.Material>>();

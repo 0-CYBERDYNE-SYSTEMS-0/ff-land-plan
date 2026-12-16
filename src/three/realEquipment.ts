@@ -34,6 +34,11 @@ export const REAL_EQUIPMENT_SLUGS: ReadonlySet<string> = new Set([
   'clip-fan',
   'hvac-unit',
   'dehumidifier',
+  'humidifier',
+  'heater-unit',
+  'exhaust-fan',
+  'nutrient-reservoir',
+  'sensor-node',
   'co2-tank',
   'fish-tank',
   'seedling-tray',
@@ -1596,6 +1601,176 @@ export function makeRealSeedlingTray(): THREE.Group {
 }
 
 // ---------------------------------------------------------------------------
+// 12. Commercial Ultrasonic Fogger / Humidifier (5.0 × 5.0 × 8.5 units)
+// ---------------------------------------------------------------------------
+
+export function makeRealHumidifier(): THREE.Group {
+  const b = new EquipBuilder();
+
+  // Heavy rubber caster base + matte stainless cylindrical mist chamber
+  for (const sx of [-1.75, 1.75]) {
+    for (const sz of [-1.75, 1.75]) {
+      b.cyl('darkAnodized', 0.24, 0.24, 0.34, 8, sx, 0.17, sz, COL.rubberFoot);
+    }
+  }
+  b.box('darkAnodized', 4.6, 0.42, 4.6, 0, 0.55, 0, COL.questSlate);
+  b.box('whiteAbs', 4.4, 3.6, 4.4, 0, 2.55, 0, COL.absWhite);
+  b.box('stainlessSteel', 4.52, 0.28, 4.52, 0, 4.46, 0, COL.stainlessMid);
+
+  // Recessed translucent water-level sight gauge + glowing cyan RH readout
+  b.box('darkAnodized', 0.65, 2.1, 0.14, -1.25, 2.45, 2.22, COL.anodizedDark, { groundAO: false });
+  b.box('waterSurface', 0.42, 1.55, 0.08, -1.25, 2.25, 2.28, COL.waterAqua, { groundAO: false });
+  b.box('darkAnodized', 1.35, 0.68, 0.14, 0.95, 3.15, 2.22, COL.anodizedDark, { groundAO: false });
+  b.box('ledAccentCyan', 0.92, 0.28, 0.08, 0.95, 3.15, 2.28, COL.cyanReadout, { groundAO: false });
+
+  // Dual PVC mist-discharge chimneys with directional elbow nozzles
+  for (const mx of [-1.15, 1.15]) {
+    b.cyl('whiteAbs', 0.52, 0.56, 3.15, 14, mx, 6.15, 0, COL.pvcGleam, { groundAO: false });
+    b.cyl('stainlessSteel', 0.62, 0.62, 0.24, 14, mx, 4.72, 0, COL.galvSilver, { groundAO: false });
+    b.cyl('whiteAbs', 0.48, 0.52, 0.85, 12, mx, 7.95, 0.32, COL.pvcCap, { rx: 0.72, groundAO: false });
+  }
+  // Brass float-valve supply inlet on rear
+  b.cyl('brass', 0.18, 0.18, 0.52, 10, 0, 1.65, -2.35, COL.brassBright, { rx: Math.PI * 0.5, groundAO: false });
+
+  return b.buildGroup('real-humidifier');
+}
+
+// ---------------------------------------------------------------------------
+// 13. Commercial Forced-Air Modulating Heater (6.0 × 5.0 × 5.6 units)
+// ---------------------------------------------------------------------------
+
+export function makeRealHeaterUnit(): THREE.Group {
+  const b = new EquipBuilder();
+
+  // Overhead / wall steel suspension yoke & vibration pads
+  b.box('stainlessSteel', 5.8, 0.24, 0.55, 0, 5.45, 0, COL.galvSilver, { groundAO: false });
+  for (const sx of [-2.5, 2.5]) {
+    b.box('stainlessSteel', 0.22, 1.35, 0.42, sx, 4.75, 0, COL.galvShadow, { groundAO: false });
+  }
+
+  // Powder-coated industrial steel heater cabinet
+  b.box('darkAnodized', 5.6, 4.2, 4.6, 0, 2.35, 0, COL.questSlate);
+  b.box('stainlessSteel', 5.72, 0.24, 4.72, 0, 4.46, 0, COL.stainlessMid, { groundAO: false });
+  b.box('stainlessSteel', 5.72, 0.24, 4.72, 0, 0.24, 0, COL.galvShadow);
+
+  // Recessed glowing heating element cavity + 6 horizontal adjustable discharge louvers
+  b.box('darkAnodized', 4.65, 3.1, 0.35, 0, 2.35, 2.22, COL.anodizedDark, { groundAO: false });
+  b.box('ledWarmHdr', 4.1, 2.4, 0.08, 0, 2.35, 2.15, COL.ledRedChip, { groundAO: false });
+  for (let i = 0; i < 6; i++) {
+    const ly = 1.05 + i * 0.52;
+    b.box('stainlessSteel', 4.55, 0.10, 0.52, 0, ly, 2.42, COL.stainlessBright, { rx: 0.36, groundAO: false });
+  }
+
+  // Rear axial blower guard ring + side thermostat junction box with green status LED
+  b.torus('stainlessSteel', 1.65, 0.08, 6, 18, 0, 2.35, -2.36, COL.galvSilver, { groundAO: false });
+  b.cyl('darkAnodized', 0.55, 0.55, 0.65, 10, 0, 2.35, -2.42, COL.anodizedCharcoal, { rx: Math.PI * 0.5, groundAO: false });
+  b.box('whiteAbs', 0.55, 1.2, 1.15, 3.02, 2.1, 0.4, COL.hvacBevel, { groundAO: false });
+  b.box('ledAccentCyan', 0.14, 0.14, 0.10, 3.31, 2.45, 0.65, COL.greenLed, { groundAO: false });
+
+  return b.buildGroup('real-heater-unit');
+}
+
+// ---------------------------------------------------------------------------
+// 14. Commercial Inline EC Exhaust Fan + Flange Shroud (6.0 × 4.0 × 4.2 units)
+// ---------------------------------------------------------------------------
+
+export function makeRealExhaustFan(): THREE.Group {
+  const b = new EquipBuilder();
+
+  // Mounting feet / suspension bracket plate
+  b.box('stainlessSteel', 3.4, 0.22, 3.6, 0, 0.11, 0, COL.galvSilver);
+  for (const sx of [-1.25, 1.25]) {
+    b.box('darkAnodized', 0.28, 0.95, 2.8, sx, 0.62, 0, COL.anodizedCharcoal);
+  }
+
+  // Cylindrical EC acoustic turbine drum aligned along X axis (intake -X → exhaust +X)
+  const cy = 2.15;
+  b.cyl('darkAnodized', 1.72, 1.72, 3.5, 18, 0, cy, 0, COL.anodizedCharcoal, { rz: Math.PI * 0.5 });
+  b.cyl('darkAnodized', 1.82, 1.82, 0.32, 18, -1.15, cy, 0, COL.questLid, { rz: Math.PI * 0.5 });
+  b.cyl('darkAnodized', 1.82, 1.82, 0.32, 18, 1.15, cy, 0, COL.questLid, { rz: Math.PI * 0.5 });
+
+  // Galvanized intake & exhaust duct collar flanges + protective exhaust louver grille
+  b.cyl('stainlessSteel', 1.35, 1.35, 1.15, 16, -2.32, cy, 0, COL.stainlessMid, { rz: Math.PI * 0.5, groundAO: false });
+  b.cyl('stainlessSteel', 1.35, 1.35, 1.15, 16, 2.32, cy, 0, COL.stainlessMid, { rz: Math.PI * 0.5, groundAO: false });
+  b.torus('stainlessSteel', 1.42, 0.08, 6, 16, -2.86, cy, 0, COL.stainlessBright, { ry: Math.PI * 0.5, groundAO: false });
+  b.torus('stainlessSteel', 1.42, 0.08, 6, 16, 2.86, cy, 0, COL.stainlessBright, { ry: Math.PI * 0.5, groundAO: false });
+
+  // Top PWM speed controller box + cyan CFM indicator
+  b.box('darkAnodized', 1.65, 0.52, 1.25, 0, cy + 1.82, 0, COL.anodizedDark, { groundAO: false });
+  b.box('ledAccentCyan', 0.68, 0.14, 0.08, 0, cy + 1.85, 0.65, COL.cyanReadout, { groundAO: false });
+
+  return b.buildGroup('real-exhaust-fan');
+}
+
+// ---------------------------------------------------------------------------
+// 15. Hydroponic Nutrient Reservoir + EC/pH Dosing Manifold (8.0 × 6.0 × 8.2 units)
+// ---------------------------------------------------------------------------
+
+export function makeRealNutrientReservoir(): THREE.Group {
+  const b = new EquipBuilder();
+
+  // Ribbed food-grade marine-blue HDPE sump tank (y = 0 .. 6.2)
+  b.box('charcoalTray', 7.8, 0.32, 5.8, 0, 0.16, 0, COL.rubberFoot);
+  b.box('whiteAbs', 7.4, 5.4, 5.4, 0, 3.02, 0, COL.tankGelcoat);
+  for (const ry of [1.4, 3.0, 4.6]) {
+    b.box('whiteAbs', 7.62, 0.24, 5.62, 0, ry, 0, COL.tankRim, { groundAO: false });
+  }
+  // Moulded top deck & hinged inspection hatch
+  b.box('charcoalTray', 7.68, 0.34, 5.68, 0, 5.88, 0, COL.trayPoly, { groundAO: false });
+  b.box('darkAnodized', 3.4, 0.18, 2.6, -1.55, 6.12, 0.35, COL.anodizedSlate, { groundAO: false });
+  b.cyl('stainlessSteel', 0.08, 0.08, 0.95, 8, -1.55, 6.26, 1.25, COL.stainlessBright, { rz: Math.PI * 0.5, groundAO: false });
+
+  // Clear vertical sight-glass fluid level tube on front face
+  b.box('darkAnodized', 0.45, 4.4, 0.22, -2.5, 3.1, 2.76, COL.anodizedDark, { groundAO: false });
+  b.box('waterSurface', 0.26, 3.4, 0.14, -2.5, 2.65, 2.86, COL.waterAqua, { groundAO: false });
+
+  // Triple peristaltic EC/pH dosing pump deck (pH Down / Part A / Part B) + brass manifold
+  b.box('whiteAbs', 3.2, 1.55, 1.45, 1.85, 6.82, -1.15, COL.absWhite, { groundAO: false });
+  for (let i = 0; i < 3; i++) {
+    const px = 0.85 + i * 1.0;
+    b.cyl('darkAnodized', 0.34, 0.34, 0.34, 12, px, 6.95, -0.35, COL.anodizedCharcoal, { rx: Math.PI * 0.5, groundAO: false });
+    b.cyl('brass', 0.10, 0.10, 0.55, 8, px, 6.32, -0.35, COL.brassBright, { groundAO: false });
+  }
+  b.box('ledAccentCyan', 0.85, 0.24, 0.08, 1.85, 7.32, -0.40, COL.cyanReadout, { groundAO: false });
+  // Brass recirculation supply & return manifold pipe
+  b.cyl('brass', 0.14, 0.14, 2.8, 10, 2.2, 6.32, 1.45, COL.brassMid, { rz: Math.PI * 0.5, groundAO: false });
+  b.cyl('brass', 0.14, 0.14, 0.72, 10, 3.45, 6.02, 1.45, COL.brassBright, { groundAO: false });
+
+  return b.buildGroup('real-nutrient-reservoir');
+}
+
+// ---------------------------------------------------------------------------
+// 16. Wireless Climate & Soil Sensor Telemetry Probe (3.0 × 3.0 × 12.2 units)
+// ---------------------------------------------------------------------------
+
+export function makeRealSensorNode(): THREE.Group {
+  const b = new EquipBuilder();
+
+  // Ground anchor collar + twin brass soil-moisture dielectric probe tines
+  b.cyl('darkAnodized', 0.52, 0.62, 0.42, 10, 0, 0.21, 0, COL.anodizedCharcoal);
+  b.cyl('brass', 0.08, 0.05, 0.85, 8, -0.26, 0.42, 0.38, COL.brassBright);
+  b.cyl('brass', 0.08, 0.05, 0.85, 8, 0.26, 0.42, 0.38, COL.brassBright);
+
+  // Slim brushed-aluminum instrument mast
+  b.cyl('stainlessSteel', 0.14, 0.16, 9.6, 10, 0, 5.05, 0, COL.stainlessMid);
+
+  // Louvered 6-plate white Stevenson radiation shield (temp / RH / CO2 chamber)
+  for (let i = 0; i < 6; i++) {
+    const sy = 7.45 + i * 0.34;
+    b.cyl('whiteAbs', 0.92, 0.98, 0.14, 14, 0, sy, 0, COL.absWhite, { groundAO: false });
+  }
+  b.cyl('darkAnodized', 0.58, 0.58, 1.75, 12, 0, 8.30, 0, COL.anodizedSlate, { groundAO: false });
+
+  // Tilted matte-black micro solar charger + PAR quantum sensor puck + emerald telemetry LED
+  b.box('darkAnodized', 1.65, 0.14, 1.35, 0, 10.35, -0.15, COL.anodizedDark, { rx: 0.38, groundAO: false });
+  b.cyl('whiteAbs', 0.36, 0.40, 0.32, 12, 0.55, 10.82, 0.38, COL.absRib, { groundAO: false });
+  b.cyl('darkAnodized', 0.06, 0.04, 1.65, 8, -0.52, 11.32, -0.32, COL.anodizedCharcoal, { groundAO: false });
+  b.box('ledAccentCyan', 0.18, 0.18, 0.12, 0, 9.52, 0.68, COL.greenLed, { groundAO: false });
+
+  return b.buildGroup('real-sensor-node');
+}
+
+// ---------------------------------------------------------------------------
 // Unified Dispatcher
 // ---------------------------------------------------------------------------
 
@@ -1624,6 +1799,16 @@ export function makeRealEquipment(
       return makeRealHvacUnit();
     case 'dehumidifier':
       return makeRealDehumidifier();
+    case 'humidifier':
+      return makeRealHumidifier();
+    case 'heater-unit':
+      return makeRealHeaterUnit();
+    case 'exhaust-fan':
+      return makeRealExhaustFan();
+    case 'nutrient-reservoir':
+      return makeRealNutrientReservoir();
+    case 'sensor-node':
+      return makeRealSensorNode();
     case 'co2-tank':
       return makeRealCo2Tank();
     case 'fish-tank':

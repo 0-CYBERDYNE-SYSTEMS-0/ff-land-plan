@@ -596,10 +596,12 @@ export type AssetPhysics =
   | { kind: 'fan'; achBoost: number; mixing: number }
   | { kind: 'hvac'; heatingKw: number; coolingKw: number; electricalKw: number }
   | { kind: 'dehumidifier'; litresPerDay: number; derateBelowRh: number }
+  | { kind: 'humidifier'; litresPerDay: number; targetRhPct: number }
   | { kind: 'co2'; targetPpm: number; kgPerDay: number }
   | { kind: 'rack'; tiers: number }
   | { kind: 'soilless'; reservoirL: number }
   | { kind: 'water-store'; litres: number }
+  | { kind: 'sensor'; channels: ReadonlyArray<'temp' | 'rh' | 'soil-moisture' | 'par' | 'co2'> }
   | { kind: 'nursery' };
 
 export interface PlanState {

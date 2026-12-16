@@ -140,4 +140,19 @@ describe('structurePortals', () => {
     expect(normalized.widthM).toBe(3);
     expect(normalized.heightM).toBe(4);
   });
+
+  it('extracts container-farm as a proportionate enterable portal into a container-farm interior', () => {
+    const parent = makeEnvironment(1, { archetype: 'open-field', widthM: 16, heightM: 12 }, 'env:field');
+    const ground: Record<string, string> = {};
+    for (let x = 2; x < 18; x++) {
+      for (let y = 2; y < 12; y++) ground[`${x},${y}`] = 'container-farm';
+    }
+    const portals = extractStructurePortals(makePlan(ground, 16, 12), parent.id, [parent]);
+    expect(portals).toHaveLength(1);
+    const input = buildPortalEnvironmentInput(parent, portals[0]!);
+    expect(input.archetype).toBe('container-farm');
+    expect(input.widthM).toBe(4);
+    expect(input.heightM).toBe(2.5);
+    expect(input.parentEnvironmentId).toBe('env:field');
+  });
 });

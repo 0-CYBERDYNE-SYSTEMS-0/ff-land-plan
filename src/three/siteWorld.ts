@@ -143,7 +143,13 @@ export function buildSiteCampusScene(environments: readonly Environment[], scene
             block(timber, sx, 0.18, sz, s.widthM, 0.26, s.heightM);
             block(0x4b7a38, sx, 0.34, sz, s.widthM * 0.86, 0.14, s.heightM * 0.86);
           } else {
-            const col = s.slug === 'barn' ? 0x994235 : s.slug === 'shed' || s.slug === 'chicken-coop' ? 0xa3693b : 0x8b867d;
+            const col = s.slug === 'barn'
+              ? 0x994235
+              : s.slug === 'container-farm'
+                ? 0x4b7482
+                : s.slug === 'shed' || s.slug === 'chicken-coop'
+                  ? 0xa3693b
+                  : 0x8b867d;
             block(col, sx, 0.06 + sh / 2, sz, s.widthM, sh, s.heightM);
             block(steel, sx, 0.06 + sh + 0.06, sz, s.widthM * 1.04, 0.12, s.heightM * 1.04);
           }

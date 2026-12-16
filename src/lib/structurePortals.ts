@@ -56,6 +56,12 @@ export const ENTERABLE_STRUCTURE_SPECS: Readonly<Record<string, EnterableStructu
     defaultUsableHeightM: 4.2,
     approxExteriorHeightM: 4.4,
   },
+  'container-farm': {
+    archetype: 'container-farm',
+    labelPrefix: 'Container Farm',
+    defaultUsableHeightM: 2.6,
+    approxExteriorHeightM: 2.65,
+  },
 };
 
 export interface StructurePortalCandidate {

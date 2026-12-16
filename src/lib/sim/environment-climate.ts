@@ -50,6 +50,10 @@ export interface ClimateEquipmentInput {
   dehumLpd: number;
   /** Installed unit capacity reaches zero below this RH. */
   dehumDerateBelowRh?: number;
+  /** Installed ultrasonic/fogger capacity (L/day) raising dry-room RH. */
+  humidifierLpd?: number;
+  /** Target RH setpoint (%) at which humidifier addition stops. */
+  humidifierTargetRh?: number;
   /** Optional explicit CO₂ capacity supplied by placed assets. */
   co2TargetPpm: number | null;
   co2KgDay?: number;
@@ -311,6 +315,13 @@ export function environmentDay(
   // Condensed vapour leaves the air mass balance instead of being retained as
   // impossible supersaturated humidity when temperature changes overnight.
   indoorAbsoluteHumidity = Math.min(indoorAbsoluteHumidity, saturationHumidity);
+  const humidifierLpd = nonNegative(equipment.humidifierLpd);
+  const humidifierTargetRh = finiteBound(equipment.humidifierTargetRh, 0, 0, 100);
+  const humidifierCeilingAh = saturationHumidity * (humidifierTargetRh / 100);
+  const humidifierGainGm3 = humidifierLpd * 1000 / volumeM3 * transpirationRetention;
+  if (humidifierGainGm3 > 0 && indoorAbsoluteHumidity < humidifierCeilingAh) {
+    indoorAbsoluteHumidity = Math.min(humidifierCeilingAh, indoorAbsoluteHumidity + humidifierGainGm3);
+  }
   const rhBeforeDehumidification = clamp(indoorAbsoluteHumidity / Math.max(0.01, saturationHumidity) * 100, 0, 100);
   const dehumidifierLpd = nonNegative(equipment.dehumLpd);
   const derateBelowRh = finiteBound(equipment.dehumDerateBelowRh, 50, 0, 100);
@@ -377,7 +388,7 @@ export function environmentDay(
     ? 1
     : clamp(1 + 0.15 * (vpdKPa - 1) + 0.08 * (ach / 10), 0.35, 1.3);
   const equipmentAffects = lightHeatW > 0 || (ppfdUmol > 0 && photoperiodH > 0) || achBoost > 0 || nonNegative(equipment.heatingKw) > 0
-    || nonNegative(equipment.coolingKw) > 0 || dehumidifierLpd > 0 || nonNegative(equipment.co2KgDay) > 0;
+    || nonNegative(equipment.coolingKw) > 0 || dehumidifierLpd > 0 || humidifierLpd > 0 || nonNegative(equipment.co2KgDay) > 0;
 
   return {
     tMinC: min.temperatureC,

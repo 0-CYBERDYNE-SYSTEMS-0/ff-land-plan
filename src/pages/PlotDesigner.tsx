@@ -595,7 +595,10 @@ export function PlotDesigner({ farmId }: { farmId: number }) {
   if (!currentPlan) return <div className="p-6">Plan not found.</div>;
   const cinemaOn = cinema && viewMode === 'world';
   const studioOn = studioMode && viewMode === 'world';
-  const fullBleedWorld = cinemaOn || studioOn;
+  // Keep 3D world views cleanly full-bleed so default 3D stays strictly read-only
+  // (no 2D draw toolbar or click-to-paint crop/structure palettes leaking beside 3D);
+  // clicking "3D Edit" (Tab) opens the dedicated floating 3D Studio dock & palettes.
+  const fullBleedWorld = viewMode === 'world' || cinemaOn || studioOn;
   const openSimulation = () => {
     if (viewMode === 'world') {
       // The world owns its Simulation drawer; open it through its trigger so

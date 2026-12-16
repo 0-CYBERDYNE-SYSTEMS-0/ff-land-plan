@@ -7,6 +7,7 @@ import {
   ChevronRight,
   DoorOpen,
   Eraser,
+  Eye,
   Layers,
   Minus,
   MousePointer2,
@@ -237,6 +238,26 @@ export function StudioEditOverlay({
       {dragDimensionsLabel && (
         <div className="pointer-events-none absolute left-1/2 top-24 z-30 -translate-x-1/2 rounded-full border border-primary/50 bg-background/95 px-3.5 py-1.5 font-mono text-xs font-semibold text-foreground shadow-lg backdrop-blur-md">
           {dragDimensionsLabel}
+        </div>
+      )}
+
+      {/* Top-right compact Read-Only View Pill in default 3D mode (sits cleanly above 56px Perf HUD) */}
+      {!studioMode && !dimmed && (
+        <div
+          data-testid="world-readonly-badge"
+          className="pointer-events-auto absolute right-3 top-3 z-20 flex items-center gap-1.5 rounded-lg border border-border/80 bg-background/95 px-2.5 py-1.5 text-xs text-muted-foreground shadow-md backdrop-blur-md"
+        >
+          <Eye className="h-3.5 w-3.5 text-emerald-600" />
+          <span className="font-mono text-[11px] font-medium text-foreground">Read-only 3D</span>
+          {onEnterStudio && (
+            <button
+              type="button"
+              onClick={onEnterStudio}
+              className="ml-1 rounded bg-primary/12 px-1.5 py-0.5 font-mono text-[10.5px] font-semibold text-primary transition-colors hover:bg-primary hover:text-primary-foreground"
+            >
+              Edit
+            </button>
+          )}
         </div>
       )}
 

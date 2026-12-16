@@ -10,6 +10,10 @@ function clear(group: THREE.Group, visible: boolean) {
   group.traverse((object) => {
     if (object === group) return;
     if (object instanceof THREE.InstancedMesh) object.dispose();
+    if (object instanceof THREE.Sprite) {
+      object.material.map?.dispose();
+      object.material.dispose();
+    }
     if (object instanceof THREE.Mesh || object instanceof THREE.Line) {
       object.geometry.dispose();
       if (Array.isArray(object.material)) {
@@ -21,6 +25,70 @@ function clear(group: THREE.Group, visible: boolean) {
   });
   group.clear();
   group.visible = visible;
+}
+
+function makePinLabelSprite(text: string, colorHex: number): THREE.Sprite | null {
+  if (typeof document === 'undefined') return null;
+  const canvas = document.createElement('canvas');
+  canvas.width = 320;
+  canvas.height = 72;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  const trimmed = text.trim() || 'Pin';
+  const display = trimmed.length > 22 ? `${trimmed.slice(0, 21)}…` : trimmed;
+
+  // Rounded dark-slate frosted pill with crisp accent dot & legible white text
+  const r = 20;
+  const pad = 6;
+  const w = canvas.width - pad * 2;
+  const h = canvas.height - pad * 2;
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.beginPath();
+  ctx.moveTo(pad + r, pad);
+  ctx.lineTo(pad + w - r, pad);
+  ctx.quadraticCurveTo(pad + w, pad, pad + w, pad + r);
+  ctx.lineTo(pad + w, pad + h - r);
+  ctx.quadraticCurveTo(pad + w, pad + h, pad + w - r, pad + h);
+  ctx.lineTo(pad + r, pad + h);
+  ctx.quadraticCurveTo(pad, pad + h, pad, pad + h - r);
+  ctx.lineTo(pad, pad + r);
+  ctx.quadraticCurveTo(pad, pad, pad + r, pad);
+  ctx.closePath();
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.90)';
+  ctx.fill();
+  ctx.lineWidth = 3;
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.28)';
+  ctx.stroke();
+
+  // Colored pin accent dot
+  ctx.beginPath();
+  ctx.arc(pad + 26, canvas.height / 2, 8.5, 0, Math.PI * 2);
+  ctx.fillStyle = `#${colorHex.toString(16).padStart(6, '0')}`;
+  ctx.fill();
+
+  // Label text
+  ctx.font = '600 24px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+  ctx.fillStyle = '#f8fafc';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(display, pad + 46, canvas.height / 2 + 1, w - 58);
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.needsUpdate = true;
+
+  const material = new THREE.SpriteMaterial({
+    map: texture,
+    transparent: true,
+    depthTest: false,
+    depthWrite: false,
+    toneMapped: false,
+  });
+  const sprite = new THREE.Sprite(material);
+  sprite.name = 'pin-label';
+  sprite.scale.set(1.38, 0.31, 1);
+  sprite.renderOrder = 110;
+  return sprite;
 }
 
 function cells(
@@ -80,9 +148,15 @@ export function createBrainstormOverlay3D(scene: THREE.Scene) {
         const x = pin.xM - plan.widthM / 2;
         const z = pin.yM - plan.heightM / 2;
         const y = baseY + (pin.elevationM ?? 0);
+        const hex = colors[pin.color ?? 'amber'];
         stems.setMatrixAt(i, matrix.makeTranslation(x, y + 0.275, z));
         heads.setMatrixAt(i, matrix.makeTranslation(x, y + 0.55, z));
-        heads.setColorAt(i, color.setHex(colors[pin.color ?? 'amber']));
+        heads.setColorAt(i, color.setHex(hex));
+        const label = makePinLabelSprite(pin.text, hex);
+        if (label) {
+          label.position.set(x, y + 0.88, z);
+          pins.add(label);
+        }
       });
       stems.instanceMatrix.needsUpdate = true;
       heads.instanceMatrix.needsUpdate = true;

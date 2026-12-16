@@ -59,7 +59,8 @@ async function measureHudOverlaps(page, label) {
   return page.evaluate((stageLabel) => {
     const selectors = [
       { id: 'top-left-pill', sel: 'div.absolute.left-3.top-3' },
-      { id: 'top-right-studio', sel: 'div.absolute.right-3.top-3' },
+      { id: 'top-right-studio', sel: 'div.absolute.right-3.top-3:not([data-testid="world-readonly-badge"])' },
+      { id: 'readonly-badge', sel: '[data-testid="world-readonly-badge"]' },
       { id: 'perf-hud', sel: '#ff-perf-hud' },
       { id: 'breadcrumbs', sel: '[data-testid="world-portal-breadcrumbs"]' },
       { id: 'studio-dock', sel: '[data-testid="world-studio-dock"]' },
@@ -158,14 +159,19 @@ async function run() {
     });
     await page.waitForSelector('canvas', { timeout: 20000 });
     await page.waitForTimeout(opts.settleMs);
-    // Verify default 3D view starts strictly read-only and ignores stray B/E tool hotkeys
+    // Verify default 3D view starts strictly read-only, full-bleed (no 2D Crop Palette sidebar),
+    // shows Read-only badge, and ignores stray B/E tool hotkeys
     const p1Init = await readFramingProbe(page);
+    const readOnlyBadgeVis = await page.locator('[data-testid="world-readonly-badge"]').isVisible();
+    const cropPaletteHidden = (await page.getByText('Crop Palette', { exact: true }).count()) === 0;
     await page.keyboard.press('b');
     await page.keyboard.press('e');
     await page.waitForTimeout(200);
     const p1AfterKeys = await readFramingProbe(page);
     const readOnlyHeld = p1Init?.attrs?.['data-readonly'] === '1'
       && p1Init?.attrs?.['data-studio'] === '0'
+      && readOnlyBadgeVis
+      && cropPaletteHidden
       && p1AfterKeys?.attrs?.['data-readonly'] === '1';
 
     const xrayBtn = page.getByRole('button', { name: /X-Ray/i }).first();

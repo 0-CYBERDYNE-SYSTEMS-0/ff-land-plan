@@ -223,7 +223,29 @@ describe('equipmentTermsFor', () => {
       tiers: 1,
       soilless: false,
       waterStoreL: 0,
+      humidifierLpd: 0,
+      humidifierTargetRh: 0,
+      sensorCount: 0,
       nursery: false,
     });
+  });
+
+  it('aggregates humidifier, heater-unit, exhaust-fan, nutrient-reservoir, and sensor-node physics', () => {
+    const equipment = [
+      instance('hum-1', 'humidifier', { kind: 'floor' }, 0, 0, 0.5, 0.5),
+      instance('heat-1', 'heater-unit', { kind: 'environment' }, 1, 0, 0.6, 0.5),
+      instance('exh-1', 'exhaust-fan', { kind: 'environment' }, 2, 0, 0.6, 0.4),
+      instance('res-1', 'nutrient-reservoir', { kind: 'floor' }, 3, 0, 0.8, 0.6),
+      instance('sen-1', 'sensor-node', { kind: 'floor' }, 4, 0, 0.3, 0.3),
+    ];
+    const terms = equipmentTermsFor(plan(), archetypes.hoophouse, { instances: equipment });
+    expect(terms.humidifierLpd).toBe(24);
+    expect(terms.humidifierTargetRh).toBe(85);
+    expect(terms.heatingKw).toBe(3);
+    expect(terms.coolingKw).toBe(0);
+    expect(terms.achBoost).toBeGreaterThan(0);
+    expect(terms.soilless).toBe(true);
+    expect(terms.waterStoreL).toBe(200);
+    expect(terms.sensorCount).toBe(1);
   });
 });
