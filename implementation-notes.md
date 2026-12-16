@@ -2483,6 +2483,11 @@ snapshots changed, and no application implementation is claimed by this revision
 - The manifest now records the official Springer PDF URL, SHA-256 `fb1782843cf2612f0ebaebfc25555b425f3289b3246689a1e1e4738921af8f5a`, 3,072,155 bytes, retrieval date 2026-10-28, CC BY 4.0, and `localPath: null`; the article’s daily data are available on request and are not included. The inferred source 90 cm cap and p=0.40 are not used.
 - Root-clock/depth/expansion tolerances are arithmetic-only (1e-12 C-day/cm/mm); the daily balance residual bound is 1e-9 mm for double-precision arithmetic. Candidate execution is prohibited pending independent registration review and exact-head PR CI. No test, candidate run, or candidate result exists; A-05 and overall 02A remain UNVERIFIED. Estimate: 1–2 engineer-hours for preregistration/evidence and 1–2 for the focused candidate, assuming the existing v2 reducer accepts the frozen inputs; independent review and CI are excluded.
 
+## 2026-11-09 — Indoor climate correction
+
+Clip fans now contribute mixing without adding outdoor air exchange. The existing
+dehumidifier approximation is unchanged to preserve versioned simulation replay.
+
 ## 2026-11-11 — Environment asset/spacing/physics readiness refinement
 
 - Parametric shell builders refined: requested footprint is honored exactly and construction
