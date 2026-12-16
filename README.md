@@ -41,9 +41,9 @@ commands keep those opt-in features disabled.
 
 ## License
 
-[MIT](LICENSE).
+[GNU AGPLv3](LICENSE) (`AGPL-3.0-only`). Commercial dual-licensing for proprietary or closed-source deployments is available separately by contacting the repository maintainers.
 
-Weather, soil, and climate readings come from Open-Meteo, ISRIC SoilGrids, NASA POWER, and USDA soil data. Open-Meteo's free API is for non-commercial use. A farm business that ships this should read [their pricing](https://open-meteo.com/en/pricing) before relying on it.
+Weather, soil, and climate readings come from [Open-Meteo](https://open-meteo.com) (CC BY 4.0 data; free API is non-commercial — commercial deployments should use an [Open-Meteo commercial plan](https://open-meteo.com/en/pricing) or self-hosted Open-Meteo), [NOAA National Weather Service](https://www.weather.gov/documentation/services-web-api) (public domain, US), [NASA POWER](https://power.larc.nasa.gov/) (public domain), ISRIC SoilGrids, and USDA soil data.
 
 ## For people changing the code
 
@@ -134,7 +134,7 @@ The API seam mirrors these logical endpoints:
 - `GET    /api/farms/:id/environments`
 - `POST   /api/farms/:id/environments`
 - `GET    /api/farms/:id/environments/:environmentId`
-- `PATCH  /api/farms/:id/environments/:environmentId`
+- `PATCH  /api/farms/:id/environments/:environmentId` (persists optional `parentEnvironmentId`, `parentAnchor`, and non-destructive `brainstorm` layer)
 - `DELETE /api/farms/:id/environments/:environmentId`
 - `POST   /api/farms/:id/environments/:environmentId/duplicate`
 - `GET    /api/farms/:id/environments/:environmentId/plan`

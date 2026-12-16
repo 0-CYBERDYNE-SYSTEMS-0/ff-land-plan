@@ -15,21 +15,24 @@ import {
   MapPin,
   RefreshCw,
   Sun,
-  Thermometer,
   Wind,
-  Cloud,
   Sprout,
   Waves,
 } from 'lucide-react';
 import { useNavigation } from '@/hooks/useNavigation';
+import { useUnits } from '@/hooks/useUnits';
 
 import { apiFetch } from '@/lib/api';
+import { getActiveFarmPlan } from '@/lib/activePlan';
+import { formatRain, formatTemp, formatWind } from '@/lib/units';
 import { useFarm } from '@/hooks/useFarms';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Skeleton } from '@/components/ui/skeleton';
-import { Stat } from '@/components/shared/Stat';
+import { Conditions, Nowcast } from '@/components/weather/Conditions';
+import { EnsembleForecast, SevereAlerts } from '@/components/weather/ForecastCards';
+import { StationImport } from '@/components/weather/StationImport';
 import { WeatherIcon } from '@/components/weather/WeatherIcon';
 import { SoilProfileCard } from '@/components/weather/SoilProfileCard';
 import { fetchAirQuality } from '@/lib/airquality';
@@ -93,21 +96,17 @@ function EnvironmentCard({ lat, lng }: { lat: number; lng: number }) {
             )}
           </div>
         )}
-        {fr && fr.riskLevel !== 'low' && (
-          <div className="flex items-center gap-2 text-sm">
-            <Waves className="w-4 h-4 text-blue-500" />
-            <span className="text-muted-foreground">Flood</span>
-            <Badge
-              variant="secondary"
-              className={fr.riskLevel === 'high' ? 'text-red-600 capitalize' : 'text-amber-600 capitalize'}
-            >
-              {fr.riskLevel}
-            </Badge>
-            <span className="font-medium">{fr.dischargeM3s.toFixed(2)} m³/s river discharge</span>
+        {fr && (
+          <div className="flex items-start gap-2 text-sm">
+            <Waves className="w-4 h-4 text-blue-500 mt-0.5" />
+            <div>
+              <span className="text-muted-foreground">Regional river flow</span>{' '}
+              <span className={fr.riskLevel === 'high' ? 'text-amber-600' : 'text-muted-foreground'}>
+                {fr.riskLevel === 'low' ? 'Near-normal' : 'Elevated'} nearby river flow (
+                {fr.dischargeM3s.toFixed(2)} m³/s) — regional GloFAS indicator, not a yard-level warning
+              </span>
+            </div>
           </div>
-        )}
-        {fr && fr.riskLevel === 'low' && (
-          <div className="text-sm text-muted-foreground">No flood signal on the river forecast.</div>
         )}
         <div className="text-xs text-muted-foreground">CAMS · Copernicus / GloFAS · Copernicus</div>
       </CardContent>
@@ -172,10 +171,11 @@ function DiseasePressureCard({ lat, lng }: { lat: number; lng: number }) {
 
 export function Weather({ farmId }: { farmId: number }) {
   const navigate = useNavigation();
+  const { units } = useUnits();
   const { data: farm } = useFarm(farmId);
   const { data: plan } = useQuery({
     queryKey: ['plan', farmId],
-    queryFn: () => apiFetch.getPlan(farmId),
+    queryFn: () => getActiveFarmPlan(farmId),
   });
   // Missing surface = 'outdoor' (PlanState contract).
   const surface = plan?.surface ?? 'outdoor';
@@ -202,32 +202,36 @@ export function Weather({ farmId }: { farmId: number }) {
     ? [...history.data].reverse().map((p, i) => ({ time: `${i}h`, temp: p.tempC, humidity: p.humidity, moisture: p.soilMoisture }))
     : [];
 
+  const growingScore = c ? Math.max(0, Math.min(100, 100 - Math.abs((c.tempC - 22) * 3))) : 0;
   const indicators = c
     ? [
         {
           label: 'Growing Conditions',
-          score: c.tempC ? Math.max(0, Math.min(100, 100 - Math.abs((c.tempC - 22) * 3))) : 0,
-          desc: c.tempC > 10 && c.tempC < 30 ? 'Favorable' : 'Stressful',
-          color: 'text-green-600',
+          score: growingScore,
+          desc: growingScore >= 70 ? 'Good' : growingScore >= 40 ? 'Fair' : 'Stressful',
+          color: growingScore >= 70 ? 'text-green-600' : growingScore >= 40 ? 'text-amber-600' : 'text-red-500',
+          bar: growingScore >= 70 ? 'bg-green-500' : growingScore >= 40 ? 'bg-amber-500' : 'bg-red-500',
         },
         {
           label: 'Irrigation Need',
-          score: c.soilMoisture ? Math.max(0, 100 - c.soilMoisture * 1.5) : 0,
-          desc: c.soilMoisture > 40 ? 'Low' : 'High',
-          color: c.soilMoisture < 25 ? 'text-red-500' : 'text-blue-500',
+          score: c.soilMoisture ? Math.max(0, Math.min(100, 100 - c.soilMoisture * 1.5)) : 0,
+          desc: c.soilMoisture > 45 ? 'Low' : c.soilMoisture > 30 ? 'Moderate' : 'High',
+          color: c.soilMoisture > 45 ? 'text-green-600' : c.soilMoisture > 30 ? 'text-amber-600' : 'text-red-500',
+          bar: c.soilMoisture > 45 ? 'bg-green-500' : c.soilMoisture > 30 ? 'bg-amber-500' : 'bg-red-500',
         },
         {
           label: 'Frost Risk',
-          score: c.tempC < 4 ? 90 : c.tempC < 8 ? 40 : 5,
-          desc: c.tempC < 2 ? 'Critical' : c.tempC < 5 ? 'Moderate' : 'Low',
-          color: c.tempC < 2 ? 'text-red-500' : 'text-green-600',
+          score: c.tempC < 2 ? 90 : c.tempC < 5 ? 45 : 10,
+          desc: c.tempC < 2 ? 'High' : c.tempC < 5 ? 'Moderate' : 'Low',
+          color: c.tempC < 2 ? 'text-red-500' : c.tempC < 5 ? 'text-amber-600' : 'text-green-600',
+          bar: c.tempC < 2 ? 'bg-red-500' : c.tempC < 5 ? 'bg-amber-500' : 'bg-green-500',
         },
       ]
     : [];
 
   return (
-    <div className="p-6 max-w-5xl mx-auto space-y-5">
-      <div className="flex items-start justify-between gap-4">
+    <div className="p-4 sm:p-6 max-w-5xl mx-auto space-y-5">
+      <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="flex items-center gap-3">
           <Button variant="ghost" size="icon" onClick={() => navigate('/')}>
             <ArrowLeft className="w-4 h-4" />
@@ -266,9 +270,11 @@ export function Weather({ farmId }: { farmId: number }) {
 
       {surface !== 'outdoor' && (
         <div className="rounded-md border border-amber-500/40 bg-amber-500/10 p-3 text-sm text-amber-700 dark:text-amber-300">
-          Enclosed canvas — outdoor readings shown for context; simulation water balance is irrigation-driven.
+          This is a sheltered/indoor space — outdoor weather at your location is shown below for reference.
         </div>
       )}
+
+      {farm && <SevereAlerts lat={farm.lat} lng={farm.lng} />}
 
       {weather.isLoading ? (
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
@@ -280,27 +286,27 @@ export function Weather({ farmId }: { farmId: number }) {
         <>
           <Card className="bg-gradient-to-r from-primary/10 to-primary/5 border-primary/20">
             <CardContent className="py-5">
-              <div className="flex items-center gap-6">
+              <div className="flex flex-wrap items-center gap-6">
                 <div className="float-anim">
                   <WeatherIcon code={c.weatherCode} className="w-14 h-14" />
                 </div>
                 <div>
-                  <div className="text-4xl font-bold">{c.tempC.toFixed(1)}°C</div>
+                  <div className="text-4xl font-bold">{formatTemp(c.tempC, units)}</div>
                   <div className="text-lg text-muted-foreground">{c.weatherDesc}</div>
-                  <div className="text-sm text-muted-foreground">Feels like {c.feelsLikeC.toFixed(1)}°C</div>
+                  <div className="text-sm text-muted-foreground">Feels like {formatTemp(c.feelsLikeC, units)}</div>
                 </div>
-                <div className="ml-auto grid grid-cols-2 gap-3 text-sm">
+                <div className="sm:ml-auto grid grid-cols-2 gap-3 text-sm">
                   <div className="flex items-center gap-1.5">
                     <Droplets className="w-4 h-4 text-blue-400" />
                     <span>{c.humidity.toFixed(0)}% RH</span>
                   </div>
                   <div className="flex items-center gap-1.5">
                     <Wind className="w-4 h-4 text-slate-400" />
-                    <span>{c.windSpeedKmh.toFixed(0)} km/h</span>
+                    <span>{formatWind(c.windSpeedKmh, units)}</span>
                   </div>
                   <div className="flex items-center gap-1.5">
                     <CloudRain className="w-4 h-4 text-blue-500" />
-                    <span>{c.precipMm.toFixed(1)} mm</span>
+                    <span>{formatRain(c.precipMm, units)}</span>
                   </div>
                   <div className="flex items-center gap-1.5">
                     <Sun className="w-4 h-4 text-yellow-500" />
@@ -311,29 +317,8 @@ export function Weather({ farmId }: { farmId: number }) {
             </CardContent>
           </Card>
 
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-            <Stat label="Soil Temp" value={c.soilTempC.toFixed(1)} unit="°C" icon={<Thermometer className="w-4 h-4 text-orange-500" />} />
-            <Stat
-              label="Soil Moisture"
-              value={c.soilMoisture.toFixed(0)}
-              unit="%"
-              icon={<Droplets className="w-4 h-4 text-blue-500" />}
-              progress={c.soilMoisture}
-            />
-            <Stat
-              label="Cloud Cover"
-              value={c.cloudCover.toFixed(0)}
-              unit="%"
-              icon={<Cloud className="w-4 h-4 text-slate-400" />}
-              progress={c.cloudCover}
-            />
-            <Stat
-              label="UV Index"
-              value={c.uvIndex.toFixed(1)}
-              icon={<Sun className="w-4 h-4 text-yellow-500" />}
-              progress={(c.uvIndex / 11) * 100}
-            />
-          </div>
+          <Conditions current={c} />
+          {!!weather.data?.nowcast15m?.length && <Nowcast points={weather.data.nowcast15m} />}
 
           <Card>
             <CardHeader className="pb-2">
@@ -350,7 +335,7 @@ export function Weather({ farmId }: { farmId: number }) {
                   </div>
                   <div className="h-2 rounded-full bg-secondary overflow-hidden">
                     <div
-                      className="h-full bg-primary transition-all"
+                      className={`h-full ${m.bar} transition-all`}
                       style={{ width: `${m.score ?? 0}%` }}
                     />
                   </div>
@@ -428,13 +413,13 @@ export function Weather({ farmId }: { farmId: number }) {
                   </span>
                   <WeatherIcon code={d.weatherCode} className="w-5 h-5" />
                   <div className="text-center">
-                    <div className="text-xs font-semibold">{d.maxTempC.toFixed(0)}°</div>
-                    <div className="text-xs text-muted-foreground">{d.minTempC.toFixed(0)}°</div>
+                    <div className="text-xs font-semibold">{formatTemp(d.maxTempC, units, 0)}</div>
+                    <div className="text-xs text-muted-foreground">{formatTemp(d.minTempC, units, 0)}</div>
                   </div>
                   {d.precipMm > 0 && (
                     <span className="text-xs text-blue-500 flex items-center gap-0.5">
                       <Droplets className="w-3 h-3" />
-                      {d.precipMm.toFixed(0)}
+                      {formatRain(d.precipMm, units)}
                     </span>
                   )}
                 </div>
@@ -443,6 +428,8 @@ export function Weather({ farmId }: { farmId: number }) {
           </CardContent>
         </Card>
       )}
+      {farm && <EnsembleForecast lat={farm.lat} lng={farm.lng} />}
+      {farm && <StationImport key={farmId} farmId={farmId} lat={farm.lat} lng={farm.lng} />}
       <p className="text-xs text-muted-foreground">
         Weather, forecast, soil, and UV data from Open-Meteo under CC BY 4.0.
       </p>

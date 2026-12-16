@@ -19,6 +19,9 @@ const WMO_DESC: Record<number, string> = {
   95: 'Thunderstorm', 96: 'Thunderstorm with hail', 99: 'Thunderstorm with heavy hail',
 };
 
+const clampSoilMoisturePct = (volumetric: number | null | undefined): number =>
+  Math.min(100, Math.max(0, Math.round((volumetric ?? 0) * 200)));
+
 export const wmoDescription = (code: number): string => WMO_DESC[code] ?? 'Unknown';
 
 interface OpenMeteoResponse {
@@ -31,6 +34,14 @@ interface OpenMeteoResponse {
     precipitation: number;
     cloud_cover: number;
     weather_code: number;
+    wind_direction_10m?: number | null;
+    wind_gusts_10m?: number | null;
+    dew_point_2m?: number | null;
+    is_day?: number | null;
+    rain?: number | null;
+    showers?: number | null;
+    snowfall?: number | null;
+    surface_pressure?: number | null;
   };
   hourly: {
     time: string[];
@@ -39,6 +50,37 @@ interface OpenMeteoResponse {
     soil_temperature_0cm: (number | null)[];
     soil_moisture_0_to_1cm: (number | null)[];
     uv_index: (number | null)[];
+    cloud_cover_low?: (number | null)[];
+    cloud_cover_mid?: (number | null)[];
+    cloud_cover_high?: (number | null)[];
+    visibility?: (number | null)[];
+    vapour_pressure_deficit?: (number | null)[];
+    wet_bulb_temperature_2m?: (number | null)[];
+    snow_depth?: (number | null)[];
+    freezing_level_height?: (number | null)[];
+    cape?: (number | null)[];
+    precipitation_probability?: (number | null)[];
+    shortwave_radiation?: (number | null)[];
+    direct_normal_irradiance?: (number | null)[];
+    diffuse_radiation?: (number | null)[];
+    et0_fao_evapotranspiration?: (number | null)[];
+    soil_temperature_6cm?: (number | null)[];
+    soil_temperature_18cm?: (number | null)[];
+    soil_moisture_3_to_9cm?: (number | null)[];
+    soil_moisture_9_to_27cm?: (number | null)[];
+    precipitation?: (number | null)[];
+    wind_speed_10m?: (number | null)[];
+  };
+  minutely_15?: {
+    time?: string[];
+    precipitation?: (number | null)[];
+    rain?: (number | null)[];
+    snowfall?: (number | null)[];
+    weather_code?: (number | null)[];
+    wind_speed_10m?: (number | null)[];
+    wind_gusts_10m?: (number | null)[];
+    visibility?: (number | null)[];
+    shortwave_radiation?: (number | null)[];
   };
   daily: {
     time: string[];
@@ -46,6 +88,16 @@ interface OpenMeteoResponse {
     temperature_2m_min: number[];
     precipitation_sum: number[];
     weather_code: number[];
+    precipitation_probability_max?: (number | null)[];
+    wind_speed_10m_max?: (number | null)[];
+    wind_gusts_10m_max?: (number | null)[];
+    wind_direction_10m_dominant?: (number | null)[];
+    shortwave_radiation_sum?: (number | null)[];
+    et0_fao_evapotranspiration?: (number | null)[];
+    snowfall_sum?: (number | null)[];
+    uv_index_max?: (number | null)[];
+    sunrise?: (string | null)[];
+    sunset?: (string | null)[];
   };
 }
 
@@ -81,16 +133,18 @@ export async function fetchFarmWeather(lat: number, lng: number): Promise<FarmWe
   url.searchParams.set('longitude', String(lng));
   url.searchParams.set(
     'current',
-    'temperature_2m,apparent_temperature,relative_humidity_2m,wind_speed_10m,precipitation,cloud_cover,weather_code',
+    'temperature_2m,apparent_temperature,relative_humidity_2m,wind_speed_10m,precipitation,cloud_cover,weather_code,wind_direction_10m,wind_gusts_10m,dew_point_2m,is_day,rain,showers,snowfall,surface_pressure',
   );
   url.searchParams.set(
     'hourly',
-    'temperature_2m,relative_humidity_2m,soil_temperature_0cm,soil_moisture_0_to_1cm,uv_index',
+    'temperature_2m,relative_humidity_2m,soil_temperature_0cm,soil_moisture_0_to_1cm,uv_index,cloud_cover_low,cloud_cover_mid,cloud_cover_high,visibility,vapour_pressure_deficit,wet_bulb_temperature_2m,snow_depth,freezing_level_height,cape,precipitation_probability,shortwave_radiation,direct_normal_irradiance,diffuse_radiation,et0_fao_evapotranspiration,soil_temperature_6cm,soil_temperature_18cm,soil_moisture_3_to_9cm,soil_moisture_9_to_27cm,precipitation,wind_speed_10m',
   );
   url.searchParams.set(
     'daily',
-    'temperature_2m_max,temperature_2m_min,precipitation_sum,weather_code',
+    'temperature_2m_max,temperature_2m_min,precipitation_sum,weather_code,precipitation_probability_max,wind_speed_10m_max,wind_gusts_10m_max,wind_direction_10m_dominant,shortwave_radiation_sum,et0_fao_evapotranspiration,snowfall_sum,uv_index_max,sunrise,sunset',
   );
+  url.searchParams.set('minutely_15', 'precipitation,rain,snowfall,weather_code,wind_speed_10m,wind_gusts_10m,visibility,shortwave_radiation');
+  url.searchParams.set('forecast_minutely_15', '24');
   url.searchParams.set('past_days', '1');
   url.searchParams.set('forecast_days', '7');
   url.searchParams.set('timezone', 'auto');
@@ -124,14 +178,62 @@ export async function fetchFarmWeather(lat: number, lng: number): Promise<FarmWe
       uvIndex: hourly.uv_index[idx] ?? 0,
       cloudCover: current.cloud_cover,
       soilTempC: hourly.soil_temperature_0cm[idx] ?? current.temperature_2m,
-      // Open-Meteo soil moisture is volumetric m³/m³ (~0–0.5); express as %.
-      soilMoisture: Math.round((hourly.soil_moisture_0_to_1cm[idx] ?? 0) * 200),
+      // Open-Meteo soil moisture is volumetric m³/m³ (~0–0.5+); express as clamped 0–100%.
+      soilMoisture: clampSoilMoisturePct(hourly.soil_moisture_0_to_1cm[idx]),
       weatherCode: current.weather_code,
       weatherDesc: wmoDescription(current.weather_code),
+      provider: 'open-meteo',
+      cloudCoverLow: hourly.cloud_cover_low?.[idx] ?? undefined,
+      cloudCoverMid: hourly.cloud_cover_mid?.[idx] ?? undefined,
+      cloudCoverHigh: hourly.cloud_cover_high?.[idx] ?? undefined,
+      visibilityM: hourly.visibility?.[idx] ?? undefined,
+      vpdKPa: hourly.vapour_pressure_deficit?.[idx] ?? undefined,
+      wetBulbC: hourly.wet_bulb_temperature_2m?.[idx] ?? undefined,
+      snowDepthM: hourly.snow_depth?.[idx] ?? undefined,
+      freezingLevelM: hourly.freezing_level_height?.[idx] ?? undefined,
+      capeJkg: hourly.cape?.[idx] ?? undefined,
+      precipProbPct: hourly.precipitation_probability?.[idx] ?? undefined,
+      shortwaveWm2: hourly.shortwave_radiation?.[idx] ?? undefined,
+      directNormalWm2: hourly.direct_normal_irradiance?.[idx] ?? undefined,
+      diffuseWm2: hourly.diffuse_radiation?.[idx] ?? undefined,
+      et0Mm: hourly.et0_fao_evapotranspiration?.[idx] ?? undefined,
+      soilTemp6cmC: hourly.soil_temperature_6cm?.[idx] ?? undefined,
+      soilTemp18cmC: hourly.soil_temperature_18cm?.[idx] ?? undefined,
+      soilMoisture3to9Pct: hourly.soil_moisture_3_to_9cm?.[idx] == null ? undefined : clampSoilMoisturePct(hourly.soil_moisture_3_to_9cm?.[idx]),
+      soilMoisture9to27Pct: hourly.soil_moisture_9_to_27cm?.[idx] == null ? undefined : clampSoilMoisturePct(hourly.soil_moisture_9_to_27cm?.[idx]),
+      windDirDeg: current.wind_direction_10m ?? undefined,
+      windGustsKmh: current.wind_gusts_10m ?? undefined,
+      dewPointC: current.dew_point_2m ?? undefined,
+      isDay: current.is_day == null ? undefined : current.is_day === 1,
+      rainMm: current.rain ?? undefined,
+      showersMm: current.showers ?? undefined,
+      snowfallCm: current.snowfall ?? undefined,
+      pressureHpa: current.surface_pressure ?? undefined,
     },
+    provider: 'open-meteo',
     cached: false,
     timestamp: new Date().toISOString(),
   };
+
+  const quarter = json.minutely_15;
+  if (quarter?.time) {
+    const end = Date.parse(current.time + 'Z') + 6 * 3600_000;
+    weather.nowcast15m = quarter.time.flatMap((time, i) => {
+      if (time < current.time || Date.parse(time + 'Z') >= end) return [];
+      const precipMm = quarter.precipitation?.[i];
+      const rainMm = quarter.rain?.[i];
+      const snowfallCm = quarter.snowfall?.[i];
+      const weatherCode = quarter.weather_code?.[i];
+      const windSpeedKmh = quarter.wind_speed_10m?.[i];
+      if (precipMm == null || rainMm == null || snowfallCm == null || weatherCode == null || windSpeedKmh == null) return [];
+      return [{
+        time, precipMm, rainMm, snowfallCm, weatherCode, windSpeedKmh,
+        windGustsKmh: quarter.wind_gusts_10m?.[i] ?? undefined,
+        visibilityM: quarter.visibility?.[i] ?? undefined,
+        shortwaveWm2: quarter.shortwave_radiation?.[i] ?? undefined,
+      }];
+    }).slice(0, 24);
+  }
 
   // Forecast: skip the past day (index 0), keep the next 7.
   const forecast: ForecastDay[] = daily.time
@@ -141,6 +243,16 @@ export async function fetchFarmWeather(lat: number, lng: number): Promise<FarmWe
       minTempC: daily.temperature_2m_min[i],
       precipMm: daily.precipitation_sum[i],
       weatherCode: daily.weather_code[i],
+      precipProbMaxPct: daily.precipitation_probability_max?.[i] ?? undefined,
+      windSpeedMaxKmh: daily.wind_speed_10m_max?.[i] ?? undefined,
+      windGustsMaxKmh: daily.wind_gusts_10m_max?.[i] ?? undefined,
+      windDirDominantDeg: daily.wind_direction_10m_dominant?.[i] ?? undefined,
+      shortwaveMJm2: daily.shortwave_radiation_sum?.[i] ?? undefined,
+      et0Mm: daily.et0_fao_evapotranspiration?.[i] ?? undefined,
+      snowfallCm: daily.snowfall_sum?.[i] ?? undefined,
+      uvIndexMax: daily.uv_index_max?.[i] ?? undefined,
+      sunrise: daily.sunrise?.[i] ?? undefined,
+      sunset: daily.sunset?.[i] ?? undefined,
     }))
     .slice(1);
 
@@ -148,9 +260,13 @@ export async function fetchFarmWeather(lat: number, lng: number): Promise<FarmWe
   const history: WeatherHistoryPoint[] = [];
   for (let i = Math.max(0, idx - 24); i < idx; i++) {
     history.push({
+      time: hourly.time[i],
+      windSpeedKmh: hourly.wind_speed_10m?.[i] ?? undefined,
+      precipMm: hourly.precipitation?.[i] ?? undefined,
+      vpdKPa: hourly.vapour_pressure_deficit?.[i] ?? undefined,
       tempC: hourly.temperature_2m[i],
       humidity: hourly.relative_humidity_2m[i],
-      soilMoisture: Math.round((hourly.soil_moisture_0_to_1cm[i] ?? 0) * 200),
+      soilMoisture: clampSoilMoisturePct(hourly.soil_moisture_0_to_1cm[i]),
     });
   }
 
@@ -195,6 +311,14 @@ export function deriveAlerts(
   };
 
   forecast.slice(0, 3).forEach((d) => {
+    const wind = Math.max(d.windSpeedMaxKmh ?? 0, d.windGustsMaxKmh ?? 0);
+    if (wind >= 50) {
+      push('wind', wind >= 75 ? 'critical' : 'warning', `Wind up to ${Math.round(wind)} km/h on ${d.date} — secure covers and supports.`, d.date);
+    }
+    if (d.weatherCode >= 95) push('storm', 'warning', `Thunderstorms forecast for ${d.date}.`, d.date);
+    if (d.weatherCode === 96 || d.weatherCode === 99) {
+      push('hail', 'critical', `Hail risk on ${d.date} — protect exposed crops.`, d.date);
+    }
     if (d.minTempC <= -2) {
       push('frost', 'critical', `Hard freeze ${d.date}: low of ${Math.round(d.minTempC)}°C — protect or harvest tender crops.`, d.date);
     } else if (d.minTempC <= 2) {

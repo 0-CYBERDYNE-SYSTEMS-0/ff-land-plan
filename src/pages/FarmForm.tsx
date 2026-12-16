@@ -2,8 +2,12 @@ import { useEffect, useRef, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
+import { useQueryClient } from '@tanstack/react-query';
 import { useCreateFarm, useFarm, useUpdateFarm } from '@/hooks/useFarms';
 import { useNavigation } from '@/hooks/useNavigation';
+import { useUnits } from '@/hooks/useUnits';
+import { apiFetch } from '@/lib/api';
+import { feetToMeters, formatArea, formatDim, metersToFeet } from '@/lib/units';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -11,13 +15,74 @@ import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Skeleton } from '@/components/ui/skeleton';
-import { ArrowLeft, Loader2, MapPin, Save, Search, Snowflake } from 'lucide-react';
+import {
+  ArrowLeft,
+  Camera,
+  Check,
+  Factory,
+  House,
+  LandPlot,
+  Loader2,
+  MapPin,
+  Mic,
+  MicOff,
+  Ruler,
+  Save,
+  Search,
+  Sparkles,
+  Sun,
+  Tent,
+  Warehouse,
+} from 'lucide-react';
 import { toast } from 'sonner';
+import { Badge } from '@/components/ui/badge';
+import { cropLibrary } from '@/data/crops';
+import { fetchClimateNormals } from '@/lib/climate';
+import { extractPhotoContext, parseFarmerNote } from '@/lib/contextCapture';
 import { estimateFrostDates, isValidMonthDay } from '@/lib/frost';
 import { searchPlaces, type GeocodeResult } from '@/lib/geocode';
-import type { SoilType } from '@/types';
+import { fetchSoilProfile } from '@/lib/soil';
+import type { PlanSurface, SoilType } from '@/types';
 
 const soilTypes: SoilType[] = ['loam', 'clay', 'sandy', 'silt', 'peat', 'chalky'];
+
+const SURFACES: PlanSurface[] = ['outdoor', 'greenhouse', 'hoophouse', 'tent', 'indoor', 'warehouse'];
+
+const SURFACE_OPTIONS: Array<{
+  value: PlanSurface;
+  label: string;
+  icon: typeof Sun;
+  widthM: number;
+  heightM: number;
+}> = [
+  { value: 'outdoor', label: 'Backyard / Outdoor', icon: Sun, widthM: 10, heightM: 8 },
+  { value: 'greenhouse', label: 'Greenhouse', icon: House, widthM: 6, heightM: 4 },
+  { value: 'hoophouse', label: 'Hoophouse / Tunnel', icon: LandPlot, widthM: 10, heightM: 4 },
+  { value: 'tent', label: 'Grow Tent', icon: Tent, widthM: 1.25, heightM: 1.25 },
+  { value: 'indoor', label: 'Indoor Grow Room', icon: Factory, widthM: 4, heightM: 3 },
+  { value: 'warehouse', label: 'Vertical Farm', icon: Warehouse, widthM: 12, heightM: 8 },
+];
+
+const QUICK_SIZES: Array<{ label: string; widthM: number; heightM: number }> = [
+  { label: 'Small', widthM: 4, heightM: 3 },
+  { label: 'Backyard', widthM: 10, heightM: 8 },
+  { label: 'Homestead', widthM: 18, heightM: 12 },
+];
+
+const TENT_PRESETS: Array<{ label: string; widthM: number; heightM: number }> = [
+  { label: '2×4 ft', widthM: 0.75, heightM: 1.25 },
+  { label: '4×4 ft', widthM: 1.25, heightM: 1.25 },
+  { label: '5×5 ft', widthM: 1.5, heightM: 1.5 },
+  { label: '4×8 ft', widthM: 1.25, heightM: 2.5 },
+  { label: '8×8 ft', widthM: 2.5, heightM: 2.5 },
+];
+
+const MONTHS_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+const monthDayLabel = (md: string): string => {
+  const [m, d] = md.split('-').map(Number);
+  return `${MONTHS_SHORT[(m ?? 1) - 1]} ${d}`;
+};
 
 const schema = z.object({
   name: z.string().min(1, 'Required'),
@@ -25,7 +90,6 @@ const schema = z.object({
   lat: z.coerce.number().min(-90, 'Latitude must be between -90 and 90').max(90, 'Latitude must be between -90 and 90'),
   lng: z.coerce.number().min(-180, 'Longitude must be between -180 and 180').max(180, 'Longitude must be between -180 and 180'),
   elevationM: z.coerce.number().optional().nullable(),
-  areHa: z.coerce.number().positive('Area must be greater than 0'),
   soilType: z.enum(soilTypes as [SoilType, ...SoilType[]]).optional().nullable(),
   lastFrost: z
     .string()
@@ -37,9 +101,14 @@ const schema = z.object({
     .refine((v) => v === '' || isValidMonthDay(v), 'Use MM-DD, e.g. 10-15')
     .optional()
     .nullable(),
+  widthM: z.coerce.number().min(0.5, 'Min 0.5 m').max(60, 'Max 60 m'),
+  heightM: z.coerce.number().min(0.5, 'Min 0.5 m').max(60, 'Max 60 m'),
+  surface: z.enum(SURFACES as [PlanSurface, ...PlanSurface[]]),
 });
 
 type FormValues = z.infer<typeof schema>;
+
+const clampDim = (v: number): number => Math.min(60, Math.max(0.5, v));
 
 export function FarmForm({ farmId }: { farmId?: number }) {
   const navigate = useNavigation();
@@ -47,9 +116,24 @@ export function FarmForm({ farmId }: { farmId?: number }) {
   const { data: farm, isLoading } = useFarm(farmId);
   const createFarm = useCreateFarm();
   const updateFarm = useUpdateFarm();
+  const { units, toggleUnits } = useUnits();
+  const qc = useQueryClient();
   const [placeQuery, setPlaceQuery] = useState('');
   const [placeResults, setPlaceResults] = useState<GeocodeResult[]>([]);
   const [placeLoading, setPlaceLoading] = useState(false);
+  const [localDataBadge, setLocalDataBadge] = useState<string | null>(null);
+  const [hydratingLocal, setHydratingLocal] = useState(false);
+  const hydrateSeqRef = useRef(0);
+  // Quick Start from Photo or Voice strip state
+  const quickPhotoRef = useRef<HTMLInputElement>(null);
+  const [quickNote, setQuickNote] = useState('');
+  const [quickPhotoBusy, setQuickPhotoBusy] = useState(false);
+  const [quickPhotoBadge, setQuickPhotoBadge] = useState<string | null>(null);
+  const [quickMicActive, setQuickMicActive] = useState(false);
+  const quickRecRef = useRef<{ stop: () => void } | null>(null);
+  // True once the user edits the plot size (inputs or quick-picks), so later
+  // space-type picks stop overwriting their chosen dimensions.
+  const [dimsTouched, setDimsTouched] = useState(false);
 
   const defaultFrost = estimateFrostDates(45.5231, 0);
 
@@ -61,10 +145,12 @@ export function FarmForm({ farmId }: { farmId?: number }) {
       lat: 45.5231,
       lng: -122.6765,
       elevationM: 0,
-      areHa: 1,
       soilType: 'loam',
       lastFrost: defaultFrost.lastFrost ?? '',
       firstFrost: defaultFrost.firstFrost ?? '',
+      widthM: 10,
+      heightM: 8,
+      surface: 'outdoor',
     },
   });
 
@@ -96,14 +182,37 @@ export function FarmForm({ farmId }: { farmId?: number }) {
         lat: +farm.lat.toFixed(6),
         lng: +farm.lng.toFixed(6),
         elevationM: farm.elevationM ?? 0,
-        areHa: +farm.areHa.toFixed(4),
         soilType: farm.soilType ?? 'loam',
         lastFrost: farm.lastFrost !== undefined ? farm.lastFrost ?? '' : fallbackFrost.lastFrost ?? '',
         firstFrost: farm.firstFrost !== undefined ? farm.firstFrost ?? '' : fallbackFrost.firstFrost ?? '',
+        widthM: 10,
+        heightM: 8,
+        surface: 'outdoor',
       });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [farm?.id]);
+
+  const watchSurface = form.watch('surface');
+  const watchWidthM = form.watch('widthM');
+  const watchHeightM = form.watch('heightM');
+  const watchSoil = form.watch('soilType');
+  const watchLastFrost = form.watch('lastFrost');
+  const watchFirstFrost = form.watch('firstFrost');
+
+  const applySurface = (surface: PlanSurface) => {
+    form.setValue('surface', surface);
+    if (!dimsTouched) {
+      const preset = SURFACE_OPTIONS.find((s) => s.value === surface)!;
+      form.setValue('widthM', preset.widthM);
+      form.setValue('heightM', preset.heightM);
+    }
+  };
+
+  const setDims = (widthM: number, heightM: number) => {
+    form.setValue('widthM', clampDim(widthM));
+    form.setValue('heightM', clampDim(heightM));
+  };
 
   const applyFrostEstimate = (lat = form.getValues('lat'), elevationM = form.getValues('elevationM') ?? 0) => {
     const frost = estimateFrostDates(lat, elevationM ?? 0);
@@ -128,6 +237,32 @@ export function FarmForm({ farmId }: { farmId?: number }) {
     }
   };
 
+  const hydrateLocationFromServices = (lat: number, lng: number) => {
+    const seq = ++hydrateSeqRef.current;
+    setHydratingLocal(true);
+    void Promise.all([
+      fetchClimateNormals(lat, lng).catch(() => null),
+      fetchSoilProfile(lat, lng).catch(() => null),
+    ]).then(([normals, soil]) => {
+      if (hydrateSeqRef.current !== seq) return;
+      const updatedSources: string[] = [];
+      if (normals) {
+        form.setValue('lastFrost', normals.lastFrost ?? '');
+        form.setValue('firstFrost', normals.firstFrost ?? '');
+        updatedSources.push('ERA5');
+      }
+      if (soil?.soilType) {
+        form.setValue('soilType', soil.soilType);
+        updatedSources.push(soil.source === 'usda-sda' ? 'USDA soil' : 'SoilGrids');
+      }
+      if (updatedSources.length > 0) {
+        setLocalDataBadge(`Updated from local ${updatedSources.join(' & ')} data`);
+      }
+    }).finally(() => {
+      if (hydrateSeqRef.current === seq) setHydratingLocal(false);
+    });
+  };
+
   const applyPlace = (place: GeocodeResult) => {
     form.setValue('lat', Number(place.latitude.toFixed(4)));
     form.setValue('lng', Number(place.longitude.toFixed(4)));
@@ -136,18 +271,162 @@ export function FarmForm({ farmId }: { farmId?: number }) {
     applyFrostEstimate(place.latitude, place.elevation ?? 0);
     setPlaceQuery(`${place.name}${place.admin1 ? `, ${place.admin1}` : ''}${place.country ? `, ${place.country}` : ''}`);
     setPlaceResults([]);
+    setLocalDataBadge(null);
+    hydrateLocationFromServices(place.latitude, place.longitude);
+  };
+
+  const handleQuickPhoto = async (file: File) => {
+    setQuickPhotoBusy(true);
+    setQuickPhotoBadge(null);
+    try {
+      const ctx = await extractPhotoContext(file);
+      if (!ctx.hasGps || ctx.latitude === null || ctx.longitude === null) {
+        toast.info('Photo had no GPS metadata — use Place search or describe your garden.');
+        return;
+      }
+      form.setValue('lat', Number(ctx.latitude.toFixed(4)));
+      form.setValue('lng', Number(ctx.longitude.toFixed(4)));
+      if (ctx.altitudeM !== null) form.setValue('elevationM', Math.round(ctx.altitudeM));
+      const loc = ctx.location;
+      if (loc?.place?.displayLabel) {
+        setPlaceQuery(loc.place.displayLabel);
+        if (!form.getValues('name')) form.setValue('name', `${loc.place.city ?? loc.place.displayLabel} Garden`);
+      }
+      if (loc?.climateNormals) {
+        form.setValue('lastFrost', loc.climateNormals.lastFrost ?? '');
+        form.setValue('firstFrost', loc.climateNormals.firstFrost ?? '');
+      } else {
+        applyFrostEstimate(ctx.latitude, ctx.altitudeM ?? 0);
+      }
+      if (loc?.soilProfile?.soilType) {
+        form.setValue('soilType', loc.soilProfile.soilType);
+      }
+      const badgeParts = [
+        loc?.place?.city ?? `${ctx.latitude.toFixed(2)}, ${ctx.longitude.toFixed(2)}`,
+        loc?.hardinessZone ? `Zone ${loc.hardinessZone.toUpperCase()}` : null,
+        loc?.soilProfile?.soilType ? `${loc.soilProfile.soilType} soil` : null,
+        loc?.daylight.daylightHours ? `${loc.daylight.daylightHours}h daylight` : null,
+      ].filter(Boolean);
+      setQuickPhotoBadge(badgeParts.join(' · '));
+      setLocalDataBadge('Updated from photo EXIF, local ERA5 & USDA soil data');
+      toast.success('Auto-filled location, frost window & soil from photo!');
+    } finally {
+      setQuickPhotoBusy(false);
+    }
+  };
+
+  const applyQuickNoteText = async (rawText: string) => {
+    const trimmed = rawText.trim();
+    if (!trimmed) return;
+    const parsed = parseFarmerNote(trimmed, cropLibrary);
+    if (parsed.surface && !isEdit) {
+      form.setValue('surface', parsed.surface);
+      if (!parsed.dimensionsM && !dimsTouched) {
+        const preset = SURFACE_OPTIONS.find((s) => s.value === parsed.surface);
+        if (preset) setDims(preset.widthM, preset.heightM);
+      }
+    }
+    if (parsed.dimensionsM && !isEdit) {
+      setDims(parsed.dimensionsM.widthM, parsed.dimensionsM.heightM);
+      setDimsTouched(true);
+    }
+    if (parsed.soilHints?.soilType) {
+      form.setValue('soilType', parsed.soilHints.soilType);
+    }
+    if (!form.getValues('name')) {
+      const surfaceLabel = parsed.surface
+        ? SURFACE_OPTIONS.find((s) => s.value === parsed.surface)?.label ?? 'My Garden'
+        : 'My Garden';
+      form.setValue('name', parsed.locationHint ? `${parsed.locationHint.split(',')[0]} ${surfaceLabel}` : surfaceLabel);
+    }
+    if (parsed.mentionedCrops.length > 0 && !form.getValues('description')) {
+      form.setValue('description', `Planned crops: ${parsed.mentionedCrops.map((c) => c.name).join(', ')}`);
+    }
+    if (parsed.locationHint) {
+      setPlaceQuery(parsed.locationHint);
+      try {
+        const matches = await searchPlaces(parsed.locationHint);
+        if (matches[0]) applyPlace(matches[0]);
+      } catch {
+        // Offline geocode fallback — leave placeQuery filled for manual retry.
+      }
+    }
+    toast.success('Auto-filled garden details from your note!');
+  };
+
+  const toggleQuickMic = () => {
+    if (quickMicActive) {
+      quickRecRef.current?.stop();
+      quickRecRef.current = null;
+      setQuickMicActive(false);
+      return;
+    }
+    const win = window as unknown as {
+      SpeechRecognition?: new () => {
+        continuous: boolean;
+        interimResults: boolean;
+        lang: string;
+        onresult: ((e: { resultIndex: number; results: ArrayLike<{ isFinal: boolean; 0?: { transcript: string } }> }) => void) | null;
+        onerror: (() => void) | null;
+        onend: (() => void) | null;
+        start: () => void;
+        stop: () => void;
+      };
+      webkitSpeechRecognition?: new () => {
+        continuous: boolean;
+        interimResults: boolean;
+        lang: string;
+        onresult: ((e: { resultIndex: number; results: ArrayLike<{ isFinal: boolean; 0?: { transcript: string } }> }) => void) | null;
+        onerror: (() => void) | null;
+        onend: (() => void) | null;
+        start: () => void;
+        stop: () => void;
+      };
+    };
+    const SpeechCtor = win.SpeechRecognition ?? win.webkitSpeechRecognition;
+    if (!SpeechCtor) {
+      toast.info('Voice dictation is unavailable in this browser — type your description instead.');
+      return;
+    }
+    const rec = new SpeechCtor();
+    rec.continuous = false;
+    rec.interimResults = true;
+    rec.lang = navigator.language || 'en-US';
+    let finalTranscript = '';
+    rec.onresult = (event) => {
+      let current = '';
+      for (let i = event.resultIndex; i < event.results.length; i += 1) {
+        const chunk = event.results[i]?.[0]?.transcript ?? '';
+        if (event.results[i]?.isFinal) finalTranscript += `${chunk} `;
+        else current += chunk;
+      }
+      setQuickNote(`${finalTranscript}${current}`.trim());
+    };
+    rec.onerror = () => {
+      setQuickMicActive(false);
+      quickRecRef.current = null;
+    };
+    rec.onend = () => {
+      setQuickMicActive(false);
+      quickRecRef.current = null;
+      if (finalTranscript.trim()) void applyQuickNoteText(finalTranscript.trim());
+    };
+    quickRecRef.current = rec;
+    setQuickMicActive(true);
+    rec.start();
   };
 
   const submit = form.handleSubmit(async (values) => {
     if (submittedRef.current) return; // rapid re-Enter double-submit guard
     submittedRef.current = true;
+    const areHa = Math.max(0.0001, +(values.widthM * values.heightM / 10000).toFixed(4));
     const payload = {
       name: values.name,
       description: values.description || null,
       lat: values.lat,
       lng: values.lng,
       elevationM: values.elevationM ?? null,
-      areHa: values.areHa,
+      areHa,
       soilType: values.soilType ?? null,
       lastFrost: values.lastFrost || null,
       firstFrost: values.firstFrost || null,
@@ -156,16 +435,37 @@ export function FarmForm({ farmId }: { farmId?: number }) {
       if (isEdit && farmId) {
         await updateFarm.mutateAsync({ id: farmId, patch: payload });
         toast.success('Farm updated');
+        navigate('/');
       } else {
-        await createFarm.mutateAsync(payload);
-        toast.success('Farm created');
+        const created = await createFarm.mutateAsync(payload);
+        await apiFetch.savePlan({
+          farmId: created.id,
+          widthM: values.widthM,
+          heightM: values.heightM,
+          cellM: 0.25,
+          surface: values.surface,
+          allowOutsideBeds: values.surface === 'outdoor',
+          planting: {},
+          ground: {},
+          updatedAt: new Date().toISOString(),
+        });
+        qc.invalidateQueries({ queryKey: ['plan', created.id] });
+        qc.invalidateQueries({ queryKey: ['site-plan', created.id] });
+        qc.invalidateQueries({ queryKey: ['selected-environment', created.id] });
+        toast.success('Garden created — start placing beds and plants!');
+        navigate(`/farms/${created.id}/map`);
       }
-      navigate('/');
     } catch (e) {
       submittedRef.current = false; // failed save: let the user retry
       toast.error((e as Error).message);
     }
   });
+
+  // Plot size rendered in the active unit system; stored internally in metres.
+  const dimInput = (meters: number) =>
+    units === 'imperial' ? +metersToFeet(meters).toFixed(1) : +meters.toFixed(2);
+  const dimUnit = units === 'imperial' ? 'ft' : 'm';
+  const dimFromInput = (value: number) => (units === 'imperial' ? feetToMeters(value) : value);
 
   if (isEdit && isLoading) {
     return (
@@ -176,6 +476,13 @@ export function FarmForm({ farmId }: { farmId?: number }) {
     );
   }
 
+  const climateSummary = (() => {
+    const frost = watchLastFrost && watchFirstFrost
+      ? `Est. frost-free: ${monthDayLabel(watchLastFrost)} – ${monthDayLabel(watchFirstFrost)}`
+      : 'Frost-free climate';
+    return `${frost} · ${watchSoil ?? 'loam'} soil`;
+  })();
+
   return (
     <div className="p-6 max-w-3xl mx-auto space-y-5">
       <div className="flex items-center gap-3">
@@ -183,27 +490,108 @@ export function FarmForm({ farmId }: { farmId?: number }) {
           <ArrowLeft className="w-4 h-4" />
         </Button>
         <div>
-          <h1 className="text-xl font-bold">{isEdit ? 'Edit Farm' : 'Add a Farm'}</h1>
+          <h1 className="text-xl font-bold">{isEdit ? 'Edit Garden' : 'Add a Garden'}</h1>
           <p className="text-sm text-muted-foreground">
-            {isEdit ? 'Update farm metadata' : 'Search a real place or enter coordinates manually.'}
+            {isEdit
+              ? 'Update your garden details'
+              : 'Pick a space, size it, and you are planting in about 30 seconds.'}
           </p>
         </div>
       </div>
 
       <form ref={formRef} onSubmit={submit} className="space-y-4" noValidate>
+        {!isEdit && (
+          <Card className="border-primary/30 bg-primary/5">
+            <CardHeader className="pb-2">
+              <CardTitle className="text-sm flex items-center gap-2">
+                <Sparkles className="w-4 h-4 text-primary" />
+                Quick Start from Photo or Voice
+                <Badge variant="secondary" className="text-[10px]">0 keys needed</Badge>
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-2.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="h-8 gap-1.5 bg-background"
+                  disabled={quickPhotoBusy}
+                  onClick={() => quickPhotoRef.current?.click()}
+                >
+                  {quickPhotoBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Camera className="h-3.5 w-3.5" />}
+                  Drop or pick yard/tent photo
+                </Button>
+                <input
+                  ref={quickPhotoRef}
+                  type="file"
+                  accept="image/*,.heic,.heif"
+                  className="sr-only"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = '';
+                    if (file) void handleQuickPhoto(file);
+                  }}
+                />
+                <div className="flex flex-1 min-w-[220px] items-center gap-1.5">
+                  <Input
+                    value={quickNote}
+                    onChange={(e) => setQuickNote(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        void applyQuickNoteText(quickNote);
+                      }
+                    }}
+                    placeholder='Or say/type: "4x4 grow tent in Portland with basil and tomatoes"'
+                    className="h-8 text-xs bg-background"
+                  />
+                  <Button
+                    type="button"
+                    size="icon"
+                    variant={quickMicActive ? 'destructive' : 'outline'}
+                    className="h-8 w-8 shrink-0 bg-background"
+                    aria-label={quickMicActive ? 'Stop voice dictation' : 'Dictate garden setup'}
+                    title={quickMicActive ? 'Stop listening' : 'Speak your garden setup'}
+                    onClick={toggleQuickMic}
+                  >
+                    {quickMicActive ? <MicOff className="h-3.5 w-3.5" /> : <Mic className="h-3.5 w-3.5" />}
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    className="h-8 px-2.5 text-xs shrink-0"
+                    disabled={!quickNote.trim()}
+                    onClick={() => void applyQuickNoteText(quickNote)}
+                  >
+                    Fill
+                  </Button>
+                </div>
+              </div>
+              {quickPhotoBadge && (
+                <div className="flex items-center gap-1.5 text-xs text-primary">
+                  <Check className="h-3.5 w-3.5 shrink-0" />
+                  <span>Photo EXIF: {quickPhotoBadge}</span>
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        )}
+
         <Card>
           <CardHeader className="pb-2">
-            <CardTitle className="text-sm">Basics</CardTitle>
+            <CardTitle className="text-sm">Name your garden</CardTitle>
           </CardHeader>
           <CardContent className="space-y-3">
             <div className="space-y-1.5">
               <Label htmlFor="name" className="text-xs">
-                Farm name
+                Garden name
               </Label>
               <Input
                 id="name"
                 className="h-8 text-sm"
                 data-testid="input-farm-name"
+                placeholder="e.g. Backyard Raised Beds, Balcony Greenhouse"
                 {...form.register('name')}
               />
               {form.formState.errors.name && (
@@ -212,23 +600,158 @@ export function FarmForm({ farmId }: { farmId?: number }) {
             </div>
             <div className="space-y-1.5">
               <Label htmlFor="description" className="text-xs">
-                Description
+                Short note (optional)
               </Label>
               <Textarea
                 id="description"
                 className="text-sm min-h-[60px]"
-                placeholder="Optional — what makes this farm unique?"
+                placeholder="Optional — anything worth remembering about this spot?"
                 {...form.register('description')}
               />
             </div>
           </CardContent>
         </Card>
 
+        {!isEdit && (
+          <Card>
+            <CardHeader className="pb-2">
+              <CardTitle className="text-sm">What kind of space?</CardTitle>
+            </CardHeader>
+            <CardContent>
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                {SURFACE_OPTIONS.map((option) => {
+                  const selected = watchSurface === option.value;
+                  return (
+                    <button
+                      key={option.value}
+                      type="button"
+                      onClick={() => applySurface(option.value)}
+                      aria-pressed={selected}
+                      className={`flex flex-col items-center gap-1 rounded-md border px-2 py-3 text-center text-xs transition-colors ${
+                        selected
+                          ? 'border-primary bg-primary/10 text-primary font-medium'
+                          : 'border-border text-muted-foreground hover:border-primary/40 hover:bg-muted/50'
+                      }`}
+                    >
+                      <option.icon className="w-4 h-4" />
+                      <span className="leading-tight">{option.label}</span>
+                      <span className="text-[10px] text-muted-foreground">
+                        {formatDim(option.widthM, option.heightM, units)}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </CardContent>
+          </Card>
+        )}
+
+        {!isEdit && (
+          <Card>
+            <CardHeader className="pb-2">
+              <CardTitle className="text-sm flex items-center gap-2">
+                <Ruler className="w-4 h-4 text-primary" />
+                Plot size
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="grid grid-cols-2 gap-3 flex-1 min-w-40">
+                  <div className="space-y-1.5">
+                    <Label htmlFor="widthM" className="text-xs">
+                      Width ({dimUnit})
+                    </Label>
+                    <Input
+                      id="widthM"
+                      type="number"
+                      step="0.25"
+                      min={dimInput(0.5)}
+                      max={dimInput(60)}
+                      className="h-8 text-sm"
+                      data-testid="input-width"
+                      value={dimInput(watchWidthM)}
+                      onChange={(e) => {
+                        const raw = Number.parseFloat(e.target.value);
+                        if (Number.isFinite(raw)) {
+                          setDims(dimFromInput(raw), watchHeightM);
+                        }
+                        setDimsTouched(true);
+                      }}
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="heightM" className="text-xs">
+                      Length ({dimUnit})
+                    </Label>
+                    <Input
+                      id="heightM"
+                      type="number"
+                      step="0.25"
+                      min={dimInput(0.5)}
+                      max={dimInput(60)}
+                      className="h-8 text-sm"
+                      data-testid="input-length"
+                      value={dimInput(watchHeightM)}
+                      onChange={(e) => {
+                        const raw = Number.parseFloat(e.target.value);
+                        if (Number.isFinite(raw)) {
+                          setDims(watchWidthM, dimFromInput(raw));
+                        }
+                        setDimsTouched(true);
+                      }}
+                    />
+                  </div>
+                </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-8 text-xs"
+                  onClick={toggleUnits}
+                  aria-label="Toggle measurement units"
+                >
+                  {units === 'imperial' ? 'ft' : 'm'} / {units === 'imperial' ? 'm' : 'ft'}
+                </Button>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[10px] uppercase tracking-wider text-muted-foreground">
+                  {watchSurface === 'tent' ? 'Grow tent sizes:' : 'Quick pick:'}
+                </span>
+                {(watchSurface === 'tent' ? TENT_PRESETS : QUICK_SIZES).map((size) => {
+                  const activePreset = Math.abs(watchWidthM - size.widthM) < 0.05 && Math.abs(watchHeightM - size.heightM) < 0.05;
+                  return (
+                    <button
+                      key={size.label}
+                      type="button"
+                      onClick={() => {
+                        setDims(size.widthM, size.heightM);
+                        setDimsTouched(true);
+                      }}
+                      className={`rounded-full border px-2.5 py-0.5 text-xs transition-colors ${
+                        activePreset
+                          ? 'border-primary bg-primary/10 text-primary font-medium'
+                          : 'border-border text-muted-foreground hover:border-primary/40 hover:bg-muted/50'
+                      }`}
+                    >
+                      {watchSurface === 'tent'
+                        ? `${size.label}${units === 'metric' ? ` (${formatDim(size.widthM, size.heightM, 'metric')})` : ''}`
+                        : `${size.label} ${formatDim(size.widthM, size.heightM, units)}`}
+                    </button>
+                  );
+                })}
+              </div>
+              <p className="text-xs text-muted-foreground">
+                Plot area: {formatArea(watchWidthM * watchHeightM, units)} · 25 cm grid cells
+              </p>
+            </CardContent>
+          </Card>
+        )}
+
         <Card>
           <CardHeader className="pb-2">
             <CardTitle className="text-sm flex items-center gap-2">
               <MapPin className="w-4 h-4 text-primary" />
-              Location & area
+              Location
             </CardTitle>
           </CardHeader>
           <CardContent className="space-y-3">
@@ -273,7 +796,29 @@ export function FarmForm({ farmId }: { farmId?: number }) {
                   ))}
                 </div>
               )}
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-muted/60 px-2 py-1.5 text-xs text-muted-foreground">
+                <span>{climateSummary}</span>
+                {hydratingLocal ? (
+                  <span className="flex items-center gap-1 text-[11px] text-primary">
+                    <Loader2 className="h-3 w-3 animate-spin" /> Loading local ERA5 &amp; soil…
+                  </span>
+                ) : localDataBadge ? (
+                  <Badge variant="secondary" className="text-[10px] font-normal">
+                    {localDataBadge}
+                  </Badge>
+                ) : null}
+              </div>
             </div>
+          </CardContent>
+        </Card>
+
+        <details className="group rounded-md border border-border bg-card" {...(isEdit ? { open: true } : {})}>
+          <summary className="flex cursor-pointer list-none items-center justify-between px-4 py-3 text-sm font-medium [&::-webkit-details-marker]:hidden">
+            Customize coordinates, soil &amp; frost dates
+            <span className="text-xs text-muted-foreground group-open:hidden">Show</span>
+            <span className="hidden text-xs text-muted-foreground group-open:inline">Hide</span>
+          </summary>
+          <div className="space-y-3 border-t border-border px-4 py-3">
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1.5">
                 <Label htmlFor="lat" className="text-xs">
@@ -324,23 +869,6 @@ export function FarmForm({ farmId }: { farmId?: number }) {
                 />
               </div>
               <div className="space-y-1.5">
-                <Label htmlFor="areHa" className="text-xs">
-                  Area (ha)
-                </Label>
-                <Input
-                  id="areHa"
-                  type="number"
-                  step="0.1"
-                  className="h-8 text-sm"
-                  aria-invalid={form.formState.errors.areHa ? true : undefined}
-                  data-testid="input-area"
-                  {...form.register('areHa')}
-                />
-                {form.formState.errors.areHa && (
-                  <p className="text-xs text-destructive">{form.formState.errors.areHa.message}</p>
-                )}
-              </div>
-              <div className="space-y-1.5">
                 <Label className="text-xs">Soil type</Label>
                 <Select
                   value={form.watch('soilType') ?? 'loam'}
@@ -359,17 +887,6 @@ export function FarmForm({ farmId }: { farmId?: number }) {
                 </Select>
               </div>
             </div>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader className="pb-2">
-            <CardTitle className="text-sm flex items-center gap-2">
-              <Snowflake className="w-4 h-4 text-primary" />
-              Frost dates
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-3">
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1.5">
                 <Label htmlFor="lastFrost" className="text-xs">
@@ -392,14 +909,14 @@ export function FarmForm({ farmId }: { farmId?: number }) {
             </div>
             <div className="flex items-center justify-between gap-3">
               <p className="text-xs text-muted-foreground">
-                Leave blank for frost-free climates; the planting calendar uses these dates.
+                Leave frost dates blank for frost-free climates; the calendar uses them.
               </p>
               <Button type="button" variant="outline" size="sm" className="h-8 whitespace-nowrap" onClick={() => applyFrostEstimate()}>
                 Estimate from latitude
               </Button>
             </div>
-          </CardContent>
-        </Card>
+          </div>
+        </details>
 
         <div className="flex gap-2">
           <Button
@@ -409,7 +926,7 @@ export function FarmForm({ farmId }: { farmId?: number }) {
             data-testid="btn-save-farm"
           >
             <Save className="w-4 h-4" />
-            {form.formState.isSubmitting ? 'Saving…' : isEdit ? 'Save changes' : 'Create farm'}
+            {form.formState.isSubmitting ? 'Saving…' : isEdit ? 'Save changes' : 'Create garden'}
           </Button>
           <Button type="button" variant="outline" onClick={() => navigate('/')}>
             Cancel

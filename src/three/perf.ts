@@ -9,9 +9,10 @@ export interface PerfHUD {
 /** Creates a lightweight FPS counter + draw-call display in the corner of the canvas. */
 export function createPerfHUD(canvas: HTMLCanvasElement): PerfHUD {
   const container = document.createElement('div');
+  container.id = 'ff-perf-hud';
   container.style.position = 'absolute';
-  container.style.top = '4px';
-  container.style.right = '4px';
+  container.style.top = '56px';
+  container.style.right = '12px';
   container.style.padding = '4px 8px';
   container.style.background = 'rgba(0,0,0,0.7)';
   container.style.color = '#0f0';

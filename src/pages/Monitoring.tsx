@@ -11,12 +11,14 @@ import {
   Eye,
   Plus,
   Satellite,
+  Sparkles,
   Thermometer,
   Trash2,
 } from 'lucide-react';
 import { LineChart, Line, YAxis, ResponsiveContainer, Tooltip } from 'recharts';
 
 import { apiFetch } from '@/lib/api';
+import { getActiveFarmPlan } from '@/lib/activePlan';
 import { TWIN_ENABLED } from '@/lib/featureFlags';
 import { useFarm } from '@/hooks/useFarms';
 import { planNdviGrid } from '@/lib/ndvi';
@@ -29,6 +31,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Stat } from '@/components/shared/Stat';
 import { EmptyState } from '@/components/shared/EmptyState';
 import { ndviColor, ndviLabel } from '@/components/ndvi/ndviColor';
+import { QuickCapturePanel } from '@/components/context/QuickCapturePanel';
 import { TwinObservationsPanel } from '@/components/twin/TwinObservationsPanel';
 import type { Alert, Crop, Environment, ObservationInput, PlanState, Sensor, SensorType, SitePlan, Weather, WeatherHistoryPoint } from '@/types';
 
@@ -412,6 +415,7 @@ export function Monitoring({ farmId }: { farmId: number }) {
   const { data: farm } = useFarm(farmId);
   const qc = useQueryClient();
   const [addOpen, setAddOpen] = useState(false);
+  const [captureOpen, setCaptureOpen] = useState(false);
   const [draft, setDraft] = useState<{ name: string; sensorType: SensorType; environmentId: string }>({ name: '', sensorType: 'soil_moisture', environmentId: '' });
 
   const { data: sitePlan } = useQuery<SitePlan | null>({
@@ -425,6 +429,7 @@ export function Monitoring({ farmId }: { farmId: number }) {
     queryKey: ['sensors', farmId],
     queryFn: () => apiFetch.listSensors(farmId),
   });
+  const estimatesOnly = sensors.length === 0;
   const { data: alerts = [] } = useQuery<Alert[]>({
     queryKey: ['alerts', farmId],
     queryFn: () => apiFetch.listAlerts(farmId),
@@ -434,7 +439,7 @@ export function Monitoring({ farmId }: { farmId: number }) {
   // Plan + catalog drive the stat row (replaces the legacy seed-noise cells).
   const { data: plan } = useQuery<PlanState | null>({
     queryKey: ['plan', farmId],
-    queryFn: () => apiFetch.getPlan(farmId),
+    queryFn: () => getActiveFarmPlan(farmId),
   });
   const { data: crops } = useQuery<Crop[]>({
     queryKey: ['crops'],
@@ -483,7 +488,10 @@ export function Monitoring({ farmId }: { farmId: number }) {
 
   // --- Plan-derived stat row (honest estimates, not telemetry) --------------
   const cropById = new Map((crops ?? []).map((c) => [c.id, c]));
-  const plantedEntries = Object.entries(plan?.planting ?? {});
+  const plantedEntries: [string, number][] = [
+    ...Object.entries(plan?.planting ?? {}),
+    ...Object.values(plan?.targets ?? {}).flatMap((t) => Object.entries(t.planting ?? {})),
+  ];
   const plantedCount = plantedEntries.length;
   const moisture = weather?.current.soilMoisture ?? null;
 
@@ -506,37 +514,77 @@ export function Monitoring({ farmId }: { farmId: number }) {
 
   return (
     <div className="p-6 max-w-6xl mx-auto space-y-5">
-      <div className="flex items-center gap-3">
+      <div className="flex flex-wrap items-center gap-3">
         <Button variant="ghost" size="icon" onClick={() => navigate('/')}>
           <ArrowLeft className="w-4 h-4" />
         </Button>
-        <div className="flex-1">
+        <div className="flex-1 min-w-[180px]">
           <h1 className="text-xl font-bold">Monitoring</h1>
           <p className="text-sm text-muted-foreground mt-0.5">{farm?.name} — sensors, alerts &amp; plant health</p>
         </div>
-        <Button size="sm" onClick={() => setAddOpen((v) => !v)} className="gap-1.5" data-testid="btn-add-sensor">
-          <Plus className="w-4 h-4" /> Add Sensor
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            size="sm"
+            variant={captureOpen ? 'secondary' : 'outline'}
+            onClick={() => setCaptureOpen((v) => !v)}
+            className="gap-1.5"
+            data-testid="btn-quick-capture"
+          >
+            <Sparkles className="w-4 h-4 text-primary" /> Quick Capture (Voice / Photo / Sensor CSV)
+          </Button>
+          <Button size="sm" onClick={() => setAddOpen((v) => !v)} className="gap-1.5" data-testid="btn-add-sensor">
+            <Plus className="w-4 h-4" /> Add Sensor
+          </Button>
+        </div>
       </div>
+
+      {captureOpen && (
+        <QuickCapturePanel
+          farmId={farmId}
+          environmentId={environments.length === 1 ? environments[0]!.id : undefined}
+          crops={crops ?? []}
+          defaultTab="csv"
+          onClose={() => setCaptureOpen(false)}
+          onObservationsImported={() => {
+            qc.invalidateQueries({ queryKey: ['observations', farmId] });
+          }}
+        />
+      )}
+
+      {estimatesOnly && !isLoading && (
+        <div className="rounded-md border border-border bg-muted/50 p-3 text-sm text-muted-foreground">
+          <span className="font-medium text-foreground">Optional Sensors &amp; Telemetry</span> — Connect FarmBot,
+          soil probes, or LoRa sensors if you track hardware readings. Numbers below are rough estimates from your
+          plan, not live measurements.
+        </div>
+      )}
 
       <p className="text-xs text-muted-foreground">Plan-based estimates — not sensor telemetry</p>
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
         <Stat
           label="Soil Moisture"
           value={moisture !== null ? `${moisture.toFixed(0)}%` : '—'}
-          sub={moisture === null ? (plantedCount === 0 ? 'No plan yet' : 'Weather unavailable') : needsIrrigation ? 'Irrigation needed' : 'Adequate'}
+          sub={
+            moisture === null
+              ? plantedCount === 0 ? 'No plan yet' : 'Weather unavailable'
+              : estimatesOnly ? 'Estimated from plan' : needsIrrigation ? 'Irrigation needed' : 'Adequate'
+          }
           progress={moisture ?? 0}
         />
         <Stat
           label="Nitrogen Level"
           value={plantedCount > 0 ? `${Math.round(demandingShare * 100)}%` : '—'}
-          sub={plantedCount === 0 ? 'No plan yet' : demandingShare >= 0.5 ? 'Supplement recommended' : 'Adequate'}
+          sub={
+            plantedCount === 0
+              ? 'No plan yet'
+              : estimatesOnly ? 'Estimated from plan' : demandingShare >= 0.5 ? 'Supplement recommended' : 'Adequate'
+          }
           progress={demandingShare * 100}
         />
         <Stat
           label="Thirsty Cells"
           value={thirstyCount}
-          sub={plantedCount === 0 ? 'No plan yet' : `of ${plantedCount} planted cells`}
+          sub={plantedCount === 0 ? 'No plan yet' : estimatesOnly ? `Est. of ${plantedCount} planted cells` : `of ${plantedCount} planted cells`}
           progress={(thirstyCount / Math.max(plantedCount, 1)) * 100}
         />
         <Stat label="Active Alerts" value={unreadAlerts} sub={unreadAlerts > 0 ? 'Needs attention' : 'All clear'} progress={Math.min(100, unreadAlerts * 20)} />

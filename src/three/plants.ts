@@ -3,10 +3,14 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import type { PlanState, Crop, ScenarioType } from '@/types';
 import { parseKey } from '@/lib/plan';
 import { growthProgress, scenarioGrowthMod, stageForScale, SURFACE_PLANT_SCALE, type GrowthModCtx } from '@/lib/scenario-params';
-import { cropAssetMap, hasVoxelPathFor, makeCropFor, makeCropForCustom } from '@/creative/crops/map';
+import { cropAssetMap, hasVoxelPathFor } from '@/creative/crops/map';
 import { variationForCell, type PlantViewParams } from '@/lib/sim/view';
-import { STATE_HEIGHT_FACTOR, unitPadGeometry, type PlantStateVisual } from '@/creative/crops/shared';
+import type { PlantStateVisual } from '@/creative/crops/shared';
 import { hasStateBuilder } from '@/creative/crops/states';
+import { CLOUD_SHADOW_GLSL_PARS } from '@/three/materials';
+import { bindWeatherSurfaceUniforms, WEATHER_SNOW_FIELD_GLSL } from '@/three/weatherSurface';
+import { outdoorCellSurfaceY } from '@/three/pbrAssets';
+import { buildOrganicSoilPadGeometry, buildPhotorealCrop, getPhotorealPlantHeight } from '@/three/realPlants';
 
 /**
  * Plant rendering — one THREE.InstancedMesh per (crop, stage) template.
@@ -52,14 +56,230 @@ import { hasStateBuilder } from '@/creative/crops/states';
 // Module-level template cache (persistent for the session — see header note)
 // ---------------------------------------------------------------------------
 
+/** Batches exceeding this instance count use the crisp chunky voxel LOD
+ *  (e.g. 4,000-cell Market Field / 2,400-cell Vertical Warehouse) for distant
+ *  instances while promoting nearby plants within NEAR_HERO_RADIUS_M to full
+ *  handcrafted hero geometry + shadows. */
+const HIGH_DENSITY_LOD_THRESHOLD = 300;
+const NEAR_HERO_RADIUS_M = 11;
+const NEAR_HERO_RADIUS_SQ = NEAR_HERO_RADIUS_M * NEAR_HERO_RADIUS_M;
+const NEAR_HERO_BUDGET = 120;
+const LOD_MOVE_THRESHOLD_SQ = 0.75 * 0.75;
+
+/** Shared GPU uniforms driving per-instance vertex-shader foliage wind waves
+ *  and backlit leaf translucency across every voxel crop material. */
+const FOLIAGE_UNIFORMS = {
+  uFoliageTime: { value: 0 },
+  uFoliageWind: { value: 0.45 },
+  uSunDir: { value: new THREE.Vector3(0.5, 0.7, 0.3) },
+  uSunColor: { value: new THREE.Color('#fff8e3') },
+  uSunTranslucency: { value: 0.35 },
+};
+
+/** Create a calibrated PBR vertex-colored foliage material enhanced with GPU
+ *  per-instance traveling wind sway, procedural botanical leaf venation,
+ *  multi-finish roughness (waxy leaves / glossy fruits / matte bamboo stakes /
+ *  velvety petals), canopy-depth self-AO, drifting cloud shadows, rain wetness,
+ *  specular AA, and golden-hour backlit subsurface translucency. */
+function createFoliageMaterial(swayAmp: number, templateHeight: number): THREE.MeshStandardMaterial {
+  const mat = new THREE.MeshStandardMaterial({
+    vertexColors: true,
+    side: THREE.DoubleSide,
+    roughness: 0.54,
+    metalness: 0.0,
+    envMapIntensity: 0.52,
+  });
+  const normH = Math.max(0.18, templateHeight);
+  mat.customProgramCacheKey = () => 'ff-foliage-std-v5';
+  mat.onBeforeCompile = (shader) => {
+    bindWeatherSurfaceUniforms(shader);
+    shader.uniforms.uFoliageTime = FOLIAGE_UNIFORMS.uFoliageTime;
+    shader.uniforms.uFoliageWind = FOLIAGE_UNIFORMS.uFoliageWind;
+    shader.uniforms.uSunDir = FOLIAGE_UNIFORMS.uSunDir;
+    shader.uniforms.uSunColor = FOLIAGE_UNIFORMS.uSunColor;
+    shader.uniforms.uSunTranslucency = FOLIAGE_UNIFORMS.uSunTranslucency;
+    shader.uniforms.uSwayAmp = { value: swayAmp };
+    shader.uniforms.uTemplateH = { value: normH };
+
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        'void main() {',
+        `uniform float uFoliageTime;
+uniform float uFoliageWind;
+uniform vec2 uWindVec;
+uniform float uGustPhase;
+uniform float uSnowCoverage;
+uniform float uSwayAmp;
+uniform float uTemplateH;
+varying vec3 vFoliageWorldPos;
+varying vec3 vFoliageWorldNormal;
+varying float vCanopyHeight;
+varying vec2 vCloudXZ;
+varying vec2 vBotanicalUv;
+void main() {`,
+      )
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+  vBotanicalUv = uv;
+  vec2 ffInstXZ = vec2(0.0);
+  #ifdef USE_INSTANCING
+    ffInstXZ = instanceMatrix[3].xz;
+  #else
+    ffInstXZ = vec2(modelMatrix[3].x, modelMatrix[3].z);
+  #endif
+  float ffH = clamp(transformed.y, 0.0, 2.5);
+  // Stakes and woody stems flex less; heavy snow load slightly stiffens stems
+  float ffWoodStiff = (uv.x >= 2.5 && uv.x < 3.5) ? 0.35 : 1.0;
+  float ffFreezeStiff = 1.0 - uSnowCoverage * 0.35;
+  float ffWLen = max(length(uWindVec), 0.05);
+  vec2 ffWDir = uWindVec / ffWLen;
+  vec2 ffWPerp = vec2(-ffWDir.y, ffWDir.x);
+  float ffBend = ffH * ffH * uSwayAmp * uFoliageWind * uGustPhase * ffWoodStiff * ffFreezeStiff;
+  float ffPhase = uFoliageTime * (1.7 + ffWLen * 0.14) - dot(ffInstXZ, ffWDir * 0.56);
+  float ffGust = sin(ffPhase) + 0.42 * sin(ffPhase * 2.13 + dot(ffInstXZ, ffWPerp * 0.78));
+  vec2 ffDisplaceXZ = ffWDir * (ffGust * 0.72 + 0.28) * ffBend + ffWPerp * cos(ffPhase * 0.87 + ffInstXZ.x * 0.41) * ffBend * 0.38;
+  transformed.x += ffDisplaceXZ.x;
+  transformed.z += ffDisplaceXZ.y;
+  transformed.y -= abs(ffBend) * 0.14;
+  vec4 ffWPos = vec4(transformed, 1.0);
+  #ifdef USE_INSTANCING
+    ffWPos = instanceMatrix * ffWPos;
+  #endif
+  ffWPos = modelMatrix * ffWPos;
+  vFoliageWorldPos = ffWPos.xyz;
+  vCloudXZ = ffWPos.xz;
+  mat3 ffFNMat = mat3(modelMatrix);
+  #ifdef USE_INSTANCING
+    ffFNMat = ffFNMat * mat3(instanceMatrix);
+  #endif
+  vFoliageWorldNormal = normalize(ffFNMat * objectNormal);
+  vCanopyHeight = clamp(transformed.y / uTemplateH, 0.0, 1.0);`,
+      );
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        'void main() {',
+        `uniform vec3 uSunDir;
+uniform vec3 uSunColor;
+uniform float uSunTranslucency;
+uniform float uWetness;
+uniform float uSnowCoverage;
+uniform float uFrostRime;
+uniform float uDewSheen;
+uniform float uIceGlaze;
+uniform float uDroughtDust;
+uniform vec4 uExclusionRect;
+uniform float uHasExclusion;
+uniform int uWeatherDebugMode;
+varying vec3 vFoliageWorldPos;
+varying vec3 vFoliageWorldNormal;
+varying float vCanopyHeight;
+varying vec2 vBotanicalUv;
+${CLOUD_SHADOW_GLSL_PARS}
+${WEATHER_SNOW_FIELD_GLSL}
+void main() {`,
+      )
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+  float ffLeafGrain = ffNoise2(vFoliageWorldPos.xz * 14.0 + vFoliageWorldPos.y * 9.5) * 0.65
+    + ffNoise2(vFoliageWorldPos.xz * 34.0 - vFoliageWorldPos.y * 22.0) * 0.35;
+  float ffCanopyAO = mix(0.76, 1.07, smoothstep(0.0, 0.78, vCanopyHeight));
+  float ffDetailMod = 0.92 + ffLeafGrain * 0.16;
+  if (vBotanicalUv.x < 1.5) {
+    float ffLat = abs(vBotanicalUv.x - 0.5) * 2.0;
+    float ffMidrib = exp(-ffLat * ffLat * 58.0) * (1.0 - vBotanicalUv.y * 0.55);
+    float ffChevron = pow(max(0.0, cos((vBotanicalUv.y * 7.5 - ffLat * 2.6) * 6.28318)), 10.0) * (1.0 - ffLat * 0.65);
+    float ffVein = clamp(ffMidrib * 0.9 + ffChevron * 0.38, 0.0, 1.0);
+    ffDetailMod *= mix(0.97, 1.09, ffVein);
+  } else if (vBotanicalUv.x >= 2.5 && vBotanicalUv.x < 3.5) {
+    float ffFiber = ffNoise2(vec2(vFoliageWorldPos.x * 28.0 + vFoliageWorldPos.z * 28.0, vBotanicalUv.y * 5.0));
+    ffDetailMod *= (0.91 + ffFiber * 0.18);
+  }
+  float ffOutF = ffOutsideExcl(vFoliageWorldPos.xz, uExclusionRect, uHasExclusion);
+  float ffUpF = clamp(vFoliageWorldNormal.y, 0.0, 1.0);
+  diffuseColor.rgb *= ffCanopyAO * ffDetailMod * (1.0 - 0.11 * uWetness * ffOutF);
+  // Drought dust mute on arid hot days
+  diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.06, 0.98, 0.84) + vec3(0.02, 0.018, 0.01), uDroughtDust * ffUpF * ffOutF * 0.35);
+  // Upward-facing leaf hoarfrost rim + light snow dusting on canopy crown
+  float ffFrostF = smoothstep(0.32, 0.85, ffUpF) * (0.45 + 0.55 * vCanopyHeight) * uFrostRime * ffOutF;
+  float ffSnowF = smoothstep(0.50, 0.88, ffUpF) * smoothstep(0.25, 0.85, vCanopyHeight) * smoothstep(0.25, 0.80, ffLeafGrain) * uSnowCoverage * ffOutF;
+  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.84, 0.91, 0.97), ffFrostF * 0.58);
+  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.91, 0.95, 0.99), ffSnowF * 0.88);`,
+      )
+      .replace(
+        '#include <roughnessmap_fragment>',
+        `#include <roughnessmap_fragment>
+  float ffRNoise = (ffNoise2(vFoliageWorldPos.xz * 18.0 + vFoliageWorldPos.y * 12.0) - 0.5) * 0.08;
+  if (vBotanicalUv.x < 1.5) {
+    float ffLatR = abs(vBotanicalUv.x - 0.5) * 2.0;
+    float ffMidR = exp(-ffLatR * ffLatR * 48.0);
+    roughnessFactor = clamp(0.50 + ffMidR * 0.12 + ffRNoise, 0.28, 0.85);
+  } else if (vBotanicalUv.x < 2.5) {
+    roughnessFactor = clamp(0.22 + ffRNoise * 0.5, 0.14, 0.36);
+  } else if (vBotanicalUv.x < 3.5) {
+    roughnessFactor = clamp(0.88 + ffRNoise, 0.76, 0.96);
+  } else {
+    roughnessFactor = clamp(0.66 + ffRNoise, 0.52, 0.82);
+  }
+  float ffOutFR = ffOutsideExcl(vFoliageWorldPos.xz, uExclusionRect, uHasExclusion);
+  float ffUpFR = clamp(vFoliageWorldNormal.y, 0.0, 1.0);
+  // Coupled rain sheen, morning dew micro-gloss, freezing-rain glaze & snowy matte lift
+  float ffSheen = clamp(uWetness * 0.36 + uDewSheen * 0.28 * ffUpFR, 0.0, 0.65) * ffOutFR;
+  roughnessFactor = clamp(roughnessFactor * (1.0 - ffSheen), 0.10, 0.96);
+  roughnessFactor = mix(roughnessFactor, 0.07, uIceGlaze * ffUpFR * ffOutFR * 0.85);
+  float ffSnowFR = smoothstep(0.50, 0.88, ffUpFR) * smoothstep(0.25, 0.85, vCanopyHeight) * uSnowCoverage * ffOutFR;
+  roughnessFactor = mix(roughnessFactor, 0.82, ffSnowFR * 0.85);
+  #ifndef FLAT_SHADED
+    vec3 ffDNx = dFdx(vNormal);
+    vec3 ffDNy = dFdy(vNormal);
+    float ffSpecVar = max(dot(ffDNx, ffDNx), dot(ffDNy, ffDNy));
+    roughnessFactor = clamp(sqrt(roughnessFactor * roughnessFactor + ffSpecVar * 0.32), 0.10, 0.96);
+  #endif`,
+      )
+      .replace(
+        '#include <lights_fragment_end>',
+        `#include <lights_fragment_end>
+  float ffCloudMod = ffCloudFactor(vCloudXZ);
+  reflectedLight.directDiffuse *= ffCloudMod;
+  reflectedLight.directSpecular *= ffCloudMod;`,
+      )
+      .replace(
+        '#include <opaque_fragment>',
+        `vec3 ffViewDir = normalize(cameraPosition - vFoliageWorldPos);
+  float ffBack = pow(clamp(dot(ffViewDir, -uSunDir), 0.0, 1.0), 3.0);
+  float ffTop = smoothstep(0.08, 0.92, vCanopyHeight);
+  float ffSunUp = smoothstep(-0.02, 0.25, uSunDir.y);
+  float ffSssWeight = vBotanicalUv.x < 1.5 ? 1.0 : (vBotanicalUv.x < 2.5 ? 0.30 : (vBotanicalUv.x < 3.5 ? 0.0 : 1.35));
+  outgoingLight += diffuseColor.rgb * uSunColor * (ffBack * 0.55 + 0.09) * ffTop * ffSunUp * uSunTranslucency * ffCloudMod * ffSssWeight;
+  #include <opaque_fragment>`,
+      )
+      .replace(
+        '#include <dithering_fragment>',
+        `#include <dithering_fragment>
+  if (uWeatherDebugMode == 1) {
+    gl_FragColor = vec4(vec3(uWetness * ffOutFR), 1.0);
+  } else if (uWeatherDebugMode == 3) {
+    gl_FragColor = vec4(vec3(ffSnowFR), 1.0);
+  } else if (uWeatherDebugMode == 5) {
+    float ffDbgFF = smoothstep(0.32, 0.85, ffUpFR) * uFrostRime * ffOutFR;
+    gl_FragColor = vec4(vec3(0.25, 0.80, 1.0) * ffDbgFF, 1.0);
+  }`,
+      );
+  };
+  return mat;
+}
+
 interface VoxelTemplate {
-  /** Merged, base-anchored geometry normalized to the template height. */
+  /** Sculpted 3D photoreal botanical hero geometry. */
   geometry: THREE.BufferGeometry;
-  /** Per-template material; stress tint is applied in place per update. */
-  material: THREE.MeshLambertMaterial;
-  /** World-space pad radii split out of the template (wave 4): the baked pad
-   *  is stripped at build time and re-instanced per cell by reconcilePads so
-   *  pads can darken with per-cell moisture. Absent ⇒ template has no pad. */
+  /** Lightweight silhouette botanical LOD for high-density (>300 inst) fields. */
+  lodGeometry: THREE.BufferGeometry;
+  /** Per-template PBR material; stress tint is applied in place per update. */
+  material: THREE.MeshStandardMaterial;
+  /** World-space pad radii split out of the template (wave 4): re-instanced per
+   *  cell by reconcilePads so pads darken with per-cell moisture. */
   padRx?: number;
   padRz?: number;
   padHilled?: boolean;
@@ -84,6 +304,20 @@ interface StageMesh {
   /** True when the geometry is batch-owned (procedural fallback instances)
    * and must be freed with the batch rather than living in the cache. */
   ownsGeometry?: boolean;
+  /** Hero template geometry kept for camera-distance near-ring promotion on
+   *  high-density chunky-LOD stages (undefined on non-LOD stages). */
+  heroGeometry?: THREE.BufferGeometry;
+  /** Lazily allocated InstancedMesh holding up to NEAR_HERO_BUDGET close-up
+   *  hero plants with full detail + shadows when camera approaches the field. */
+  nearMesh?: THREE.InstancedMesh;
+  /** Live cellKeys currently promoted into nearMesh[0..nearCount-1]. */
+  nearKeys?: string[];
+  /** True after reconcile adds/removes/grows instances so updatePlantLOD refreshes. */
+  lodDirty?: boolean;
+  /** Last camera position evaluated for this stage's near-hero ring. */
+  lodLastCamX?: number;
+  lodLastCamY?: number;
+  lodLastCamZ?: number;
 }
 
 /** Per-cell reconcile record (assigned slot + placement + growth progress). */
@@ -91,8 +325,10 @@ interface CellSlot {
   stage: number;
   /** Lifecycle state template axis (undefined = alive stage geometry). */
   state?: PlantStateVisual;
-  /** Instance index inside the stage's InstancedMesh. */
+  /** Instance index inside the stage's primary InstancedMesh. */
   slot: number;
+  /** Instance index inside `sm.nearMesh` when promoted to near hero ring (-1/undefined = bulk mesh). */
+  nearSlot?: number;
   x: number;
   y: number;
   z: number;
@@ -177,19 +413,6 @@ export interface PlantUpdateOptions {
   viewByCell?: Map<string, PlantViewParams>;
 }
 
-// Height ranges (meters) by crop category: [min, max] — scaled for world visibility
-const HEIGHT_RANGE: Record<string, [number, number]> = {
-  vegetable: [0.7, 1.4],
-  herb: [0.35, 0.7],
-  fruit: [1.4, 2.6],
-  grain: [0.8, 1.5],
-  flower: [0.5, 1.6],
-  cover_crop: [0.2, 0.45],
-  fungus: [0.35, 0.9],
-};
-
-const DEFAULT_HEIGHT_RANGE: [number, number] = [0.7, 1.4];
-
 /**
  * Canonical height fraction per growth stage: stage k's template is normalized
  * to `fullHeight * templateScaleT(k)`. Growth interpolation assumes this exact
@@ -198,6 +421,15 @@ const DEFAULT_HEIGHT_RANGE: [number, number] = [0.7, 1.4];
 function templateScaleT(stage: number): number {
   return 0.15 + 0.85 * (stage / 5);
 }
+
+/**
+ * Minimum displayed growth fraction for alive cells: a freshly painted Day-0
+ * cell sits at fraction 0.15 of full height, which for low crops is a few
+ * centimetres and reads as "nothing was planted". Flooring the displayed
+ * fraction keeps new sprouts clearly visible. Continuous — the raw ramp and
+ * the floor agree at fraction 0.35 (visualProgress ≈ 0.235).
+ */
+const MIN_SPROUT_FRACTION = 0.35;
 
 /** Stage-mesh key: stage number + lifecycle-state axis (SPEC-GROWTH-VISUAL
  * §2.2 — state variants are separate templates, drawn only where present). */
@@ -211,7 +443,10 @@ const stageKey = (stage: number, state?: PlantStateVisual): string =>
  */
 const SHELF_LIFTS: Record<string, [number, number, number]> = {
   'plant-rack': [0.28, 0.68, 1.08],
-  'hydro-channel': [0.32, 0.64, 0.96],
+  // NFT channels are single-tier: the sloped top band sits 0.26-0.33 m
+  // (makeHydroChannel yTop). Higher picks floated lettuce mid-air above the
+  // channel, so every cell rests on the top band.
+  'hydro-channel': [0.33, 0.33, 0.33],
   'grow-bench': [0.58, 0.58, 0.58],
   // Floating raft boards sit ~0.25 m above the pond floor (makeDwcRaft).
   'hydro-raft': [0.26, 0.26, 0.26],
@@ -222,12 +457,49 @@ function shelfForCell(cellX: number, cellY: number): number {
   return Math.abs((cellX * 73856093 ^ cellY * 19349663) | 0) % 3;
 }
 
-/** Map growthDays into a height range for a given crop category. */
+/** Honest physical mature botanical height in metres for a crop. */
 function getPlantHeight(crop: Crop): number {
-  const [minH, maxH] = HEIGHT_RANGE[crop.category] ?? DEFAULT_HEIGHT_RANGE;
-  // Normalize growthDays (clamp 50-100) to 0-1, then lerp.
-  const t = Math.max(0, Math.min(1, (crop.growthDays - 50) / 50));
-  return minH + t * (maxH - minH);
+  return getPhotorealPlantHeight(crop);
+}
+
+/**
+ * Resolve effective batch fullHeight for a surface/archetype plantScale.
+ * Since `getPhotorealPlantHeight` already returns honest physical botanical
+ * heights (e.g. 0.26–0.30 m lettuce/spinach/mushrooms vs. 1.25 m tomatoes),
+ * blindly multiplying short greens by `0.35` shrinks them to 8 cm specks inside
+ * warehouse racks. Treat `plantScale < 0.99` as a physical tier ceiling cap so
+ * low greens/herbs/mushrooms stay lush at true scale while tall vines cap
+ * cleanly underneath overhead LED bars.
+ */
+function resolvePhotorealBatchHeight(crop: Crop, rawScale: number): number {
+  const naturalH = getPlantHeight(crop);
+  if (rawScale >= 0.99) return naturalH;
+  const ceilingM = rawScale <= 0.40 ? 0.34 : rawScale <= 0.78 ? 0.62 : 1.35;
+  return Math.min(naturalH, ceilingM);
+}
+
+/**
+ * Resolve world Y base elevation for a planted cell:
+ *  - On outdoor ground cells (no saved rack elevation or vertical shelf slug),
+ *    root the plant 8 mm below the exact physical soil surface (`outdoorCellSurfaceY`)
+ *    so crops grow cleanly out of sculpted cedar raised-bed loam (0.40 m),
+ *    in-ground mounds (0.195 m), or outdoor grade / greenhouse soil (0.11 m).
+ *  - On enclosed surfaces or elevated rack/bench levels, preserve exact deck math.
+ */
+function resolveCellWorldY(
+  plan: PlanState,
+  key: string,
+  cellX: number,
+  cellY: number,
+  opts: PlantUpdateOptions | undefined,
+): number {
+  const elevationM = opts?.elevationM ?? 0;
+  const liftSlugs = elevationM > 0 ? undefined : SHELF_LIFTS[plan.ground[key] ?? ''];
+  const lift = liftSlugs ? liftSlugs[shelfForCell(cellX, cellY)]! : 0;
+  if ((plan.surface ?? 'outdoor') === 'outdoor' && elevationM === 0 && !liftSlugs) {
+    return outdoorCellSurfaceY(plan.ground[key], plan.cellM) - 0.008;
+  }
+  return 0.01 + elevationM + lift;
 }
 
 /** Deterministic pseudo-random jitter seeded by cell coordinates. */
@@ -376,101 +648,14 @@ function buildPlantGeometry(crop: Crop, height: number): THREE.BufferGeometry {
 }
 
 // ---------------------------------------------------------------------------
-// Voxel-asset templates → merged geometry + InstancedMesh batching
+// Photoreal botanical templates → single-draw-call InstancedMesh batching
 // ---------------------------------------------------------------------------
 
 /**
- * Build the raw voxel asset for a (crop, stage), normalized the same way as
- * before: scaled so its bounding-box height matches `targetWorldHeight`
- * metres with its base resting at local y=0. Returns null when the crop has
- * no creative asset.
- */
-function buildNormalizedVoxelRoot(
-  crop: Crop,
-  stage: number,
-  targetWorldHeightParam: number,
-  state?: PlantStateVisual,
-): THREE.Object3D | null {
-  const asset = makeCropFor(crop.name, stage, state)
-    ?? makeCropForCustom(crop.name, crop.category, crop.colorHex, stage, state);
-  if (!asset) return null;
-
-  // State templates scale by a per-state height factor (builder override via
-  // userData.heightFactor); alive stages use the passed ramp height directly.
-  const targetWorldHeight = state
-    ? targetWorldHeightParam *
-      ((asset.userData as { heightFactor?: number } | undefined)?.heightFactor ?? STATE_HEIGHT_FACTOR[state])
-    : targetWorldHeightParam;
-
-  const bbox = new THREE.Box3().setFromObject(asset);
-  const size = new THREE.Vector3();
-  bbox.getSize(size);
-
-  let scaleFactor = 1;
-  if (size.y > 1e-6) {
-    scaleFactor = targetWorldHeight / size.y;
-  }
-
-  const holder = new THREE.Group();
-  holder.name = state ? `voxel:${crop.name}:${state}` : `voxel:${crop.name}:s${stage}`;
-  holder.add(asset);
-  asset.scale.multiplyScalar(scaleFactor);
-  // Shift so the (scaled) base of the plant rests at local y = 0.
-  asset.position.y -= bbox.min.y * scaleFactor;
-
-  // Pad separation (SPEC-GROWTH-VISUAL wave 4): measure the named 'pad' child
-  // in world units, report it on userData, and strip it from the template —
-  // pads live in the shared instanced pad meshes with per-cell moisture tint.
-  const padChild = asset.children.find((c) => c.name === 'pad');
-  if (padChild) {
-    const padMesh = padChild as THREE.Mesh;
-    padMesh.geometry.computeBoundingBox();
-    const pb = padMesh.geometry.boundingBox;
-    const padHilled = pb ? pb.max.y - pb.min.y > 1.5 : false; // 2 voxel layers vs 1
-    holder.updateMatrixWorld(true);
-    const worldBox = new THREE.Box3().setFromObject(padChild);
-    const rx = Math.max(0.02, (worldBox.max.x - worldBox.min.x) / 2);
-    const rz = Math.max(0.02, (worldBox.max.z - worldBox.min.z) / 2);
-    (holder.userData as { pad?: { rx: number; rz: number; hilled: boolean } }).pad = { rx, rz, hilled: padHilled };
-    asset.remove(padChild);
-  }
-
-  return holder;
-}
-
-/**
- * Merge all vertex-colored meshes under `root` (world transforms baked) into
- * one BufferGeometry — the same technique ground.ts uses for terrain tiles.
- * Non-vertex-colored parts (animated/translucent extras) are skipped, exactly
- * like ground.ts skips the pond shimmer plate.
- */
-function mergeTemplateGeometry(root: THREE.Object3D): THREE.BufferGeometry | null {
-  root.updateMatrixWorld(true);
-
-  const parts: THREE.BufferGeometry[] = [];
-  root.traverse((obj) => {
-    const mesh = obj as THREE.Mesh;
-    if (!(mesh as unknown as { isMesh?: boolean }).isMesh) return;
-    const geo = mesh.geometry;
-    if (!geo.getAttribute('color')) return; // animated / non-voxel part
-    const clone = geo.clone();
-    clone.applyMatrix4(mesh.matrixWorld);
-    parts.push(clone);
-  });
-
-  if (parts.length === 0) return null;
-
-  const merged = parts.length === 1 ? parts[0] : mergeGeometries(parts, false);
-  if (!merged) return null;
-  for (let i = 1; i < parts.length; i++) parts[i]?.dispose();
-
-  return merged;
-}
-
-/**
- * Module-cached template for a (crop, stage, templateHeight): merged geometry
- * + vertex-colored material, built once and reused across every rebuild for
- * the session (never disposed with batches — see header memory-bound note).
+ * Module-cached template for a (crop, stage, templateHeight): sculpted hero
+ * botanical geometry + fast silhouette LOD + PBR foliage material, built once
+ * and reused across every rebuild for the session (never disposed with batches
+ * — see header memory-bound note).
  */
 function getVoxelTemplate(
   crop: Crop,
@@ -482,17 +667,22 @@ function getVoxelTemplate(
   const cached = voxelTemplateCache.get(key);
   if (cached) return cached;
 
-  const voxelRoot = buildNormalizedVoxelRoot(crop, stage, templateHeight, state);
-  if (!voxelRoot) return null;
-  const geometry = mergeTemplateGeometry(voxelRoot);
-  if (!geometry) return null; // asset existed but had no mergeable static geometry
-
-  const material = new THREE.MeshLambertMaterial({ vertexColors: true });
-  const padMeta = (voxelRoot.userData as { pad?: { rx: number; rz: number; hilled: boolean } }).pad;
+  const built = buildPhotorealCrop(
+    crop.name,
+    crop.category,
+    crop.colorHex,
+    stage,
+    templateHeight,
+    state,
+  );
+  const material = createFoliageMaterial(swayAmountFor(crop) * 1.6, templateHeight);
   const tpl: VoxelTemplate = {
-    geometry,
+    geometry: built.geometry,
+    lodGeometry: built.lodGeometry,
     material,
-    ...(padMeta ? { padRx: padMeta.rx, padRz: padMeta.rz, padHilled: padMeta.hilled } : {}),
+    padRx: built.padRx,
+    padRz: built.padRz,
+    padHilled: built.padHilled,
   };
   voxelTemplateCache.set(key, tpl);
   return tpl;
@@ -508,7 +698,7 @@ function applyStressTint(batch: PlantBatch, stress: number): void {
   const b = 1 - stress * 0.55;
   for (const stageMesh of batch.stages.values()) {
     if (stageMesh.ownsGeometry) continue;
-    const mat = stageMesh.mesh.material as THREE.MeshLambertMaterial;
+    const mat = stageMesh.mesh.material as THREE.MeshStandardMaterial;
     mat.color.setRGB(r, g, b);
   }
 }
@@ -545,6 +735,7 @@ function batchTintStress(
 
 const scratchObj = new THREE.Object3D();
 const scratchMatrix = new THREE.Matrix4();
+const ZERO_MATRIX = new THREE.Matrix4().makeScale(0, 0, 0);
 
 /**
  * Compose one cell's instance matrix. Growth interpolation: the template is
@@ -555,7 +746,11 @@ const scratchMatrix = new THREE.Matrix4();
  * the pre-interpolation look when p sits on the stage center (scale 1).
  */
 function writeCellMatrix(stageMesh: StageMesh, cell: CellSlot): void {
-  const growthScale = (0.15 + 0.85 * cell.visualProgress) / templateScaleT(cell.stage);
+  // Alive cells floor their displayed growth fraction so Day-0 sprouts are
+  // visible; authored state poses keep their exact stage-center scale.
+  const rawFrac = 0.15 + 0.85 * cell.visualProgress;
+  const shownFrac = cell.state === undefined ? Math.max(rawFrac, MIN_SPROUT_FRACTION) : rawFrac;
+  const growthScale = shownFrac / templateScaleT(cell.stage);
   // Wilt channel (SPEC-GROWTH-VISUAL §2.2 Tier 1): base-anchored lean + canopy
   // squash folded into the same matrix write. wilt01 = 0 ⇒ bit-identical to
   // the pre-channel matrix (rotation.set(0, rotY, 0), no Y squash).
@@ -565,7 +760,13 @@ function writeCellMatrix(stageMesh: StageMesh, cell: CellSlot): void {
   scratchObj.rotation.set(wilt * 0.1, cell.rotY, wilt * 0.3);
   scratchObj.scale.set(growthBase, growthBase * (1 - wilt * 0.18), growthBase);
   scratchObj.updateMatrix();
-  stageMesh.mesh.setMatrixAt(cell.slot, scratchObj.matrix);
+  if (cell.nearSlot !== undefined && cell.nearSlot >= 0 && stageMesh.nearMesh) {
+    stageMesh.nearMesh.setMatrixAt(cell.nearSlot, scratchObj.matrix);
+    stageMesh.nearMesh.instanceMatrix.needsUpdate = true;
+    stageMesh.mesh.setMatrixAt(cell.slot, ZERO_MATRIX);
+  } else {
+    stageMesh.mesh.setMatrixAt(cell.slot, scratchObj.matrix);
+  }
 }
 
 const scratchColor = new THREE.Color();
@@ -590,6 +791,10 @@ function writeCellColor(stageMesh: StageMesh, cell: CellSlot): void {
   scratchColor.setRGB(cell.tintR, cell.tintG, cell.tintB);
   stageMesh.mesh.setColorAt(cell.slot, scratchColor);
   if (stageMesh.mesh.instanceColor) stageMesh.mesh.instanceColor.needsUpdate = true;
+  if (cell.nearSlot !== undefined && cell.nearSlot >= 0 && stageMesh.nearMesh) {
+    stageMesh.nearMesh.setColorAt(cell.nearSlot, scratchColor);
+    if (stageMesh.nearMesh.instanceColor) stageMesh.nearMesh.instanceColor.needsUpdate = true;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -662,8 +867,15 @@ function ensureStageMesh(
     let geometry: THREE.BufferGeometry;
     let material: THREE.Material;
     let ownsGeometry = false;
+    const highDensity = needed > HIGH_DENSITY_LOD_THRESHOLD;
+    let heroGeometry: THREE.BufferGeometry | undefined;
     if (tpl) {
-      geometry = tpl.geometry;
+      if (highDensity) {
+        geometry = tpl.lodGeometry;
+        if (tpl.lodGeometry !== tpl.geometry) heroGeometry = tpl.geometry;
+      } else {
+        geometry = tpl.geometry;
+      }
       material = tpl.material;
     } else {
       // Rare: the asset exists but produced no mergeable static geometry for
@@ -675,24 +887,45 @@ function ensureStageMesh(
     }
     const mesh = new THREE.InstancedMesh(geometry, material, capacity);
     mesh.name = `plants-inst:${crop.name}:s${stage}`;
-    mesh.castShadow = false;
-    mesh.receiveShadow = false;
+    mesh.castShadow = !highDensity;
+    mesh.receiveShadow = true;
     mesh.count = 0;
     mesh.frustumCulled = false; // instances span the whole plan
     batch.group.add(mesh);
-    sm = { mesh, capacity, count: 0, slotKeys: new Array<string | undefined>(capacity), ...(ownsGeometry ? { ownsGeometry } : {}) };
+    sm = {
+      mesh,
+      capacity,
+      count: 0,
+      slotKeys: new Array<string | undefined>(capacity),
+      ...(ownsGeometry ? { ownsGeometry } : {}),
+      ...(heroGeometry ? { heroGeometry, lodDirty: true } : {}),
+    };
     batch.stages.set(stageKey(stage, state), sm);
     return sm;
   }
 
   if (sm.capacity < needed) {
     // Grow: new InstancedMesh sharing the SAME cached geometry/material, copy
-    // live instances, free only the old instance buffers.
+    // live instances, free only the old instance buffers. Upgrade to chunky LOD
+    // automatically if a batch grows past HIGH_DENSITY_LOD_THRESHOLD.
     const newCap = Math.max(needed, Math.ceil(sm.capacity * 1.5));
-    const mesh = new THREE.InstancedMesh(sm.mesh.geometry, sm.mesh.material, newCap);
+    const highDensity = newCap > HIGH_DENSITY_LOD_THRESHOLD;
+    let nextGeo = sm.mesh.geometry;
+    if (highDensity && !sm.ownsGeometry) {
+      const templateHeight = state ? batch.fullHeight : batch.fullHeight * templateScaleT(stage);
+      const tpl = getVoxelTemplate(crop, stage, templateHeight, state);
+      if (tpl) {
+        nextGeo = tpl.lodGeometry;
+        if (tpl.lodGeometry !== tpl.geometry) {
+          sm.heroGeometry = tpl.geometry;
+          sm.lodDirty = true;
+        }
+      }
+    }
+    const mesh = new THREE.InstancedMesh(nextGeo, sm.mesh.material, newCap);
     mesh.name = sm.mesh.name;
-    mesh.castShadow = false;
-    mesh.receiveShadow = false;
+    mesh.castShadow = !highDensity;
+    mesh.receiveShadow = true;
     mesh.count = sm.count;
     mesh.frustumCulled = false;
     (mesh.instanceMatrix.array as Float32Array).set(
@@ -725,6 +958,15 @@ function ensureStageMesh(
 function removeInstance(batch: PlantBatch, cell: CellSlot): void {
   const sm = batch.stages.get(stageKey(cell.stage, cell.state));
   if (!sm) return;
+  if (cell.nearSlot !== undefined && cell.nearSlot >= 0 && sm.nearMesh) {
+    sm.nearMesh.setMatrixAt(cell.nearSlot, ZERO_MATRIX);
+    sm.nearMesh.instanceMatrix.needsUpdate = true;
+    if (sm.nearKeys && cell.nearSlot < sm.nearKeys.length) {
+      sm.nearKeys[cell.nearSlot] = '';
+    }
+    cell.nearSlot = -1;
+    sm.lodDirty = true;
+  }
   const last = sm.count - 1;
   if (cell.slot < 0 || cell.slot > last) return;
   if (cell.slot !== last) {
@@ -809,15 +1051,16 @@ function reconcileFallbackBatch(
     const stageTpl = ensureFallbackStage(batch, crop, stage, batch.fullHeight);
     const [cellX, cellY] = parseKey(key);
     const jitter = jitterForCell(cellX, cellY, plan.cellM);
-    const liftSlugs = SHELF_LIFTS[plan.ground[key] ?? ''];
-    const lift = liftSlugs ? liftSlugs[shelfForCell(cellX, cellY)]! : 0;
     const inst = stageTpl.root.clone(true);
     inst.name = `plant:${crop.name}:${key}`;
     inst.rotation.y = jitter.rotY;
-    inst.scale.setScalar(jitter.scaleY);
+    // Same Day-0 floor as writeCellMatrix: low early stages must stay visible.
+    inst.scale.setScalar(
+      jitter.scaleY * Math.max(1, MIN_SPROUT_FRACTION / templateScaleT(stage)),
+    );
     inst.position.set(
       cellX * plan.cellM + plan.cellM / 2 + offsetX + jitter.offsetX,
-      0.01 + (opts?.elevationM ?? 0) + lift,
+      resolveCellWorldY(plan, key, cellX, cellY, opts),
       cellY * plan.cellM + plan.cellM / 2 + offsetZ + jitter.offsetZ,
     );
     batch.group.add(inst);
@@ -886,15 +1129,13 @@ function reconcileVoxelBatch(
     // baked state palette carry the read.
     const shownProgress = state ? stage / 5 : progress;
     const jitter = jitterForCell(cellX, cellY, plan.cellM);
-    const liftSlugs = SHELF_LIFTS[plan.ground[key] ?? ''];
-    const lift = liftSlugs ? liftSlugs[shelfForCell(cellX, cellY)]! : 0;
     const tint = cellInstanceColor(key, state ? undefined : view);
     desired.set(key, {
       stage,
       state,
       progress: shownProgress,
       x: cellX * plan.cellM + plan.cellM / 2 + offsetX + jitter.offsetX,
-      y: 0.01 + (opts?.elevationM ?? 0) + lift,
+      y: resolveCellWorldY(plan, key, cellX, cellY, opts),
       z: cellY * plan.cellM + plan.cellM / 2 + offsetZ + jitter.offsetZ,
       rotY: jitter.rotY,
       baseScale: jitter.scaleY,
@@ -979,6 +1220,7 @@ function reconcileVoxelBatch(
   for (const sm of batch.stages.values()) {
     sm.mesh.count = sm.count;
     sm.mesh.instanceMatrix.needsUpdate = true;
+    if (sm.heroGeometry) sm.lodDirty = true;
   }
   batch.count = keys.length;
 }
@@ -1003,7 +1245,7 @@ interface PadState {
   hilled: PadMesh;
   /** cellKey → which mesh + slot. */
   index: Map<string, { kind: 'flat' | 'hilled'; slot: number }>;
-  material: THREE.MeshLambertMaterial;
+  material: THREE.MeshStandardMaterial;
 }
 
 let padState: PadState | null = null;
@@ -1012,7 +1254,12 @@ let padState: PadState | null = null;
  *  semantics — built once, shared by every pad-state rebuild). */
 let padGeoCache: { flat: THREE.BufferGeometry; hilled: THREE.BufferGeometry } | null = null;
 function padGeometries(): { flat: THREE.BufferGeometry; hilled: THREE.BufferGeometry } {
-  if (!padGeoCache) padGeoCache = { flat: unitPadGeometry(false), hilled: unitPadGeometry(true) };
+  if (!padGeoCache) {
+    padGeoCache = {
+      flat: buildOrganicSoilPadGeometry(false),
+      hilled: buildOrganicSoilPadGeometry(true),
+    };
+  }
   return padGeoCache;
 }
 
@@ -1031,7 +1278,7 @@ function newPadMesh(geo: THREE.BufferGeometry, material: THREE.Material, name: s
   const mesh = new THREE.InstancedMesh(geo, material, 64);
   mesh.name = name;
   mesh.castShadow = false;
-  mesh.receiveShadow = false;
+  mesh.receiveShadow = true;
   mesh.count = 0;
   mesh.frustumCulled = false; // instances span the whole plan
   return { mesh, capacity: 64, count: 0, keys: new Array<string | undefined>(64) };
@@ -1039,7 +1286,12 @@ function newPadMesh(geo: THREE.BufferGeometry, material: THREE.Material, name: s
 
 function ensurePadState(scene: THREE.Scene): PadState {
   if (padState) return padState;
-  const material = new THREE.MeshLambertMaterial({ vertexColors: true });
+  const material = new THREE.MeshStandardMaterial({
+    vertexColors: true,
+    roughness: 0.94,
+    metalness: 0.0,
+    envMapIntensity: 0.22,
+  });
   const geo = padGeometries();
   padState = {
     flat: newPadMesh(geo.flat, material, 'soil-pads:flat'),
@@ -1057,7 +1309,7 @@ function growPadMesh(pm: PadMesh): void {
   const mesh = new THREE.InstancedMesh(pm.mesh.geometry, pm.mesh.material, newCap);
   mesh.name = pm.mesh.name;
   mesh.castShadow = false;
-  mesh.receiveShadow = false;
+  mesh.receiveShadow = true;
   mesh.count = pm.count;
   mesh.frustumCulled = false;
   (mesh.instanceMatrix.array as Float32Array).set(
@@ -1244,7 +1496,8 @@ export function buildPlants(
   for (const [cropId, keys] of cellsByCropId) {
     const crop = cropById.get(cropId);
     if (!crop) continue;
-    const fullHeight = getPlantHeight(crop) * (opts?.plantScale ?? SURFACE_PLANT_SCALE[plan.surface ?? 'outdoor']);
+    const rawScale = opts?.plantScale ?? SURFACE_PLANT_SCALE[plan.surface ?? 'outdoor'];
+    const fullHeight = resolvePhotorealBatchHeight(crop, rawScale);
     const batch = createBatch(cropId, crop, plan, fullHeight, scene);
     if (batch.fallback) {
       reconcileFallbackBatch(batch, crop, plan, keys, currentDate, scenario, growthCtx, opts);
@@ -1296,7 +1549,8 @@ export function updatePlants(
     const crop = cropById.get(cropId);
     if (!crop) continue;
 
-    const fullHeight = getPlantHeight(crop) * (opts?.plantScale ?? SURFACE_PLANT_SCALE[plan.surface ?? 'outdoor']);
+    const rawScale = opts?.plantScale ?? SURFACE_PLANT_SCALE[plan.surface ?? 'outdoor'];
+    const fullHeight = resolvePhotorealBatchHeight(crop, rawScale);
     let batch = reusable.get(cropId);
     reusable.delete(cropId);
 
@@ -1363,20 +1617,170 @@ export function advancePlantGrowth(batches: PlantBatch[], dt: number, easeRate =
   }
 }
 
+export interface FoliageEnvParams {
+  sunDirection?: THREE.Vector3;
+  sunColor?: THREE.Color;
+  sunIntensity?: number;
+  indoor?: boolean;
+}
+
 /**
- * Apply gentle batch-level wind motion. Per-cell 'sway' child groups no longer
- * exist under instancing (dropped for beta), so this tilts each batch group
- * slightly — enough that gusts still read across a field.
+ * Drive per-instance GPU foliage wind waves and backlit leaf translucency
+ * across every voxel plant batch (zero CPU per-cell cost). Procedural fallback
+ * batches retain gentle whole-group tilt.
  */
-export function swayPlants(batches: PlantBatch[], _crops: Map<number, Crop>, time: number, windStrength: number): void {
+export function swayPlants(
+  batches: PlantBatch[],
+  _crops: Map<number, Crop>,
+  time: number,
+  windStrength: number,
+  env?: FoliageEnvParams,
+): void {
+  const indoor = env?.indoor === true;
+  FOLIAGE_UNIFORMS.uFoliageTime.value = time;
+  FOLIAGE_UNIFORMS.uFoliageWind.value = indoor ? 0 : Math.min(2.2, Math.max(0.15, windStrength));
+  if (env?.sunDirection) FOLIAGE_UNIFORMS.uSunDir.value.copy(env.sunDirection);
+  if (env?.sunColor) FOLIAGE_UNIFORMS.uSunColor.value.copy(env.sunColor);
+  if (env?.sunIntensity !== undefined) {
+    FOLIAGE_UNIFORMS.uSunTranslucency.value = Math.min(1, Math.max(0, env.sunIntensity * 0.72));
+  }
+
   for (let b = 0; b < batches.length; b++) {
     const batch = batches[b]!;
-    const amp = batch.swayAmount * windStrength;
-    if (amp <= 0) continue;
-
+    if (!batch.fallback) continue;
+    const amp = batch.swayAmount * (indoor ? 0 : windStrength);
+    if (amp <= 0) {
+      batch.group.rotation.set(0, 0, 0);
+      continue;
+    }
     const phase = time * 1.5 + batch.cropId;
     batch.group.rotation.z = Math.sin(phase) * amp;
     batch.group.rotation.x = Math.cos(time * 1.3 + batch.cropId * 0.7) * amp * 0.6;
+  }
+}
+
+// Reusable scratch collections for zero-allocation camera-distance LOD updates.
+const lodCandidates: Array<{ key: string; cell: CellSlot; distSq: number }> = [];
+const lodChosen = new Set<string>();
+
+/**
+ * Camera-distance Hero ↔ Chunky Voxel LOD ring for high-density plant batches.
+ * Promotes up to NEAR_HERO_BUDGET closest instances within NEAR_HERO_RADIUS_M
+ * into full handcrafted hero geometry + cast shadows, while keeping distant
+ * instances on ultra-fast chunky voxel LOD. At overview distance (>11 m) the
+ * near ring holds 0 instances (0 extra draw calls / 0 extra triangles).
+ */
+export function updatePlantLOD(
+  batches: PlantBatch[],
+  cameraPos: THREE.Vector3,
+  force = false,
+): void {
+  const cx = cameraPos.x;
+  const cy = cameraPos.y;
+  const cz = cameraPos.z;
+
+  for (let b = 0; b < batches.length; b++) {
+    const batch = batches[b]!;
+    if (batch.fallback || batch.cells.size === 0) continue;
+
+    for (const [smKey, sm] of batch.stages) {
+      if (!sm.heroGeometry) continue;
+      if (!force && !sm.lodDirty && sm.lodLastCamX !== undefined) {
+        const mdx = cx - sm.lodLastCamX;
+        const mdy = cy - sm.lodLastCamY!;
+        const mdz = cz - sm.lodLastCamZ!;
+        if (mdx * mdx + mdy * mdy + mdz * mdz < LOD_MOVE_THRESHOLD_SQ) continue;
+      }
+      sm.lodDirty = false;
+      sm.lodLastCamX = cx;
+      sm.lodLastCamY = cy;
+      sm.lodLastCamZ = cz;
+
+      // Gather live cells inside the hero detail radius.
+      lodCandidates.length = 0;
+      for (let i = 0; i < sm.count; i++) {
+        const key = sm.slotKeys[i];
+        if (!key) continue;
+        const cell = batch.cells.get(key);
+        if (!cell) continue;
+        const dx = cell.x - cx;
+        const dy = cell.y - cy;
+        const dz = cell.z - cz;
+        const d2 = dx * dx + dy * dy + dz * dz;
+        if (d2 <= NEAR_HERO_RADIUS_SQ) {
+          lodCandidates.push({ key, cell, distSq: d2 });
+        }
+      }
+
+      // Overview fast path: nothing close enough for hero promotion.
+      if (lodCandidates.length === 0) {
+        if (sm.nearMesh && sm.nearKeys && sm.nearKeys.length > 0) {
+          for (let i = 0; i < sm.nearKeys.length; i++) {
+            const key = sm.nearKeys[i];
+            if (!key) continue;
+            const cell = batch.cells.get(key);
+            if (cell && stageKey(cell.stage, cell.state) === smKey && cell.nearSlot !== undefined && cell.nearSlot >= 0) {
+              cell.nearSlot = -1;
+              writeCellMatrix(sm, cell);
+            }
+          }
+          sm.nearKeys.length = 0;
+          sm.nearMesh.count = 0;
+          sm.nearMesh.visible = false;
+          sm.mesh.instanceMatrix.needsUpdate = true;
+        }
+        continue;
+      }
+
+      if (lodCandidates.length > NEAR_HERO_BUDGET) {
+        lodCandidates.sort((a, z) => a.distSq - z.distSq);
+        lodCandidates.length = NEAR_HERO_BUDGET;
+      }
+
+      // Lazily allocate the near hero InstancedMesh on first close-up visit.
+      if (!sm.nearMesh) {
+        const nearMesh = new THREE.InstancedMesh(sm.heroGeometry, sm.mesh.material, NEAR_HERO_BUDGET);
+        nearMesh.name = `${sm.mesh.name}:hero`;
+        nearMesh.castShadow = true;
+        nearMesh.receiveShadow = true;
+        nearMesh.count = 0;
+        nearMesh.frustumCulled = false;
+        batch.group.add(nearMesh);
+        sm.nearMesh = nearMesh;
+        sm.nearKeys = [];
+      }
+
+      lodChosen.clear();
+      for (let i = 0; i < lodCandidates.length; i++) lodChosen.add(lodCandidates[i]!.key);
+
+      // Demote previously promoted cells that moved out of the near ring.
+      const prevKeys = sm.nearKeys!;
+      for (let i = 0; i < prevKeys.length; i++) {
+        const key = prevKeys[i];
+        if (!key || lodChosen.has(key)) continue;
+        const cell = batch.cells.get(key);
+        if (cell && stageKey(cell.stage, cell.state) === smKey && cell.nearSlot !== undefined && cell.nearSlot >= 0) {
+          cell.nearSlot = -1;
+          writeCellMatrix(sm, cell);
+        }
+      }
+
+      // Pack active near-ring cells into nearMesh[0..nearCount-1].
+      prevKeys.length = 0;
+      for (let i = 0; i < lodCandidates.length; i++) {
+        const { key, cell } = lodCandidates[i]!;
+        cell.nearSlot = i;
+        prevKeys.push(key);
+        writeCellMatrix(sm, cell);
+        writeCellColor(sm, cell);
+      }
+
+      sm.nearMesh.count = lodCandidates.length;
+      sm.nearMesh.visible = true;
+      sm.nearMesh.instanceMatrix.needsUpdate = true;
+      if (sm.nearMesh.instanceColor) sm.nearMesh.instanceColor.needsUpdate = true;
+      sm.mesh.instanceMatrix.needsUpdate = true;
+    }
   }
 }
 
@@ -1390,6 +1794,7 @@ function disposeBatch(batch: PlantBatch): void {
     // material live in voxelTemplateCache and persist. Batch-owned procedural
     // geometry (ownsGeometry) is freed here too.
     sm.mesh.dispose();
+    if (sm.nearMesh) sm.nearMesh.dispose();
     if (sm.ownsGeometry) {
       sm.mesh.geometry.dispose();
       (sm.mesh.material as THREE.Material).dispose();

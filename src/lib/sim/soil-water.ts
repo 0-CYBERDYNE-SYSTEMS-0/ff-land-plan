@@ -13,10 +13,54 @@
 // The bucket itself is reconstructed from moistureFrac × capacity each step,
 // so CellState stores one number, not two.
 
+import type { SoilType } from '@/types';
 import type { DailyEnvironment } from './types';
 
 export const DEFAULT_AWC_MM_PER_CM = 1.5;
 export const DEFAULT_ROOT_DEPTH_CM = 30;
+
+/** Agronomic soil-type defaults used when location-level SSURGO metrics are
+ * unavailable (e.g. non-US farms or user-chosen soil types). */
+export const SOIL_TYPE_DEFAULTS: Record<SoilType, { awcMmPerCm: number; organicMatterPct: number }> = {
+  sandy: { awcMmPerCm: 0.9, organicMatterPct: 2.0 },
+  clay: { awcMmPerCm: 1.8, organicMatterPct: 3.5 },
+  silt: { awcMmPerCm: 1.9, organicMatterPct: 3.5 },
+  peat: { awcMmPerCm: 2.4, organicMatterPct: 12.0 },
+  chalky: { awcMmPerCm: 1.1, organicMatterPct: 2.5 },
+  loam: { awcMmPerCm: 1.5, organicMatterPct: 4.0 },
+};
+
+export interface SoilOverride {
+  awcMmPerCm?: number;
+  organicMatterPct?: number;
+  ph?: number;
+}
+
+/** Fill null SSURGO AWC / organic-matter values from user override first,
+ * then farm soilType defaults. Preserves real measured soil numbers when present. */
+export function resolveSoilDefaults(
+  soil: { awcMmPerCm: number | null; organicMatterPct: number | null } | null | undefined,
+  soilType: SoilType | null | undefined,
+  override?: SoilOverride | null,
+): { awcMmPerCm: number | null; organicMatterPct: number | null } | null {
+  const typeDefault = soilType ? SOIL_TYPE_DEFAULTS[soilType] : undefined;
+  const awc =
+    (typeof override?.awcMmPerCm === 'number' && Number.isFinite(override.awcMmPerCm) && override.awcMmPerCm > 0
+      ? override.awcMmPerCm
+      : null)
+    ?? soil?.awcMmPerCm
+    ?? typeDefault?.awcMmPerCm
+    ?? null;
+  const om =
+    (typeof override?.organicMatterPct === 'number' && Number.isFinite(override.organicMatterPct) && override.organicMatterPct >= 0
+      ? override.organicMatterPct
+      : null)
+    ?? soil?.organicMatterPct
+    ?? typeDefault?.organicMatterPct
+    ?? null;
+  if (awc === null && om === null && !soil) return null;
+  return { awcMmPerCm: awc, organicMatterPct: om };
+}
 
 export interface SoilWaterParams {
   awcMmPerCm: number;

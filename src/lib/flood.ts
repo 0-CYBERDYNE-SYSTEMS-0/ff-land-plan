@@ -57,8 +57,9 @@ export function fetchFloodRisk(lat: number, lng: number): Promise<FloodRisk | nu
       );
       // No usable history or no discharge at all (ocean/coastal cell) ⇒ null.
       if (!Number.isFinite(fMax) || history.length < 5) return null;
-      const p95 = percentile(history, 95);
-      const p75 = percentile(history, 75);
+      const sortedHistory = [...history].sort((a, b) => a - b);
+      const p95 = percentile(sortedHistory, 95);
+      const p75 = percentile(sortedHistory, 75);
       const riskLevel: FloodRiskLevel = fMax >= p95 ? 'high' : fMax >= p75 ? 'elevated' : 'low';
       return { dischargeM3s: fMax, riskLevel, fetchedAt: new Date().toISOString() };
     } catch {

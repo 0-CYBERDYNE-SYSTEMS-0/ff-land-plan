@@ -71,9 +71,10 @@ function run(id: string, label = id): RunRecord {
 let storage: MemoryStorage;
 let storageEvents: CustomEvent[];
 
-function setFlags(timeline: boolean, campaign: boolean): void {
+function setFlags(timeline: boolean, campaign: boolean, twin = false): void {
   vi.stubEnv('VITE_FF_TIMELINE', String(timeline));
   vi.stubEnv('VITE_FF_CAMPAIGN', String(campaign));
+  vi.stubEnv('VITE_FF_TWIN', String(twin));
 }
 
 function setStorage(): void {

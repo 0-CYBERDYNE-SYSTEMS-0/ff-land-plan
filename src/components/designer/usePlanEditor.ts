@@ -39,9 +39,36 @@ import {
   type PlanStats,
 } from '@/lib/plan';
 import { growingTargetKey, planForTarget, planWithTarget } from '@/lib/growingTargets';
-import { drawPlan, renderPlanToPng, type RenderOptions, type SimOverlayChannels } from '@/lib/renderPlan';
+import { auditEnvironmentGeometry } from '@/lib/environmentPhysics';
+import { emptyBrainstorm, hasBrainstormContent, type GhostArchitectProposal } from '@/lib/brainstorm';
+import {
+  buildPortalAnchor,
+  buildPortalEnvironmentInput,
+  extractStructurePortals,
+  findLinkedPortalEnvironment,
+  portalDimensionsForEnvironment,
+  resolveEnvironmentAncestry,
+  type StructurePortalCandidate,
+} from '@/lib/structurePortals';
+import {
+  deleteGroundRegionInPlan,
+  extractMovableStructures,
+  moveGroundRegionInPlan,
+  moveOrResizeEquipmentInstance,
+  resizeGroundRegionInPlan,
+  rotateGroundRegionInPlan,
+  type GridBounds,
+} from '@/lib/spatialMutations';
+import { drawPlanInteractive, drawPlanStatic, renderPlanToPng, type RenderOptions, type SimOverlayChannels, type UnderlayRenderOptions } from '@/lib/renderPlan';
+import {
+  deleteUnderlayBlob,
+  loadUnderlayBlob,
+  saveUnderlayBlob,
+  updateUnderlayMeta as persistUnderlayMeta,
+  type UnderlayMeta,
+} from '@/lib/underlayStore';
 import { parsePlanJson, serializePlanJson } from '@/lib/planTransfer';
-import { isInputCaptured } from '@/lib/inputArbiter';
+import { isInputCaptured, isStudioNavActive } from '@/lib/inputArbiter';
 import { useFarm } from '@/hooks/useFarms';
 import { useTheme } from '@/hooks/useTheme';
 import type {
@@ -359,6 +386,12 @@ function sameCell(a: string | null, b: string | null) {
 }
 
 // P1-3: integer Bresenham walk, inclusive of both endpoints.
+let nextBrainstormSeq = 1;
+
+function nextBrainstormId(prefix: 'pin' | 'stroke' | 'var', suffix: string): string {
+  return `${prefix}:${Date.now().toString(36)}:${(nextBrainstormSeq++).toString(36)}:${suffix}`;
+}
+
 export function bresenhamCells(x0: number, y0: number, x1: number, y1: number): Array<[number, number]> {
   const cells: Array<[number, number]> = [];
   let cx = x0;
@@ -552,6 +585,15 @@ export function usePlanEditor(farmId: number) {
   const [showSimStress, setShowSimStress] = useState(false);
   const [showSimReady, setShowSimReady] = useState(false);
   const [simChannels, setSimChannels] = useState<SimOverlayChannels | undefined>(undefined);
+  // 2D photo / aerial sketch tracing underlay (stored locally in IndexedDB per farm).
+  const [underlayMeta, setUnderlayMetaState] = useState<UnderlayMeta | null>(null);
+  const [underlayImage, setUnderlayImage] = useState<HTMLImageElement | null>(null);
+  const [underlayVisible, setUnderlayVisible] = useState(true);
+  const [calibratingUnderlay, setCalibratingUnderlay] = useState<{
+    p1?: { xM: number; yM: number };
+    p2?: { xM: number; yM: number };
+  } | null>(null);
+  const underlayObjectUrlRef = useRef<string | null>(null);
 
   scopeRef.current = scope;
   siteRef.current = sitePlan;
@@ -714,10 +756,15 @@ export function usePlanEditor(farmId: number) {
     const nearbyCrops = [...nearby.values()];
     const companions = nearbyCrops.filter((nearbyCrop) => nearbyCrop.slug && crop?.companions?.includes(nearbyCrop.slug));
     const antagonists = nearbyCrops.filter((nearbyCrop) => nearbyCrop.slug && crop?.antagonists?.includes(nearbyCrop.slug));
+    const sameCropCells = crop
+      ? Object.values(plan.planting).filter((id) => id === crop.id).length
+      : 0;
     return {
       x,
       y,
       crop,
+      plantedAt: plan.plantedAt?.[selectedKey] ?? null,
+      sameCropCells,
       asset,
       instance,
       instanceAsset: instance ? assetBySlug(instance.slug) ?? null : null,
@@ -814,6 +861,23 @@ export function usePlanEditor(farmId: number) {
     setPairings(findPairings(plan, crops));
   }, [crops]);
 
+  const underlayOption = useMemo<UnderlayRenderOptions | null>(() => {
+    if (!underlayVisible || !underlayImage || !underlayMeta) return null;
+    return {
+      image: underlayImage,
+      opacity: underlayMeta.opacity,
+      widthM: underlayMeta.naturalWidth * underlayMeta.scaleMetersPerPx,
+      heightM: underlayMeta.naturalHeight * underlayMeta.scaleMetersPerPx,
+      offsetXM: underlayMeta.offsetXM,
+      offsetYM: underlayMeta.offsetYM,
+      rotationDeg: underlayMeta.rotationDeg,
+    };
+  }, [underlayImage, underlayMeta, underlayVisible]);
+
+  const underlayCacheKey = underlayOption && underlayMeta
+    ? `${underlayMeta.filename}|${underlayMeta.opacity}|${underlayMeta.scaleMetersPerPx}|${underlayMeta.offsetXM}|${underlayMeta.offsetYM}|${underlayMeta.rotationDeg}|${underlayMeta.naturalWidth}x${underlayMeta.naturalHeight}`
+    : '';
+
   const overlayOpts = useMemo(
     () => ({
       ghost,
@@ -824,9 +888,30 @@ export function usePlanEditor(farmId: number) {
       simMoisture: showSimMoisture ? simChannels?.moisture ?? null : null,
       simStress: showSimStress ? simChannels?.stress ?? null : null,
       simReady: showSimReady ? simChannels?.ready ?? null : null,
+      underlay: underlayOption,
     }),
-    [companionHalos, ghost, showGround, showPlants, spacingViolations, showSimMoisture, showSimStress, showSimReady, simChannels],
+    [companionHalos, ghost, showGround, showPlants, spacingViolations, showSimMoisture, showSimStress, showSimReady, simChannels, underlayOption],
   );
+
+  const staticLayerRef = useRef<{
+    canvas: HTMLCanvasElement;
+    planRef: PlanState | null;
+    planVersion: number;
+    viewportKey: string;
+    theme: 'light' | 'dark';
+    surface: PlanSurface;
+    archetype: string;
+    cropById: Map<number, Crop>;
+    conflictCells: Set<string>;
+    spacingViolations: Set<string> | null;
+    companionHalos: { good?: Set<string>; bad?: Set<string> } | null;
+    showGround: boolean;
+    showPlants: boolean;
+    simMoisture: Map<string, number> | null;
+    simStress: Map<string, number> | null;
+    simReady: Set<string> | null;
+    underlayCacheKey: string;
+  } | null>(null);
 
   const redraw = useCallback(() => {
     const canvas = canvasRef.current;
@@ -835,8 +920,8 @@ export function usePlanEditor(farmId: number) {
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
     const viewport = viewportRef.current;
-    // Ghost/overlays thread through the INTERACTIVE redraw only; PNG export
-    // builds its own options inside renderPlanToPng and never sees them.
+    const surface = environment?.archetype ? LEGACY_SURFACE_FOR_ARCHETYPE[environment.archetype] : plan.surface ?? 'outdoor';
+    const archetypeKey = environment?.archetype ?? '';
     const opts: RenderOptions = {
       ...viewport,
       cropById,
@@ -844,12 +929,79 @@ export function usePlanEditor(farmId: number) {
       hoverKey,
       rectPreview,
       theme,
-      surface: environment?.archetype ? LEGACY_SURFACE_FOR_ARCHETYPE[environment.archetype] : plan.surface ?? 'outdoor',
+      surface,
       ...(environment ? { background: archetypes[environment.archetype].bg } : {}),
       ...overlayOpts,
     };
-    drawPlan(ctx, plan, opts);
-  }, [conflictCells, cropById, environment, hoverKey, overlayOpts, rectPreview, theme]);
+
+    const viewportKey = `${viewport.cellPx}|${viewport.offsetX}|${viewport.offsetY}|${viewport.viewW}|${viewport.viewH}|${canvas.width}|${canvas.height}`;
+    let cache = staticLayerRef.current;
+    const cacheValid = cache !== null
+      && cache.planRef === plan
+      && cache.planVersion === planVersion
+      && cache.viewportKey === viewportKey
+      && cache.theme === theme
+      && cache.surface === surface
+      && cache.archetype === archetypeKey
+      && cache.cropById === cropById
+      && cache.conflictCells === conflictCells
+      && cache.spacingViolations === (overlayOpts.spacingViolations ?? null)
+      && cache.companionHalos === (overlayOpts.companionHalos ?? null)
+      && cache.showGround === (overlayOpts.layers?.ground !== false)
+      && cache.showPlants === (overlayOpts.layers?.plants !== false)
+      && cache.simMoisture === (overlayOpts.simMoisture ?? null)
+      && cache.simStress === (overlayOpts.simStress ?? null)
+      && cache.simReady === (overlayOpts.simReady ?? null)
+      && cache.underlayCacheKey === underlayCacheKey;
+
+    if (!cacheValid) {
+      const offscreen = cache?.canvas ?? document.createElement('canvas');
+      if (offscreen.width !== canvas.width || offscreen.height !== canvas.height) {
+        offscreen.width = canvas.width;
+        offscreen.height = canvas.height;
+      }
+      const octx = offscreen.getContext('2d');
+      if (octx) {
+        const dpr = viewport.viewW > 0 ? canvas.width / viewport.viewW : 1;
+        octx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        drawPlanStatic(octx, plan, opts);
+        cache = {
+          canvas: offscreen,
+          planRef: plan,
+          planVersion,
+          viewportKey,
+          theme,
+          surface,
+          archetype: archetypeKey,
+          cropById,
+          conflictCells,
+          spacingViolations: overlayOpts.spacingViolations ?? null,
+          companionHalos: overlayOpts.companionHalos ?? null,
+          showGround: overlayOpts.layers?.ground !== false,
+          showPlants: overlayOpts.layers?.plants !== false,
+          simMoisture: overlayOpts.simMoisture ?? null,
+          simStress: overlayOpts.simStress ?? null,
+          simReady: overlayOpts.simReady ?? null,
+          underlayCacheKey,
+        };
+        staticLayerRef.current = cache;
+      }
+    }
+
+    if (cache) {
+      // Blit cached static plan at native backing resolution (0.1ms GPU copy),
+      // then draw only transient hover/rect/ghost overlays in CSS pixel space.
+      ctx.save();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(cache.canvas, 0, 0);
+      ctx.restore();
+      drawPlanInteractive(ctx, plan, opts);
+    } else {
+      drawPlanStatic(ctx, plan, opts);
+      drawPlanInteractive(ctx, plan, opts);
+    }
+  }, [conflictCells, cropById, environment, hoverKey, overlayOpts, planVersion, rectPreview, theme, underlayCacheKey]);
 
   const fitToView = useCallback(() => {
     const plan = planRef.current;
@@ -1125,6 +1277,7 @@ export function usePlanEditor(farmId: number) {
       }
       const materialized = environmentForTemplate(activeEnvironment, tpl, crops);
       await commitEnvironment(materialized.environment, recordHistory, cloneEnvironment(activeEnvironment), activeTargetRef.current);
+      fitToView();
       toast.success(materialized.skippedCrops > 0
         ? `Applied “${tpl.name}” · ${materialized.skippedCrops} unknown crop${materialized.skippedCrops === 1 ? '' : 's'} skipped`
         : `Applied “${tpl.name}”`);
@@ -1134,8 +1287,11 @@ export function usePlanEditor(farmId: number) {
       toast.error('This starter needs a growing-world record to save its equipment and growing levels.');
       return false;
     }
-    const widthM = tpl.widthM ?? plan.widthM;
-    const heightM = tpl.heightM ?? plan.heightM;
+    const planIsEmpty = Object.keys(plan.planting).length === 0 && Object.keys(plan.ground).length === 0;
+    // An empty canvas adopts the template's declared size so the starter opens
+    // at a comfortable scale; an existing canvas never shrinks below its own size.
+    const widthM = planIsEmpty && tpl.widthM ? tpl.widthM : Math.max(plan.widthM, tpl.widthM ?? 0);
+    const heightM = planIsEmpty && tpl.heightM ? tpl.heightM : Math.max(plan.heightM, tpl.heightM ?? 0);
     const cols = planCols({ ...plan, widthM });
     const rows = planRows({ ...plan, heightM });
     const inBounds = (key: string) => {
@@ -1143,6 +1299,33 @@ export function usePlanEditor(farmId: number) {
       return x >= 0 && y >= 0 && x < cols && y < rows;
     };
     const { plan: templatedPlan, skippedCrops } = planForTemplate(plan, tpl, crops);
+    // Center the template bounding box so a starter lands front-and-centre
+    // instead of pinned to the top-left corner of a larger canvas.
+    const templateKeys = [...Object.keys(tpl.ground), ...Object.keys(tpl.planting)];
+    let minX = Number.POSITIVE_INFINITY;
+    let minY = Number.POSITIVE_INFINITY;
+    let maxX = Number.NEGATIVE_INFINITY;
+    let maxY = Number.NEGATIVE_INFINITY;
+    for (const key of templateKeys) {
+      const [x, y] = parseKey(key);
+      minX = Math.min(minX, x);
+      minY = Math.min(minY, y);
+      maxX = Math.max(maxX, x);
+      maxY = Math.max(maxY, y);
+    }
+    const spanCols = templateKeys.length > 0 ? maxX - minX + 1 : 0;
+    const spanRows = templateKeys.length > 0 ? maxY - minY + 1 : 0;
+    const dx = spanCols > 0 && spanCols < cols ? Math.floor((cols - spanCols) / 2) - minX : 0;
+    const dy = spanRows > 0 && spanRows < rows ? Math.floor((rows - spanRows) / 2) - minY : 0;
+    if (dx !== 0 || dy !== 0) {
+      const shift = (key: string) => {
+        const [x, y] = parseKey(key);
+        return cellKey(x + dx, y + dy);
+      };
+      templatedPlan.ground = Object.fromEntries(Object.entries(templatedPlan.ground).map(([key, slug]) => [shift(key), slug]));
+      templatedPlan.planting = Object.fromEntries(Object.entries(templatedPlan.planting).map(([key, id]) => [shift(key), id]));
+      templatedPlan.plantedAt = Object.fromEntries(Object.entries(templatedPlan.plantedAt ?? {}).map(([key, stamp]) => [shift(key), stamp]));
+    }
     for (const key of Object.keys(templatedPlan.ground)) if (!inBounds(key)) delete templatedPlan.ground[key];
     for (const key of Object.keys(templatedPlan.planting)) if (!inBounds(key)) {
       delete templatedPlan.planting[key];
@@ -1150,11 +1333,14 @@ export function usePlanEditor(farmId: number) {
     }
     const next = { ...templatedPlan, widthM, heightM, ...(!isEnvironmentScope && tpl.surface ? { surface: tpl.surface } : {}) };
     replacePlan(next, { save: true, recordHistory: clonePlan(plan) });
+    // Frame the applied starter immediately — the user should see the garden,
+    // not a small cluster off in a corner of the canvas.
+    fitToView();
     toast.success(skippedCrops > 0
       ? `Applied “${tpl.name}” · ${skippedCrops} unknown crop${skippedCrops === 1 ? '' : 's'} skipped`
       : `Applied “${tpl.name}”`);
     return true;
-  }, [commitEnvironment, crops, replacePlan]);
+  }, [commitEnvironment, crops, fitToView, replacePlan]);
 
   const getCellFromEvent = useCallback((event: Pick<ReactPointerEvent<HTMLCanvasElement>, 'clientX' | 'clientY'>) => {
     const canvas = canvasRef.current;
@@ -1495,6 +1681,7 @@ export function usePlanEditor(farmId: number) {
     setRectPreview(null);
     setLineDraft(null);
     setSelectedKey(null);
+    setCalibratingUnderlay(null);
     setIsPanning(false);
     dragRef.current = {
       kind: null,
@@ -1899,6 +2086,21 @@ export function usePlanEditor(farmId: number) {
       heightM,
       plan,
       layout,
+      ...(proposed.parentAnchor
+        ? { parentAnchor: { ...proposed.parentAnchor } }
+        : current.parentAnchor
+          ? { parentAnchor: { ...current.parentAnchor } }
+          : {}),
+      ...(proposed.parentEnvironmentId
+        ? { parentEnvironmentId: proposed.parentEnvironmentId }
+        : current.parentEnvironmentId
+          ? { parentEnvironmentId: current.parentEnvironmentId }
+          : {}),
+      ...(proposed.brainstorm
+        ? { brainstorm: structuredClone(proposed.brainstorm) }
+        : current.brainstorm
+          ? { brainstorm: structuredClone(current.brainstorm) }
+          : {}),
       ...(current.instances ? { instances: current.instances.filter((item) => {
         const mount = item.mount;
         return item.x + item.widthM <= widthM && item.y + item.depthM <= heightM &&
@@ -2135,6 +2337,22 @@ export function usePlanEditor(farmId: number) {
       setIsPanning(true);
       return;
     }
+    if (calibratingUnderlay !== null) {
+      const canvas = canvasRef.current;
+      if (canvas) {
+        const rect = canvas.getBoundingClientRect();
+        const px = (event.clientX - rect.left) * (canvas.width / rect.width);
+        const py = (event.clientY - rect.top) * (canvas.height / rect.height);
+        const viewport = viewportRef.current;
+        const xM = ((px - viewport.offsetX) / viewport.cellPx) * plan.cellM;
+        const yM = ((py - viewport.offsetY) / viewport.cellPx) * plan.cellM;
+        setCalibratingUnderlay((current) => {
+          if (!current || !current.p1 || current.p2) return { p1: { xM, yM } };
+          return { p1: current.p1, p2: { xM, yM } };
+        });
+      }
+      return;
+    }
     if (!cell) return;
     // P1-1: Alt-click eyedropper works from ANY tool.
     if (event.altKey) {
@@ -2178,7 +2396,7 @@ export function usePlanEditor(farmId: number) {
       lastPaintRef.current = { x: cell.x, y: cell.y };
       applyBrushAt(cell.x, cell.y);
     }
-  }, [activeAsset, activeCrop, applyBrushAt, applyFillAt, getCellFromEvent, pickAt, rectMode, tool, updateStats]);
+  }, [activeAsset, activeCrop, applyBrushAt, applyFillAt, calibratingUnderlay, getCellFromEvent, pickAt, rectMode, tool, updateStats]);
 
   const handlePointerMove = useCallback((event: ReactPointerEvent<HTMLCanvasElement>) => {
     if (pointersRef.current.has(event.pointerId)) {
@@ -2517,6 +2735,20 @@ export function usePlanEditor(farmId: number) {
     if (!activeCropId && crops.length > 0) setActiveCropId(crops[0].id);
   }, [activeCropId, crops]);
 
+  // ?crop=<id> before the hash (Crop Library → "Plant in garden") preselects
+  // the crop and arms the brush so the user lands ready to paint.
+  const cropParamAppliedRef = useRef(false);
+  useEffect(() => {
+    if (cropParamAppliedRef.current || crops.length === 0) return;
+    const raw = new URLSearchParams(window.location.search).get('crop');
+    if (!raw) return;
+    cropParamAppliedRef.current = true;
+    const cropId = Number(raw);
+    if (!Number.isInteger(cropId) || !crops.some((crop) => crop.id === cropId)) return;
+    setActiveCropId(cropId);
+    setTool('brush');
+  }, [crops]);
+
   // Rect/fill tools have no erase payload; keep the shared mode picker sane.
   useEffect(() => {
     if ((tool === 'rect' || tool === 'fill') && rectMode === 'erase') setRectMode('plants');
@@ -2612,8 +2844,8 @@ export function usePlanEditor(farmId: number) {
       else if (key === 'l') setTool('line');
       else if (key === 'g') setTool('fill');
       else if (key === 'i') setTool('pick');
-      else if (key === 'a') setTool('asset');
-      else if (key === 'e') setTool('erase');
+      else if (key === 'a' && !isStudioNavActive()) setTool('asset');
+      else if (key === 'e' && !isStudioNavActive()) setTool('erase');
     };
     const onKeyUp = (event: KeyboardEvent) => {
       if (event.code === 'Space') {
@@ -2636,6 +2868,166 @@ export function usePlanEditor(farmId: number) {
   useEffect(() => { writePref(PREF_KEYS.layerPlants, showPlants); }, [showPlants]);
   useEffect(() => { writePref(PREF_KEYS.layerGround, showGround); }, [showGround]);
 
+  // Load per-farm 2D photo trace underlay from local IndexedDB.
+  useEffect(() => {
+    let cancelled = false;
+    const revokeCurrentUrl = () => {
+      if (underlayObjectUrlRef.current) {
+        URL.revokeObjectURL(underlayObjectUrlRef.current);
+        underlayObjectUrlRef.current = null;
+      }
+    };
+    setUnderlayMetaState(null);
+    setUnderlayImage(null);
+    setCalibratingUnderlay(null);
+    revokeCurrentUrl();
+
+    void loadUnderlayBlob(farmId).then((stored) => {
+      if (cancelled || !stored) return;
+      const url = URL.createObjectURL(stored.blob);
+      const img = new Image();
+      img.onload = () => {
+        if (cancelled) {
+          URL.revokeObjectURL(url);
+          return;
+        }
+        revokeCurrentUrl();
+        underlayObjectUrlRef.current = url;
+        setUnderlayMetaState(stored.meta);
+        setUnderlayImage(img);
+        setUnderlayVisible(true);
+      };
+      img.onerror = () => {
+        URL.revokeObjectURL(url);
+      };
+      img.src = url;
+    }).catch(() => {
+      // Underlay is strictly optional.
+    });
+
+    return () => {
+      cancelled = true;
+      revokeCurrentUrl();
+    };
+  }, [farmId]);
+
+  const uploadUnderlay = useCallback(async (file: File) => {
+    const plan = planRef.current;
+    const url = URL.createObjectURL(file);
+    try {
+      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const el = new Image();
+        el.onload = () => resolve(el);
+        el.onerror = () => reject(new Error('Could not decode image file.'));
+        el.src = url;
+      });
+      const naturalWidth = Math.max(1, img.naturalWidth || img.width || 1);
+      const naturalHeight = Math.max(1, img.naturalHeight || img.height || 1);
+      const planW = plan?.widthM ?? 10;
+      const planH = plan?.heightM ?? 8;
+      const scaleMetersPerPx = Math.min(planW / naturalWidth, planH / naturalHeight);
+      const meta: UnderlayMeta = {
+        filename: file.name,
+        opacity: 0.5,
+        scaleMetersPerPx,
+        offsetXM: (planW - naturalWidth * scaleMetersPerPx) / 2,
+        offsetYM: (planH - naturalHeight * scaleMetersPerPx) / 2,
+        rotationDeg: 0,
+        locked: false,
+        naturalWidth,
+        naturalHeight,
+      };
+      await saveUnderlayBlob(farmId, file, meta);
+      if (underlayObjectUrlRef.current) URL.revokeObjectURL(underlayObjectUrlRef.current);
+      underlayObjectUrlRef.current = url;
+      setUnderlayMetaState(meta);
+      setUnderlayImage(img);
+      setUnderlayVisible(true);
+      setCalibratingUnderlay(null);
+      toast.success(`Loaded trace photo “${file.name}”`);
+    } catch (error) {
+      URL.revokeObjectURL(url);
+      toast.error(error instanceof Error ? error.message : 'Could not load trace photo.');
+    }
+  }, [farmId]);
+
+  const setUnderlayMeta = useCallback((patch: Partial<UnderlayMeta>) => {
+    setUnderlayMetaState((current) => {
+      if (!current) return current;
+      const next = { ...current, ...patch };
+      void persistUnderlayMeta(farmId, patch);
+      return next;
+    });
+  }, [farmId]);
+
+  const clearUnderlay = useCallback(async () => {
+    await deleteUnderlayBlob(farmId);
+    if (underlayObjectUrlRef.current) {
+      URL.revokeObjectURL(underlayObjectUrlRef.current);
+      underlayObjectUrlRef.current = null;
+    }
+    setUnderlayMetaState(null);
+    setUnderlayImage(null);
+    setCalibratingUnderlay(null);
+    toast.success('Trace photo removed');
+  }, [farmId]);
+
+  const startUnderlayCalibration = useCallback(() => {
+    if (!underlayMeta) return;
+    setCalibratingUnderlay({});
+  }, [underlayMeta]);
+
+  const cancelUnderlayCalibration = useCallback(() => {
+    setCalibratingUnderlay(null);
+  }, []);
+
+  const applyUnderlayCalibration = useCallback((realDistanceM: number) => {
+    if (!calibratingUnderlay?.p1 || !calibratingUnderlay.p2 || !underlayMeta) return;
+    const { p1, p2 } = calibratingUnderlay;
+    const measuredM = Math.hypot(p2.xM - p1.xM, p2.yM - p1.yM);
+    if (!Number.isFinite(realDistanceM) || realDistanceM <= 0.05 || measuredM <= 0.01) {
+      toast.error('Pick two distinct points and enter a valid positive distance.');
+      return;
+    }
+    const ratio = realDistanceM / measuredM;
+    const nextScale = underlayMeta.scaleMetersPerPx * ratio;
+    const nextOffsetXM = p1.xM + (underlayMeta.offsetXM - p1.xM) * ratio;
+    const nextOffsetYM = p1.yM + (underlayMeta.offsetYM - p1.yM) * ratio;
+    setUnderlayMeta({
+      scaleMetersPerPx: nextScale,
+      offsetXM: nextOffsetXM,
+      offsetYM: nextOffsetYM,
+    });
+    setCalibratingUnderlay(null);
+    toast.success('Trace photo calibrated to real-world scale');
+  }, [calibratingUnderlay, setUnderlayMeta, underlayMeta]);
+
+  const setSelectedPlantedAt = useCallback((isoDate: string, scopeMode: 'cell' | 'crop' = 'cell') => {
+    const plan = planRef.current;
+    if (!plan || !selectedKey) return;
+    const cropId = plan.planting[selectedKey];
+    if (cropId === undefined) return;
+    const trimmed = isoDate.trim();
+    if (trimmed !== '' && !/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return;
+
+    const before = clonePlan(plan);
+    const next = clonePlan(plan);
+    const plantedAt = { ...(next.plantedAt ?? {}) };
+    const targetKeys = scopeMode === 'crop'
+      ? Object.entries(next.planting)
+          .filter(([, id]) => id === cropId)
+          .map(([key]) => key)
+      : [selectedKey];
+
+    for (const key of targetKeys) {
+      if (trimmed) plantedAt[key] = trimmed;
+      else delete plantedAt[key];
+    }
+    if (Object.keys(plantedAt).length > 0) next.plantedAt = plantedAt;
+    else delete next.plantedAt;
+    replacePlan(next, { save: true, recordHistory: before });
+  }, [replacePlan, selectedKey]);
+
   const toggleSpacing = useCallback(() => setShowSpacing((v) => !v), []);
   const toggleCompanions = useCallback(() => setShowCompanions((v) => !v), []);
   const toggleSimMoisture = useCallback(() => setShowSimMoisture((v) => !v), []);
@@ -2651,6 +3043,473 @@ export function usePlanEditor(farmId: number) {
   const zoomLabel = `${Math.round(viewportRef.current.cellPx)} px/cell`;
   const antagonists = pairings.filter((p) => p.kind === 'antagonist');
   const companions = pairings.filter((p) => p.kind === 'companion');
+
+  // --- Nested Structure Portals (Slice 01) & 3D Studio Spatial Ops (Slice 02) ---
+  const environmentAncestry = useMemo(
+    () => resolveEnvironmentAncestry(environment, sitePlan?.environments ?? []),
+    [environment, sitePlan?.environments],
+  );
+
+  const structurePortals = useMemo(() => {
+    const basePlan = canonicalPlanRef.current ?? planRef.current;
+    if (!basePlan) return [];
+    return extractStructurePortals(basePlan, environment?.id, sitePlan?.environments ?? []);
+  }, [environment?.id, sitePlan?.environments, planVersion]);
+
+  const movableStructures = useMemo(() => {
+    const basePlan = canonicalPlanRef.current ?? planRef.current;
+    if (!basePlan) return [];
+    return extractMovableStructures(basePlan, environment);
+  }, [environment, planVersion]);
+
+  const environmentIssues = useMemo(
+    () => (environment ? auditEnvironmentGeometry(environment) : []),
+    [environment],
+  );
+
+  const syncPortalChildAfterAnchorEdit = useCallback(async (
+    parentEnv: Environment,
+    slug: string,
+    oldBounds: GridBounds,
+    newBounds: GridBounds,
+  ) => {
+    const site = siteRef.current;
+    if (!site) return;
+    const cellM = parentEnv.cellM > 0 ? parentEnv.cellM : 0.25;
+    const oldAnchorCandidate = {
+      regionKey: `${slug}@${oldBounds.minCx},${oldBounds.minCz}`,
+      slug,
+      xM: Math.round(oldBounds.minCx * cellM * 1000) / 1000,
+      yM: Math.round(oldBounds.minCz * cellM * 1000) / 1000,
+      widthM: Math.round((oldBounds.maxCx - oldBounds.minCx + 1) * cellM * 1000) / 1000,
+      heightM: Math.round((oldBounds.maxCz - oldBounds.minCz + 1) * cellM * 1000) / 1000,
+    };
+    const linked = findLinkedPortalEnvironment(parentEnv.id, oldAnchorCandidate, site.environments);
+    if (!linked) return;
+
+    const nextXM = Math.round(newBounds.minCx * cellM * 1000) / 1000;
+    const nextYM = Math.round(newBounds.minCz * cellM * 1000) / 1000;
+    const nextWidthM = Math.round((newBounds.maxCx - newBounds.minCx + 1) * cellM * 1000) / 1000;
+    const nextHeightM = Math.round((newBounds.maxCz - newBounds.minCz + 1) * cellM * 1000) / 1000;
+    const dims = portalDimensionsForEnvironment(nextWidthM, nextHeightM, linked.cellM);
+    const nextAnchor = buildPortalAnchor({
+      slug,
+      xM: nextXM,
+      yM: nextYM,
+      widthM: nextWidthM,
+      heightM: nextHeightM,
+      regionKey: `${slug}@${newBounds.minCx},${newBounds.minCz}`,
+    });
+
+    const layout = layoutWithinBounds(linked.layout, dims.widthM, dims.heightM);
+    const plan = pruneTargetsForLayout(clampPlan({ ...linked.plan, widthM: dims.widthM, heightM: dims.heightM }), layout);
+    const updatedChild: Environment = {
+      ...linked,
+      widthM: dims.widthM,
+      heightM: dims.heightM,
+      plan,
+      layout,
+      parentAnchor: nextAnchor,
+    };
+    try {
+      const saved = await apiFetch.saveEnvironment(updatedChild);
+      const currentSite = siteRef.current;
+      if (currentSite) {
+        updateSiteCache({
+          ...currentSite,
+          environments: currentSite.environments.map((e) => (e.id === saved.id ? saved : e)),
+        });
+      }
+    } catch {
+      // Non-fatal: child portal will re-sync on next entry.
+    }
+  }, [updateSiteCache]);
+
+  const enterStructurePortal = useCallback(async (candidate: StructurePortalCandidate): Promise<Environment | null> => {
+    if (!ENV_RECORDS_ENABLED) {
+      toast.info('Enable growing-world environments to enter structures.');
+      return null;
+    }
+    const parent = environmentRef.current;
+    if (!parent) return null;
+    finishStroke();
+    await environmentMutationRef.current?.catch(() => undefined);
+    await flushAutosave();
+
+    const site = siteRef.current;
+    const existing = findLinkedPortalEnvironment(parent.id, candidate, site?.environments ?? []);
+    if (existing) {
+      const dims = portalDimensionsForEnvironment(candidate.widthM, candidate.heightM, existing.cellM);
+      const anchor = buildPortalAnchor(candidate);
+      const needsSync =
+        Math.abs(existing.widthM - dims.widthM) > 1e-4 ||
+        Math.abs(existing.heightM - dims.heightM) > 1e-4 ||
+        existing.parentAnchor?.regionKey !== anchor.regionKey ||
+        existing.parentAnchor?.xM !== anchor.xM ||
+        existing.parentAnchor?.yM !== anchor.yM;
+      if (needsSync) {
+        await saveWorld({
+          ...existing,
+          widthM: dims.widthM,
+          heightM: dims.heightM,
+          parentAnchor: anchor,
+        });
+      }
+      selectEnvironment(existing.id);
+      return existing;
+    }
+
+    const input = buildPortalEnvironmentInput(parent, candidate);
+    const created = await createWorld(input);
+    toast.success(`Entered ${created.label} (${created.widthM}×${created.heightM} m)`);
+    return created;
+  }, [createWorld, finishStroke, flushAutosave, saveWorld, selectEnvironment]);
+
+  const exitToParentEnvironment = useCallback(() => {
+    const parentId = environmentRef.current?.parentEnvironmentId;
+    if (!parentId) return;
+    const exists = siteRef.current?.environments.some((entry) => entry.id === parentId);
+    if (!exists) return;
+    selectEnvironment(parentId);
+  }, [selectEnvironment]);
+
+  const commitFloorStructurePlan = useCallback(async (
+    nextPlan: PlanState,
+    beforePlan: PlanState,
+    portalSync?: { slug: string; oldBounds: GridBounds; newBounds: GridBounds },
+  ) => {
+    await environmentMutationRef.current?.catch(() => undefined);
+    const current = environmentRef.current;
+    if (ENV_RECORDS_ENABLED && scopeRef.current.kind === 'env' && current) {
+      await commitEnvironment({ ...current, plan: nextPlan });
+      if (portalSync) {
+        await syncPortalChildAfterAnchorEdit(current, portalSync.slug, portalSync.oldBounds, portalSync.newBounds);
+      }
+      return;
+    }
+    replacePlan(nextPlan, { save: true, recordHistory: beforePlan });
+  }, [commitEnvironment, replacePlan, syncPortalChildAfterAnchorEdit]);
+
+  const detachPortalChildAfterAnchorDelete = useCallback(async (
+    parentEnv: Environment,
+    slug: string,
+    oldBounds: GridBounds,
+  ) => {
+    const site = siteRef.current;
+    if (!site) return;
+    const cellM = parentEnv.cellM > 0 ? parentEnv.cellM : 0.25;
+    const oldAnchorCandidate = {
+      regionKey: `${slug}@${oldBounds.minCx},${oldBounds.minCz}`,
+      slug,
+      xM: Math.round(oldBounds.minCx * cellM * 1000) / 1000,
+      yM: Math.round(oldBounds.minCz * cellM * 1000) / 1000,
+      widthM: Math.round((oldBounds.maxCx - oldBounds.minCx + 1) * cellM * 1000) / 1000,
+      heightM: Math.round((oldBounds.maxCz - oldBounds.minCz + 1) * cellM * 1000) / 1000,
+    };
+    const linked = findLinkedPortalEnvironment(parentEnv.id, oldAnchorCandidate, site.environments);
+    if (!linked) return;
+    const detached: Environment = { ...linked };
+    delete detached.parentEnvironmentId;
+    delete detached.parentAnchor;
+    try {
+      const saved = await apiFetch.saveEnvironment(detached);
+      const currentSite = siteRef.current;
+      if (currentSite) {
+        updateSiteCache({
+          ...currentSite,
+          environments: currentSite.environments.map((e) => (e.id === saved.id ? saved : e)),
+        });
+      }
+    } catch {
+      // Non-fatal: child environment remains preserved on the site.
+    }
+  }, [updateSiteCache]);
+
+  const moveStructureRegion = useCallback(async (
+    cells: readonly string[],
+    dxCells: number,
+    dyCells: number,
+  ) => {
+    await environmentMutationRef.current?.catch(() => undefined);
+    const basePlan = canonicalPlanRef.current ?? planRef.current;
+    if (!basePlan || cells.length === 0) return null;
+    const firstSlug = basePlan.ground[cells[0]!];
+    const before = clonePlan(basePlan);
+    const result = moveGroundRegionInPlan(basePlan, cells, dxCells, dyCells);
+    if (!result.changed) return result;
+    const oldBounds: GridBounds = {
+      minCx: result.bounds.minCx - result.appliedDx,
+      minCz: result.bounds.minCz - result.appliedDy,
+      maxCx: result.bounds.maxCx - result.appliedDx,
+      maxCz: result.bounds.maxCz - result.appliedDy,
+    };
+    await commitFloorStructurePlan(
+      result.plan,
+      before,
+      firstSlug ? { slug: firstSlug, oldBounds, newBounds: result.bounds } : undefined,
+    );
+    return result;
+  }, [commitFloorStructurePlan]);
+
+  const resizeStructureRegion = useCallback(async (
+    slug: string,
+    oldBounds: GridBounds,
+    newBounds: GridBounds,
+  ) => {
+    await environmentMutationRef.current?.catch(() => undefined);
+    const basePlan = canonicalPlanRef.current ?? planRef.current;
+    if (!basePlan) return null;
+    const before = clonePlan(basePlan);
+    const result = resizeGroundRegionInPlan(basePlan, slug, oldBounds, newBounds);
+    if (result.blockedCells > 0) {
+      toast.warning(`Resize blocked: ${result.blockedCells} cell${result.blockedCells === 1 ? '' : 's'} occupied by another structure.`);
+      return result;
+    }
+    if (!result.changed) return result;
+    await commitFloorStructurePlan(
+      result.plan,
+      before,
+      { slug, oldBounds, newBounds: result.bounds },
+    );
+    return result;
+  }, [commitFloorStructurePlan]);
+
+  const rotateStructureRegion = useCallback(async (cells: readonly string[]) => {
+    await environmentMutationRef.current?.catch(() => undefined);
+    const basePlan = canonicalPlanRef.current ?? planRef.current;
+    if (!basePlan || cells.length === 0) return null;
+    const firstSlug = basePlan.ground[cells[0]!];
+    let minCx = Infinity, maxCx = -Infinity, minCz = Infinity, maxCz = -Infinity;
+    for (const k of cells) {
+      const [cx, cz] = parseKey(k);
+      if (cx < minCx) minCx = cx;
+      if (cx > maxCx) maxCx = cx;
+      if (cz < minCz) minCz = cz;
+      if (cz > maxCz) maxCz = cz;
+    }
+    const oldBounds: GridBounds = { minCx, minCz, maxCx, maxCz };
+    const before = clonePlan(basePlan);
+    const result = rotateGroundRegionInPlan(basePlan, cells);
+    if (!result.changed) return result;
+    await commitFloorStructurePlan(
+      result.plan,
+      before,
+      firstSlug ? { slug: firstSlug, oldBounds, newBounds: result.bounds } : undefined,
+    );
+    return result;
+  }, [commitFloorStructurePlan]);
+
+  const deleteStructureRegion = useCallback(async (cells: readonly string[]) => {
+    await environmentMutationRef.current?.catch(() => undefined);
+    const basePlan = canonicalPlanRef.current ?? planRef.current;
+    if (!basePlan || cells.length === 0) return;
+    const firstSlug = basePlan.ground[cells[0]!];
+    let minCx = Infinity, maxCx = -Infinity, minCz = Infinity, maxCz = -Infinity;
+    for (const k of cells) {
+      const [cx, cz] = parseKey(k);
+      if (cx < minCx) minCx = cx;
+      if (cx > maxCx) maxCx = cx;
+      if (cz < minCz) minCz = cz;
+      if (cz > maxCz) maxCz = cz;
+    }
+    const oldBounds: GridBounds = { minCx, minCz, maxCx, maxCz };
+    const currentEnv = environmentRef.current;
+    const before = clonePlan(basePlan);
+    const next = deleteGroundRegionInPlan(basePlan, cells);
+    await commitFloorStructurePlan(next, before);
+    if (currentEnv && firstSlug) {
+      await detachPortalChildAfterAnchorDelete(currentEnv, firstSlug, oldBounds);
+    }
+    setSelectedKey(null);
+  }, [commitFloorStructurePlan, detachPortalChildAfterAnchorDelete]);
+
+  const moveEquipmentInstance = useCallback(async (
+    instanceId: string,
+    nextRect: { x: number; y: number; widthM: number; depthM: number },
+  ) => {
+    await environmentMutationRef.current?.catch(() => undefined);
+    const current = environmentRef.current;
+    if (!ENV_RECORDS_ENABLED || !current) return null;
+    const result = moveOrResizeEquipmentInstance(current, instanceId, nextRect);
+    if (!result.changed) return result;
+    await commitEnvironment(result.environment);
+    return result;
+  }, [commitEnvironment]);
+
+  // --- Non-Destructive Brainstorming Layer (Phase 3 / Slice 03) ---
+  const [legacyBrainstorm, setLegacyBrainstorm] = useState(emptyBrainstorm);
+  const brainstorm = useMemo(
+    () => (ENV_RECORDS_ENABLED && environment ? (environment.brainstorm ?? emptyBrainstorm()) : legacyBrainstorm),
+    [environment, legacyBrainstorm],
+  );
+
+  const updateBrainstorm = useCallback(async (
+    updater: (prev: ReturnType<typeof emptyBrainstorm>) => ReturnType<typeof emptyBrainstorm>,
+  ) => {
+    await environmentMutationRef.current?.catch(() => undefined);
+    const current = environmentRef.current;
+    if (ENV_RECORDS_ENABLED && scopeRef.current.kind === 'env' && current) {
+      const nextB = updater(structuredClone(current.brainstorm ?? emptyBrainstorm()));
+      const nextEnv: Environment = {
+        ...current,
+        ...(hasBrainstormContent(nextB) ? { brainstorm: nextB } : { brainstorm: undefined }),
+      };
+      if (!hasBrainstormContent(nextB)) delete nextEnv.brainstorm;
+      await commitEnvironment(nextEnv);
+      return;
+    }
+    setLegacyBrainstorm((prev) => updater(structuredClone(prev)));
+  }, [commitEnvironment]);
+
+  const addBrainstormPin = useCallback(async (input: {
+    xM: number;
+    yM: number;
+    elevationM?: number;
+    text: string;
+    color?: 'amber' | 'sky' | 'emerald' | 'rose';
+  }) => {
+    const id = nextBrainstormId('pin', `${Math.round(input.xM * 100)}_${Math.round(input.yM * 100)}`);
+    await updateBrainstorm((prev) => ({
+      ...prev,
+      pins: [
+        ...prev.pins,
+        {
+          id,
+          xM: Math.round(input.xM * 100) / 100,
+          yM: Math.round(input.yM * 100) / 100,
+          ...(input.elevationM !== undefined ? { elevationM: input.elevationM } : {}),
+          text: input.text.trim() || 'Note',
+          color: input.color ?? 'amber',
+          createdAt: new Date().toISOString(),
+        },
+      ],
+    }));
+  }, [updateBrainstorm]);
+
+  const removeBrainstormPin = useCallback(async (pinId: string) => {
+    await updateBrainstorm((prev) => ({
+      ...prev,
+      pins: prev.pins.filter((p) => p.id !== pinId),
+    }));
+  }, [updateBrainstorm]);
+
+  const clearBrainstormPins = useCallback(async () => {
+    await updateBrainstorm((prev) => ({ ...prev, pins: [] }));
+  }, [updateBrainstorm]);
+
+  const addBrainstormStroke = useCallback(async (
+    points: Array<{ xM: number; yM: number }>,
+    opts?: { label?: string; color?: 'amber' | 'sky' | 'emerald' | 'rose'; elevationM?: number },
+  ) => {
+    if (points.length < 2) return;
+    const id = nextBrainstormId('stroke', String(points.length));
+    await updateBrainstorm((prev) => ({
+      ...prev,
+      strokes: [
+        ...prev.strokes,
+        {
+          id,
+          label: opts?.label,
+          color: opts?.color ?? 'sky',
+          ...(opts?.elevationM !== undefined && opts.elevationM > 0 ? { elevationM: opts.elevationM } : {}),
+          points: points.map((p) => ({
+            xM: Math.round(p.xM * 100) / 100,
+            yM: Math.round(p.yM * 100) / 100,
+          })),
+        },
+      ],
+    }));
+  }, [updateBrainstorm]);
+
+  const clearBrainstormStrokes = useCallback(async () => {
+    await updateBrainstorm((prev) => ({ ...prev, strokes: [] }));
+  }, [updateBrainstorm]);
+
+  const saveBrainstormVariant = useCallback(async (label: string, planOverride?: PlanState) => {
+    const source = planOverride ?? canonicalPlanRef.current ?? planRef.current;
+    if (!source) return null;
+    const id = nextBrainstormId('var', String(brainstorm.variants.length + 1));
+    const trimmed = label.trim() || `Variant ${brainstorm.variants.length + 1}`;
+    await updateBrainstorm((prev) => ({
+      ...prev,
+      variants: [
+        ...prev.variants.slice(-4),
+        { id, label: trimmed, plan: clonePlan(source), createdAt: new Date().toISOString() },
+      ],
+      activeVariantId: id,
+    }));
+    toast.success(`Saved design variant "${trimmed}"`);
+    return id;
+  }, [brainstorm.variants.length, updateBrainstorm]);
+
+  const deleteBrainstormVariant = useCallback(async (variantId: string) => {
+    await updateBrainstorm((prev) => ({
+      ...prev,
+      variants: prev.variants.filter((v) => v.id !== variantId),
+      activeVariantId: prev.activeVariantId === variantId ? null : prev.activeVariantId,
+    }));
+  }, [updateBrainstorm]);
+
+  const reconcileOrphanedPortalChildren = useCallback(async (parentEnv: Environment, nextPlan: PlanState) => {
+    const site = siteRef.current;
+    if (!site) return;
+    const nextPortals = extractStructurePortals(nextPlan, parentEnv.id, site.environments);
+    const children = site.environments.filter(
+      (e) => e.parentEnvironmentId === parentEnv.id && Boolean(e.parentAnchor),
+    );
+    for (const child of children) {
+      const anchor = child.parentAnchor!;
+      const stillExists = nextPortals.some(
+        (p) => p.regionKey === anchor.regionKey || (
+          p.slug === anchor.slug &&
+          Math.abs(p.xM - anchor.xM) <= parentEnv.cellM &&
+          Math.abs(p.yM - anchor.yM) <= parentEnv.cellM
+        ),
+      );
+      if (!stillExists) {
+        const detached: Environment = { ...child };
+        delete detached.parentEnvironmentId;
+        delete detached.parentAnchor;
+        try {
+          const saved = await apiFetch.saveEnvironment(detached);
+          const currentSite = siteRef.current;
+          if (currentSite) {
+            updateSiteCache({
+              ...currentSite,
+              environments: currentSite.environments.map((e) => (e.id === saved.id ? saved : e)),
+            });
+          }
+        } catch {
+          // non-fatal; child environment remains accessible from Site Overview
+        }
+      }
+    }
+  }, [updateSiteCache]);
+
+  const commitBrainstormVariant = useCallback(async (variantId: string) => {
+    const variant = brainstorm.variants.find((v) => v.id === variantId);
+    const basePlan = canonicalPlanRef.current ?? planRef.current;
+    if (!variant || !basePlan) return;
+    const nextPlan = clonePlan(variant.plan);
+    await commitFloorStructurePlan(nextPlan, clonePlan(basePlan));
+    const current = environmentRef.current;
+    if (ENV_RECORDS_ENABLED && current) {
+      await reconcileOrphanedPortalChildren(current, nextPlan);
+    }
+    toast.success(`Applied "${variant.label}" to active plan (Undo restores prior layout)`);
+  }, [brainstorm.variants, commitFloorStructurePlan, reconcileOrphanedPortalChildren]);
+
+  const applyGhostProposal = useCallback(async (proposal: GhostArchitectProposal) => {
+    const basePlan = canonicalPlanRef.current ?? planRef.current;
+    if (!basePlan) return;
+    const nextPlan = clonePlan(proposal.nextPlan);
+    await commitFloorStructurePlan(nextPlan, clonePlan(basePlan));
+    const current = environmentRef.current;
+    if (ENV_RECORDS_ENABLED && current) {
+      await reconcileOrphanedPortalChildren(current, nextPlan);
+    }
+    toast.success(`Applied proposal: ${proposal.summary}`);
+  }, [commitFloorStructurePlan, reconcileOrphanedPortalChildren]);
 
   return {
     // data
@@ -2757,6 +3616,19 @@ export function usePlanEditor(farmId: number) {
     showSimReady,
     toggleSimReady,
 
+    // 2D photo / sketch tracing underlay
+    underlayMeta,
+    underlayVisible,
+    setUnderlayVisible,
+    calibratingUnderlay,
+    uploadUnderlay,
+    setUnderlayMeta,
+    clearUnderlay,
+    startUnderlayCalibration,
+    cancelUnderlayCalibration,
+    applyUnderlayCalibration,
+    setSelectedPlantedAt,
+
     // derived
     cropById,
     activeCrop,
@@ -2768,6 +3640,11 @@ export function usePlanEditor(farmId: number) {
     zoomPct,
     antagonists,
     companions,
+    environmentAncestry,
+    structurePortals,
+    movableStructures,
+    environmentIssues,
+    brainstorm,
 
     // operations
     mutateCell,
@@ -2799,6 +3676,22 @@ export function usePlanEditor(farmId: number) {
     showSite,
     selectEnvironment,
     selectTarget,
+    enterStructurePortal,
+    exitToParentEnvironment,
+    moveStructureRegion,
+    resizeStructureRegion,
+    rotateStructureRegion,
+    deleteStructureRegion,
+    moveEquipmentInstance,
+    addBrainstormPin,
+    removeBrainstormPin,
+    clearBrainstormPins,
+    addBrainstormStroke,
+    clearBrainstormStrokes,
+    saveBrainstormVariant,
+    deleteBrainstormVariant,
+    commitBrainstormVariant,
+    applyGhostProposal,
     growingSpaceRemovalPreview,
     removeGrowingSpace,
     removeEquipmentInstance,

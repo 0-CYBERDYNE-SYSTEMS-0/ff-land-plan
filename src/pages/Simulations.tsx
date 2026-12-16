@@ -15,8 +15,9 @@ import {
 } from 'lucide-react';
 
 import { apiFetch } from '@/lib/api';
+import { getActiveFarmPlan } from '@/lib/activePlan';
 import { CAMPAIGN_ENABLED, ENV_RECORDS_ENABLED, TWIN_ENABLED } from '@/lib/featureFlags';
-import { archetypes, ARCHETYPE_FOR_SURFACE } from '@/creative/archetypes';
+import { archetypes, LEGACY_SURFACE_FOR_ARCHETYPE } from '@/creative/archetypes';
 import { useFarm } from '@/hooks/useFarms';
 import { useNavigation } from '@/hooks/useNavigation';
 import { SCENARIOS } from '@/lib/scenario-params';
@@ -25,7 +26,7 @@ import { yieldMassUnit } from '@/lib/sim';
 import { growingTargetKey } from '@/lib/growingTargets';
 import { createTwinRunRecord } from '@/lib/sim/twin';
 import type { RunRecord, RunSummary } from '@/lib/sim/types';
-import type { Environment, Observation, ScenarioType, SeasonRecord, Simulation } from '@/types';
+import type { Environment, Farm, Observation, PlanSurface, ScenarioType, SeasonRecord, Simulation } from '@/types';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -48,6 +49,69 @@ const SCENARIO_COLOR: Record<ScenarioType, string> = {
 const todayISO = () => new Date().toISOString().slice(0, 10);
 const EMPTY_ENVIRONMENTS: Environment[] = [];
 
+/** Plain-English preset names shown on buttons/cards; the ScenarioType keys
+ * stay untouched so stored runs and the sim engine keep working. */
+const FRIENDLY_SCENARIO_LABEL: Record<ScenarioType, string> = {
+  baseline: 'Normal Weather',
+  drought: 'Dry Summer',
+  heat_stress: 'Heatwave',
+  optimal: 'Optimal Care',
+  climate_change: 'Warmer Climate (+2°C)',
+};
+
+const SURFACE_LABEL: Record<PlanSurface, string> = {
+  outdoor: 'Outdoor',
+  greenhouse: 'Greenhouse',
+  hoophouse: 'Hoophouse',
+  tent: 'Grow Tent',
+  indoor: 'Indoor Room',
+  warehouse: 'Vertical Farm',
+};
+
+// Frost date is stored as "MM-DD"; fall back to a mid-spring planting date.
+const SPRING_START_FALLBACK = '04-20';
+/** An outdoor sim may still start this year's spring up to 45 days after it passed. */
+const SPRING_PAST_WINDOW_DAYS = 45;
+
+function frostFreeMD(farm: Farm | undefined): string {
+  const md = farm?.lastFrost;
+  return md && /^\d{2}-\d{2}$/.test(md) ? md : SPRING_START_FALLBACK;
+}
+
+function springStartISO(year: number, farm: Farm | undefined): string {
+  return isoFromDayNumber(isoDayNumber(`${year}-${frostFreeMD(farm)}`) + 14);
+}
+
+/** Outdoor sims must start in a real growing spring (a December "today" start
+ * kills every outdoor crop before it germinates); enclosed surfaces grow year
+ * round, so they start today. */
+function defaultSeasonStartISO(farm: Farm | undefined, surface: PlanSurface): string {
+  if (surface !== 'outdoor') return todayISO();
+  const today = todayISO();
+  const todayNum = isoDayNumber(today);
+  const thisSpring = springStartISO(Number(today.slice(0, 4)), farm);
+  return isoDayNumber(thisSpring) >= todayNum - SPRING_PAST_WINDOW_DAYS
+    ? thisSpring
+    : springStartISO(Number(today.slice(0, 4)) + 1, farm);
+}
+
+/** The next spring start that is still ahead of today (quick-pick button). */
+function nextSpringISO(farm: Farm | undefined): string {
+  const today = todayISO();
+  const todayNum = isoDayNumber(today);
+  const thisSpring = springStartISO(Number(today.slice(0, 4)), farm);
+  return isoDayNumber(thisSpring) > todayNum ? thisSpring : springStartISO(Number(today.slice(0, 4)) + 1, farm);
+}
+
+/** Human-readable stress severity; exact cell-days stay in the tooltip. */
+function stressSeverity(summary: RunSummary): string {
+  if (summary.stressCellDays <= 0) return 'None';
+  const perCell = summary.cellCount > 0 ? summary.stressCellDays / summary.cellCount : summary.stressCellDays;
+  if (perCell < 0.5) return 'Low';
+  if (perCell < 2) return 'Moderate';
+  return 'High';
+}
+
 function dateRange(run: RunRecord): string {
   const start = run.config.startDate;
   const end = isoFromDayNumber(isoDayNumber(start) + Math.max(0, run.config.dayCount - 1));
@@ -57,7 +121,7 @@ function dateRange(run: RunRecord): string {
 function runWorldContext(run: RunRecord): string {
   return run.config.environment
     ? `${run.config.environment.label} · ${archetypes[run.config.environment.archetype].label}`
-    : `Legacy · ${archetypes[ARCHETYPE_FOR_SURFACE[run.config.basePlan.surface ?? 'outdoor']].label}`;
+    : SURFACE_LABEL[run.config.basePlan.surface ?? 'outdoor'];
 }
 
 /** Honest summary tiles — raw RunSummary numbers, no arbitrary scaling. */
@@ -65,12 +129,17 @@ function SummaryTiles({ summary }: { summary: RunSummary }) {
   const unavailable = !runSummaryHasAvailableEstimates(summary);
   const yieldUnit = yieldMassUnit(summary.yieldBasis) ?? '';
   const dryMatterYield = summary.yieldBasis === 'dry-matter';
-  const tiles: { icon: typeof Sprout; label: string; val: string }[] = [
+  const tiles: { icon: typeof Sprout; label: string; val: string; title?: string }[] = [
     { icon: Sprout, label: dryMatterYield ? 'Harvestable dry matter' : 'Yield', val: unavailable ? '—' : `${summary.totalYieldKg} ${yieldUnit}` },
     { icon: CloudRain, label: 'Rain', val: unavailable ? '—' : `${summary.rainMm} mm` },
     { icon: Droplets, label: 'Irrigated', val: unavailable ? '—' : `${summary.irrigatedMm} mm` },
-    { icon: Sun, label: 'ET0', val: unavailable ? '—' : `${summary.etoMmTotal} mm` },
-    { icon: AlertTriangle, label: 'Stress', val: unavailable ? '—' : `${summary.stressCellDays} cell-days` },
+    { icon: Sun, label: 'Water loss', val: unavailable ? '—' : `${summary.etoMmTotal} mm`, title: 'Reference evapotranspiration (ET0)' },
+    {
+      icon: AlertTriangle,
+      label: 'Stress',
+      val: unavailable ? '—' : stressSeverity(summary),
+      title: `${summary.stressCellDays} cell-days`,
+    },
     {
       icon: FlaskConical,
       label: 'Mature',
@@ -84,7 +153,7 @@ function SummaryTiles({ summary }: { summary: RunSummary }) {
           <div className="mb-0.5 flex items-center gap-1.5 text-xs text-muted-foreground">
             <t.icon className="h-3 w-3" /> {t.label}
           </div>
-          <div className="text-sm font-semibold tabular-nums">{t.val}</div>
+          <div className="text-sm font-semibold tabular-nums" title={t.title}>{t.val}</div>
         </div>
       ))}
     </div>
@@ -156,7 +225,7 @@ function RunCard({
               </CardTitle>
               <div className="mt-1 flex flex-wrap items-center gap-1.5">
                 <Badge variant="outline" className={`text-xs ${SCENARIO_COLOR[run.config.scenario] ?? ''}`}>
-                  {run.config.scenario.replace('_', ' ')}
+                  {FRIENDLY_SCENARIO_LABEL[run.config.scenario] ?? run.config.scenario.replace('_', ' ')}
                 </Badge>
                 <Badge variant="outline" className="max-w-[220px] truncate text-xs" title={runWorldContext(run)}>
                   {runWorldContext(run)}
@@ -224,7 +293,7 @@ function RunCard({
             : `First harvest-ready: ${ready} · ${run.summary.daysSimulated} days simulated · seed ${run.config.seed}`}
         </p>
         <div className={TWIN_ENABLED && run.status === 'complete' && !(run.observations?.length) ? 'grid grid-cols-2 gap-2' : ''}>
-          <Button size="sm" variant="outline" className="w-full gap-1.5" onClick={openInWorld}>
+          <Button size="sm" variant="default" className="w-full gap-1.5" onClick={openInWorld}>
             <MapIcon className="h-3.5 w-3.5" /> Open in world
           </Button>
           {TWIN_ENABLED && run.status === 'complete' && !(run.observations?.length) && (
@@ -248,7 +317,7 @@ function openInWorldUrl(run: RunRecord): string {
 
 /** A/B launch: primary = first selected, ghost = second (Phase 4). */
 function compareABUrl(a: RunRecord, b: RunRecord): string {
-  return `/?ffrun=${encodeURIComponent(a.id)}&ffghost=${encodeURIComponent(b.id)}#/farms/${a.farmId}/map`;
+  return `${import.meta.env.BASE_URL}?ffrun=${encodeURIComponent(a.id)}&ffghost=${encodeURIComponent(b.id)}#/farms/${a.farmId}/map`;
 }
 
 /** Comparison metrics — raw RunSummary fields with honest units, each run's
@@ -443,6 +512,12 @@ export function Simulations({ farmId }: { farmId: number }) {
   const { data: farm } = useFarm(farmId);
   const qc = useQueryClient();
 
+  // Surface decides whether the default start date should be a growing spring.
+  const { data: plan } = useQuery({
+    queryKey: ['plan', farmId],
+    queryFn: () => getActiveFarmPlan(farmId),
+  });
+
   const { data: runs = [], isLoading } = useQuery({
     queryKey: ['sim-runs', farmId],
     queryFn: () => apiFetch.listSimRuns(farmId),
@@ -488,6 +563,9 @@ export function Simulations({ farmId }: { farmId: number }) {
     setRunEnvironmentId('');
   }, [environments, runEnvironmentId, savedEnvironmentId]);
   const selectedEnvironment = environments.find((environment) => environment.id === runEnvironmentId) ?? null;
+  const surface: PlanSurface = selectedEnvironment
+    ? LEGACY_SURFACE_FOR_ARCHETYPE[selectedEnvironment.archetype]
+    : (plan?.surface ?? 'outdoor');
   const [soilCarrySeasonId, setSoilCarrySeasonId] = useState('none');
   const selectedCarrySeason = seasons.find((season) => season.id === soilCarrySeasonId) ?? null;
   const selectedCarryScopes = (selectedCarrySeason?.soil ?? []).filter((scope) => scope.environmentId === selectedEnvironment?.id);
@@ -542,11 +620,24 @@ export function Simulations({ farmId }: { farmId: number }) {
   const [formOpen, setFormOpen] = useState(false);
   const [label, setLabel] = useState('');
   const [startDate, setStartDate] = useState(todayISO);
-  const [dayCount, setDayCount] = useState(90);
+  const [startDateTouched, setStartDateTouched] = useState(false);
+  // Adopt the season-aware default once farm/plan data arrives, but never
+  // override a start date the user already picked.
+  useEffect(() => {
+    if (startDateTouched) return;
+    setStartDate(defaultSeasonStartISO(farm, surface));
+  }, [farm, surface, startDateTouched]);
+  const [dayCount, setDayCount] = useState(120);
   const [scenario, setScenario] = useState<ScenarioType>('baseline');
   const [tempDeltaC, setTempDeltaC] = useState(0);
   const [precipMultiplier, setPrecipMultiplier] = useState(1);
   const [seed, setSeed] = useState(1);
+  const [autoIrrigate, setAutoIrrigate] = useState<'smart' | 'off'>(() => (surface !== 'outdoor' ? 'smart' : 'off'));
+  const [autoIrrigateTouched, setAutoIrrigateTouched] = useState(false);
+  useEffect(() => {
+    if (autoIrrigateTouched) return;
+    setAutoIrrigate(surface !== 'outdoor' ? 'smart' : 'off');
+  }, [surface, autoIrrigateTouched]);
 
   const create = useMutation({
     mutationFn: () => {
@@ -565,13 +656,14 @@ export function Simulations({ farmId }: { farmId: number }) {
             scope.soilOut,
           ])),
         } : {}),
-        label: label.trim() || undefined,
+        label: label.trim() || `${FRIENDLY_SCENARIO_LABEL[scenario]} · ${startDate.slice(0, 7)} · ${dayCount}d`,
         startDate,
         dayCount,
         scenario,
         tempDeltaC,
         precipMultiplier,
         seed,
+        autoIrrigate,
       });
     },
     onSuccess: () => {
@@ -585,6 +677,7 @@ export function Simulations({ farmId }: { farmId: number }) {
   const selectEnvironment = async (environmentId: string) => {
     setRunEnvironmentId(environmentId);
     setSoilCarrySeasonId('none');
+    setAutoIrrigateTouched(false);
     try {
       await apiFetch.setSelectedEnvironmentId(farmId, environmentId);
       qc.setQueryData(['selected-environment', farmId], environmentId);
@@ -608,7 +701,7 @@ export function Simulations({ farmId }: { farmId: number }) {
         </Button>
         <PageHeader
           title="Simulation Runs"
-          subtitle={`${farm?.name ?? 'Farm'} — deterministic runs over ${ENV_RECORDS_ENABLED ? 'a growing world' : 'this farm’s plan'}, weather and soil`}
+          subtitle={`${farm?.name ?? 'Farm'} — test how your garden grows under different weather scenarios`}
           actions={
             <Button size="sm" onClick={() => setFormOpen((v) => !v)} className="gap-1.5" data-testid="btn-new-simulation">
               <Plus className="h-4 w-4" /> New Run
@@ -680,7 +773,7 @@ export function Simulations({ farmId }: { farmId: number }) {
               </div>
             )}
             <div>
-              <p className="mb-2 text-xs text-muted-foreground">Scenario presets:</p>
+              <p className="mb-2 text-xs text-muted-foreground">Pick a weather scenario:</p>
               <div className="flex flex-wrap gap-2">
                 {(Object.keys(SCENARIOS) as ScenarioType[]).map((s) => (
                   <button
@@ -691,76 +784,166 @@ export function Simulations({ farmId }: { farmId: number }) {
                       scenario === s ? 'border-primary bg-primary/10 font-medium' : 'border-border'
                     }`}
                   >
-                    {SCENARIOS[s].label}
+                    {FRIENDLY_SCENARIO_LABEL[s]}
                   </button>
                 ))}
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
+            <div className="space-y-1.5">
+              <Label className="text-xs">Watering</Label>
+              <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Watering mode">
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={autoIrrigate === 'smart'}
+                  onClick={() => {
+                    setAutoIrrigateTouched(true);
+                    setAutoIrrigate('smart');
+                  }}
+                  className={`rounded-md border px-3 py-1.5 text-xs transition-colors hover:border-primary hover:bg-primary/5 ${
+                    autoIrrigate === 'smart' ? 'border-primary bg-primary/10 font-medium' : 'border-border'
+                  }`}
+                >
+                  Auto-water when dry
+                </button>
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={autoIrrigate === 'off'}
+                  onClick={() => {
+                    setAutoIrrigateTouched(true);
+                    setAutoIrrigate('off');
+                  }}
+                  className={`rounded-md border px-3 py-1.5 text-xs transition-colors hover:border-primary hover:bg-primary/5 ${
+                    autoIrrigate === 'off' ? 'border-primary bg-primary/10 font-medium' : 'border-border'
+                  }`}
+                >
+                  Rain / manual only
+                </button>
+              </div>
+              <p className="text-[11px] text-muted-foreground">
+                {autoIrrigate === 'smart'
+                  ? 'Applies a 12 mm drip pulse whenever soil moisture drops below 45% (respecting any placed water store).'
+                  : 'Crops rely on rainfall and manual watering interventions only.'}
+              </p>
+            </div>
+
+            <div className="grid grid-cols-2 gap-4 md:grid-cols-3">
               <div className="space-y-1.5">
                 <Label className="text-xs">Label</Label>
                 <Input
                   value={label}
                   onChange={(e) => setLabel(e.target.value)}
-                  placeholder={`${SCENARIOS[scenario].label} · ${dayCount}d`}
+                  placeholder={`${FRIENDLY_SCENARIO_LABEL[scenario]} · ${dayCount}d`}
                   className="h-8 text-sm"
                   data-testid="input-sim-name"
                 />
               </div>
               <div className="space-y-1.5">
                 <Label className="text-xs">Start date</Label>
-                <Input
-                  type="date"
-                  value={startDate}
-                  onChange={(e) => setStartDate(e.target.value)}
-                  className="h-8 text-sm"
-                />
+                <div className="flex items-center gap-1">
+                  <Input
+                    type="date"
+                    value={startDate}
+                    onChange={(e) => {
+                      setStartDateTouched(true);
+                      setStartDate(e.target.value);
+                    }}
+                    className="h-8 min-w-0 flex-1 text-sm"
+                  />
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-8 shrink-0 px-2 text-xs"
+                    title="Jump to the next spring planting date"
+                    onClick={() => {
+                      setStartDateTouched(true);
+                      setStartDate(nextSpringISO(farm));
+                    }}
+                  >
+                    Next Spring
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-8 shrink-0 px-2 text-xs"
+                    onClick={() => {
+                      setStartDateTouched(true);
+                      setStartDate(todayISO());
+                    }}
+                  >
+                    Today
+                  </Button>
+                </div>
               </div>
               <div className="space-y-1.5">
                 <Label className="text-xs">Days (60–365)</Label>
-                <Input
-                  type="number"
-                  min={60}
-                  max={365}
-                  value={dayCount}
-                  onChange={(e) => setDayCount(Math.min(365, Math.max(60, Number(e.target.value) || 60)))}
-                  className="h-8 text-sm"
-                  data-testid="input-duration"
-                />
-              </div>
-              <div className="space-y-1.5">
-                <Label className="text-xs">Seed</Label>
-                <Input
-                  type="number"
-                  min={1}
-                  step={1}
-                  value={seed}
-                  onChange={(e) => setSeed(Math.max(1, Math.round(Number(e.target.value) || 1)))}
-                  className="h-8 text-sm"
-                />
+                <div className="flex items-center gap-1">
+                  <Input
+                    type="number"
+                    min={60}
+                    max={365}
+                    value={dayCount}
+                    onChange={(e) => setDayCount(Math.min(365, Math.max(60, Number(e.target.value) || 60)))}
+                    className="h-8 w-16 shrink-0 text-sm"
+                    data-testid="input-duration"
+                  />
+                  {[90, 120, 180].map((d) => (
+                    <Button
+                      key={d}
+                      type="button"
+                      variant={dayCount === d ? 'secondary' : 'outline'}
+                      size="sm"
+                      className="h-8 shrink-0 px-2 text-xs"
+                      onClick={() => setDayCount(d)}
+                    >
+                      {d}d
+                    </Button>
+                  ))}
+                </div>
               </div>
             </div>
 
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between text-xs">
-                  <span>Temp delta</span>
-                  <span className="font-semibold text-orange-600">
-                    {tempDeltaC > 0 ? '+' : ''}
-                    {tempDeltaC}°C
-                  </span>
+            <details className="rounded-md border border-border px-3 py-2">
+              <summary className="cursor-pointer select-none text-xs font-medium text-muted-foreground">
+                Customize weather &amp; random seed
+              </summary>
+              <div className="mt-3 space-y-4">
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between text-xs">
+                      <span>Temp delta</span>
+                      <span className="font-semibold text-orange-600">
+                        {tempDeltaC > 0 ? '+' : ''}
+                        {tempDeltaC}°C
+                      </span>
+                    </div>
+                    <Slider min={-10} max={10} step={0.5} value={[tempDeltaC]} onValueChange={([v]) => setTempDeltaC(v)} />
+                  </div>
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between text-xs">
+                      <span>Precipitation</span>
+                      <span className="font-semibold text-blue-600">{Math.round(precipMultiplier * 100)}%</span>
+                    </div>
+                    <Slider min={0} max={3} step={0.1} value={[precipMultiplier]} onValueChange={([v]) => setPrecipMultiplier(v)} />
+                  </div>
                 </div>
-                <Slider min={-10} max={10} step={0.5} value={[tempDeltaC]} onValueChange={([v]) => setTempDeltaC(v)} />
-              </div>
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between text-xs">
-                  <span>Precipitation</span>
-                  <span className="font-semibold text-blue-600">{Math.round(precipMultiplier * 100)}%</span>
+                <div className="max-w-[220px] space-y-1.5">
+                  <Label className="text-xs">Seed</Label>
+                  <Input
+                    type="number"
+                    min={1}
+                    step={1}
+                    value={seed}
+                    onChange={(e) => setSeed(Math.max(1, Math.round(Number(e.target.value) || 1)))}
+                    className="h-8 text-sm"
+                  />
                 </div>
-                <Slider min={0} max={3} step={0.1} value={[precipMultiplier]} onValueChange={([v]) => setPrecipMultiplier(v)} />
               </div>
-            </div>
+            </details>
 
             <div className="flex gap-3">
               <Button
@@ -777,9 +960,13 @@ export function Simulations({ farmId }: { farmId: number }) {
                 Cancel
               </Button>
             </div>
+            {create.isPending && (
+              <div role="status" className="rounded-md border border-primary/30 bg-primary/10 p-2 text-xs font-medium">
+                Fetching local climate data and simulating {dayCount} days… (usually 5–10 seconds)
+              </div>
+            )}
             <p className="text-xs text-muted-foreground">
-              The run forks the current plan and freezes a daily environment series (real archive weather →
-              ERA5 normals → documented fallbacks), then replays it day by day in the world.
+              Uses real local climate data for your garden's location and replays day-by-day growth in 3D.
             </p>
           </CardContent>
         </Card>
@@ -823,7 +1010,7 @@ export function Simulations({ farmId }: { farmId: number }) {
                       {runWorldContext(r)}
                     </td>
                     <td className={`py-1.5 pr-3 ${SCENARIO_COLOR[r.config.scenario] ?? ''}`}>
-                      {r.config.scenario.replace('_', ' ')}
+                      {FRIENDLY_SCENARIO_LABEL[r.config.scenario] ?? r.config.scenario.replace('_', ' ')}
                     </td>
                     <td className="py-1.5 pr-3 text-right">{runSummaryHasAvailableEstimates(r.summary) ? r.summary.daysSimulated : '—'}</td>
                     <td className="py-1.5 pr-3 text-right">{runSummaryHasAvailableEstimates(r.summary) ? `${r.summary.totalYieldKg} ${yieldMassUnit(r.summary.yieldBasis)}` : '—'}</td>

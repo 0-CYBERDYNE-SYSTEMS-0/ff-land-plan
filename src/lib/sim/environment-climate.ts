@@ -50,6 +50,10 @@ export interface ClimateEquipmentInput {
   dehumLpd: number;
   /** Installed unit capacity reaches zero below this RH. */
   dehumDerateBelowRh?: number;
+  /** Installed ultrasonic/fogger capacity (L/day) raising dry-room RH. */
+  humidifierLpd?: number;
+  /** Target RH setpoint (%) at which humidifier addition stops. */
+  humidifierTargetRh?: number;
   /** Optional explicit CO₂ capacity supplied by placed assets. */
   co2TargetPpm: number | null;
   co2KgDay?: number;
@@ -91,6 +95,8 @@ export interface EnvironmentClimateInputs {
   transpirationKgDay?: number;
   /** Canopy LAI used only by the simplified CO₂ uptake term. */
   leafAreaIndex?: number;
+  /** Explicit host-room temperature override (°C) for indoor-housed setups like grow tents. */
+  ambientTempC?: number;
   /** User-approved calibration terms; other archetype defaults remain fixed. */
   modelOverrides?: Partial<Pick<EnvironmentArchetype, 'coverTransmission' | 'uValueWm2K'>>;
   /** Present only for replay paths with a fully frozen environment context. */
@@ -125,7 +131,9 @@ function absoluteHumidityGm3(tempC: number, rhPct: number): number {
   return (2167 * vaporPressureKPa) / (tempC + 273.15);
 }
 
-export type ClimateEnvironment = Pick<Environment, 'archetype' | 'widthM' | 'heightM' | 'layout' | 'setpoints'>;
+export type ClimateEnvironment = Pick<Environment, 'archetype' | 'widthM' | 'heightM' | 'layout'> & {
+  setpoints?: Environment['setpoints'] & { ambientTempC?: number };
+};
 
 function archetypeFor(environment: ClimateEnvironment): EnvironmentArchetype {
   const id: unknown = environment.archetype;
@@ -256,12 +264,24 @@ export function environmentDay(
   const transpirationKgDay = nonNegative(inputs.transpirationKgDay);
   const latentW = transpirationKgDay * WATER_LATENT_HEAT_J_KG / 86400;
 
+  // Residential grow tents sit inside a conditioned building/room rather than
+  // outdoors: unless an explicit ambientTempC is provided, conduct heat and
+  // exchange air against a gently outdoor-coupled indoor room sink (~16–26 °C).
+  const explicitAmbient = setpoints.ambientTempC ?? inputs.ambientTempC;
+  const hasExplicitAmbient = explicitAmbient !== undefined && Number.isFinite(explicitAmbient);
+  const ambientTMinC = archetype.id === 'grow-tent'
+    ? (hasExplicitAmbient ? clamp(explicitAmbient, -80, 80) : clamp(20 + (outdoorTMinC - 20) * 0.15, 16, 26))
+    : outdoorTMinC;
+  const ambientTMaxC = archetype.id === 'grow-tent'
+    ? (hasExplicitAmbient ? clamp(explicitAmbient, -80, 80) : clamp(20 + (outdoorTMaxC - 20) * 0.15, 16, 26))
+    : outdoorTMaxC;
+
   const min = archetype.kind === 'open'
     ? { temperatureC: outdoorTMinC, ach: 0 }
-    : solveTemperature(outdoorTMinC, 0, lightHeatW, latentW, archetype, equipment, baseAch, volumeM3, uaWPerK, setpoints.heatC, setpoints.coolC);
+    : solveTemperature(ambientTMinC, 0, lightHeatW, latentW, archetype, equipment, baseAch, volumeM3, uaWPerK, setpoints.heatC, setpoints.coolC);
   const max = archetype.kind === 'open'
     ? { temperatureC: outdoorTMaxC, ach: 0 }
-    : solveTemperature(outdoorTMaxC, solarW, lightHeatW, latentW, archetype, equipment, baseAch, volumeM3, uaWPerK, setpoints.heatC, setpoints.coolC);
+    : solveTemperature(ambientTMaxC, solarW, lightHeatW, latentW, archetype, equipment, baseAch, volumeM3, uaWPerK, setpoints.heatC, setpoints.coolC);
   const ach = archetype.kind === 'open' ? 0 : (min.ach + max.ach) / 2;
   const tMeanC = (min.temperatureC + max.temperatureC) / 2;
 
@@ -271,7 +291,7 @@ export function environmentDay(
     0,
     100,
   );
-  const outdoorAbsoluteHumidity = absoluteHumidityGm3((outdoorTMinC + outdoorTMaxC) / 2, outdoorRhPct);
+  const outdoorAbsoluteHumidity = absoluteHumidityGm3((ambientTMinC + ambientTMaxC) / 2, outdoorRhPct);
   const previousAbsoluteHumidity = previous
     ? absoluteHumidityGm3(
       (finiteBound(previous.tMinC ?? outdoorTMinC, outdoorTMinC, -80, 80)
@@ -295,6 +315,13 @@ export function environmentDay(
   // Condensed vapour leaves the air mass balance instead of being retained as
   // impossible supersaturated humidity when temperature changes overnight.
   indoorAbsoluteHumidity = Math.min(indoorAbsoluteHumidity, saturationHumidity);
+  const humidifierLpd = nonNegative(equipment.humidifierLpd);
+  const humidifierTargetRh = finiteBound(equipment.humidifierTargetRh, 0, 0, 100);
+  const humidifierCeilingAh = saturationHumidity * (humidifierTargetRh / 100);
+  const humidifierGainGm3 = humidifierLpd * 1000 / volumeM3 * transpirationRetention;
+  if (humidifierGainGm3 > 0 && indoorAbsoluteHumidity < humidifierCeilingAh) {
+    indoorAbsoluteHumidity = Math.min(humidifierCeilingAh, indoorAbsoluteHumidity + humidifierGainGm3);
+  }
   const rhBeforeDehumidification = clamp(indoorAbsoluteHumidity / Math.max(0.01, saturationHumidity) * 100, 0, 100);
   const dehumidifierLpd = nonNegative(equipment.dehumLpd);
   const derateBelowRh = finiteBound(equipment.dehumDerateBelowRh, 50, 0, 100);
@@ -302,7 +329,15 @@ export function environmentDay(
   const dehumidifierRate = rhMaxPct > derateBelowRh
     ? clamp((rhBeforeDehumidification - derateBelowRh) / (rhMaxPct - derateBelowRh), 0, 1)
     : 0;
-  indoorAbsoluteHumidity = Math.max(0, indoorAbsoluteHumidity - dehumidifierLpd * dehumidifierRate * 1000 / volumeM3);
+  // Scale daily dehumidification capacity by the same continuous exchange
+  // retention as transpiration and stop at the humidistat's derateBelowRh
+  // floor so a residential/commercial unit lowers RH smoothly instead of
+  // slamming the room to 0%.
+  const derateFloorAh = saturationHumidity * (derateBelowRh / 100);
+  const dehumidifierRemovalGm3 = dehumidifierLpd * dehumidifierRate * 1000 / volumeM3 * transpirationRetention;
+  if (dehumidifierRemovalGm3 > 0 && indoorAbsoluteHumidity > derateFloorAh) {
+    indoorAbsoluteHumidity = Math.max(derateFloorAh, indoorAbsoluteHumidity - dehumidifierRemovalGm3);
+  }
   const rhPct = clamp(indoorAbsoluteHumidity / Math.max(0.01, saturationHumidity) * 100, 0, 100);
   const vpdKPa = Math.max(0, saturationVaporPressureKPa(tMeanC) * (1 - rhPct / 100));
 
@@ -351,9 +386,9 @@ export function environmentDay(
     : clamp((rhPct - 80) / 20 * 24, 0, 24);
   const etFactor = archetype.kind === 'open'
     ? 1
-    : clamp(1 + 0.15 * (vpdKPa - 1) - 0.1 * (ach / 10), 0.35, 1.3);
+    : clamp(1 + 0.15 * (vpdKPa - 1) + 0.08 * (ach / 10), 0.35, 1.3);
   const equipmentAffects = lightHeatW > 0 || (ppfdUmol > 0 && photoperiodH > 0) || achBoost > 0 || nonNegative(equipment.heatingKw) > 0
-    || nonNegative(equipment.coolingKw) > 0 || dehumidifierLpd > 0 || nonNegative(equipment.co2KgDay) > 0;
+    || nonNegative(equipment.coolingKw) > 0 || dehumidifierLpd > 0 || humidifierLpd > 0 || nonNegative(equipment.co2KgDay) > 0;
 
   return {
     tMinC: min.temperatureC,

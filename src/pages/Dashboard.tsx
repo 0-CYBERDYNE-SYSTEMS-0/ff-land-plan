@@ -1,26 +1,34 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'wouter';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import {
   AlertTriangle,
-  CheckCircle2,
-  ChevronRight,
+  Box,
   CalendarDays,
+  ChartNoAxesColumn,
+  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  ChevronUp,
   CloudSun,
   FlaskConical,
   Leaf,
-  Map,
+  Map as MapIcon,
   Pencil,
   Plus,
   Sprout,
   Trash2,
-  ChartNoAxesColumn,
 } from 'lucide-react';
 
 import { apiFetch } from '@/lib/api';
+import { getActiveFarmPlan } from '@/lib/activePlan';
 import { computeStats } from '@/lib/plan';
+import { drawPlanThumbnail } from '@/lib/renderPlan';
 import { useDeleteFarm, useFarms } from '@/hooks/useFarms';
+import { useTheme } from '@/hooks/useTheme';
+import { useUnits } from '@/hooks/useUnits';
+import { formatArea, formatDim, formatMass, formatTemp } from '@/lib/units';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -38,9 +46,18 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from '@/components/ui/alert-dialog';
-import type { Alert, Crop, Farm } from '@/types';
+import type { Alert, Crop, Farm, PlanState, PlanSurface } from '@/types';
 
 const WEATHER_STALE_MS = 15 * 60 * 1000;
+
+const SURFACE_LABEL: Record<PlanSurface, string> = {
+  outdoor: 'Outdoor',
+  greenhouse: 'Greenhouse',
+  hoophouse: 'Hoophouse',
+  tent: 'Grow Tent',
+  indoor: 'Indoor Room',
+  warehouse: 'Vertical Farm',
+};
 
 function useFarmWeather(farmId: number | undefined) {
   return useQuery({
@@ -60,126 +77,244 @@ function useFarmAlerts(farmId: number | undefined) {
   });
 }
 
-function WeatherPill({ farmId }: { farmId: number }) {
+const ENCLOSED_SURFACES: ReadonlySet<PlanSurface> = new Set([
+  'greenhouse',
+  'hoophouse',
+  'tent',
+  'indoor',
+  'warehouse',
+]);
+
+function WeatherPill({ farmId, surface }: { farmId: number; surface: PlanSurface }) {
+  const { units } = useUnits();
   const { data } = useFarmWeather(farmId);
   if (!data) return <span className="text-xs text-muted-foreground">Loading weather…</span>;
   const c = data.current;
+  if (ENCLOSED_SURFACES.has(surface)) {
+    return (
+      <div className="flex items-center gap-2 text-xs">
+        <span className="flex items-center gap-1 font-medium text-foreground">
+          <WeatherIcon code={c.weatherCode} className="w-3.5 h-3.5" />
+          Sheltered · {formatTemp(c.tempC, units, 0)} out
+        </span>
+      </div>
+    );
+  }
   return (
-    <div className="flex items-center gap-3 text-sm">
-      <span className="flex items-center gap-1">
+    <div className="flex items-center gap-2 text-xs">
+      <span className="flex items-center gap-1 font-medium text-foreground">
         <WeatherIcon code={c.weatherCode} className="w-3.5 h-3.5" />
-        {c.tempC.toFixed(1)}°C
+        {formatTemp(c.tempC, units, 1)}
       </span>
-      <span className="text-muted-foreground text-xs">{c.weatherDesc}</span>
+      <span className="text-muted-foreground truncate">{c.weatherDesc}</span>
     </div>
   );
 }
 
-function FarmCard({ farm }: { farm: Farm }) {
+/** Crisp live mini-blueprint preview rendered from the farm's actual PlanState. */
+function PlanThumbnail({ plan, cropById }: { plan: PlanState | null; cropById: Map<number, Crop> }) {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const { theme } = useTheme();
+  const { units } = useUnits();
+  const isEmpty =
+    !plan || (Object.keys(plan.planting).length === 0 && Object.keys(plan.ground).length === 0);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas || !plan || isEmpty) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = 320;
+    const h = 112;
+    canvas.width = Math.round(w * dpr);
+    canvas.height = Math.round(h * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    drawPlanThumbnail(ctx, plan, cropById, w, h, theme === 'dark');
+  }, [plan, cropById, theme, isEmpty]);
+
+  if (!plan || isEmpty) {
+    return (
+      <div className="relative flex h-28 w-full items-center justify-center rounded-md border border-dashed border-border/60 bg-muted/40">
+        <span className="px-2 text-center text-[11px] text-muted-foreground">
+          Empty plot — click Design to start
+        </span>
+      </div>
+    );
+  }
+
+  return (
+    <div className="relative overflow-hidden rounded-md border border-border/60 bg-muted/20">
+      <canvas
+        ref={canvasRef}
+        className="block h-28 w-full object-cover transition-transform duration-300 group-hover:scale-[1.02]"
+        aria-hidden="true"
+      />
+      <div className="pointer-events-none absolute bottom-1.5 right-1.5 rounded bg-background/85 px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-muted-foreground backdrop-blur-sm">
+        {formatDim(plan.widthM, plan.heightM, units)}
+      </div>
+    </div>
+  );
+}
+
+function FarmCard({
+  farm,
+  crops,
+  cropById,
+  isDemo = false,
+}: {
+  farm: Farm;
+  crops: Crop[];
+  cropById: Map<number, Crop>;
+  isDemo?: boolean;
+}) {
   const { data: cells = [] } = useQuery({
     queryKey: ['cells', farm.id],
     queryFn: () => apiFetch.listCells(farm.id),
   });
   const { data: plan = null } = useQuery({
     queryKey: ['plan', farm.id],
-    queryFn: () => apiFetch.getPlan(farm.id),
-  });
-  const { data: crops = [] } = useQuery<Crop[]>({
-    queryKey: ['crops'],
-    queryFn: () => apiFetch.listCrops(),
+    queryFn: () => getActiveFarmPlan(farm.id),
   });
   const { data: alerts = [] } = useFarmAlerts(farm.id);
   const deleteFarm = useDeleteFarm();
   const qc = useQueryClient();
 
-  const planStats = useMemo(() => plan ? computeStats(plan, crops) : null, [crops, plan]);
+  const { units } = useUnits();
+  const planStats = useMemo(() => (plan ? computeStats(plan, crops) : null), [crops, plan]);
   const plannedPlants = planStats?.perCrop.reduce((sum, stat) => sum + stat.plants, 0) ?? 0;
   const legacyPlanted = cells.filter((c) => c.cropId).length;
-  const plantedDisplay = planStats ? `≈${plannedPlants}` : String(legacyPlanted);
-  const plantedLabel = planStats ? 'plants planned' : 'legacy planted';
-  // Clamped at 100 (audit OPS-002): coverage is planted area over canvas area
-  // and can never legitimately exceed it.
+  const plantedDisplay = planStats
+    ? `≈${plannedPlants.toLocaleString()}`
+    : legacyPlanted > 0
+      ? String(legacyPlanted)
+      : 'Empty plot';
+  const plantedLabel = planStats || legacyPlanted > 0 ? 'plants' : '';
   const coverage = planStats && plan
     ? Math.min(100, Math.round((planStats.plantedAreaM2 / (plan.widthM * plan.heightM)) * 100))
     : cells.length > 0 ? Math.min(100, Math.round((legacyPlanted / cells.length) * 100)) : 0;
   const unread = alerts.filter((a) => !a.isRead).length;
   const critical = alerts.filter((a) => !a.isRead && a.severity === 'critical').length;
+  const surface = plan?.surface ?? 'outdoor';
+  const worldUrl = `${import.meta.env.BASE_URL}?ffview=world#/farms/${farm.id}/map`;
 
   return (
-    <Card className="group hover:shadow-md transition-shadow" data-testid={`card-farm-${farm.id}`}>
-      <CardHeader className="pb-2">
+    <Card
+      className="group flex flex-col overflow-hidden transition-all duration-200 hover:border-primary/40 hover:shadow-md"
+      data-testid={`card-farm-${farm.id}`}
+    >
+      <CardHeader className="pb-2.5">
         <div className="flex items-start justify-between gap-2">
           <div className="flex-1 min-w-0">
-            <CardTitle className="text-base truncate">{farm.name}</CardTitle>
+            <div className="flex items-center gap-2">
+              <CardTitle className="text-base truncate">{farm.name}</CardTitle>
+            </div>
             <p className="text-xs text-muted-foreground mt-0.5 truncate">
               {farm.description ?? `${farm.lat.toFixed(4)}, ${farm.lng.toFixed(4)}`}
             </p>
           </div>
           <div className="flex items-center gap-1 flex-shrink-0">
+            {isDemo && (
+              <Badge variant="outline" className="text-[10px] font-medium px-1.5 h-5 text-muted-foreground">
+                Sample
+              </Badge>
+            )}
+            <Badge variant="secondary" className="text-[10px] font-medium px-1.5 h-5">
+              {SURFACE_LABEL[surface] ?? 'Outdoor'}
+            </Badge>
             {critical > 0 && (
-              <Badge variant="destructive" className="text-xs px-1.5 h-5">
+              <Badge variant="destructive" className="text-[10px] px-1.5 h-5">
                 {critical} critical
               </Badge>
             )}
             {unread > 0 && critical === 0 && (
-              <Badge variant="secondary" className="text-xs px-1.5 h-5">
-                {unread} alert{unread !== 1 ? 's' : ''}
+              <Badge variant="outline" className="text-[10px] px-1.5 h-5">
+                {unread}
               </Badge>
             )}
           </div>
         </div>
       </CardHeader>
-      <CardContent className="space-y-3">
-        <WeatherPill farmId={farm.id} />
-        <div className="grid grid-cols-4 gap-2">
-          <div className="bg-muted rounded-md px-2 py-1.5 text-center">
-            <div className="text-sm font-semibold">{farm.areHa}</div>
-            <div className="text-xs text-muted-foreground">ha</div>
+
+      <CardContent className="flex flex-1 flex-col space-y-3">
+        <Link href={`/farms/${farm.id}/map`} className="block focus:outline-none">
+          <PlanThumbnail plan={plan} cropById={cropById} />
+        </Link>
+
+        <div className="flex items-center justify-between gap-2">
+          <WeatherPill farmId={farm.id} surface={surface} />
+          <span className="text-[11px] font-medium tabular-nums text-muted-foreground">
+            {coverage}% planted
+          </span>
+        </div>
+
+        <Progress value={coverage} className="h-1.5" />
+
+        <div className="grid grid-cols-3 gap-1.5">
+          <div className="rounded-md bg-muted/60 px-2 py-1.5 text-center">
+            <div className="text-xs font-semibold tabular-nums">{plantedDisplay}</div>
+            {plantedLabel && <div className="text-[10px] text-muted-foreground">{plantedLabel}</div>}
           </div>
-          <div className="bg-muted rounded-md px-2 py-1.5 text-center">
-            <div className="text-sm font-semibold">{plantedDisplay}</div>
-            <div className="text-xs text-muted-foreground">{plantedLabel}</div>
+          <div className="rounded-md bg-muted/60 px-2 py-1.5 text-center">
+            <div className="text-xs font-semibold tabular-nums">
+              {planStats ? formatMass(planStats.totalYieldKg, units) : '—'}
+            </div>
+            <div className="text-[10px] text-muted-foreground">est. yield</div>
           </div>
-          <div className="bg-muted rounded-md px-2 py-1.5 text-center">
-            <div className="text-sm font-semibold">{planStats ? `${planStats.totalYieldKg.toFixed(0)}` : '—'}</div>
-            <div className="text-xs text-muted-foreground">kg yield</div>
-          </div>
-          <div className="bg-muted rounded-md px-2 py-1.5 text-center">
-            <div className="text-sm font-semibold capitalize">{farm.soilType ?? 'loam'}</div>
-            <div className="text-xs text-muted-foreground">soil</div>
+          <div className="rounded-md bg-muted/60 px-2 py-1.5 text-center">
+            <div className="text-xs font-semibold capitalize truncate">{farm.soilType ?? 'loam'}</div>
+            <div className="text-[10px] text-muted-foreground truncate">
+              {plan
+                ? formatArea(plan.widthM * plan.heightM, units)
+                : `${farm.areHa} ha`}
+            </div>
           </div>
         </div>
-        <div>
-          <div className="flex items-center justify-between text-xs mb-1">
-            <span className="text-muted-foreground">Coverage</span>
-            <span className="font-medium">{coverage}%</span>
-          </div>
-          <Progress value={coverage} className="h-1.5" />
+
+        <div className="mt-auto flex flex-wrap gap-1.5 pt-1">
+          <Link href={`/farms/${farm.id}/map`} className="flex-1 min-w-20">
+            <Button variant="default" size="sm" className="w-full text-xs gap-1.5 h-8">
+              <MapIcon className="w-3.5 h-3.5" /> Design
+            </Button>
+          </Link>
+          <a href={worldUrl} className="flex-1 min-w-20">
+            <Button variant="secondary" size="sm" className="w-full text-xs gap-1.5 h-8">
+              <Box className="w-3.5 h-3.5" /> 3D World
+            </Button>
+          </a>
+          <Link href={`/farms/${farm.id}/simulations`} className="flex-1 min-w-20">
+            <Button variant="outline" size="sm" className="w-full text-xs gap-1.5 h-8">
+              <FlaskConical className="w-3.5 h-3.5" /> Simulate
+            </Button>
+          </Link>
         </div>
-        <div className="flex gap-1.5 pt-1">
-          <Link href={`/farms/${farm.id}/map`} className="flex-1">
-            <Button variant="default" size="sm" className="w-full text-xs gap-1">
-              <Map className="w-3.5 h-3.5" /> Design Plot
+
+        <div className="flex flex-wrap gap-1.5">
+          <Link href={`/farms/${farm.id}/calendar`}>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-8 w-8 p-0"
+              aria-label={`Calendar for ${farm.name}`}
+              title="Calendar"
+            >
+              <CalendarDays className="w-3.5 h-3.5" />
             </Button>
           </Link>
           <Link href={`/farms/${farm.id}/weather`}>
             <Button
-              variant="outline"
+              variant="ghost"
               size="sm"
-              className="text-xs px-2.5"
+              className="h-8 w-8 p-0"
               aria-label={`Weather for ${farm.name}`}
+              title="Weather"
               data-testid={`btn-weather-${farm.id}`}
             >
               <CloudSun className="w-3.5 h-3.5" />
             </Button>
           </Link>
-          <Link href={`/farms/${farm.id}/simulations`}>
-            <Button variant="outline" size="sm" className="text-xs px-2.5" aria-label={`Simulations for ${farm.name}`}>
-              <FlaskConical className="w-3.5 h-3.5" />
-            </Button>
-          </Link>
           <Link href={`/farms/${farm.id}/edit`}>
-            <Button variant="ghost" size="sm" className="text-xs px-2.5" aria-label={`Edit ${farm.name}`}>
+            <Button variant="ghost" size="sm" className="h-8 w-8 p-0" aria-label={`Edit ${farm.name}`} title="Edit farm">
               <Pencil className="w-3.5 h-3.5" />
             </Button>
           </Link>
@@ -188,7 +323,7 @@ function FarmCard({ farm }: { farm: Farm }) {
               <Button
                 variant="ghost"
                 size="sm"
-                className="text-xs px-2.5 hover:text-destructive"
+                className="h-8 w-8 p-0 hover:text-destructive"
                 aria-label={`Delete ${farm.name}`}
                 title="Delete farm"
               >
@@ -229,9 +364,6 @@ function ActiveAlertsBanner({ farms }: { farms: Farm[] }) {
   const { data: alerts = [] } = useFarmAlerts(first?.id);
   const markAll = useMutation({
     mutationFn: () => apiFetch.markAllAlertsRead(first.id),
-    onSuccess: () => {
-      // Refresh alerts on every farm
-    },
   });
   const qc = useQueryClient();
   const unread = alerts.filter((a) => !a.isRead);
@@ -286,8 +418,30 @@ const SHORTCUTS = (farmId: number | undefined) => [
   { icon: CloudSun, label: 'Weather', href: `/farms/${farmId}/weather`, color: 'text-orange-600' },
 ];
 
+// Seeded showcase farms ship with fixed ids 1..9 (src/data/seed.ts); anything
+// else belongs to the user.
+const isDemoFarm = (farm: Farm) => farm.id <= 9;
+
 export function Dashboard() {
   const { data: farms = [], isLoading } = useFarms();
+  const { data: crops = [] } = useQuery<Crop[]>({
+    queryKey: ['crops'],
+    queryFn: () => apiFetch.listCrops(),
+  });
+  const [demoOpen, setDemoOpen] = useState(false);
+  const cropById = useMemo(() => new Map(crops.map((c) => [c.id, c])), [crops]);
+  const userFarms = useMemo(
+    () =>
+      farms
+        .filter((f) => !isDemoFarm(f))
+        .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1)),
+    [farms],
+  );
+  const demoFarms = useMemo(() => farms.filter(isDemoFarm), [farms]);
+  const totalHa = useMemo(
+    () => farms.reduce((sum, f) => sum + (Number.isFinite(f.areHa) ? f.areHa : 0), 0),
+    [farms],
+  );
 
   if (isLoading) {
     return (
@@ -299,20 +453,22 @@ export function Dashboard() {
     );
   }
 
+  const firstFarmId = userFarms[0]?.id ?? demoFarms[0]?.id;
+
   return (
     <div className="p-6 max-w-7xl mx-auto space-y-6">
-      <div className="flex items-start justify-between gap-4">
+      <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
-          <h1 className="text-xl font-bold">Farm Dashboard</h1>
+          <h1 className="text-2xl font-bold tracking-tight">Farm Dashboard</h1>
           <p className="text-sm text-muted-foreground mt-0.5">
             {farms.length === 0
               ? 'Add your first farm to get started'
-              : `${farms.length} farm${farms.length !== 1 ? 's' : ''} in your planner`}
+              : `${userFarms.length} garden${userFarms.length !== 1 ? 's' : ''} · ${demoFarms.length} demo worlds · ${totalHa.toFixed(2)} ha total`}
           </p>
         </div>
         <Link href="/farms/new">
           <Button size="sm" className="gap-1.5" data-testid="btn-add-farm">
-            <Plus className="w-4 h-4" /> Add Farm
+            <Plus className="w-4 h-4" /> Add Garden
           </Button>
         </Link>
       </div>
@@ -332,7 +488,7 @@ export function Dashboard() {
               </p>
             </div>
             <div className="flex gap-3 justify-center flex-wrap">
-              {['Live weather', 'Plot designer', 'Yield simulations', 'Frost dates'].map((tag) => (
+              {['Live weather', 'Plot designer', '3D voxel worlds', 'Yield simulations'].map((tag) => (
                 <Badge key={tag} variant="secondary" className="text-xs">
                   {tag}
                 </Badge>
@@ -346,28 +502,89 @@ export function Dashboard() {
           </CardContent>
         </Card>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-          {farms.map((farm) => (
-            <FarmCard key={farm.id} farm={farm} />
-          ))}
-          <Link href="/farms/new">
-            <Card className="border-dashed cursor-pointer hover:border-primary hover:bg-primary/5 transition-colors h-full min-h-48 flex items-center justify-center">
-              <CardContent className="text-center pt-6">
-                <Plus className="w-8 h-8 text-muted-foreground mx-auto mb-2" />
-                <p className="text-sm text-muted-foreground">Add another farm</p>
+        <>
+          {userFarms.length === 0 ? (
+            <Card className="border-primary/30 bg-primary/5">
+              <CardContent className="flex flex-wrap items-center justify-between gap-4 py-4">
+                <div className="min-w-56 max-w-xl">
+                  <h2 className="font-semibold">Build your own garden in 30 seconds</h2>
+                  <p className="text-sm text-muted-foreground mt-0.5">
+                    Pick your space (backyard, greenhouse, or grow tent), size it, and start planting.
+                  </p>
+                </div>
+                <Link href="/farms/new">
+                  <Button className="gap-2">
+                    <Plus className="w-4 h-4" /> Create your garden
+                  </Button>
+                </Link>
               </CardContent>
             </Card>
-          </Link>
-        </div>
+          ) : (
+            <section className="space-y-3">
+              <h2 className="text-sm font-semibold uppercase tracking-wider text-muted-foreground">
+                Your Gardens
+              </h2>
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+                {userFarms.map((farm) => (
+                  <FarmCard key={farm.id} farm={farm} crops={crops} cropById={cropById} />
+                ))}
+                <Link href="/farms/new">
+                  <Card className="border-dashed cursor-pointer hover:border-primary hover:bg-primary/5 transition-colors h-full min-h-64 flex items-center justify-center">
+                    <CardContent className="text-center pt-6">
+                      <Plus className="w-8 h-8 text-muted-foreground mx-auto mb-2" />
+                      <p className="text-sm font-medium text-muted-foreground">Add another garden</p>
+                    </CardContent>
+                  </Card>
+                </Link>
+              </div>
+            </section>
+          )}
+
+          {demoFarms.length > 0 && (
+            <section className="space-y-3">
+              <div className="flex items-center justify-between gap-3">
+                <h2 className="text-sm font-semibold uppercase tracking-wider text-muted-foreground">
+                  {userFarms.length === 0 ? 'Explore Demo Worlds' : `Demo Worlds (${demoFarms.length})`}
+                </h2>
+                {userFarms.length > 0 && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="h-8 gap-1.5 text-xs"
+                    onClick={() => setDemoOpen((open) => !open)}
+                    aria-expanded={demoOpen}
+                  >
+                    {demoOpen ? (
+                      <>
+                        <ChevronUp className="w-3.5 h-3.5" /> Hide Demo Worlds
+                      </>
+                    ) : (
+                      <>
+                        <ChevronDown className="w-3.5 h-3.5" /> Show Demo Worlds
+                      </>
+                    )}
+                  </Button>
+                )}
+              </div>
+              {(userFarms.length === 0 || demoOpen) && (
+                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+                  {demoFarms.map((farm) => (
+                    <FarmCard key={farm.id} farm={farm} crops={crops} cropById={cropById} isDemo />
+                  ))}
+                </div>
+              )}
+            </section>
+          )}
+        </>
       )}
 
       {farms.length > 0 && (
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-          {SHORTCUTS(farms[0]?.id).map((s) => (
+          {SHORTCUTS(firstFarmId).map((s) => (
             <Link key={s.href} href={s.href}>
-              <Card className="cursor-pointer hover:shadow-md transition-shadow">
-                <CardContent className="py-4 flex items-center gap-3">
-                  <s.icon className={`w-5 h-5 ${s.color}`} />
+              <Card className="cursor-pointer hover:border-primary/40 hover:shadow-sm transition-all">
+                <CardContent className="py-3.5 flex items-center gap-3">
+                  <s.icon className={`w-4 h-4 ${s.color}`} />
                   <span className="text-sm font-medium">{s.label}</span>
                   <ChevronRight className="w-4 h-4 text-muted-foreground ml-auto" />
                 </CardContent>

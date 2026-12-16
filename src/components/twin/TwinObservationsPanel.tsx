@@ -11,6 +11,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { apiFetch } from '@/lib/api';
 import { environmentSnapshot } from '@/lib/environment-model';
 import { guessObservationMetric, guessObservationUnit, mapObservationCsv, observationMetricLabel, observationUnits, OBSERVATION_METRICS, parseObservationCsv, type ObservationCsvMetricColumn, type ParsedObservationCsv } from '@/lib/observationCsv';
+import { detectSensorCsvPreset, enrichObservationsWithVpd, type DetectedSensorCsvPreset } from '@/lib/sensorCsvPresets';
+import { deriveSoilType } from '@/lib/soil';
 import { TWIN_ENABLED } from '@/lib/featureFlags';
 import { fitFarmCalibration } from '@/lib/sim/calibration';
 import type { CalibrationFitResult } from '@/lib/sim/calibration';
@@ -31,13 +33,19 @@ const CANONICAL_UNIT: Record<ObservationMetric, string> = {
   soilTempC: '°C',
   yieldKg: 'kg',
   stage: 'fraction',
+  precipMm: 'mm',
+  windSpeedKmh: 'km/h',
+  windDirDeg: '°',
+  leafWetness01: 'fraction',
+  snowDepthCm: 'cm',
 };
 
 function metricRangeError(metric: ObservationMetric, value: number): string | null {
   if (!Number.isFinite(value)) return 'Enter a finite number.';
-  if ((metric === 'soilMoistureFrac' || metric === 'stage') && (value < 0 || value > 1)) return 'Use a fraction from 0 to 1.';
+  if ((metric === 'soilMoistureFrac' || metric === 'stage' || metric === 'leafWetness01') && (value < 0 || value > 1)) return 'Use a fraction from 0 to 1.';
   if (metric === 'rhPct' && (value < 0 || value > 100)) return 'Relative humidity must be from 0 to 100%.';
-  if ((metric === 'vpdKPa' || metric === 'dliMol' || metric === 'yieldKg') && value < 0) return 'Enter a value of 0 or more.';
+  if (metric === 'windDirDeg' && (value < 0 || value > 360)) return 'Wind direction must be from 0 to 360°.';
+  if ((metric === 'vpdKPa' || metric === 'dliMol' || metric === 'yieldKg' || metric === 'precipMm' || metric === 'windSpeedKmh' || metric === 'snowDepthCm') && value < 0) return 'Enter a value of 0 or more.';
   return null;
 }
 
@@ -69,16 +77,28 @@ function TwinSparkline({ pairs, metric }: { pairs: ReturnType<typeof collectRunP
   );
 }
 
-function csvMappingError(parsed: ParsedObservationCsv | null, dateColumn: number, timeColumn: number, columns: ObservationCsvMetricColumn[], farmId: number, environmentId: string): ReturnType<typeof mapObservationCsv> | null {
-  if (!parsed) return null;
+function csvMappingError(
+  parsed: ParsedObservationCsv | null,
+  dateColumn: number,
+  timeColumn: number,
+  dateOrder: 'auto' | 'mdy' | 'dmy',
+  columns: ObservationCsvMetricColumn[],
+  deriveVpd: boolean,
+  farmId: number,
+  environmentId: string,
+): ReturnType<typeof mapObservationCsv> | null {
+  if (!parsed || dateColumn < 0) return null;
   const metricColumns = columns.filter((column) => column.column !== dateColumn && column.column !== timeColumn);
   try {
-    return mapObservationCsv(parsed, farmId, {
+    const mapped = mapObservationCsv(parsed, farmId, {
       dateColumn,
       ...(timeColumn >= 0 ? { timeColumn } : {}),
+      dateOrder,
       ...(environmentId && environmentId !== 'site' ? { environmentId } : {}),
       metricColumns,
     });
+    const observations = deriveVpd ? enrichObservationsWithVpd(mapped.observations) : mapped.observations;
+    return { ...mapped, observations };
   } catch (error) {
     return { observations: [], errors: [error instanceof Error ? error.message : 'CSV mapping is incomplete.'], skippedValues: 0 };
   }
@@ -101,8 +121,11 @@ export function TwinObservationsPanel({ farmId }: { farmId: number }) {
   const [targetKey, setTargetKey] = useState('floor');
   const [parsedCsv, setParsedCsv] = useState<ParsedObservationCsv | null>(null);
   const [csvFilename, setCsvFilename] = useState('');
+  const [csvPreset, setCsvPreset] = useState<DetectedSensorCsvPreset | null>(null);
   const [csvDateColumn, setCsvDateColumn] = useState(0);
   const [csvTimeColumn, setCsvTimeColumn] = useState(-1);
+  const [csvDateOrder, setCsvDateOrder] = useState<'auto' | 'mdy' | 'dmy'>('auto');
+  const [csvDeriveVpd, setCsvDeriveVpd] = useState(false);
   const [csvColumns, setCsvColumns] = useState<ObservationCsvMetricColumn[]>([]);
   const [fitResult, setFitResult] = useState<CalibrationFitResult | null>(null);
 
@@ -188,8 +211,11 @@ export function TwinObservationsPanel({ farmId }: { farmId: number }) {
       toast.success(`${saved} observation${saved === 1 ? '' : 's'} imported${failed ? `; ${failed} failed` : ''}`);
       if (!failed) {
         setParsedCsv(null);
+        setCsvPreset(null);
         setCsvFilename('');
         setCsvColumns([]);
+        setCsvDateOrder('auto');
+        setCsvDeriveVpd(false);
       }
     },
     onError: (error) => toast.error(error instanceof Error ? error.message : 'Could not import CSV observations.'),
@@ -204,9 +230,18 @@ export function TwinObservationsPanel({ farmId }: { farmId: number }) {
     onError: (error) => toast.error(error instanceof Error ? error.message : 'Could not approve calibration.'),
   });
 
+  const canDeriveVpd = useMemo(() => {
+    const hasTemp = csvColumns.some((c) => c.metric === 'airTempC');
+    const hasRh = csvColumns.some((c) => c.metric === 'rhPct');
+    const hasVpd = csvColumns.some((c) => c.metric === 'vpdKPa');
+    return hasTemp && hasRh && !hasVpd;
+  }, [csvColumns]);
+
   const csvResult = useMemo(
-    () => csvMappingError(parsedCsv, csvDateColumn, csvTimeColumn, csvColumns, farmId, resolvedEntryEnvironmentId),
-    [csvColumns, csvDateColumn, csvTimeColumn, farmId, parsedCsv, resolvedEntryEnvironmentId],
+    () => csvPreset?.kind === 'soil-lab'
+      ? null
+      : csvMappingError(parsedCsv, csvDateColumn, csvTimeColumn, csvDateOrder, csvColumns, canDeriveVpd && csvDeriveVpd, farmId, resolvedEntryEnvironmentId),
+    [canDeriveVpd, csvColumns, csvDateColumn, csvDateOrder, csvDeriveVpd, csvPreset?.kind, csvTimeColumn, farmId, parsedCsv, resolvedEntryEnvironmentId],
   );
   const selectedScoreEnvironmentId = scoreEnvironmentId || (environments.length === 1 ? environments[0]!.id : '');
   const selectedScoreEnvironment = environments.find((environment) => environment.id === selectedScoreEnvironmentId);
@@ -327,34 +362,104 @@ export function TwinObservationsPanel({ farmId }: { farmId: number }) {
 
         <section className="space-y-2 rounded-md border border-border p-3" aria-label="Wide CSV observation import">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div><h3 className="text-xs font-semibold">Import wide CSV</h3><p className="text-[10px] text-muted-foreground">Choose the date and map any number of measurement columns.</p></div>
+            <div><h3 className="text-xs font-semibold">Import wide CSV</h3><p className="text-[10px] text-muted-foreground">Auto-detects AC Infinity, Govee, SensorPush, Inkbird, Ecowitt &amp; soil lab reports, or map any columns explicitly.</p></div>
             <Input type="file" accept=".csv,text/csv" className="h-8 max-w-[260px] text-[10px]" aria-label="Observation CSV file" onChange={async (event) => {
               const file = event.target.files?.[0];
               if (!file) return;
               try {
                 const parsed = parseObservationCsv(await file.text());
-                const dateIndex = Math.max(0, parsed.headers.findIndex((header) => /date|time|timestamp/i.test(header)));
-                const timeIndex = parsed.headers.findIndex((header, index) => index !== dateIndex && /^time(?:\s|$)/i.test(header.trim()));
+                const detected = detectSensorCsvPreset(parsed);
                 setCsvFilename(file.name);
                 setParsedCsv(parsed);
-                setCsvDateColumn(dateIndex);
-                setCsvTimeColumn(timeIndex);
-                setCsvColumns(parsed.headers.flatMap((header, column) => {
-                  const guessed = guessObservationMetric(header);
-                  if (!guessed) return [];
-                  return [{ column, metric: guessed, unit: guessObservationUnit(header, guessed) }];
-                }));
+                setCsvPreset(detected);
+                if (detected && detected.kind === 'timeseries') {
+                  setCsvDateColumn(detected.dateColumn);
+                  setCsvTimeColumn(detected.timeColumn ?? -1);
+                  setCsvDateOrder(detected.dateOrder);
+                  setCsvColumns(detected.metricColumns);
+                  setCsvDeriveVpd(false);
+                } else if (detected && detected.kind === 'soil-lab') {
+                  setCsvDateColumn(-1);
+                  setCsvTimeColumn(-1);
+                  setCsvDateOrder('auto');
+                  setCsvColumns([]);
+                  setCsvDeriveVpd(false);
+                } else {
+                  const dateIndex = Math.max(0, parsed.headers.findIndex((header) => /date|time|timestamp/i.test(header)));
+                  const timeIndex = parsed.headers.findIndex((header, index) => index !== dateIndex && /^time(?:\s|$)/i.test(header.trim()));
+                  setCsvDateColumn(dateIndex);
+                  setCsvTimeColumn(timeIndex);
+                  setCsvDateOrder('auto');
+                  setCsvDeriveVpd(false);
+                  setCsvColumns(parsed.headers.flatMap((header, column) => {
+                    const guessed = guessObservationMetric(header);
+                    if (!guessed) return [];
+                    return [{ column, metric: guessed, unit: guessObservationUnit(header, guessed) }];
+                  }));
+                }
               } catch (error) {
                 setParsedCsv(null);
+                setCsvPreset(null);
                 setCsvFilename(file.name);
                 toast.error(error instanceof Error ? error.message : 'Could not read CSV file.');
               }
               event.target.value = '';
             }} />
           </div>
-          {parsedCsv && (
+          {parsedCsv && csvPreset && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Badge variant="secondary" className="text-[10px]">Detected: {csvPreset.label}</Badge>
+              {csvPreset.inferredFahrenheit && <Badge variant="outline" className="text-[10px]">°F auto-inferred</Badge>}
+            </div>
+          )}
+          {parsedCsv && csvPreset?.kind === 'soil-lab' && csvPreset.soilLabSnapshot && (
+            <div className="space-y-2 rounded border border-border bg-muted/30 p-2 text-[10px]">
+              <div className="flex flex-wrap gap-3">
+                {csvPreset.soilLabSnapshot.ph !== undefined && <span>pH: <strong>{csvPreset.soilLabSnapshot.ph}</strong></span>}
+                {csvPreset.soilLabSnapshot.organicMatterPct !== undefined && <span>OM: <strong>{csvPreset.soilLabSnapshot.organicMatterPct}%</strong></span>}
+                {csvPreset.soilLabSnapshot.cecCmolKg !== undefined && <span>CEC: <strong>{csvPreset.soilLabSnapshot.cecCmolKg}</strong></span>}
+                {csvPreset.soilLabSnapshot.pPpm !== undefined && <span>P: <strong>{csvPreset.soilLabSnapshot.pPpm} ppm</strong></span>}
+                {csvPreset.soilLabSnapshot.kPpm !== undefined && <span>K: <strong>{csvPreset.soilLabSnapshot.kPpm} ppm</strong></span>}
+                {csvPreset.soilLabSnapshot.caPpm !== undefined && <span>Ca: <strong>{csvPreset.soilLabSnapshot.caPpm} ppm</strong></span>}
+                {csvPreset.soilLabSnapshot.mgPpm !== undefined && <span>Mg: <strong>{csvPreset.soilLabSnapshot.mgPpm} ppm</strong></span>}
+              </div>
+              <Button
+                size="sm"
+                className="h-7 text-xs"
+                onClick={() => {
+                  const snap = csvPreset.soilLabSnapshot!;
+                  const textureSoil = snap.sandPct !== undefined && snap.siltPct !== undefined && snap.clayPct !== undefined
+                    ? deriveSoilType({ sandPct: snap.sandPct, siltPct: snap.siltPct, clayPct: snap.clayPct })
+                    : null;
+                  void apiFetch.getFarm(farmId).then((farm) => {
+                    const summary = [
+                      snap.ph !== undefined ? `pH ${snap.ph}` : null,
+                      snap.organicMatterPct !== undefined ? `OM ${snap.organicMatterPct}%` : null,
+                      snap.cecCmolKg !== undefined ? `CEC ${snap.cecCmolKg}` : null,
+                      snap.pPpm !== undefined ? `P ${snap.pPpm} ppm` : null,
+                      snap.kPpm !== undefined ? `K ${snap.kPpm} ppm` : null,
+                    ].filter(Boolean).join(', ');
+                    const note = `${snap.labLabel}: ${summary}`;
+                    return apiFetch.updateFarm(farmId, {
+                      ...(textureSoil ? { soilType: textureSoil } : {}),
+                      description: farm.description ? `${farm.description}\n${note}` : note,
+                    });
+                  }).then(() => {
+                    queryClient.invalidateQueries({ queryKey: ['farms'] });
+                    queryClient.invalidateQueries({ queryKey: ['farm', farmId] });
+                    toast.success('Soil lab values saved to farm');
+                    setParsedCsv(null);
+                    setCsvPreset(null);
+                  }).catch((error) => toast.error(error instanceof Error ? error.message : 'Could not update farm soil.'));
+                }}
+              >
+                Save soil lab summary to farm
+              </Button>
+            </div>
+          )}
+          {parsedCsv && csvPreset?.kind !== 'soil-lab' && (
             <>
-              <div className="grid gap-2 sm:grid-cols-2">
+              <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
                 <div className="space-y-1">
                   <Label className="text-[10px]">Date or timestamp column · {csvFilename}</Label>
                   <Select value={String(csvDateColumn)} onValueChange={(value) => {
@@ -380,6 +485,17 @@ export function TwinObservationsPanel({ farmId }: { farmId: number }) {
                   </Select>
                 </div>
                 <div className="space-y-1">
+                  <Label className="text-[10px]">Date format</Label>
+                  <Select value={csvDateOrder} onValueChange={(value) => setCsvDateOrder(value as 'auto' | 'mdy' | 'dmy')}>
+                    <SelectTrigger className="h-8 text-xs" aria-label="CSV date order"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="auto">Auto (ISO / strict)</SelectItem>
+                      <SelectItem value="mdy">MM/DD/YYYY (US)</SelectItem>
+                      <SelectItem value="dmy">DD/MM/YYYY (EU/UK)</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="space-y-1">
                   <Label className="text-[10px]">Associate readings with</Label>
                   <Select value={resolvedEntryEnvironmentId} onValueChange={setEntryEnvironmentId}>
                     <SelectTrigger className="h-8 text-xs"><SelectValue /></SelectTrigger>
@@ -390,6 +506,12 @@ export function TwinObservationsPanel({ farmId }: { farmId: number }) {
                   </Select>
                 </div>
               </div>
+              {canDeriveVpd && (
+                <label className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
+                  <input type="checkbox" checked={csvDeriveVpd} onChange={(event) => setCsvDeriveVpd(event.target.checked)} />
+                  Also derive VPD (kPa) from Temperature + Relative Humidity
+                </label>
+              )}
               <div className="max-h-44 space-y-1 overflow-y-auto rounded border border-border p-2">
                 {parsedCsv.headers.map((header, column) => {
                   if (column === csvDateColumn || column === csvTimeColumn) return <div key={column} className="flex items-center justify-between gap-2 text-[10px]"><span className="truncate">{header}</span><Badge variant="secondary" className="text-[9px]">{column === csvDateColumn ? 'Date' : 'Time'}</Badge></div>;

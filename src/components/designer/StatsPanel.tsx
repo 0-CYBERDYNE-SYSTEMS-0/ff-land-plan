@@ -1,5 +1,7 @@
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { useUnits } from '@/hooks/useUnits';
+import { formatArea, formatMass, formatVolume } from '@/lib/units';
 import type { PlanEditor } from './usePlanEditor';
 
 function Metric({ label, value }: { label: string; value: string }) {
@@ -13,6 +15,7 @@ function Metric({ label, value }: { label: string; value: string }) {
 
 export function StatsPanel({ editor }: { editor: PlanEditor }) {
   const { stats } = editor;
+  const { units } = useUnits();
   return (
     <Card>
       <CardHeader className="pb-2">
@@ -22,11 +25,11 @@ export function StatsPanel({ editor }: { editor: PlanEditor }) {
         {stats && (
           <>
             <div className="grid grid-cols-2 gap-2">
-              <Metric label="Planted" value={`${stats.plantedAreaM2.toFixed(1)} m²`} />
-              <Metric label="Beds" value={`${stats.bedAreaM2.toFixed(1)} m²`} />
-              <Metric label="Paths/infra" value={`${stats.infrastructureAreaM2.toFixed(1)} m²`} />
-              <Metric label="Yield" value={`${stats.totalYieldKg.toFixed(0)} kg`} />
-              <Metric label="Water" value={`${stats.totalWaterLDay.toFixed(0)} L/day`} />
+              <Metric label="Planted" value={formatArea(stats.plantedAreaM2, units)} />
+              <Metric label="Beds" value={formatArea(stats.bedAreaM2, units)} />
+              <Metric label="Paths/infra" value={formatArea(stats.infrastructureAreaM2, units)} />
+              <Metric label="Yield" value={formatMass(stats.totalYieldKg, units)} />
+              <Metric label="Water" value={`${formatVolume(stats.totalWaterLDay, units)}/day`} />
               <Metric label="Families" value={String(stats.families.length)} />
             </div>
             <div className="space-y-2">
@@ -36,10 +39,14 @@ export function StatsPanel({ editor }: { editor: PlanEditor }) {
                     <div className="min-w-0 font-medium">
                       <span className="mr-1">{stat.crop.emoji}</span>{stat.crop.name}
                     </div>
-                    <Badge variant="secondary">≈{stat.plants} plants</Badge>
+                    <Badge variant="secondary">
+                      {stat.plants === 0 ? '< 1 plant' : `≈${stat.plants} ${stat.plants === 1 ? 'plant' : 'plants'}`}
+                    </Badge>
                   </div>
                   <div className="mt-1 text-xs text-muted-foreground">
-                    {stat.areaM2.toFixed(1)} m² · {stat.yieldKg.toFixed(1)} kg yield · {stat.waterLDay.toFixed(1)} L/day
+                    {stat.plants === 0
+                      ? `${formatArea(stat.areaM2, units)} painted · Paint a slightly larger area for 1 full plant`
+                      : `${formatArea(stat.areaM2, units)} · ${formatMass(stat.yieldKg, units)} yield · ${formatVolume(stat.waterLDay, units)}/day`}
                   </div>
                 </div>
               ))}

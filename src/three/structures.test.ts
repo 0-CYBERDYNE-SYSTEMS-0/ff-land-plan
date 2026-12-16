@@ -8,7 +8,8 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 
-import { buildEnvironmentAssets } from '@/three/structures';
+import { buildEnvironmentAssets, buildStructures, disposeStructures } from '@/three/structures';
+import { makeRealGrowBench, makeRealHydroChannel, makeRealHydroRaft } from '@/three/realEquipment';
 import { makeGrowBench, makeHydroChannel } from '@/creative/structures/equipment';
 import { makeHydroRaftAsset } from '@/creative/structures/envEquipment';
 import { seedDemoSites } from '@/data/demoWorlds';
@@ -387,11 +388,11 @@ describe('buildEnvironmentAssets physical mounting', () => {
 
     // Planner fixtures drop the baked lettuce / pots / seed trays entirely.
     expect(geometryVertexCount(channel)).toBeLessThan(plantedChannel);
-    expect(geometryVertexCount(channel)).toBe(geometryVertexCount(makeHydroChannel(false)));
+    expect(geometryVertexCount(channel)).toBe(geometryVertexCount(makeRealHydroChannel()));
     expect(geometryVertexCount(bench)).toBeLessThan(plantedBench);
-    expect(geometryVertexCount(bench)).toBe(geometryVertexCount(makeGrowBench(false)));
+    expect(geometryVertexCount(bench)).toBe(geometryVertexCount(makeRealGrowBench()));
     expect(geometryVertexCount(raft)).toBeLessThan(plantedRaft);
-    expect(geometryVertexCount(raft)).toBe(geometryVertexCount(makeHydroRaftAsset(false)));
+    expect(geometryVertexCount(raft)).toBe(geometryVertexCount(makeRealHydroRaft()));
 
     // The clean fixtures keep their full structure: the bench still stands
     // ~0.68 m tall with deck and legs, and the channel keeps its sloped body.
@@ -459,5 +460,131 @@ describe('buildEnvironmentAssets physical mounting', () => {
         }
       }
     }
+  });
+
+  it('keeps every shipped Farm 5 grow-tent fixture horizontally centered inside the tent footprint', () => {
+    const tentEnv = seedDemoSites()[5]!.environments[0]!;
+    const scene = new THREE.Scene();
+    const groups = buildEnvironmentAssets(tentEnv, tentEnv.plan, scene);
+    const halfW = tentEnv.plan.widthM / 2;
+    const halfD = tentEnv.plan.heightM / 2;
+    for (const group of groups) {
+      for (const root of group.roots) {
+        root.updateMatrixWorld(true);
+        const bbox = new THREE.Box3().setFromObject(root);
+        expect(bbox.min.x, `${root.name} min.x`).toBeGreaterThanOrEqual(-halfW - 0.05);
+        expect(bbox.max.x, `${root.name} max.x`).toBeLessThanOrEqual(halfW + 0.05);
+        expect(bbox.min.z, `${root.name} min.z`).toBeGreaterThanOrEqual(-halfD - 0.05);
+        expect(bbox.max.z, `${root.name} max.z`).toBeLessThanOrEqual(halfD + 0.05);
+      }
+    }
+  });
+});
+
+describe('buildStructures linear intersections', () => {
+  function countInstances(groups: ReturnType<typeof buildStructures>, rootName: string): number[] {
+    const counts: number[] = [];
+    for (const group of groups) {
+      for (const root of group.roots) {
+        if (root.name !== rootName) continue;
+        root.traverse((obj) => {
+          if (obj instanceof THREE.InstancedMesh) counts.push(obj.count);
+        });
+      }
+    }
+    return counts;
+  }
+
+  it('preserves all 4 connecting spans in a plus-shaped irrigation-line intersection', () => {
+    const scene = new THREE.Scene();
+    const crossPlan: PlanState = {
+      ...plan,
+      surface: 'outdoor',
+      ground: {
+        '5,5': 'irrigation-line',
+        '4,5': 'irrigation-line',
+        '6,5': 'irrigation-line',
+        '5,4': 'irrigation-line',
+        '5,6': 'irrigation-line',
+      },
+    };
+    const groups = buildStructures(crossPlan, scene);
+    const counts = countInstances(groups, 'struct-inst:irrigation-line');
+    expect(counts.length).toBeGreaterThan(0);
+    // Every span part should be instanced 4 times (W->C, C->E, N->C, C->S).
+    for (const c of counts) {
+      expect(c).toBe(4);
+    }
+    disposeStructures(groups);
+  });
+
+  it('preserves all 4 spans and the center junction post in a plus-shaped fence crossing', () => {
+    const scene = new THREE.Scene();
+    const crossPlan: PlanState = {
+      ...plan,
+      surface: 'outdoor',
+      ground: {
+        '5,5': 'fence',
+        '4,5': 'fence',
+        '6,5': 'fence',
+        '5,4': 'fence',
+        '5,6': 'fence',
+      },
+    };
+    const groups = buildStructures(crossPlan, scene);
+    const counts = countInstances(groups, 'struct-inst:fence');
+    // Span parts get 4 instances (the 4 arms), post parts get 5 instances (center + 4 endpoints).
+    expect(counts).toContain(4);
+    expect(counts).toContain(5);
+    disposeStructures(groups);
+  });
+
+  it('skips only 8-connected interior cells in a thick solid fence block while keeping the outer perimeter', () => {
+    const scene = new THREE.Scene();
+    const ground: Record<string, string> = {};
+    // 4x5 solid block: 14 perimeter cells (14 spans around the loop), 6 interior cells skipped.
+    for (let z = 2; z < 7; z++) {
+      for (let x = 2; x < 6; x++) {
+        ground[`${x},${z}`] = 'fence';
+      }
+    }
+    const blockPlan: PlanState = { ...plan, surface: 'outdoor', ground };
+    const groups = buildStructures(blockPlan, scene);
+    const counts = countInstances(groups, 'struct-inst:fence');
+    // Closed 4x5 perimeter has 14 adjacent boundary pairs (2*3 horizontal + 2*4 vertical = 14 spans).
+    expect(counts).toContain(14);
+    disposeStructures(groups);
+  });
+
+  it('renders new photoreal CEA fixtures and outdoor container-farm with grounded non-empty geometry', () => {
+    const scene = new THREE.Scene();
+    const ground: Record<string, string> = {
+      '1,1': 'humidifier',
+      '4,1': 'heater-unit',
+      '8,1': 'exhaust-fan',
+      '12,1': 'nutrient-reservoir',
+      '16,1': 'sensor-node',
+    };
+    for (let x = 2; x < 14; x++) {
+      for (let z = 6; z < 14; z++) ground[`${x},${z}`] = 'container-farm';
+    }
+    const groups = buildStructures({ ...plan, surface: 'outdoor', ground }, scene);
+    let meshCount = 0;
+    const box = new THREE.Box3();
+    for (const g of groups) {
+      for (const root of g.roots) {
+        root.updateMatrixWorld(true);
+        root.traverse((obj) => {
+          if (obj instanceof THREE.Mesh) {
+            meshCount += 1;
+            box.expandByObject(obj);
+          }
+        });
+      }
+    }
+    expect(meshCount).toBeGreaterThanOrEqual(6);
+    expect(box.isEmpty()).toBe(false);
+    expect(box.max.y).toBeGreaterThan(2.0);
+    disposeStructures(groups);
   });
 });

@@ -9,7 +9,9 @@ interface ReplayEntry {
   state: SimState;
 }
 
-/** Small LRU of immutable post-day states. The limit is shared across runs. */
+/** Small LRU of immutable post-day states with fast composite keys and
+ *  strided checkpoint retention so seeking backwards across long seasons
+ *  never thrashes all the way back to day 0. The limit is shared across runs. */
 export class ReplayStateCache {
   private readonly entries = new Map<string, ReplayEntry>();
 
@@ -17,12 +19,16 @@ export class ReplayStateCache {
     if (!Number.isInteger(limit) || limit < 1) throw new RangeError('Replay cache limit must be a positive integer.');
   }
 
+  private static keyOf(runId: string, dayIndex: number): string {
+    return `${runId}\0${dayIndex}`;
+  }
+
   get size(): number {
     return this.entries.size;
   }
 
   get(runId: string, dayIndex: number): SimState | undefined {
-    const key = JSON.stringify([runId, dayIndex]);
+    const key = ReplayStateCache.keyOf(runId, dayIndex);
     const entry = this.entries.get(key);
     if (!entry) return undefined;
     this.entries.delete(key);
@@ -31,6 +37,14 @@ export class ReplayStateCache {
   }
 
   nearestAtOrBefore(runId: string, dayIndex: number): SimState | undefined {
+    // Fast exact hit before scanning.
+    const exactKey = ReplayStateCache.keyOf(runId, dayIndex);
+    const exact = this.entries.get(exactKey);
+    if (exact) {
+      this.entries.delete(exactKey);
+      this.entries.set(exactKey, exact);
+      return exact.state;
+    }
     let bestKey: string | undefined;
     let bestEntry: ReplayEntry | undefined;
     for (const [key, entry] of this.entries) {
@@ -47,7 +61,7 @@ export class ReplayStateCache {
   }
 
   set(runId: string, dayIndex: number, state: SimState): void {
-    const key = JSON.stringify([runId, dayIndex]);
+    const key = ReplayStateCache.keyOf(runId, dayIndex);
     this.entries.delete(key);
     this.entries.set(key, { runId, dayIndex, state });
     while (this.entries.size > this.limit) {

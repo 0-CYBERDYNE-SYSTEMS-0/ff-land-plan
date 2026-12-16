@@ -35,9 +35,8 @@ export const DLI_TARGET_MOL: Record<CropCategory, number> = {
 };
 
 /**
- * Weight of the light-deficit term in the stress sum. Supplemental LEDs are
- * the normal grower mitigation for a low-DLI enclosed structure — this term
- * models the *unlit* case, so it contributes a fraction of stress
- * proportional to the deficit but never dominates temperature/water stress.
+ * Weight of the light-deficit term in the stress sum. Full darkness reads as
+ * severe stress (0.85) so unlit enclosed crops visibly suffer instead of
+ * hovering at the onset threshold.
  */
-export const LIGHT_STRESS_WEIGHT = 0.4;
+export const LIGHT_STRESS_WEIGHT = 0.85;

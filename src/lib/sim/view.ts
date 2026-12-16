@@ -83,13 +83,13 @@ export function variationForCell(cellKey: string): PlantVariation {
 // --- condition channels ------------------------------------------------------
 
 /**
- * Effective condition stress 0..1: MAX of the four stress terms (the same
- * max-of-terms aggregation RunInspector rows use) with pest pressure folded
- * in at the documented 0.8 weight (visual-only; mirrors World3D applyRunGrowth).
+ * Effective condition stress 0..1: MAX of all stress terms (water, heat, cold,
+ * nitrogen, and light when present) with pest pressure folded in at the
+ * documented 0.8 weight (visual-only; mirrors World3D applyRunGrowth).
  */
 export function effectiveStress(cell: CellState): number {
   const terms = cell.stress;
-  const worst = Math.max(terms.water, terms.heat, terms.cold, terms.nitrogen);
+  const worst = Math.max(terms.water, terms.heat, terms.cold, terms.nitrogen, terms.light ?? 0);
   return Math.min(1, Math.max(worst, (cell.pestPressure ?? 0) * 0.8));
 }
 

@@ -97,9 +97,38 @@ app.appendChild(title);
 // --- renderer ---------------------------------------------------------------
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
 renderer.setPixelRatio(1);
-renderer.setSize(pageW, pageH, false);
 renderer.setScissorTest(true);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
+
+// Full-page document canvases > ~8192 px (e.g. all 218 assets = 18,856 px)
+// exceed Safari/Metal/iOS WebGL max framebuffer dimensions and render blank.
+// Fall back to a viewport-fixed scissor canvas whenever the sheet exceeds safe
+// GPU limits, while keeping compact single-lane/unit captures full-page.
+const maxSafeDim = Math.min(renderer.capabilities.maxTextureSize || 4096, 8192);
+const useViewportCanvas = pageH > maxSafeDim || pageW > maxSafeDim;
+let viewW = window.innerWidth;
+let viewH = window.innerHeight;
+
+function syncShowcaseCanvas(): void {
+  if (useViewportCanvas) {
+    viewW = Math.max(1, window.innerWidth);
+    viewH = Math.max(1, window.innerHeight);
+    canvas.style.position = 'fixed';
+    canvas.style.top = '0';
+    canvas.style.left = '0';
+    canvas.style.width = `${viewW}px`;
+    canvas.style.height = `${viewH}px`;
+    canvas.style.pointerEvents = 'none';
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setSize(viewW, viewH, false);
+  } else {
+    renderer.setSize(pageW, pageH, false);
+  }
+}
+syncShowcaseCanvas();
+if (useViewportCanvas) {
+  window.addEventListener('resize', syncShowcaseCanvas);
+}
 
 interface Cell {
   entry: TaggedEntry;
@@ -193,7 +222,19 @@ const cells = visible.map(makeCell);
 
 function renderFrame(timeMs: number): void {
   const t = timeMs / 1000;
+  if (useViewportCanvas) {
+    renderer.setScissorTest(false);
+    renderer.setClearColor(0xece9dd, 1);
+    renderer.clear(true, true, false);
+    renderer.setScissorTest(true);
+  }
   for (const cell of cells) {
+    const rect = cell.el.getBoundingClientRect();
+    if (useViewportCanvas) {
+      if (rect.width <= 0 || rect.height <= 0 || rect.bottom <= 0 || rect.top >= viewH || rect.right <= 0 || rect.left >= viewW) {
+        continue;
+      }
+    }
     cell.entry.tick?.(cell.pivot, t, 1 / 60);
     if (spinEnabled) cell.pivot.rotation.y = cell.spinBase + t * 0.3;
     // restore studio defaults so per-entry tune() never leaks between cells
@@ -204,15 +245,20 @@ function renderFrame(timeMs: number): void {
     cell.rig.hemi.intensity = cell.defaultHemi.intensity;
     cell.entry.tune?.(cell.rig);
 
-    // rect is viewport-relative but the canvas sits at the document origin,
-    // so add the scroll offset or every image drifts by the scroll amount
-    // once the page scrolls (labels end up over foreign images).
-    const rect = cell.el.getBoundingClientRect();
-    const left = rect.left + window.scrollX;
-    const top = rect.top + window.scrollY;
-    const glY = pageH - (top + rect.height);
-    renderer.setViewport(left, glY, rect.width, rect.height);
-    renderer.setScissor(left, glY, rect.width, rect.height);
+    if (useViewportCanvas) {
+      const glY = viewH - rect.bottom;
+      renderer.setViewport(rect.left, glY, rect.width, rect.height);
+      renderer.setScissor(rect.left, glY, rect.width, rect.height);
+    } else {
+      // rect is viewport-relative but the canvas sits at the document origin,
+      // so add the scroll offset or every image drifts by the scroll amount
+      // once the page scrolls (labels end up over foreign images).
+      const left = rect.left + window.scrollX;
+      const top = rect.top + window.scrollY;
+      const glY = pageH - (top + rect.height);
+      renderer.setViewport(left, glY, rect.width, rect.height);
+      renderer.setScissor(left, glY, rect.width, rect.height);
+    }
     renderer.render(cell.scene, cell.camera);
   }
 }

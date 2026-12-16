@@ -66,4 +66,48 @@ describe('wide observation CSV mapping', () => {
       { date: '2026-06-02', at: '2026-06-02T19:30:00.000Z' },
     ]);
   });
+
+  it('normalizes lb and oz harvest yields to canonical kg and recognizes Unicode ℃/℉', () => {
+    const parsed = parseObservationCsv('Date,Temp (℉),Soil Temp (℃),Harvest Weight (lbs),Yield (oz)\n2026-07-04,77℉,20℃,2,16');
+    expect(guessObservationUnit(parsed.headers[1]!, 'airTempC')).toBe('°F');
+    expect(guessObservationUnit(parsed.headers[2]!, 'soilTempC')).toBe('°C');
+    expect(guessObservationUnit(parsed.headers[3]!, 'yieldKg')).toBe('lb');
+    expect(guessObservationUnit(parsed.headers[4]!, 'yieldKg')).toBe('oz');
+
+    const result = mapObservationCsv(parsed, 1, {
+      dateColumn: 0,
+      metricColumns: [
+        { column: 1, metric: 'airTempC', unit: '°F' },
+        { column: 2, metric: 'soilTempC', unit: '°C' },
+        { column: 3, metric: 'yieldKg', unit: 'lb' },
+        { column: 4, metric: 'yieldKg', unit: 'oz' },
+      ],
+    });
+    expect(result.errors).toEqual([]);
+    expect(result.observations[0]!.value).toBeCloseTo(25, 4);
+    expect(result.observations[1]!.value).toBeCloseTo(20, 4);
+    expect(result.observations[2]!.value).toBeCloseTo(2 * 0.45359237, 5);
+    expect(result.observations[2]!.unit).toBe('kg');
+    expect(result.observations[3]!.value).toBeCloseTo(16 * 0.0283495231, 5);
+    expect(result.observations[3]!.unit).toBe('kg');
+  });
+
+  it('parses slash dates with optional AM/PM time suffixes when dateOrder is explicit', () => {
+    const parsed = parseObservationCsv('Timestamp,Temperature (°F)\n06/07/2026 2:15 PM,68\n06/08/2026 09:30:00 AM,77');
+    const mdy = mapObservationCsv(parsed, 2, {
+      dateColumn: 0,
+      dateOrder: 'mdy',
+      metricColumns: [{ column: 1, metric: 'airTempC', unit: '°F' }],
+    });
+    expect(mdy.errors).toEqual([]);
+    expect(mdy.observations.map((o) => o.date)).toEqual(['2026-06-07', '2026-06-08']);
+
+    const dmy = mapObservationCsv(parsed, 2, {
+      dateColumn: 0,
+      dateOrder: 'dmy',
+      metricColumns: [{ column: 1, metric: 'airTempC', unit: '°F' }],
+    });
+    expect(dmy.errors).toEqual([]);
+    expect(dmy.observations.map((o) => o.date)).toEqual(['2026-07-06', '2026-08-06']);
+  });
 });

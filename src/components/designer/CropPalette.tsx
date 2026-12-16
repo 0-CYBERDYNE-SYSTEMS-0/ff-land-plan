@@ -26,12 +26,20 @@ function loadRecentCropIds(): number[] {
 }
 
 export function CropPalette({ editor }: { editor: PlanEditor }) {
-  const { cropSearch, setCropSearch, filteredCrops, activeCropId, setActiveCropId, tool, setTool, cropById } = editor;
+  const { cropSearch, setCropSearch, filteredCrops, activeCropId, setActiveCropId, tool, setTool, rectMode, setRectMode, cropById } = editor;
   const [recentIds, setRecentIds] = useState<number[]>(loadRecentCropIds);
+  // ONE active selection at a time: a crop is only "armed" while a planting
+  // tool will actually paint it. Asset-structure selection never lights these.
+  const isPlantingTool = tool === 'brush' ||
+    ((tool === 'rect' || tool === 'line' || tool === 'fill') && rectMode === 'plants');
 
   const selectCrop = (id: number) => {
     setActiveCropId(id);
-    if (tool === 'asset') setTool('brush');
+    if (tool === 'rect' || tool === 'line' || tool === 'fill') {
+      if (rectMode !== 'plants') setRectMode('plants');
+    } else if (tool !== 'brush') {
+      setTool('brush');
+    }
     // Dedupe + most-recent-first, capped at 6, mirrored to localStorage.
     const next = [id, ...recentIds.filter((value) => value !== id)].slice(0, RECENT_CAP);
     setRecentIds(next);
@@ -66,7 +74,7 @@ export function CropPalette({ editor }: { editor: PlanEditor }) {
                   title={crop.name}
                   className={cn(
                     'flex min-w-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] hover:bg-muted',
-                    activeCropId === crop.id ? 'border-primary bg-primary/10' : 'border-border bg-muted/40',
+                    isPlantingTool && activeCropId === crop.id ? 'border-primary bg-primary/10' : 'border-border bg-muted/40',
                   )}
                 >
                   <span>{crop.emoji ?? <Leaf className="w-3 h-3" />}</span>
@@ -88,7 +96,7 @@ export function CropPalette({ editor }: { editor: PlanEditor }) {
               onClick={() => selectCrop(crop.id)}
               className={cn(
                 'flex min-w-0 items-center gap-2 rounded-md border px-2 py-1.5 text-left text-xs hover:bg-muted',
-                activeCropId === crop.id ? 'border-primary bg-primary/10' : 'border-border',
+                isPlantingTool && activeCropId === crop.id ? 'border-primary bg-primary/10' : 'border-border',
               )}
             >
               <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded" style={{ background: crop.colorHex + '33' }}>

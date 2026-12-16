@@ -1,4 +1,4 @@
-import { ArrowLeft, Check, Map as MapIcon, Redo2, Undo2 } from 'lucide-react';
+import { ArrowLeft, BarChart3, Check, LayoutGrid, Map as MapIcon, Palette, Play, Redo2, Undo2 } from 'lucide-react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
@@ -20,6 +20,8 @@ import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useNavigation } from '@/hooks/useNavigation';
 import { useSimRun } from '@/hooks/useSimRun';
+import { useUnits } from '@/hooks/useUnits';
+import { formatDim } from '@/lib/units';
 import { archetypes } from '@/creative/archetypes';
 import type { ArchetypeId, SeasonRecord } from '@/types';
 import { AssetPalette } from '@/components/designer/AssetPalette';
@@ -35,6 +37,7 @@ import { FILL_CONFIRM_THRESHOLD, usePlanEditor } from '@/components/designer/use
 import { GrowingWorldSetup } from '@/components/designer/GrowingWorldSetup';
 import { GrowingSystemsPanel } from '@/components/designer/GrowingSystemsPanel';
 import { CampaignPanel, type CampaignCloseInput, type CampaignPreview } from '@/components/designer/CampaignPanel';
+import { QuickCapturePanel } from '@/components/context/QuickCapturePanel';
 import { SiteOverview } from '@/components/designer/SiteOverview';
 import type { RunEnsemblePanelState } from '@/components/world/SimDrawer';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -71,6 +74,7 @@ function isTypingTarget(target: EventTarget | null): boolean {
 
 export function PlotDesigner({ farmId }: { farmId: number }) {
   const navigate = useNavigation();
+  const { units } = useUnits();
   const editor = usePlanEditor(farmId);
   const queryClient = useQueryClient();
   const { farm, isLoading, planRef, saveState, savedAt } = editor;
@@ -443,9 +447,23 @@ export function PlotDesigner({ farmId }: { farmId: number }) {
   });
 
   const [cinema, setCinema] = useState(false);
+  const [studioMode, setStudioMode] = useState(false);
+  const [railTab, setRailTab] = useState<'build' | 'insights' | 'starters'>('build');
+  const [buildTab, setBuildTab] = useState<'plants' | 'structures'>('plants');
   const [setupOpen, setSetupOpen] = useState(false);
   const [setupArchetype, setSetupArchetype] = useState<ArchetypeId>('open-field');
   const [creatingWorld, setCreatingWorld] = useState(false);
+  const [captureOpen, setCaptureOpen] = useState(false);
+
+  // Keep the Build sub-tab synced with the active tool so clicking "Place a
+  // Raised Bed" or picking Structure/Plant switches directly to that palette.
+  useEffect(() => {
+    if (editor.tool === 'asset' || ((editor.tool === 'rect' || editor.tool === 'line' || editor.tool === 'fill') && editor.rectMode === 'asset')) {
+      setBuildTab('structures');
+    } else if (editor.tool === 'brush' || ((editor.tool === 'rect' || editor.tool === 'line' || editor.tool === 'fill') && editor.rectMode === 'plants')) {
+      setBuildTab('plants');
+    }
+  }, [editor.tool, editor.rectMode]);
 
   // The 3D world claims left-drag for the camera only while the Select tool is
   // active (paint tools bind drag for strokes). The editor defaults to Brush,
@@ -459,19 +477,29 @@ export function PlotDesigner({ farmId }: { farmId: number }) {
       if (editor.tool !== 'select') editor.setTool('select');
     } else {
       setCinema(false);
+      setStudioMode(false);
     }
-  }, [viewMode, editor.setTool]);
+  }, [viewMode, farmId, editor.setTool]);
 
-  // `h` toggles cinema in the world view; Escape stays reserved for flight.
+  // `h` toggles cinema and `Tab` toggles full-bleed 3D Studio Edit mode in the world view;
+  // Escape stays reserved for flight/walk.
   useEffect(() => {
     if (viewMode !== 'world') return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
-      if (e.key.toLowerCase() !== 'h') return;
       if (isTypingTarget(e.target)) return;
       if (isInputCaptured()) return; // flight owns the keyboard
-      e.preventDefault();
-      setCinema((c) => !c);
+      if (e.key.toLowerCase() === 'h') {
+        e.preventDefault();
+        setStudioMode(false);
+        setCinema((c) => !c);
+        return;
+      }
+      if (e.key === 'Tab') {
+        e.preventDefault();
+        setCinema(false);
+        setStudioMode((s) => !s);
+      }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
@@ -566,24 +594,41 @@ export function PlotDesigner({ farmId }: { farmId: number }) {
   }
   if (!currentPlan) return <div className="p-6">Plan not found.</div>;
   const cinemaOn = cinema && viewMode === 'world';
+  const studioOn = studioMode && viewMode === 'world';
+  // Keep 3D world views cleanly full-bleed so default 3D stays strictly read-only
+  // (no 2D draw toolbar or click-to-paint crop/structure palettes leaking beside 3D);
+  // clicking "3D Edit" (Tab) opens the dedicated floating 3D Studio dock & palettes.
+  const fullBleedWorld = viewMode === 'world' || cinemaOn || studioOn;
+  const openSimulation = () => {
+    if (viewMode === 'world') {
+      // The world owns its Simulation drawer; open it through its trigger so
+      // the path Design → 3D → Simulate stays one click from the header.
+      const simButton = document.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"][title*="Date, time"]');
+      simButton?.click();
+      return;
+    }
+    navigate(`/farms/${farmId}/simulations`);
+  };
 
   return (
     <div className="flex flex-col p-4 lg:p-6 space-y-4 xl:h-full xl:min-h-0">
-      <div className="flex flex-wrap items-center gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <Button variant="ghost" size="icon" onClick={() => navigate('/')}>
           <ArrowLeft className="w-4 h-4" />
         </Button>
-        <div className="min-w-0 flex-1">
-          <h1 className="text-xl font-bold flex items-center gap-2">
-            <MapIcon className="w-5 h-5 text-primary" /> {editor.environment?.label ?? 'Plot Designer'}
+        <div className="min-w-0 flex-1 overflow-hidden">
+          <h1 className="flex items-center gap-2 text-xl font-bold">
+            <MapIcon className="w-5 h-5 shrink-0 text-primary" />
+            <span className="truncate">{editor.environment?.label ?? 'Plot Designer'}</span>
           </h1>
           <p className="text-sm text-muted-foreground truncate">
             {editor.environment
-              ? `${farm.name} · ${archetypes[editor.environment.archetype].label} · ${editor.environment.widthM} × ${editor.environment.heightM} m · ${editor.activeTargetLabel} · ${editor.environment.cellM * 100} cm cells`
-              : `${farm.name} · ${currentPlan.widthM} m × ${currentPlan.heightM} m · 25 cm cells`}
+              ? `${farm.name} · ${archetypes[editor.environment.archetype].label} · ${formatDim(editor.environment.widthM, editor.environment.heightM, units)} · ${editor.activeTargetLabel} · ${editor.environment.cellM * 100} cm cells`
+              : `${farm.name} · ${formatDim(currentPlan.widthM, currentPlan.heightM, units)} · 25 cm cells`}
             {editor.environment && !editor.environment.layout?.growingSpaces.length &&
               (editor.archetype === 'warehouse-vertical' || editor.archetype === 'container-farm') && ' · Tier planning unavailable'}
             {cinemaOn && ' · Cinema (H to exit)'}
+            {studioOn && ' · 3D Edit Mode (Tab to exit)'}
           </p>
         </div>
         {editor.featureEnabled && editor.scope.kind === 'env' && editor.environment && (
@@ -612,6 +657,15 @@ export function PlotDesigner({ farmId }: { farmId: number }) {
             <Button size="sm" variant="outline" onClick={() => { editor.showSite(); setSetupArchetype('open-field'); setSetupOpen(true); }}>Add world</Button>
           </>
         )}
+        <Button
+          size="sm"
+          variant="outline"
+          className="h-9 gap-1.5"
+          onClick={openSimulation}
+          title={viewMode === 'world' ? 'Open simulation controls' : 'Open the Simulations page'}
+        >
+          <Play className="h-3.5 w-3.5" /> Simulate
+        </Button>
         <ViewToggle mode={viewMode} onChange={setViewMode} />
         <div className="flex items-center gap-2">
           <Badge variant={saveState === 'error' ? 'destructive' : 'secondary'} className="gap-1">
@@ -626,11 +680,46 @@ export function PlotDesigner({ farmId }: { farmId: number }) {
         </div>
       </div>
 
-      <div className={`grid gap-4 xl:flex-1 xl:min-h-0${cinemaOn ? '' : ' xl:grid-cols-[minmax(0,1fr)_360px]'}`}>
+      {captureOpen && !fullBleedWorld && (
+        <QuickCapturePanel
+          farmId={farmId}
+          environmentId={editor.environment?.id}
+          crops={editor.crops}
+          onClose={() => setCaptureOpen(false)}
+          onTracePhoto={(file) => {
+            void editor.uploadUnderlay(file);
+            setViewMode('blueprint');
+            setCaptureOpen(false);
+          }}
+          onApplyParsedContext={(ctx) => {
+            if (ctx.mentionedCrops[0]) {
+              editor.setActiveCropId(ctx.mentionedCrops[0].cropId);
+              editor.setTool('brush');
+            }
+            if (ctx.dimensionsM) {
+              editor.setDraftWidth(ctx.dimensionsM.widthM);
+              editor.setDraftHeight(ctx.dimensionsM.heightM);
+              editor.setSettingsOpen(true);
+            }
+            if (ctx.surface && editor.scope.kind === 'legacy') {
+              editor.setDraftSurface(ctx.surface);
+            }
+          }}
+        />
+      )}
+
+      <div className={`grid gap-4 xl:flex-1 xl:min-h-0${fullBleedWorld ? '' : ' xl:grid-cols-[minmax(0,1fr)_360px]'}`}>
         <div className="flex min-h-0 flex-col overflow-hidden rounded-lg border border-border bg-card">
-          {!cinemaOn && <DesignerToolbar editor={editor} />}
+          {!fullBleedWorld && (
+            <DesignerToolbar
+              editor={editor}
+              viewMode={viewMode}
+              captureOpen={captureOpen}
+              onToggleCapture={() => setCaptureOpen((open) => !open)}
+            />
+          )}
           {viewMode === 'blueprint' ? (
-            <BlueprintCanvas editor={editor} />
+            <BlueprintCanvas editor={editor} onOpenStarters={() => setRailTab('starters')} />
           ) : (
             <Suspense fallback={
               <div className="flex h-[60dvh] min-h-[320px] items-center justify-center bg-muted/30 xl:h-auto xl:min-h-0 xl:flex-1">
@@ -643,7 +732,15 @@ export function PlotDesigner({ farmId }: { farmId: number }) {
               <World3D
                 editor={editor}
                 cinema={cinema}
-                onToggleCinema={() => setCinema((c) => !c)}
+                onToggleCinema={() => {
+                  setStudioMode(false);
+                  setCinema((c) => !c);
+                }}
+                studioMode={studioMode}
+                onToggleStudioMode={() => {
+                  setCinema(false);
+                  setStudioMode((s) => !s);
+                }}
                 simRun={simRun}
                 compareRuns={allRuns}
                 onSaveFork={saveFork}
@@ -657,24 +754,124 @@ export function PlotDesigner({ farmId }: { farmId: number }) {
           )}
         </div>
 
-        {!cinemaOn && (
-          <div className="min-h-0 space-y-4 overflow-y-auto pr-1">
-            <TemplatesCard editor={editor} />
-            <CropPalette editor={editor} />
-            <AssetPalette editor={editor} />
-            <GrowingSystemsPanel editor={editor} />
-            <CampaignPanel
-              runs={allRuns}
-              seasons={seasons}
-              rotationHint={currentRotationHint}
-              rotationWarnings={rotationWarnings}
-              onPreview={previewSeason}
-              onSaveSeason={saveSeason}
-              onStartNextPlan={startNextPlan}
-            />
-            <SelectionPanel editor={editor} />
-            <StatsPanel editor={editor} />
-            <PairingsPanel editor={editor} />
+        {!fullBleedWorld && (
+          <div className="flex min-h-0 flex-col gap-3">
+            {/* Compact 3-tab inspector rail: keeps Crops + Assets immediately visible
+                above the fold without burying them beneath starter templates or
+                forcing endless vertical scroll. */}
+            <div
+              className="grid grid-cols-3 gap-1 rounded-lg border border-border bg-muted/40 p-1"
+              role="tablist"
+              aria-label="Designer panels"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={railTab === 'build'}
+                onClick={() => setRailTab('build')}
+                className={`flex items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-medium transition-colors ${
+                  railTab === 'build'
+                    ? 'bg-background text-foreground shadow-sm'
+                    : 'text-muted-foreground hover:text-foreground'
+                }`}
+              >
+                <Palette className="h-3.5 w-3.5" /> Build
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={railTab === 'insights'}
+                onClick={() => setRailTab('insights')}
+                className={`flex items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-medium transition-colors ${
+                  railTab === 'insights'
+                    ? 'bg-background text-foreground shadow-sm'
+                    : 'text-muted-foreground hover:text-foreground'
+                }`}
+              >
+                <BarChart3 className="h-3.5 w-3.5" />
+                <span>Insights</span>
+                {editor.stats && editor.stats.perCrop.length > 0 && (
+                  <span className="rounded-full bg-primary/15 px-1.5 text-[10px] font-semibold tabular-nums text-primary">
+                    {editor.stats.perCrop.length}
+                  </span>
+                )}
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={railTab === 'starters'}
+                onClick={() => setRailTab('starters')}
+                className={`flex items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-medium transition-colors ${
+                  railTab === 'starters'
+                    ? 'bg-background text-foreground shadow-sm'
+                    : 'text-muted-foreground hover:text-foreground'
+                }`}
+              >
+                <LayoutGrid className="h-3.5 w-3.5" /> Starters
+              </button>
+            </div>
+
+            <div className="min-h-0 flex-1 space-y-3 overflow-y-auto pr-1">
+              {railTab === 'build' && (
+                <>
+                  <div className="grid grid-cols-2 gap-1 rounded-md border border-border bg-muted/30 p-0.5" role="tablist" aria-label="Build palette">
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={buildTab === 'plants'}
+                      onClick={() => {
+                        setBuildTab('plants');
+                        if (editor.tool === 'asset') editor.setTool('brush');
+                      }}
+                      className={`rounded px-2 py-1 text-xs font-medium transition-colors ${
+                        buildTab === 'plants'
+                          ? 'bg-background text-foreground shadow-sm'
+                          : 'text-muted-foreground hover:text-foreground'
+                      }`}
+                    >
+                      Plants
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={buildTab === 'structures'}
+                      onClick={() => {
+                        setBuildTab('structures');
+                        if (editor.tool === 'brush') editor.setTool('asset');
+                      }}
+                      className={`rounded px-2 py-1 text-xs font-medium transition-colors ${
+                        buildTab === 'structures'
+                          ? 'bg-background text-foreground shadow-sm'
+                          : 'text-muted-foreground hover:text-foreground'
+                      }`}
+                    >
+                      Beds & Structures
+                    </button>
+                  </div>
+                  {buildTab === 'plants' ? <CropPalette editor={editor} /> : <AssetPalette editor={editor} />}
+                  <SelectionPanel editor={editor} />
+                </>
+              )}
+              {railTab === 'insights' && (
+                <>
+                  <StatsPanel editor={editor} />
+                  <PairingsPanel editor={editor} />
+                  <GrowingSystemsPanel editor={editor} />
+                  <CampaignPanel
+                    runs={allRuns}
+                    seasons={seasons}
+                    rotationHint={currentRotationHint}
+                    rotationWarnings={rotationWarnings}
+                    onPreview={previewSeason}
+                    onSaveSeason={saveSeason}
+                    onStartNextPlan={startNextPlan}
+                  />
+                </>
+              )}
+              {railTab === 'starters' && (
+                <TemplatesCard editor={editor} />
+              )}
+            </div>
           </div>
         )}
       </div>

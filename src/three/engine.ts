@@ -1,5 +1,77 @@
 import * as THREE from 'three';
 import CameraControls from 'camera-controls';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
+import { loadDaylightHdri } from '@/three/pbrAssets';
+
+export interface VisualMoodOptions {
+  environmentIntensity?: number;
+  exposure?: number;
+  bloomStrength?: number;
+  bloomThreshold?: number;
+  bloomEnabled?: boolean;
+  gradeEnabled?: boolean;
+  vignetteStrength?: number;
+  aoIntensity?: number;
+}
+
+/**
+ * Half-resolution GTAO pass that excludes the sky dome and transparent/additive
+ * surfaces (greenhouse glazing, light shafts, decals) from its normal/depth
+ * pre-pass so contact ambient occlusion reaches cleanly through glass without
+ * creating horizon barcodes or muddy sky rings.
+ */
+class SceneSafeGTAOPass extends GTAOPass {
+  private _hiddenForGtao: THREE.Object3D[] = [];
+
+  override setSize(width: number, height: number): void {
+    super.setSize(
+      Math.max(1, Math.floor(width * 0.5)),
+      Math.max(1, Math.floor(height * 0.5)),
+    );
+  }
+
+  override render(
+    renderer: THREE.WebGLRenderer,
+    writeBuffer: THREE.WebGLRenderTarget,
+    readBuffer: THREE.WebGLRenderTarget,
+    deltaTime: number,
+    maskActive: boolean,
+  ): void {
+    this._hiddenForGtao.length = 0;
+    this.scene.traverse((obj) => {
+      if (!obj.visible) return;
+      if (obj.name === 'SkyDome') {
+        obj.visible = false;
+        this._hiddenForGtao.push(obj);
+        return;
+      }
+      const mesh = obj as THREE.Mesh;
+      if (!mesh.isMesh) return;
+      const mat = mesh.material;
+      const isSkip = Array.isArray(mat)
+        ? mat.every((m) => m.transparent || m.depthWrite === false)
+        : Boolean(mat && (mat.transparent || mat.depthWrite === false));
+      if (isSkip) {
+        obj.visible = false;
+        this._hiddenForGtao.push(obj);
+      }
+    });
+    try {
+      super.render(renderer, writeBuffer, readBuffer, deltaTime, maskActive);
+    } finally {
+      for (let i = 0; i < this._hiddenForGtao.length; i++) {
+        this._hiddenForGtao[i]!.visible = true;
+      }
+      this._hiddenForGtao.length = 0;
+    }
+  }
+}
 
 export interface Engine {
   renderer: THREE.WebGLRenderer;
@@ -7,15 +79,64 @@ export interface Engine {
   camera: THREE.PerspectiveCamera;
   controls: CameraControls;
   canvas: HTMLCanvasElement;
+  /** True when backed by a software WebGL rasterizer (e.g. SwiftShader/llvmpipe). */
+  isSoftwareRenderer: boolean;
   addUpdate: (fn: (dt: number) => void) => void;
   removeUpdate: (fn: (dt: number) => void) => void;
   dispose: () => void;
   resize: (width: number, height: number) => void;
   setBounds: (options: { minDistance?: number; maxDistance?: number; maxPolarAngle?: number }) => void;
   setClip: (options: { near?: number; far?: number }) => void;
+  setFov: (fovDeg: number) => void;
   setTargetBounds: (bounds: { minX: number; maxX: number; minZ: number; maxZ: number } | null) => void;
+  setVisualMood: (options: VisualMoodOptions) => void;
+  /** Re-bake a throttled sun-stripped PMREM environment map from the live sky + cloud
+   *  materials so puddles, pond water, glass, and metal reflect real weather skies.
+   *  Safe no-op on Safari/iOS WebKit & software renderers (keeps HDRI / RoomEnvironment). */
+  syncDynamicSkyIBL: (skyMaterial: THREE.ShaderMaterial, cloudMaterial: THREE.ShaderMaterial | null, signature: string) => void;
   resetView: (opts?: { distance?: number }) => void;
 }
+
+/** Display-space finishing pass: gamut-limited saturation (never clips or twists
+ *  foliage/soil hues) + gentle photographic cos-4 lens vignette. */
+const CinemaGradeShader = {
+  uniforms: {
+    tDiffuse: { value: null },
+    uVignette: { value: 0.12 },
+  },
+  vertexShader: /* glsl */ `
+    varying vec2 vUv;
+    void main() {
+      vUv = uv;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }
+  `,
+  fragmentShader: /* glsl */ `
+    uniform sampler2D tDiffuse;
+    uniform float uVignette;
+    varying vec2 vUv;
+
+    vec3 saturateInGamut(vec3 c, float amount) {
+      float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
+      vec3 d = c - vec3(l);
+      vec3 up = (vec3(1.0) - vec3(l)) / max(d, vec3(1e-5));
+      vec3 dn = vec3(l) / max(-d, vec3(1e-5));
+      float lim = min(min(min(up.x, up.y), up.z), min(min(dn.x, dn.y), dn.z));
+      float k = min(amount, max(lim, 1.0));
+      return clamp(vec3(l) + d * k, 0.0, 1.0);
+    }
+
+    void main() {
+      vec4 tex = texture2D(tDiffuse, vUv);
+      vec3 col = saturateInGamut(clamp(tex.rgb, 0.0, 1.0), 1.04);
+      // Soft photographic lens vignette
+      vec2 centered = (vUv - 0.5) * vec2(1.10, 1.0);
+      float vig = smoothstep(0.50, 1.14, length(centered));
+      col *= 1.0 - vig * uVignette;
+      gl_FragColor = vec4(col, tex.a);
+    }
+  `,
+};
 
 interface TargetBounds {
   minX: number;
@@ -52,8 +173,28 @@ export function createEngine(canvas: HTMLCanvasElement, theme: 'light' | 'dark')
     canvas,
     antialias: true,
     alpha: false,
+    powerPreference: 'high-performance',
   });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
+  renderer.toneMapping = THREE.AgXToneMapping;
+  renderer.toneMappingExposure = 1.0;
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+
+  let isSoftwareRenderer = false;
+  try {
+    const gl = renderer.getContext();
+    let rendererStr = String(gl.getParameter(gl.RENDERER) ?? '');
+    const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+    if (dbg) {
+      const unmasked = gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL);
+      if (unmasked) rendererStr += ` ${String(unmasked)}`;
+    }
+    isSoftwareRenderer = /swiftshader|llvmpipe|mesa offscreen|software/i.test(rendererStr);
+  } catch {
+    // non-fatal — assume hardware GPU
+  }
 
   // Initial size (caller should resize immediately after creation).
   const width = canvas.clientWidth || 1;
@@ -67,12 +208,212 @@ export function createEngine(canvas: HTMLCanvasElement, theme: 'light' | 'dark')
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(theme === 'dark' ? '#1a1f2e' : '#e8f4f8');
 
+  // WebGL2 requires EXT_color_buffer_float for HalfFloatType render targets
+  // (and multisampled RGBA16F renderbuffers). On WebKit/Safari, GTAOPass's
+  // HalfFloat + DepthStencil FBO or multisampled HalfFloat composer targets
+  // can fail silently with INVALID_FRAMEBUFFER_OPERATION, so probe support
+  // conservatively and fall back gracefully on the first render if a GL error occurs.
+  const supportsFloatColorBuffer = renderer.extensions.has('EXT_color_buffer_float');
+  const isSafari = typeof navigator !== 'undefined' &&
+    /safari/i.test(navigator.userAgent) &&
+    !/chrome|chromium|crios|android/i.test(navigator.userAgent);
+  const isMobileTouch = typeof navigator !== 'undefined' &&
+    /iphone|ipad|ipod|android/i.test(navigator.userAgent);
+
+  // --- PBR Reflection Environment (PMREM: immediate RoomEnvironment fallback,
+  // asynchronously upgraded to CC0 Poly Haven daylight HDRI, and on hardware
+  // desktop GPUs dynamically re-baked from the sun-stripped sky + cloud dome) -
+  let envRT: THREE.WebGLRenderTarget | null = null;
+  let hdriBaseRT: THREE.WebGLRenderTarget | null = null;
+  let dynEnvRT: THREE.WebGLRenderTarget | null = null;
+  let dynPmremGen: THREE.PMREMGenerator | null = null;
+  let dynPmremScene: THREE.Scene | null = null;
+  let dynSkyMesh: THREE.Mesh | null = null;
+  let dynCloudMesh: THREE.Mesh | null = null;
+  let lastDynamicSig = '';
+  let lastDynamicBakeMs = 0;
+  let cancelHdriLoad: (() => void) | null = null;
+  let disposed = false;
+  if (supportsFloatColorBuffer) {
+    try {
+      const pmrem = new THREE.PMREMGenerator(renderer);
+      const roomEnv = new RoomEnvironment();
+      envRT = pmrem.fromScene(roomEnv, 0.04);
+      scene.environment = envRT.texture;
+      scene.environmentIntensity = 0.42;
+      roomEnv.dispose();
+      pmrem.dispose();
+    } catch {
+      // Non-fatal fallback on constrained contexts
+    }
+    cancelHdriLoad = loadDaylightHdri(renderer, (hdriTex, hdriRT) => {
+      if (disposed) {
+        hdriRT.dispose();
+        return;
+      }
+      const prevHdri = hdriBaseRT;
+      hdriBaseRT = hdriRT;
+      if (!dynEnvRT) {
+        const prevEnv = envRT;
+        envRT = null;
+        scene.environment = hdriTex;
+        prevEnv?.dispose();
+      }
+      prevHdri?.dispose();
+    });
+  }
+
+  function syncDynamicSkyIBL(
+    skyMaterial: THREE.ShaderMaterial,
+    cloudMaterial: THREE.ShaderMaterial | null,
+    signature: string,
+  ): void {
+    if (disposed || !supportsFloatColorBuffer || isSoftwareRenderer || isSafari || isMobileTouch) return;
+    if (signature === 'sealed') {
+      if (hdriBaseRT && scene.environment !== hdriBaseRT.texture) {
+        scene.environment = hdriBaseRT.texture;
+      }
+      lastDynamicSig = 'sealed';
+      return;
+    }
+    const now = performance.now();
+    if (signature === lastDynamicSig) return;
+    if (lastDynamicBakeMs > 0 && now - lastDynamicBakeMs < 900) return;
+
+    try {
+      if (!dynPmremGen) {
+        dynPmremGen = new THREE.PMREMGenerator(renderer);
+        dynPmremGen.compileCubemapShader();
+      }
+      if (!dynPmremScene) {
+        dynPmremScene = new THREE.Scene();
+        dynSkyMesh = new THREE.Mesh(new THREE.SphereGeometry(20, 18, 10), skyMaterial);
+        dynPmremScene.add(dynSkyMesh);
+        if (cloudMaterial) {
+          const cGeo = new THREE.SphereGeometry(18, 18, 10, 0, Math.PI * 2, 0, Math.PI * 0.53);
+          cGeo.scale(1, 0.52, 1);
+          dynCloudMesh = new THREE.Mesh(cGeo, cloudMaterial);
+          dynPmremScene.add(dynCloudMesh);
+        }
+      } else {
+        if (dynSkyMesh && dynSkyMesh.material !== skyMaterial) dynSkyMesh.material = skyMaterial;
+        if (dynCloudMesh && cloudMaterial && dynCloudMesh.material !== cloudMaterial) dynCloudMesh.material = cloudMaterial;
+      }
+
+      // Strip the physical solar disc during PMREM baking so reflections & sky fill
+      // match live zenith/horizon/storm clouds with ZERO shadowless second sun!
+      const showSunUniform = skyMaterial.uniforms.uShowSunDisc;
+      const prevShowSun = showSunUniform ? showSunUniform.value : 1.0;
+      if (showSunUniform) showSunUniform.value = 0.0;
+      const nextRT = dynPmremGen.fromScene(dynPmremScene, 0.02, 0.1, 100);
+      if (showSunUniform) showSunUniform.value = prevShowSun;
+
+      const prevDyn = dynEnvRT;
+      dynEnvRT = nextRT;
+      scene.environment = nextRT.texture;
+      prevDyn?.dispose();
+      if (envRT) {
+        envRT.dispose();
+        envRT = null;
+      }
+      lastDynamicSig = signature;
+      lastDynamicBakeMs = now;
+    } catch {
+      // Non-fatal — keep HDRI / RoomEnvironment
+    }
+  }
+
+  // --- HDR Post-Processing (Contact GTAO + Selective UnrealBloom + AgX + Grade)
+  let composer: EffectComposer | null = null;
+  let composerRT: THREE.WebGLRenderTarget | null = null;
+  let gtaoPass: SceneSafeGTAOPass | null = null;
+  let bloomPass: UnrealBloomPass | null = null;
+  let gradePass: ShaderPass | null = null;
+  if (supportsFloatColorBuffer) {
+    try {
+      const pr = renderer.getPixelRatio();
+      const samples = (isSoftwareRenderer || isSafari || isMobileTouch)
+        ? 0
+        : Math.min(4, renderer.capabilities.maxSamples);
+      composerRT = new THREE.WebGLRenderTarget(
+        Math.max(1, Math.floor(width * pr)),
+        Math.max(1, Math.floor(height * pr)),
+        {
+          type: THREE.HalfFloatType,
+          samples,
+        },
+      );
+      composer = new EffectComposer(renderer, composerRT);
+      composer.setPixelRatio(pr);
+      composer.setSize(width, height);
+      composer.addPass(new RenderPass(scene, camera));
+      // Hardware-only half-res contact GTAO for grounded bed corners, bench legs,
+      // rack shelves, and crop bases (skipped on software rasterizers & Safari/iOS
+      // WebKit where HalfFloat+DepthStencil FBOs can fail silently).
+      if (!isSoftwareRenderer && !isSafari && !isMobileTouch) {
+        gtaoPass = new SceneSafeGTAOPass(
+          scene,
+          camera,
+          Math.max(1, Math.floor(width * pr * 0.5)),
+          Math.max(1, Math.floor(height * pr * 0.5)),
+        );
+        gtaoPass.updateGtaoMaterial({
+          radius: 0.48,
+          distanceExponent: 1.9,
+          thickness: 0.85,
+          scale: 1.0,
+          samples: 12,
+          distanceFallOff: 1.0,
+        });
+        gtaoPass.updatePdMaterial({
+          lumaPhi: 10,
+          depthPhi: 2,
+          normalPhi: 3,
+          radius: 4,
+          radiusExponent: 2,
+          rings: 2,
+          samples: 12,
+        });
+        gtaoPass.output = GTAOPass.OUTPUT.Default;
+        gtaoPass.blendIntensity = 0.46;
+        composer.addPass(gtaoPass);
+      }
+      // Threshold > 1.02 in linear HDR space: diffuse grass/walls never bloom;
+      // ONLY HDR LED bars, golden sun glints, water sparkles & dusk lanterns glow!
+      bloomPass = new UnrealBloomPass(
+        new THREE.Vector2(Math.max(1, width), Math.max(1, height)),
+        0.18,
+        0.42,
+        1.02,
+      );
+      composer.addPass(bloomPass);
+      composer.addPass(new OutputPass());
+      gradePass = new ShaderPass(CinemaGradeShader);
+      composer.addPass(gradePass);
+      renderer.info.autoReset = false;
+    } catch {
+      renderer.setRenderTarget(null);
+      gtaoPass?.dispose();
+      composer?.dispose();
+      composerRT?.dispose();
+      gtaoPass = null;
+      composer = null;
+      composerRT = null;
+      bloomPass = null;
+      gradePass = null;
+      renderer.info.autoReset = true;
+    }
+  }
+
   // --- Lights -------------------------------------------------------------
-  // Ambient only. THE directional sun is owned by createSky() (time-driven);
-  // engine deliberately adds NO static directional so there is exactly one
-  // sun in the scene (night used to be blasted by a fixed white light here).
-  const ambientLight = new THREE.AmbientLight(0xffffff, 0.6);
+  // Ambient + subtle sky/earth hemisphere bounce only. THE directional sun is
+  // owned by createSky() (time-driven); engine deliberately adds NO static
+  // directional so there is exactly one sun in the scene.
+  const ambientLight = new THREE.AmbientLight(0xffffff, 0.45);
   scene.add(ambientLight);
+  const hemiLight = new THREE.HemisphereLight(0xcfe8ff, 0x6b563c, 0.35);
+  hemiLight.name = 'HemiBounce';
+  scene.add(hemiLight);
 
   // --- Controls -----------------------------------------------------------
   CameraControls.install({ THREE });
@@ -93,9 +434,28 @@ export function createEngine(canvas: HTMLCanvasElement, theme: 'light' | 'dark')
   // --- rAF loop -----------------------------------------------------------
   const timer = new THREE.Timer();
   let rafId = 0;
-  let disposed = false;
   const updateFns = new Set<(dt: number) => void>();
   let targetBounds: TargetBounds | null = null;
+
+  let composerVerified = false;
+
+  function disableComposerFallback(): void {
+    if (!composer) return;
+    // Restore default canvas framebuffer before disposing offscreen FBOs so a
+    // direct fallback render never writes into a stale/disposed render target.
+    renderer.setRenderTarget(null);
+    gtaoPass?.dispose();
+    bloomPass?.dispose();
+    gradePass?.dispose();
+    composer.dispose();
+    composerRT?.dispose();
+    gtaoPass = null;
+    bloomPass = null;
+    gradePass = null;
+    composer = null;
+    composerRT = null;
+    renderer.info.autoReset = true;
+  }
 
   function animate() {
     if (disposed) return;
@@ -109,7 +469,7 @@ export function createEngine(canvas: HTMLCanvasElement, theme: 'light' | 'dark')
     if (controls.enabled && targetBounds) {
       controls.getTarget(tmpTarget);
       const cx = Math.min(targetBounds.maxX, Math.max(targetBounds.minX, tmpTarget.x));
-      const cy = Math.max(0, tmpTarget.y);
+      const cy = Math.max(0.24, tmpTarget.y);
       const cz = Math.min(targetBounds.maxZ, Math.max(targetBounds.minZ, tmpTarget.z));
       if (
         Math.abs(cx - tmpTarget.x) > TARGET_CLAMP_EPSILON ||
@@ -124,7 +484,30 @@ export function createEngine(canvas: HTMLCanvasElement, theme: 'light' | 'dark')
       // minDistance in World3D's setBounds.
     }
     for (const fn of updateFns) fn(delta);
-    renderer.render(scene, camera);
+    if (composer) {
+      renderer.info.reset();
+      try {
+        const gl = !composerVerified ? renderer.getContext() : null;
+        if (gl) {
+          // Clear any stale GL errors before probing the first composer pass
+          while (gl.getError() !== gl.NO_ERROR) { /* drain */ }
+        }
+        composer.render();
+        if (gl) {
+          const glErr = gl.getError();
+          composerVerified = true;
+          if (glErr === gl.INVALID_FRAMEBUFFER_OPERATION) {
+            disableComposerFallback();
+            renderer.render(scene, camera);
+          }
+        }
+      } catch {
+        disableComposerFallback();
+        renderer.render(scene, camera);
+      }
+    } else {
+      renderer.render(scene, camera);
+    }
   }
 
   animate();
@@ -134,6 +517,37 @@ export function createEngine(canvas: HTMLCanvasElement, theme: 'light' | 'dark')
     renderer.setSize(newWidth, newHeight);
     camera.aspect = newWidth / newHeight;
     camera.updateProjectionMatrix();
+    if (composer) {
+      composer.setSize(newWidth, newHeight);
+      bloomPass?.resolution.set(Math.max(1, newWidth), Math.max(1, newHeight));
+    }
+  }
+
+  function setVisualMood(options: VisualMoodOptions) {
+    if (options.environmentIntensity !== undefined) {
+      scene.environmentIntensity = options.environmentIntensity;
+    }
+    if (options.exposure !== undefined) {
+      renderer.toneMappingExposure = options.exposure;
+    }
+    if (options.bloomStrength !== undefined && bloomPass) {
+      bloomPass.strength = options.bloomStrength;
+    }
+    if (options.bloomThreshold !== undefined && bloomPass) {
+      bloomPass.threshold = options.bloomThreshold;
+    }
+    if (options.bloomEnabled !== undefined && bloomPass) {
+      bloomPass.enabled = options.bloomEnabled;
+    }
+    if (options.gradeEnabled !== undefined && gradePass) {
+      gradePass.enabled = options.gradeEnabled;
+    }
+    if (options.vignetteStrength !== undefined && gradePass) {
+      gradePass.uniforms.uVignette!.value = options.vignetteStrength;
+    }
+    if (options.aoIntensity !== undefined && gtaoPass) {
+      gtaoPass.blendIntensity = options.aoIntensity;
+    }
   }
 
   // --- Camera bounds ------------------------------------------------------
@@ -165,13 +579,20 @@ export function createEngine(canvas: HTMLCanvasElement, theme: 'light' | 'dark')
     if (changed) camera.updateProjectionMatrix();
   }
 
+  function setFov(fovDeg: number) {
+    if (Number.isFinite(fovDeg) && fovDeg > 10 && fovDeg < 120 && Math.abs(camera.fov - fovDeg) > 1e-3) {
+      camera.fov = fovDeg;
+      camera.updateProjectionMatrix();
+    }
+  }
+
   // Escape hatch when the camera ends up inside geometry: restore the default
   // isometric framing around the world origin.
   function resetView(opts?: { distance?: number }) {
     const d = opts?.distance ?? 12;
     controls.setPosition(d * 0.7, d * 0.5, d * 0.7, false);
     controls.setTarget(0, 0, 0, false);
-    controls.azimuthAngle = -Math.PI / 4;
+    controls.azimuthAngle = Math.PI / 4;
     controls.polarAngle = Math.PI / 3.5;
     controls.distance = d;
     controls.update(0);
@@ -180,8 +601,42 @@ export function createEngine(canvas: HTMLCanvasElement, theme: 'light' | 'dark')
   // --- Dispose ------------------------------------------------------------
   function dispose() {
     disposed = true;
+    cancelHdriLoad?.();
+    cancelHdriLoad = null;
     cancelAnimationFrame(rafId);
     controls.dispose();
+    if (composer) {
+      gtaoPass?.dispose();
+      bloomPass?.dispose();
+      gradePass?.dispose();
+      composer.dispose();
+      composerRT?.dispose();
+    }
+    if (dynSkyMesh) {
+      dynSkyMesh.geometry.dispose();
+      dynSkyMesh = null;
+    }
+    if (dynCloudMesh) {
+      dynCloudMesh.geometry.dispose();
+      dynCloudMesh = null;
+    }
+    dynPmremGen?.dispose();
+    dynPmremGen = null;
+    dynPmremScene = null;
+    if (dynEnvRT) {
+      scene.environment = null;
+      dynEnvRT.dispose();
+      dynEnvRT = null;
+    }
+    if (hdriBaseRT) {
+      scene.environment = null;
+      hdriBaseRT.dispose();
+      hdriBaseRT = null;
+    }
+    if (envRT) {
+      scene.environment = null;
+      envRT.dispose();
+    }
     renderer.dispose();
 
     // Remove any remaining event listeners camera-controls may have attached.
@@ -196,13 +651,17 @@ export function createEngine(canvas: HTMLCanvasElement, theme: 'light' | 'dark')
     camera,
     controls,
     canvas,
+    isSoftwareRenderer,
     addUpdate: (fn) => { updateFns.add(fn); },
     removeUpdate: (fn) => { updateFns.delete(fn); },
     dispose,
     resize,
     setBounds,
     setClip,
+    setFov,
     setTargetBounds,
+    setVisualMood,
+    syncDynamicSkyIBL,
     resetView,
   };
 }

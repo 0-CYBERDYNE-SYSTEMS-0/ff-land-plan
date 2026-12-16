@@ -1,15 +1,17 @@
 # AGENTS.md
 
 This file provides guidance to AI coding agents (Codex / Claude Code / ZCode)
-when working with code in this repository. Last refreshed 2026-11-21 against
-`4345378` on `feat/env-flagship-craft` (flagship environments craft overhaul,
-8 builder↔critic rounds; see the section below before touching Lane E).
+when working with code in this repository. Last refreshed 2026-12-15 against
+`646a7d0` on `feat/photoreal-world3d` (complete 9-world photoreal architectural
+World3D overhaul over the preserved `src/creative/**` voxel library).
 
 ## Project
 
 FarmFriend — a React 19 + TypeScript + Vite 8 SPA for farm
-planning (voxel crop map, weather, sensors, simulations) with a procedural
-voxel 3D world. The directory is `ff-land-plan` but the package name is
+planning (2D crop blueprint, weather, sensors, simulations, zero-friction
+farmer context capture) with a photoreal architectural Three.js 3D digital-twin
+world (`src/three/`) plus a deterministic voxel creative showcase library
+(`src/creative/`). The directory is `ff-land-plan` and the package name is
 `ff-voxel-twin`; both refer to this project.
 
 ## Commands
@@ -95,10 +97,13 @@ planting:{'x,y':cropId}}` sparse maps) plus two seams serve every view:
 
 - **Data seam:** `src/lib/api.ts` exports `apiFetch: Api`. Default is the
   local-first client (`src/lib/localApi.ts`: persistent localStorage store via
-  `src/lib/store.ts` + real Open-Meteo weather in `src/lib/weather.ts`). Set
-  `VITE_API_BASE_URL` (see `.env.example`) to swap in the typed fetch client
-  `src/lib/restApi.ts` — no page changes. The `Api` interface (in
-  `localApi.ts`) mirrors the README endpoint contract; keep all three in sync.
+  `src/lib/store.ts` with lossless compaction and quota recovery via
+  `src/lib/storageCaches.ts` + real Open-Meteo weather in `src/lib/weather.ts`).
+  Keep seed/template dates in compact `YYYY-MM-DD` format and never inflate the
+  `ff-pro:v1` localStorage blob. Set `VITE_API_BASE_URL` (see `.env.example`)
+  to swap in the typed fetch client `src/lib/restApi.ts` — no page changes. The
+  `Api` interface (in `localApi.ts`) mirrors the README endpoint contract; keep
+  all three in sync.
 - **Mutation seam:** `src/components/designer/usePlanEditor.ts` (~1,300 lines)
   owns ALL plan editing state/mutations (undo/redo snapshots, 600 ms autosave,
   pointer/pinch/wheel, zoom API, tools). Never fork mutation logic or write
@@ -123,68 +128,108 @@ Frontends consuming those seams:
    farmId]`; everything else flows through refs or the incremental-update
    effect keyed on `planVersion`). Live weather reaches the rAF loop through a
    ref (graceful offline fallback + "cached" chip). `src/three/sky.ts` owns THE
-   directional sun + moon fill (engine adds ambient only — never add a second
-   sun). Time-of-day/date-scrub test hooks: `?ffview=world&fftime=<0..1>&ffdebug=1`
-   placed BEFORE the hash (`/?params#/farms/1/map`) — params inside the hash
-   fragment break wouter matching. Seed ships farms 1–9 (`src/data/seed.ts`;
-   8 = hoophouse, 9 = warehouse), but a browser with an older localStorage
-   store may lack the newer ones.
-3. **Creative asset library** (`src/creative/`): 170+ deterministic voxel
+   directional sun + moon fill (engine adds ambient + hemisphere bounce only —
+   never add a second sun). Time-of-day/date-scrub test hooks:
+   `?ffview=world&fftime=<0..1>&ffdebug=1` placed BEFORE the hash
+   (`/?params#/farms/1/map`) — params inside the hash fragment break wouter
+   matching. Seed ships farms 1–9 (`src/data/seed.ts`; 1–4 outdoor, 5 tent,
+   6 indoor mushroom room, 7 glass greenhouse range, 8 hoophouse, 9 vertical
+   warehouse), though an older localStorage store may lack newer ones.
+   - **Photoreal Architectural World3D layer (`src/three/real*.ts` + `pbrAssets.ts`):**
+     All 9 runtime worlds render with smooth architectural PBR geometry and
+     11 CC0 Poly Haven PBR texture sets (`grass`, `soil`, `mulch`, `gravel`,
+     `cedar`, `roof`, `stone`, `bark`, `concrete`, `metal`, `fabric`) plus a
+     1K daylight sky HDRI (`public/textures/hdri/day_sky_1k.hdr`; see
+     `public/textures/LICENSES.md`). Always resolve texture/HDRI URLs via
+     `${import.meta.env.BASE_URL}textures/...` so GitHub Pages `/ff-land-plan/`
+     works without 404s. `pbrAssets.ts` is strictly Node/Vitest-safe (returns
+     `null` maps without DOM/`Image`) and guards `needsUpdate` / cloned texture
+     `version = 0` until image decode completes (zero WebGL console warnings).
+   - **Shared outdoor elevation datum (`src/three/pbrAssets.ts`):**
+     `outdoorGradeY(cellM)` (`cellM * 0.44`, `0.11 m` at `cellM = 0.25`) is the
+     single source of truth across `realGround.ts`, `realStructures.ts`,
+     `plants.ts`, `atmosphere.ts`, `animals.ts`, and `dressing.ts`, keeping
+     pond water (`waterSurfaceLayout(cellM).baseY = 0.096 m`) recessed below
+     lawn grade (`RAISED_BED_SOIL_LIFT_M = 0.29 m`, `INGROUND_BED_SOIL_LIFT_M =
+     0.085 m`). Never change `waterSurfaceLayout(cellM)` math (`voxelOptimize.test.ts`).
+   - **Photoreal runtime modules (keep `src/creative/**` untouched!):**
+     - `realGround.ts`: feathered RGBA `DataTexture` PBR splat terrain (grass,
+       woodchip mulch, crushed gravel, loam, recessed river-stone pond basin),
+       up to 9,000 instanced 3-blade curved 3D meadow grass tufts + wildflowers
+       with cohesive world-space wind, contiguous Western Red Cedar raised beds,
+       furrowed in-ground beds, and pond boulders/reeds/lily pads.
+     - `realEnclosedGround.ts`: 1-draw-call seamless world-space PBR floors
+       (`InstancedMesh` of 2-tri cell quads preserving `batch.count === cols *
+       rows` for `ground.test.ts` while cutting floor tris 170×–500×) for
+       Venlo concrete pavers, epoxy warehouse slabs, diamond Mylar spill trays,
+       and hoophouse furrowed loam + woven polypropylene weed-barrier aisles.
+     - `realStructures.ts` + `realEquipment.ts` (wired via `structures.ts`):
+       22 smooth outdoor structures + pipe-model orchard apple tree + neighbor-
+       connected linear trellises/fences (`seedPlans[4]` stays `<= 25` draw
+       calls), plus all 11 commercial CEA fixtures (`plant-rack`, `grow-bench`,
+       `hydro-channel`, `hydro-raft`, `grow-light`, `clip-fan`, `hvac-unit`,
+       `dehumidifier`, `co2-tank`, `fish-tank`, `seedling-tray`) authored in
+       `10 cm = 1 unit` scale and GPU-instanced in `buildEnvironmentAssets`
+       (preserving every `structures.test.ts` deck-band, post-run, clearance,
+       and footprint contract). Never pass `userData.photoreal === true`
+       materials through `upgradeVoxelMaterial` or `optimizeVoxelGeometry`.
+     - `realPlants.ts` (wired via `plants.ts`): sculpted single-draw-call
+       botanical crops for all 50 catalog crops (stages 0–5 + lifecycle states +
+       silhouette `lodGeometry` for `:hero` LOD promotion), UV-encoded multi-
+       finish PBR foliage shader, smooth organic moisture soil pads, and
+       physical tier-ceiling height caps (`resolvePhotorealBatchHeight`) so
+       enclosed crops never double-shrink below realistic scale.
+     - `realAnimals.ts` (`animals.ts`) & `realDressing.ts` (`dressing.ts`):
+       sculpted animated fauna rigs and PBR galvanized/cedar/burlap garden props.
+     - `shells/{tent,greenhouse,hoophouse,indoor,warehouse,container,coldframe}.ts`
+       + `shellTextures.ts`: architectural PBR enclosed shells with 4-wall +
+       roof cutaway (`shells.test.ts`). Multi-bay `greenhouse.ts` and
+       `hoophouse.ts` orient odd bay counts along the long axis so central
+       walkways stay unobstructed at eye height.
+     - `clouds.ts` + `atmosphere.ts` + `water.ts`: deterministic domed
+       volumetric FBM sky clouds (zero `Math.random`), rolling pastoral valley
+       hills & woodland groves (`avgNy > 0.8`), high-CRI indoor CEA lighting,
+       and Schlick-Fresnel pond optics.
+   - **Renderer & Safari/WebKit guardrails (`src/three/engine.ts`):**
+     Uses `THREE.AgXToneMapping`, async `HDRLoader` + `PMREMGenerator` daylight
+     IBL (`RoomEnvironment` fallback), half-res `SceneSafeGTAOPass` (skipping
+     `SkyDome`, transparent meshes, software renderers, and Safari/mobile
+     WebKit), selective `UnrealBloomPass` (outdoor threshold `1.38`),
+     gamut-limited `CinemaGradeShader`, and a first-frame WebGL framebuffer
+     error fallback so Safari/iOS never renders blank. `gallery.html` and
+     `showcase.html` use viewport-sized `position: fixed` scissor canvases to
+     stay within Metal/WebKit max framebuffer height limits.
+3. **Creative voxel asset library** (`src/creative/`): 170+ deterministic voxel
    builders across five registries — terrain (14 tiles), crops (17
    archetypes × 6 growth stages covering ALL catalog crops via
    `crops/map.ts`), structures (33), creatures/tools/atmosphere (20),
    environments (9 indoor-farm dioramas + the parametric surface-shell kit;
-   the former `environments/shells.ts` / `interior.ts` monoliths are split
-   per-piece under `environments/shells/{spec,glasshouse,tunnels,enclosed,
-   industrial}.ts`, `environments/interior/{benches,racks,tanks,climate,
-   ground}.ts` and `environments/scenes/*.ts`, behind API-stable barrels
-   `shells/index.ts` + `interior/index.ts` — consumed by `src/three/shell.ts`
-   and `structures/envEquipment.ts`; makers build the requested footprint
-   from `ShellSpec {widthM, depthM, heightM?}`, and the adapter caches one
-   shell keyed `archetype|widthM|depthM|heightKey` where `heightKey` comes
-   from the saved `layout.usableHeightM`). Built on
-   `src/creative/voxel.ts` (palette, baked face shading, seeded PRNG — same
-   seed ⇒ identical rebuilds; NEVER use `Math.random` there). Consumed by thin
-   adapters: `src/three/plants.ts` (InstancedMesh per crop+stage,
-   `makeCropFor(name, stage)`), `ground.ts` (tile builders by ground slug),
-   `structures.ts` (one instance per contiguous region at size derived from
-   `assetLibrary` records; linear items per-cell), `shell.ts` (per-archetype
-   enclosure shells, module-cached by `archetype|widthM|depthM|heightKey`),
-   `animals.ts`
-   (coop→hens+rooster, beehive→bees, pond→ducks, barn→cow+pig+sheep, planted
-   cells→butterflies), `dressing.ts` (tool props near sheds/taps/bed edges).
-   One voxel = 10 cm world scale. Preview surface: `showcase.html`
-   (`#lane=a|b|c|d|e|u`, `only=id`, `mode=sheet|big`, `view=plan` — lane `u`
-   renders every environment shell/equipment maker as an isolated unit cell
-   for craft review). Plan surfaces are
-   `outdoor | greenhouse | hoophouse | tent | indoor | warehouse`
-   (`PlanSurface`, per-canvas via Settings drawer); enclosed surfaces swap
-   shell/floor/ambient and shelter the sim (see `quality/MISSION-ENVIRONMENTS.md`
-   + `quality/RESEARCH-CEA-ENVIRONMENTS.md`).
-   Environment readiness (2026-11-11): equipment mounts carry explicit
-   `elevationM` (`ENV_MOUNT_DEFAULT_ELEVATION_M` in `three/structures.ts`),
-   racks render real saved level elevations and pin scaleY, and
+   split under `environments/shells/`, `environments/interior/`, and
+   `environments/scenes/` behind API-stable barrels). Built on
+   `src/creative/voxel.ts` (NEVER use `Math.random` there). Kept intact for
+   `showcase.html` (`#lane=a|b|c|d|e|u`, `only=id`, `mode=sheet|big`,
+   `view=plan`), `gallery.html`, and all creative unit tests — do NOT break
+   `src/creative/**` when iterating on photoreal `World3D`.
+   Plan surfaces are `outdoor | greenhouse | hoophouse | tent | indoor |
+   warehouse` (`PlanSurface`, per-canvas via Settings drawer); enclosed surfaces
+   swap shell/floor/ambient and shelter the sim (see
+   `quality/MISSION-ENVIRONMENTS.md` + `quality/RESEARCH-CEA-ENVIRONMENTS.md`).
+   Environment readiness: equipment mounts carry explicit `elevationM`
+   (`ENV_MOUNT_DEFAULT_ELEVATION_M` in `three/structures.ts`), racks render real
+   saved level elevations and pin `scale.y = 0.1`, and
    `src/lib/environmentPhysics.ts` exports the pure
    `auditEnvironmentGeometry(environment)` check (shown as "Layout readiness"
    in the Growing systems panel) for footprint bounds, space overlap, instance
    collisions, mount resolution, level clearance vs `usableHeightM` and access
-   records. Run it after moving spaces, targets, levels or equipment. Shell
-   access openings are still authored per maker, not derived from saved
-   `layout.access`.
-   Interior-first navigation (2026-11-11): `src/three/cameraFrame.ts` decides
-   between the exterior dollhouse fit and an `interiorFrame` (stand inside at
-   `interiorEyeHeightM`, look down the long axis) for the enclosed surfaces,
-   and supplies matching `cameraLimits` (5 cm near plane) and `interiorBounds`
-   (navigation rectangle + ceiling). `World3D` consumes that through
-   `resolveWorldFraming` / `worldNavBounds` (re-applied only when the framing
-   identity key changes) and `three/flight.ts` exposes `fly` and an eye-height
-   `walk` mode, both clamped to the interior rect and floor/ceiling band.
-   `three/ground.ts` bakes each tile with `cullVoxelFaces` (drops faces hidden
-   inside a tile; `floorOnly` also drops the interior floors' below-grade
-   skirt) because the ground layer is ~95% of a world's triangles — 3.4-3.9×
-   fewer after the cull. That cull assumes no camera ever gets below a room's
-   floor plane (polar <= 88 deg, fly clamped to the interior band); revisit it
-   before adding free-look below grade.
+   records. Run it after moving spaces, targets, levels or equipment.
+   Interior-first navigation: `src/three/cameraFrame.ts` decides between the
+   exterior architectural 3/4 oblique fit (outdoor `maxPolarAngle = 82°`,
+   target `y >= 0.24` to prevent below-grade clipping) and an `interiorFrame`
+   (stand inside at `interiorEyeHeightM`, look down the long axis) for enclosed
+   surfaces, supplying matching `cameraLimits` (5 cm near plane) and
+   `interiorBounds`. `three/flight.ts` exposes `fly` and eye-height `walk`
+   modes clamped to the interior rect and floor/ceiling band. `cullVoxelFaces`
+   in `src/three/ground.ts` remains exported and pinned by `ground.test.ts`.
 4. **Ops views**: Dashboard/Calendar/Weather/Simulations/Monitoring pages
    (TanStack Query v5, Wouter hash routing, shadcn-style local UI primitives).
 
@@ -215,10 +260,14 @@ column; canvas card `flex min-h-0 flex-col` absorbing toolbar wrap; below xl
 canvas is `h-[60dvh]` with panels on page scroll; canvas sizing effect keyed on
 `isLoading`.
 
-## Flagship environments craft overhaul (IN PROGRESS — read before touching Lane E)
+## Flagship environments craft overhaul (Lane E voxel showcase — reference)
 
-An 8-round builder↔critic program overhauled every environment piece toward
-a flagship voxel-craft bar. **Start here, in this order:**
+An 8-round builder↔critic program + Wave 2 scene composition passes (`eb58f9b`)
+overhauled the Lane E voxel diorama library (`src/creative/environments/`).
+Runtime `World3D` now uses the photoreal architectural PBR modules under
+`src/three/` (see Architecture above), while `src/creative/environments/`
+remains the tested source of truth for `showcase.html` and `gallery.html`.
+**Before touching Lane E (`src/creative/environments/`), start here:**
 
 1. `quality/MISSION-ENVIRONMENTS-CRAFT.md` — the contract: benchmark,
    8-axis rubric, per-piece file ownership, loop protocol, hard constraints,
@@ -245,11 +294,8 @@ a flagship voxel-craft bar. **Start here, in this order:**
      `round5/`–`round8/` (later states), `final-sheet.png` (all 9 dioramas),
      `lists/*.txt` + `render-batch.mjs` (the batch render harness).
 
-**Where to resume:** the 5 REVISE unit pieces are CLOSED (R9-R16, 21/21
-PASS — see the "State of record" in `MISSION-ENVIRONMENTS-CRAFT.md`). Next:
-**wave 2** — scene-level composition passes over the composed dioramas
-(`environments/scenes/{protected,enclosed,industrial}.ts`), which are
-untouched by the program so far. Loop mechanics:
+**Lane E status:** all 21/21 unit pieces (R9-R16) and Wave 2 scene composition
+passes (`eb58f9b`) are complete. If iterating further on Lane E dioramas, keep
 dev server on :5173 (do not start a second one); render a piece with
 `FF_CHROME_BIN=<Chrome-for-Testing path> node tools/appshot.mjs
 "http://localhost:5173/showcase.html#lane=u&only=<cell>&mode=big&spin=0"

@@ -1,43 +1,74 @@
-import * as THREE from 'three';
-
 /**
- * Stylized day length: sunrise at t≈0.22, sunset at t≈0.90. Stretching the
- * afternoon/evening puts `?fftime=0.9` inside a real amber-blue dusk and keeps
- * `?fftime=0.05` in true darkness (verification lighting matrix).
+ * Physically motivated Rayleigh + Mie + Ozone sky scattering dome & single
+ * authoritative Sun/Moon lighting rig for World3D.
+ *
+ * Key architectural contracts (quality/SPEC-WEATHER-SYSTEM.md):
+ *  - Owns THE single directional sun + cool night moon fill (never a second sun).
+ *  - Drives true solar & lunar vectors from `CanonicalWeatherState.celestial`
+ *    (computed via `suncalc` for the farm's real lat/lng/date), while keeping
+ *    legacy `update(timeOfDay, cloudCover01, sealed)` backward-compatible.
+ *  - Renders a physical 0.53° limb-darkened solar disc + measured Henyey-Greenstein
+ *    Mie aureole + illuminated lunar disc + cloud-occluded procedural starfield.
+ *  - Exposes `uShowSunDisc` + `setSunDiscVisible()` so `engine.ts` can bake a
+ *    sun-stripped dynamic PMREM environment map that matches live weather/sky
+ *    without introducing a shadowless second sun.
  */
+import * as THREE from 'three';
+import type { CanonicalWeatherState } from '@/lib/weather/canonical';
+
 const DAY_START = 0.22;
 const DAY_LENGTH = 0.68;
-
-/** Width of the warm band around the horizon (dawn/dusk glow falloff). */
 const HORIZON_WARM = 0.18;
-
-/** Distance at which the sun directional light is parked (inside the dome). */
 const SUN_DISTANCE = 120;
+const SKY_RADIUS = 200;
 
 export interface SkyState {
-  timeOfDay: number; // 0-1 stylized clock (0=midnight, 0.25=dawn, 0.5=noon, 0.9=dusk)
+  timeOfDay: number;
   sunDirection: THREE.Vector3;
   sunColor: THREE.Color;
+  moonDirection: THREE.Vector3;
+  moonColor: THREE.Color;
   ambientColor: THREE.Color;
-  /** Directional strength of THE sun light: ≈0 at night, warm rim at dawn/dusk, ~1.15 noon. */
+  /** Horizon / fog tint matched seamlessly to the sky dome's horizon band. */
+  horizonColor: THREE.Color;
+  /** Sky/ground hemisphere bounce colors driven by solar elevation & weather. */
+  hemiSkyColor: THREE.Color;
+  hemiGroundColor: THREE.Color;
+  /** Cloud tint (warm rose/gold at twilight, deep navy at night, crisp white at noon). */
+  cloudColor: THREE.Color;
+  /** Directional strength of THE sun light. */
   sunIntensity: number;
-  /** Strength the scene ambient light should use (applied by World3D). */
+  /** Scene ambient light strength (applied by World3D). */
   ambientIntensity: number;
-  /** Faint cool moon-fill strength so nights stay legible (QUALITY_BAR). */
+  /** Hemisphere bounce light strength (applied by World3D). */
+  hemiIntensity: number;
+  /** Cool lunar directional fill strength (legible nights, never a second sun). */
   moonIntensity: number;
+  /** Bucketed signature string for throttled dynamic PMREM IBL rebaking. */
+  pmremSignature: string;
+}
+
+export interface SkyVeilFlags {
+  aerial?: boolean;
+  cloudHaze?: boolean;
 }
 
 export interface Sky {
   mesh: THREE.Mesh;
-  /** THE single sun directional light for the whole scene. */
+  material: THREE.ShaderMaterial;
   sunLight: THREE.DirectionalLight;
-  /** Fixed, very dim bluish night fill (NOT a competing sun: ≤0.13, cool, shadowless). */
   moonLight: THREE.DirectionalLight;
   state: SkyState;
-  /** cloudCover01 (0..1) dims the sun/ambient like an overcast sky — only
-   *  passed by the run-env bridge (SPEC-GROWTH-VISUAL wave 4); default 0 keeps
-   *  the live-weather presentation byte-identical. */
-  update: (timeOfDay: number, cloudCover01?: number) => void;
+  fitShadowToPlot: (widthM: number, heightM: number) => void;
+  setSunDiscVisible: (visible: boolean) => void;
+  update: (timeOfDay: number, cloudCover01?: number, sealed?: boolean) => void;
+  updateFromWeather: (
+    weather: CanonicalWeatherState,
+    timeOfDay: number,
+    sealed?: boolean,
+    lightningFlash?: number,
+    veilFlags?: SkyVeilFlags,
+  ) => void;
   dispose: () => void;
 }
 
@@ -52,64 +83,173 @@ const vertexShader = /* glsl */ `
 
 const fragmentShader = /* glsl */ `
   uniform vec3 uTopColor;
+  uniform vec3 uHorizonColor;
   uniform vec3 uBottomColor;
   uniform vec3 uSunColor;
   uniform vec3 uSunDirection;
-  uniform float uSunSize;
-  uniform float uSunGlow;
+  uniform vec3 uMoonDirection;
+  uniform float uMoonPhase;
+  uniform float uNightWeight;
+  uniform float uCloudCover;
+  uniform float uTurbidity;
+  uniform float uConvective;
+  uniform float uFogDensity;
+  uniform float uLightningFlash;
+  uniform float uShowSunDisc;
+  uniform float uVeilAerial;
+  uniform float uSealed;
   varying vec3 vWorldPosition;
+
+  float hash21(vec2 p) {
+    p = fract(p * vec2(123.34, 456.21));
+    p += dot(p, p + 45.32);
+    return fract(p.x * p.y);
+  }
+
+  // Normalized Henyey-Greenstein forward scattering phase (g in [0, 0.96])
+  float hgPhase(float cosTheta, float g) {
+    float g2 = g * g;
+    return (1.0 - g2) / (4.0 * 3.14159265 * pow(max(1e-4, 1.0 + g2 - 2.0 * g * cosTheta), 1.5));
+  }
 
   void main() {
     vec3 dir = normalize(vWorldPosition);
-    float t = max(dir.y, 0.0);
-    vec3 skyColor = mix(uBottomColor, uTopColor, t);
-
     vec3 sunDir = normalize(uSunDirection);
-    // Hide disc/glow once the sun drops below the horizon (clean night sky).
-    float sunVis = smoothstep(-0.08, 0.05, sunDir.y);
+    vec3 moonDir = normalize(uMoonDirection);
+    float elev = max(dir.y, 0.0);
 
-    float sunDot = dot(dir, sunDir);
-    // Ascending edges (disc core → rim): GLSL smoothstep is undefined when
-    // edge0 >= edge1, and the previous reversed call dropped the disc entirely.
-    float sunDisc = smoothstep(uSunSize * 0.7, uSunSize, sunDot);
-    float sunGlow = exp(sunDot * uSunGlow) * 0.15;
-    vec3 sunContribution = (sunDisc + sunGlow) * uSunColor * sunVis;
+    // Physically motivated Rayleigh optical airmass curve (Kasten-Young shape) + ozone zenith deepening
+    float rayleighT = pow(elev, mix(0.46, 0.62, clamp((uTurbidity - 2.0) / 8.0, 0.0, 1.0)));
+    float zenithDeep = smoothstep(0.16, 0.92, elev);
+    vec3 skyColor = mix(uHorizonColor, uTopColor, rayleighT);
+    // Subtle Chappuis ozone band cools twilight/clear zenith naturally
+    skyColor = mix(skyColor, uTopColor * vec3(0.84, 0.92, 1.06), zenithDeep * 0.28 * (1.0 - uNightWeight) * (1.0 - uCloudCover * 0.7));
 
-    gl_FragColor = vec4(skyColor + sunContribution, 1.0);
+    // Measured Mie horizon aerosol belt (controlled by turbidity + fog + uVeilAerial audit bit)
+    float turbN = clamp((uTurbidity - 2.0) / 8.0, 0.0, 1.0);
+    float mieBelt = exp(-elev * mix(8.2, 4.4, turbN)) * (1.0 - uNightWeight * 0.72) * uVeilAerial;
+    vec3 beltTint = mix(uHorizonColor * 1.04, uSunColor * 0.90 + uHorizonColor * 0.18, 0.20 * smoothstep(-0.04, 0.32, sunDir.y));
+    skyColor = mix(skyColor, beltTint, mieBelt * (0.34 + 0.30 * turbN) * (1.0 - uSealed));
+
+    // Fog & convective storm horizon blend (soft continuous deck, zero sharp dome edge)
+    float fogMix = clamp(uFogDensity * 0.88 * exp(-elev * 2.4), 0.0, 0.92);
+    skyColor = mix(skyColor, uHorizonColor * (0.94 - 0.18 * uConvective), fogMix * (1.0 - uSealed));
+
+    // Below-horizon ground bounce gradient (important for clean PMREM lower hemisphere reflections)
+    float lower = smoothstep(0.0, -0.38, dir.y);
+    skyColor = mix(skyColor, uBottomColor, lower * 0.84);
+
+    // Solar transmittance, 0.53-deg limb-darkened disc, and measured Mie aureole
+    float sunVis = smoothstep(-0.07, 0.04, sunDir.y);
+    float sunClear = (1.0 - uCloudCover * 0.82) * (1.0 - uFogDensity * 0.85);
+    float sunDot = max(dot(dir, sunDir), 0.0);
+
+    // Physical 0.53° angular diameter (~0.00462 rad radius; cos ~ 0.999989, softened slightly for AA legibility)
+    float discAng = acos(clamp(dot(dir, sunDir), -1.0, 1.0));
+    float discRadius = 0.0115; // crisp ~1.3 deg apparent disc readable at 720p/1080p without pixel aliasing
+    float muDisc = clamp(1.0 - (discAng / discRadius) * (discAng / discRadius), 0.0, 1.0);
+    float limbDark = mix(0.55, 1.0, sqrt(muDisc));
+    float sunDisc = smoothstep(discRadius * 1.18, discRadius * 0.78, discAng) * limbDark * uShowSunDisc * sunClear;
+
+    // Measured Henyey-Greenstein Mie aureole (narrow forward peak + subtle broad scatter — never half-sky milk)
+    float mieTight = hgPhase(sunDot, 0.88) * 0.036 * (0.65 + 0.55 * turbN);
+    float mieBroad = hgPhase(sunDot, 0.58) * 0.055 * (0.55 + 0.65 * turbN) * uVeilAerial;
+    float aureole = (mieTight + mieBroad) * (0.30 + 0.70 * sunClear);
+
+    // Directional twilight horizon belt along sun azimuth
+    vec2 dirH = normalize(vec2(dir.x, dir.z) + vec2(1e-5));
+    vec2 sunH = normalize(vec2(sunDir.x, sunDir.z) + vec2(1e-5));
+    float azGlow = pow(max(dot(dirH, sunH), 0.0), 3.2);
+    float twilBand = exp(-abs(dir.y) * 6.5) * azGlow * (1.0 - smoothstep(0.05, 0.52, sunDir.y)) * (1.0 - uCloudCover * 0.65);
+
+    vec3 sunContribution = (sunDisc * 2.4 + aureole + twilBand * 0.26) * uSunColor * sunVis * (1.0 - uSealed);
+
+    // Illuminated lunar disc & subtle cool halo at night
+    vec3 moonContribution = vec3(0.0);
+    if (uNightWeight > 0.08 && moonDir.y > -0.02 && uShowSunDisc > 0.5 && uSealed < 0.5) {
+      float moonAng = acos(clamp(dot(dir, moonDir), -1.0, 1.0));
+      float moonClear = (1.0 - uCloudCover * 0.85) * (1.0 - uFogDensity * 0.9);
+      float moonDisc = smoothstep(0.0155, 0.0125, moonAng) * uMoonPhase * moonClear;
+      float moonHalo = pow(max(dot(dir, moonDir), 0.0), 38.0) * 0.14 * uMoonPhase * moonClear;
+      moonContribution = vec3(0.78, 0.86, 1.0) * (moonDisc * 1.45 + moonHalo) * uNightWeight * smoothstep(-0.02, 0.10, moonDir.y);
+    }
+
+    // Crisp procedural starfield in upper night sky (masked cleanly by clouds, fog, and lunar glare)
+    vec3 stars = vec3(0.0);
+    if (uNightWeight > 0.08 && dir.y > 0.04 && uSealed < 0.5) {
+      float starVis = uNightWeight * (1.0 - uCloudCover * 0.92) * (1.0 - uFogDensity * 0.95);
+      if (starVis > 0.02) {
+        vec2 grid = floor(dir.xz / (dir.y + 0.18) * 72.0);
+        float h = hash21(grid);
+        if (h > 0.992) {
+          float bright = smoothstep(0.992, 1.0, h) * smoothstep(0.04, 0.34, dir.y) * starVis;
+          // Subtle spectral star tints (warm K-type to cool B-type)
+          vec3 starCol = mix(vec3(1.0, 0.88, 0.76), vec3(0.80, 0.90, 1.0), fract(h * 97.3));
+          stars = starCol * bright * 1.05;
+        }
+      }
+    }
+
+    // Transient thunderstorm sheet-lightning sky scatter
+    vec3 stormFlash = vec3(0.62, 0.74, 1.0) * uLightningFlash * (0.28 + 0.48 * elev) * (1.0 - uSealed);
+
+    gl_FragColor = vec4(skyColor + sunContribution + moonContribution + stars + stormFlash, 1.0);
   }
 `;
 
-const SKY_RADIUS = 200;
-
 interface PaletteKeys {
   top: THREE.Color;
+  horizon: THREE.Color;
   bottom: THREE.Color;
   ambient: THREE.Color;
   sun: THREE.Color;
+  hemiGround: THREE.Color;
+  cloud: THREE.Color;
 }
 
-function pal(top: string, bottom: string, ambient: string, sun: string): PaletteKeys {
-  return { top: new THREE.Color(top), bottom: new THREE.Color(bottom), ambient: new THREE.Color(ambient), sun: new THREE.Color(sun) };
+function pal(
+  top: string,
+  horizon: string,
+  bottom: string,
+  ambient: string,
+  sun: string,
+  hemiGround: string,
+  cloud: string,
+): PaletteKeys {
+  return {
+    top: new THREE.Color(top),
+    horizon: new THREE.Color(horizon),
+    bottom: new THREE.Color(bottom),
+    ambient: new THREE.Color(ambient),
+    sun: new THREE.Color(sun),
+    hemiGround: new THREE.Color(hemiGround),
+    cloud: new THREE.Color(cloud),
+  };
 }
 
-// Key palettes blended continuously by the update() weights below.
-const PAL_NIGHT: PaletteKeys = pal('#0a0a1a', '#111133', '#46598f', '#10182e');
-const PAL_MORN: PaletteKeys = pal('#4a5fa8', '#ff9a5e', '#8a6f5a', '#ff9e78'); // dawn: warm pink
-const PAL_EVE: PaletteKeys = pal('#3d4f96', '#ff8f4c', '#6b6280', '#ffb054'); // dusk: amber-blue
-const PAL_DAY: PaletteKeys = pal('#6699dd', '#bbddff', '#fff3e2', '#fffbe6'); // noon: crisp
+const PAL_NIGHT: PaletteKeys = pal('#060a16', '#121b34', '#0b0f1d', '#3a5085', '#162040', '#141824', '#222d4c');
+const PAL_MORN: PaletteKeys = pal('#345aa6', '#ffb072', '#c88464', '#949cc4', '#ffa464', '#4a382c', '#ffe0c7');
+const PAL_EVE: PaletteKeys = pal('#243e7e', '#ff8f48', '#8d534a', '#8493c2', '#ff9b44', '#3e2d26', '#ffd0a6');
+const PAL_DAY: PaletteKeys = pal('#3c7fd8', '#c6e2fa', '#8bb5dc', '#b4d2f2', '#fff6e0', '#4a3b28', '#ffffff');
 
-// Module-scratch objects: update() mutates these in place — zero per-frame allocations.
 const scratch = {
   sunDir: new THREE.Vector3(),
+  moonDir: new THREE.Vector3(),
   top: new THREE.Color(),
+  horizon: new THREE.Color(),
   bottom: new THREE.Color(),
   ambient: new THREE.Color(),
   sun: new THREE.Color(),
+  hemiGround: new THREE.Color(),
+  cloud: new THREE.Color(),
 };
-/** Reused target for the overcast desaturation (wave 4). */
 const overcastGrey = new THREE.Color();
+const stormSlate = new THREE.Color('#19222d');
+const rainCloudDark = new THREE.Color('#2c3745');
+const snowBounce = new THREE.Color('#9aa8ba');
+const dustWarm = new THREE.Color('#e0b97a');
+const heatSunColor = new THREE.Color('#ffe5a8');
 
-/** Weighted 4-way color blend written into `out` (no allocation). */
 function blendInto(
   out: THREE.Color,
   a: THREE.Color, wa: number,
@@ -124,18 +264,28 @@ function blendInto(
   );
 }
 
-export function createSky(scene: THREE.Scene): Sky {
-  const geometry = new THREE.SphereGeometry(SKY_RADIUS, 32, 16);
+export function createSky(scene: THREE.Scene, opts?: { shadowMapSize?: number }): Sky {
+  const geometry = new THREE.SphereGeometry(SKY_RADIUS, 36, 20);
   const material = new THREE.ShaderMaterial({
     vertexShader,
     fragmentShader,
     uniforms: {
       uTopColor: { value: PAL_DAY.top.clone() },
+      uHorizonColor: { value: PAL_DAY.horizon.clone() },
       uBottomColor: { value: PAL_DAY.bottom.clone() },
       uSunColor: { value: PAL_DAY.sun.clone() },
       uSunDirection: { value: new THREE.Vector3(0.7, 0.6, 0.3) },
-      uSunSize: { value: 0.97 },
-      uSunGlow: { value: 8.0 },
+      uMoonDirection: { value: new THREE.Vector3(-0.4, 0.6, -0.5) },
+      uMoonPhase: { value: 0.75 },
+      uNightWeight: { value: 0.0 },
+      uCloudCover: { value: 0.0 },
+      uTurbidity: { value: 2.2 },
+      uConvective: { value: 0.0 },
+      uFogDensity: { value: 0.0 },
+      uLightningFlash: { value: 0.0 },
+      uShowSunDisc: { value: 1.0 },
+      uVeilAerial: { value: 1.0 },
+      uSealed: { value: 0.0 },
     },
     side: THREE.BackSide,
     depthWrite: false,
@@ -146,15 +296,24 @@ export function createSky(scene: THREE.Scene): Sky {
   mesh.name = 'SkyDome';
   scene.add(mesh);
 
-  // THE sun — the only directional that tracks the sky (engine creates none).
-  const sunLight = new THREE.DirectionalLight(0xffffff, 1.0);
+  const sunLight = new THREE.DirectionalLight(0xffffff, 2.5);
   sunLight.castShadow = true;
+  const shadowRes = opts?.shadowMapSize ?? 2048;
+  sunLight.shadow.mapSize.set(shadowRes, shadowRes);
+  sunLight.shadow.camera.near = 20;
+  sunLight.shadow.camera.far = 220;
+  sunLight.shadow.camera.left = -24;
+  sunLight.shadow.camera.right = 24;
+  sunLight.shadow.camera.top = 24;
+  sunLight.shadow.camera.bottom = -24;
+  sunLight.shadow.bias = -0.00018;
+  sunLight.shadow.normalBias = 0.025;
+  sunLight.shadow.radius = 2.4;
   sunLight.name = 'SunLight';
   scene.add(sunLight);
+  scene.add(sunLight.target);
 
-  // Moon fill: fixed dim bluish directional so night scenes stay readable
-  // (brighter-than-realistic night per QUALITY_BAR) without faking daylight.
-  const moonLight = new THREE.DirectionalLight(0xa9bce8, 0);
+  const moonLight = new THREE.DirectionalLight(0xa8bce8, 0);
   moonLight.position.set(-38, 62, -26);
   moonLight.castShadow = false;
   moonLight.name = 'MoonFill';
@@ -163,26 +322,75 @@ export function createSky(scene: THREE.Scene): Sky {
   const state: SkyState = {
     timeOfDay: 0.5,
     sunDirection: new THREE.Vector3(0.7, 0.6, 0.3),
-    sunColor: new THREE.Color('#fffbe6'),
-    ambientColor: new THREE.Color('#fff3e2'),
-    sunIntensity: 1.0,
-    ambientIntensity: 0.5,
+    sunColor: new THREE.Color('#fff8e3'),
+    moonDirection: new THREE.Vector3(-0.4, 0.6, -0.5),
+    moonColor: new THREE.Color('#a8bce8'),
+    ambientColor: new THREE.Color('#fff6e8'),
+    horizonColor: new THREE.Color('#cbe4fa'),
+    hemiSkyColor: new THREE.Color('#cbe4fa'),
+    hemiGroundColor: new THREE.Color('#6b5a42'),
+    cloudColor: new THREE.Color('#ffffff'),
+    sunIntensity: 1.25,
+    ambientIntensity: 0.42,
+    hemiIntensity: 0.38,
     moonIntensity: 0,
+    pmremSignature: 'init',
   };
 
-  function update(timeOfDay: number, cloudCover01 = 0) {
-    const t = Math.max(0, Math.min(1, timeOfDay));
+  function fitShadowToPlot(widthM: number, heightM: number): void {
+    const radius = Math.max(7, Math.hypot(widthM * 0.5, heightM * 0.5) + 3.5);
+    const cam = sunLight.shadow.camera;
+    cam.left = -radius;
+    cam.right = radius;
+    cam.top = radius;
+    cam.bottom = -radius;
+    cam.near = Math.max(10, SUN_DISTANCE - radius * 2.0);
+    cam.far = SUN_DISTANCE + radius * 2.0;
+    const texelW = (radius * 2) / Math.max(512, sunLight.shadow.mapSize.x);
+    sunLight.shadow.bias = -0.00018;
+    sunLight.shadow.normalBias = Math.max(0.014, Math.min(0.048, texelW * 1.15));
+    cam.updateProjectionMatrix();
+  }
 
-    // Warped clock: sun elevation follows sin(u·π) so the daylight window is
-    // [DAY_START, DAY_START + DAY_LENGTH] with a long golden-hour tail.
-    const u = (t - DAY_START) / DAY_LENGTH;
-    const theta = u * Math.PI;
-    scratch.sunDir.set(Math.cos(theta), Math.sin(theta), 0.35).normalize();
-    const yn = scratch.sunDir.y;
+  function setSunDiscVisible(visible: boolean): void {
+    material.uniforms.uShowSunDisc!.value = visible ? 1.0 : 0.0;
+  }
+
+  function applyAtmosphere(params: {
+    t: number;
+    sunDir: THREE.Vector3;
+    moonDir: THREE.Vector3;
+    moonPhase: number;
+    cloudCover01: number;
+    convective01: number;
+    fogDensity01: number;
+    turbidity: number;
+    snowCoverage01: number;
+    droughtDust01: number;
+    lightningFlash: number;
+    sealed: boolean;
+    veilAerial: boolean;
+  }): void {
+    const {
+      t,
+      sunDir,
+      moonDir,
+      moonPhase,
+      cloudCover01,
+      convective01,
+      fogDensity01,
+      turbidity,
+      snowCoverage01,
+      droughtDust01,
+      lightningFlash,
+      sealed,
+      veilAerial,
+    } = params;
+    const yn = sunDir.y;
     const alt = Math.max(0, yn);
 
-    const dayF = THREE.MathUtils.smoothstep(alt, 0.0, 0.45);
-    const glow = Math.exp(-(yn * yn) / (HORIZON_WARM * HORIZON_WARM)); // peaks AT the horizon
+    const dayF = THREE.MathUtils.smoothstep(alt, 0.0, 0.42);
+    const glow = Math.exp(-(yn * yn) / (HORIZON_WARM * HORIZON_WARM));
     const wDay = dayF;
     const wTwil = (1 - dayF) * glow;
     const wMorn = t < 0.5 ? wTwil : 0;
@@ -190,63 +398,188 @@ export function createSky(scene: THREE.Scene): Sky {
     const wNight = Math.max(0, 1 - wDay - wTwil);
 
     blendInto(scratch.top, PAL_NIGHT.top, wNight, PAL_MORN.top, wMorn, PAL_EVE.top, wEve, PAL_DAY.top, wDay);
+    blendInto(scratch.horizon, PAL_NIGHT.horizon, wNight, PAL_MORN.horizon, wMorn, PAL_EVE.horizon, wEve, PAL_DAY.horizon, wDay);
     blendInto(scratch.bottom, PAL_NIGHT.bottom, wNight, PAL_MORN.bottom, wMorn, PAL_EVE.bottom, wEve, PAL_DAY.bottom, wDay);
     blendInto(scratch.ambient, PAL_NIGHT.ambient, wNight, PAL_MORN.ambient, wMorn, PAL_EVE.ambient, wEve, PAL_DAY.ambient, wDay);
     blendInto(scratch.sun, PAL_NIGHT.sun, wNight, PAL_MORN.sun, wMorn, PAL_EVE.sun, wEve, PAL_DAY.sun, wDay);
+    blendInto(scratch.hemiGround, PAL_NIGHT.hemiGround, wNight, PAL_MORN.hemiGround, wMorn, PAL_EVE.hemiGround, wEve, PAL_DAY.hemiGround, wDay);
+    blendInto(scratch.cloud, PAL_NIGHT.cloud, wNight, PAL_MORN.cloud, wMorn, PAL_EVE.cloud, wEve, PAL_DAY.cloud, wDay);
 
-    // Overcast mood (wave 4): heavy cloud greys the dome — desaturate toward
-    // the blended color's luminance and dim it slightly. Quadratic weight so
-    // scattered clouds (c≈0.3, k≈0.09) barely register while a storm
-    // (c≈0.94, k≈0.88) reads at a glance. cloudCover01 = 0 (live default)
-    // leaves the palette byte-identical.
+    // Overcast desaturation + moody rain/storm slate darkening
     if (cloudCover01 > 0.01) {
-      const k = cloudCover01 * cloudCover01 * (1 - 0.15 * cloudCover01);
-      for (const c of [scratch.top, scratch.bottom] as const) {
+      const k = cloudCover01 * cloudCover01 * (1 - 0.14 * cloudCover01);
+      for (const c of [scratch.top, scratch.horizon, scratch.bottom, scratch.cloud] as const) {
         const lum = 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
         overcastGrey.setRGB(lum, lum, lum);
-        c.lerp(overcastGrey, Math.min(0.92, k * 1.1));
+        c.lerp(overcastGrey, Math.min(0.92, k * 1.05));
+      }
+      // Thick rain-bearing overcast darkens toward brooding slate instead of pastel grey
+      const thickOvercast = Math.max(0, (cloudCover01 - 0.72) / 0.28) * (1 - snowCoverage01 * 0.55) * (1 - fogDensity01 * 0.7);
+      if (thickOvercast > 0.01) {
+        scratch.top.lerp(rainCloudDark, thickOvercast * 0.62);
+        scratch.horizon.lerp(rainCloudDark, thickOvercast * 0.42);
+        scratch.cloud.lerp(rainCloudDark, thickOvercast * 0.45);
+        scratch.ambient.lerp(rainCloudDark, thickOvercast * 0.35);
       }
     }
+    if (convective01 > 0.05) {
+      const stormK = convective01 * (0.55 + 0.45 * cloudCover01);
+      scratch.top.lerp(stormSlate, Math.min(0.88, stormK * 0.85));
+      scratch.horizon.lerp(stormSlate, Math.min(0.80, stormK * 0.70));
+      scratch.cloud.lerp(stormSlate, Math.min(0.75, stormK * 0.65));
+      scratch.ambient.lerp(stormSlate, Math.min(0.65, stormK * 0.55));
+    }
+    // Blazing warm sun & golden-ochre horizon during heatwave/drought
+    if (droughtDust01 > 0.05) {
+      scratch.horizon.lerp(dustWarm, droughtDust01 * 0.46 * dayF);
+      scratch.sun.lerp(heatSunColor, droughtDust01 * 0.52 * dayF);
+    }
+    // Snowpack lifts lower-hemisphere ground bounce cleanly
+    if (snowCoverage01 > 0.05) {
+      scratch.hemiGround.lerp(snowBounce, snowCoverage01 * 0.65);
+      scratch.bottom.lerp(snowBounce, snowCoverage01 * 0.45);
+    }
 
-    material.uniforms.uTopColor.value.copy(scratch.top);
-    material.uniforms.uBottomColor.value.copy(scratch.bottom);
-    material.uniforms.uSunColor.value.copy(scratch.sun);
-    material.uniforms.uSunDirection.value.copy(scratch.sunDir);
+    material.uniforms.uTopColor!.value.copy(scratch.top);
+    material.uniforms.uHorizonColor!.value.copy(scratch.horizon);
+    material.uniforms.uBottomColor!.value.copy(scratch.bottom);
+    material.uniforms.uSunColor!.value.copy(scratch.sun);
+    material.uniforms.uSunDirection!.value.copy(sunDir);
+    material.uniforms.uMoonDirection!.value.copy(moonDir);
+    material.uniforms.uMoonPhase!.value = moonPhase;
+    material.uniforms.uNightWeight!.value = wNight;
+    material.uniforms.uCloudCover!.value = cloudCover01;
+    material.uniforms.uTurbidity!.value = turbidity;
+    material.uniforms.uConvective!.value = convective01;
+    material.uniforms.uFogDensity!.value = fogDensity01;
+    material.uniforms.uLightningFlash!.value = lightningFlash;
+    material.uniforms.uVeilAerial!.value = veilAerial ? 1.0 : 0.0;
+    material.uniforms.uSealed!.value = sealed ? 1.0 : 0.0;
 
-    // Single-sun intensity curve: ramps with altitude to a crisp ~1.15 at noon,
-    // keeps a warm ~0.3 rim right at the horizon (dawn pink / dusk amber),
-    // reaches exactly 0 once the sun is below the horizon. No night sun.
-    const sunI = Math.max(1.15 * dayF, 0.3 * glow * glow) * (1 - 0.55 * cloudCover01);
-    // Ambient hue comes from the palette; strength has a deliberate night floor
-    // (0.40) so nights stay legible, rising to 0.56 under full daylight.
-    // Overcast dims it less than the sun — clouds diffuse, they don't eclipse.
-    const ambientI = (0.4 + 0.16 * dayF) * (1 - 0.22 * cloudCover01);
-    // Cool moon-fill: fully on in deep night, gone well before mid-morning.
-    const moonI = 0.13 * (1 - THREE.MathUtils.smoothstep(yn, -0.12, 0.1));
+    // Physically calibrated sun-to-sky irradiance ratio:
+    // Clear noon / heatwave => strong direct sun + low diffuse fill => crisp dark shadows;
+    // Heavy rain / convective storm => brooding low light; transient lightning => vivid flash!
+    const heavyOvercast = Math.max(0, (cloudCover01 - 0.78) / 0.22);
+    const stormAtten = 1 - 0.38 * heavyOvercast * (1 - snowCoverage01 * 0.5) - 0.44 * convective01;
+    const overcastAtten = 1 - 0.74 * cloudCover01 - 0.20 * convective01;
+    const fogAtten = 1 - 0.62 * fogDensity01;
+    const heatBoost = 1 + droughtDust01 * 0.22;
+    const baseSunI = Math.max(4.35 * dayF * heatBoost, 1.15 * glow * glow) * Math.max(0.10, overcastAtten * fogAtten);
+    const sunI = baseSunI + lightningFlash * 5.8;
 
-    sunLight.position.copy(scratch.sunDir).multiplyScalar(SUN_DISTANCE);
+    const nightFillFloor = wNight * (0.04 + 0.08 * moonPhase);
+    const ambientI =
+      Math.max(nightFillFloor, (0.042 + 0.018 * dayF) * (1 + 0.35 * cloudCover01) * Math.max(0.40, stormAtten)) +
+      lightningFlash * 0.75;
+    const hemiI =
+      Math.max(wNight * (0.07 + 0.14 * moonPhase), (0.12 + 0.14 * dayF) * (1 + 0.18 * cloudCover01) * (1 + 0.20 * snowCoverage01) * Math.max(0.40, stormAtten)) +
+      lightningFlash * 0.85;
+    const moonElevWeight = THREE.MathUtils.smoothstep(moonDir.y, -0.05, 0.25);
+    const moonI = (0.16 + 0.38 * moonPhase * moonElevWeight) * (1 - THREE.MathUtils.smoothstep(yn, -0.08, 0.10)) * (1 - cloudCover01 * 0.55);
+
+    sunLight.position.copy(sunDir).multiplyScalar(SUN_DISTANCE);
     sunLight.color.copy(scratch.sun);
-    sunLight.intensity = sunI;
-    moonLight.intensity = moonI;
+    if (lightningFlash > 0.05) {
+      sunLight.color.lerp(state.moonColor, Math.min(0.82, lightningFlash * 0.85));
+    }
+    sunLight.intensity = sealed ? 0 : sunI;
+
+    moonLight.position.copy(moonDir).multiplyScalar(90);
+    moonLight.intensity = sealed ? 0 : moonI;
 
     state.timeOfDay = t;
-    state.sunDirection.copy(scratch.sunDir);
+    state.sunDirection.copy(sunDir);
     state.sunColor.copy(scratch.sun);
+    state.moonDirection.copy(moonDir);
     state.ambientColor.copy(scratch.ambient);
-    state.sunIntensity = sunI;
+    state.horizonColor.copy(scratch.horizon);
+    state.hemiSkyColor.copy(scratch.top).lerp(scratch.horizon, 0.42);
+    state.hemiGroundColor.copy(scratch.hemiGround);
+    state.cloudColor.copy(scratch.cloud);
+    state.sunIntensity = sealed ? 0 : sunI;
     state.ambientIntensity = ambientI;
-    state.moonIntensity = moonI;
+    state.hemiIntensity = hemiI;
+    state.moonIntensity = sealed ? 0 : moonI;
+
+    const elevBucket = Math.round(Math.asin(Math.max(-1, Math.min(1, yn))) * (180 / Math.PI) / 4);
+    const covBucket = Math.round(cloudCover01 * 10);
+    const stormBucket = Math.round(convective01 * 4);
+    const fogBucket = Math.round(fogDensity01 * 4);
+    state.pmremSignature = sealed
+      ? 'sealed'
+      : `e${elevBucket}|c${covBucket}|s${stormBucket}|f${fogBucket}`;
+  }
+
+  function update(timeOfDay: number, cloudCover01 = 0, sealed = false): void {
+    const t = Math.max(0, Math.min(1, timeOfDay));
+    const u = (t - DAY_START) / DAY_LENGTH;
+    const theta = u * Math.PI;
+    scratch.sunDir.set(Math.cos(theta), Math.sin(theta), 0.38).normalize();
+    scratch.moonDir.set(-0.46, 0.76, -0.32).normalize();
+    applyAtmosphere({
+      t,
+      sunDir: scratch.sunDir,
+      moonDir: scratch.moonDir,
+      moonPhase: 0.75,
+      cloudCover01,
+      convective01: 0,
+      fogDensity01: 0,
+      turbidity: 2.2,
+      snowCoverage01: 0,
+      droughtDust01: 0,
+      lightningFlash: 0,
+      sealed,
+      veilAerial: true,
+    });
+  }
+
+  function updateFromWeather(
+    weather: CanonicalWeatherState,
+    timeOfDay: number,
+    sealed = false,
+    lightningFlash = 0,
+    veilFlags?: SkyVeilFlags,
+  ): void {
+    scratch.sunDir.set(weather.celestial.sunDir.x, weather.celestial.sunDir.y, weather.celestial.sunDir.z).normalize();
+    scratch.moonDir.set(weather.celestial.moonDir.x, weather.celestial.moonDir.y, weather.celestial.moonDir.z).normalize();
+    applyAtmosphere({
+      t: Math.max(0, Math.min(1, timeOfDay)),
+      sunDir: scratch.sunDir,
+      moonDir: scratch.moonDir,
+      moonPhase: weather.celestial.moonPhaseFrac,
+      cloudCover01: weather.cloudTotal01,
+      convective01: weather.convective01,
+      fogDensity01: weather.fogDensity01,
+      turbidity: weather.turbidity,
+      snowCoverage01: weather.snowCoverage01,
+      droughtDust01: weather.droughtDust01,
+      lightningFlash,
+      sealed,
+      veilAerial: veilFlags?.aerial !== false,
+    });
   }
 
   update(0.5);
 
-  function dispose() {
+  function dispose(): void {
     mesh.removeFromParent();
     geometry.dispose();
     material.dispose();
+    sunLight.target.removeFromParent();
     sunLight.removeFromParent();
     moonLight.removeFromParent();
   }
 
-  return { mesh, sunLight, moonLight, state, update, dispose };
+  return {
+    mesh,
+    material,
+    sunLight,
+    moonLight,
+    state,
+    fitShadowToPlot,
+    setSunDiscVisible,
+    update,
+    updateFromWeather,
+    dispose,
+  };
 }

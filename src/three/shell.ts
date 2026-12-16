@@ -25,15 +25,18 @@ import * as THREE from 'three';
 import { archetypes, ARCHETYPE_FOR_SURFACE, LEGACY_SURFACE_FOR_ARCHETYPE } from '@/creative/archetypes';
 import type { ArchetypeId, EnvironmentArchetype, PlanState, PlanSurface } from '@/types';
 import {
-  makeTentShell,
-  makeIndoorShell,
-  makeGreenhouseShell,
-  makeHoophouseShell,
-  makeWarehouseShell,
-  makeContainerShell,
-  makeColdFrameShell,
+  makeArchTentShell,
+  makeArchIndoorShell,
+  makeArchGreenhouseShell,
+  makeArchHoophouseShell,
+  makeArchWarehouseShell,
+  makeArchContainerShell,
+  makeArchColdFrameShell,
+  updateShellCutaway,
   type ShellSpec,
-} from '@/creative/environments/shells';
+} from '@/three/shells';
+
+export { updateShellCutaway };
 
 export interface ShellGroup {
   root: THREE.Group;
@@ -51,13 +54,13 @@ export interface ShellBuildContext {
 }
 
 const SHELL_MAKERS: Partial<Record<EnvironmentArchetype['shell'], (spec: ShellSpec) => THREE.Object3D>> = {
-  greenhouse: makeGreenhouseShell,
-  hoophouse: makeHoophouseShell,
-  'cold-frame': makeColdFrameShell,
-  tent: makeTentShell,
-  room: makeIndoorShell,
-  warehouse: makeWarehouseShell,
-  container: makeContainerShell,
+  greenhouse: makeArchGreenhouseShell,
+  hoophouse: makeArchHoophouseShell,
+  'cold-frame': makeArchColdFrameShell,
+  tent: makeArchTentShell,
+  room: makeArchIndoorShell,
+  warehouse: makeArchWarehouseShell,
+  container: makeArchContainerShell,
 };
 
 // --- module-scope cache (single entry) ----------------------------------------
@@ -150,7 +153,11 @@ export function buildShell(
   const root = new THREE.Group();
   root.name = `shell:${archetype}`;
   root.scale.setScalar(0.1);
-  root.add(maker({ widthM: plan.widthM, depthM: plan.heightM, heightM: context?.usableHeightM }));
+  const built = maker({ widthM: plan.widthM, depthM: plan.heightM, heightM: context?.usableHeightM });
+  if (built.userData.cutaway) {
+    root.userData.cutaway = built.userData.cutaway;
+  }
+  root.add(built);
   scene.add(root);
 
   const group: ShellGroup = {

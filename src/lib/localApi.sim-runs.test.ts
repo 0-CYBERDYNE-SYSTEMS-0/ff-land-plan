@@ -205,6 +205,8 @@ function environmentV2Run(): RunRecord {
 }
 
 async function loadApi(timeline: boolean, campaign = false) {
+  vi.stubEnv('VITE_FF_ENV_RECORDS', 'false');
+  vi.stubEnv('VITE_FF_TWIN', 'false');
   vi.stubEnv('VITE_FF_TIMELINE', String(timeline));
   vi.stubEnv('VITE_FF_CAMPAIGN', String(campaign));
   vi.resetModules();
@@ -613,6 +615,8 @@ describe('localApi.saveSimRun', () => {
     await localApi.saveSimRun(saved);
 
     vi.resetModules();
+    vi.stubEnv('VITE_FF_ENV_RECORDS', 'false');
+    vi.stubEnv('VITE_FF_TWIN', 'false');
     vi.stubEnv('VITE_FF_TIMELINE', 'false');
     vi.stubEnv('VITE_FF_CAMPAIGN', 'false');
     const [{ localApi: disabledApi }, { state }] = await Promise.all([

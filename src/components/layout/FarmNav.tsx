@@ -4,11 +4,13 @@ import { cn } from '@/lib/utils';
 import type { Farm } from '@/types';
 
 const farmLinks = (farmId: number) => [
-  { href: `/farms/${farmId}/map`, icon: Map, label: 'Plot Designer' },
+  { href: `/farms/${farmId}/map`, icon: Map, label: 'Design & 3D' },
   { href: `/farms/${farmId}/calendar`, icon: CalendarDays, label: 'Calendar' },
   { href: `/farms/${farmId}/weather`, icon: CloudSun, label: 'Weather' },
   { href: `/farms/${farmId}/simulations`, icon: FlaskConical, label: 'Simulations' },
-  { href: `/farms/${farmId}/monitoring`, icon: Activity, label: 'Monitoring' },
+  // Muted so regular home gardeners aren't drawn into the IoT/LoRa/NDVI
+  // screens before they add sensors (still fully reachable).
+  { href: `/farms/${farmId}/monitoring`, icon: Activity, label: 'Sensors (Optional)', muted: true },
 ];
 
 export function FarmNav({ farm }: { farm: Farm }) {
@@ -27,6 +29,7 @@ export function FarmNav({ farm }: { farm: Farm }) {
       </summary>
       {links.map((link) => {
         const active = location === link.href;
+        const muted = 'muted' in link && link.muted && !active;
         return (
           <Link
             key={link.href}
@@ -37,6 +40,7 @@ export function FarmNav({ farm }: { farm: Farm }) {
               active
                 ? 'bg-primary/15 text-primary font-medium'
                 : 'text-muted-foreground hover:bg-muted hover:text-foreground',
+              muted && 'opacity-60 text-xs',
             )}
           >
             <link.icon className="w-4 h-4 flex-shrink-0" />

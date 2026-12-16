@@ -33,12 +33,15 @@ export interface EquipmentTerms {
   coolingElectricalKw: number;
   dehumLpd: number;
   dehumDerateBelowRh: number;
+  humidifierLpd?: number;
+  humidifierTargetRh?: number;
   co2TargetPpm: number | null;
   /** Additive bridge to ClimateEquipmentInput; each installed cylinder sums. */
   co2KgDay: number;
   tiers: number;
   soilless: boolean;
   waterStoreL: number;
+  sensorCount?: number;
   nursery: boolean;
 }
 
@@ -83,11 +86,14 @@ function freshTerms(): EquipmentTerms {
     coolingElectricalKw: 0,
     dehumLpd: 0,
     dehumDerateBelowRh: 50,
+    humidifierLpd: 0,
+    humidifierTargetRh: 0,
     co2TargetPpm: null,
     co2KgDay: 0,
     tiers: 1,
     soilless: false,
     waterStoreL: 0,
+    sensorCount: 0,
     nursery: false,
   };
 }
@@ -336,6 +342,19 @@ function applyPhysics(terms: EquipmentTerms, physics: AssetPhysics): void {
       }
       break;
     }
+    case 'humidifier': {
+      const capacity = positive(physics.litresPerDay);
+      const targetRh = positive(physics.targetRhPct);
+      if (capacity > 0) {
+        const prevLpd = terms.humidifierLpd ?? 0;
+        const prevRh = terms.humidifierTargetRh ?? 0;
+        terms.humidifierTargetRh = prevLpd > 0
+          ? (prevRh * prevLpd + targetRh * capacity) / (prevLpd + capacity)
+          : targetRh;
+        terms.humidifierLpd = prevLpd + capacity;
+      }
+      break;
+    }
     case 'co2':
       terms.co2TargetPpm = Math.max(terms.co2TargetPpm ?? 0, positive(physics.targetPpm));
       terms.co2KgDay += positive(physics.kgPerDay);
@@ -349,6 +368,9 @@ function applyPhysics(terms: EquipmentTerms, physics: AssetPhysics): void {
       break;
     case 'water-store':
       terms.waterStoreL += positive(physics.litres);
+      break;
+    case 'sensor':
+      terms.sensorCount = (terms.sensorCount ?? 0) + 1;
       break;
     case 'nursery':
       terms.nursery = true;

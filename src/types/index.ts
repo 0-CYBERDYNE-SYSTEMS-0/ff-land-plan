@@ -32,18 +32,64 @@ export interface WeatherCurrent {
   soilMoisture: number;
   weatherCode: number;
   weatherDesc: string;
+  // Extended meteorological & agrometeorological fields (optional for backward compatibility)
+  windDirDeg?: number;
+  windGustsKmh?: number;
+  dewPointC?: number;
+  vpdKPa?: number;
+  wetBulbC?: number;
+  pressureHpa?: number;
+  visibilityM?: number;
+  isDay?: boolean;
+  cloudCoverLow?: number;
+  cloudCoverMid?: number;
+  cloudCoverHigh?: number;
+  rainMm?: number;
+  showersMm?: number;
+  snowfallCm?: number;
+  snowDepthM?: number;
+  freezingLevelM?: number;
+  capeJkg?: number;
+  precipProbPct?: number;
+  shortwaveWm2?: number;
+  directNormalWm2?: number;
+  diffuseWm2?: number;
+  et0Mm?: number;
+  soilTemp6cmC?: number;
+  soilTemp18cmC?: number;
+  soilMoisture3to9Pct?: number;
+  soilMoisture9to27Pct?: number;
+  provider?: string;
+}
+
+export interface WeatherNowcastPoint {
+  time: string;
+  precipMm: number;
+  rainMm: number;
+  snowfallCm: number;
+  weatherCode: number;
+  windSpeedKmh: number;
+  windGustsKmh?: number;
+  visibilityM?: number;
+  shortwaveWm2?: number;
 }
 
 export interface Weather {
   current: WeatherCurrent;
   cached: boolean;
   timestamp: string;
+  nowcast15m?: WeatherNowcastPoint[];
+  provider?: string;
 }
 
 export interface WeatherHistoryPoint {
   tempC: number;
   humidity: number;
   soilMoisture: number;
+  time?: string;
+  precipMm?: number;
+  windSpeedKmh?: number;
+  vpdKPa?: number;
 }
 
 export interface ForecastDay {
@@ -52,10 +98,20 @@ export interface ForecastDay {
   minTempC: number;
   precipMm: number;
   weatherCode: number;
+  precipProbMaxPct?: number;
+  windSpeedMaxKmh?: number;
+  windGustsMaxKmh?: number;
+  windDirDominantDeg?: number;
+  shortwaveMJm2?: number;
+  et0Mm?: number;
+  snowfallCm?: number;
+  uvIndexMax?: number;
+  sunrise?: string;
+  sunset?: string;
 }
 
 export type AlertSeverity = 'critical' | 'warning' | 'info';
-export type AlertType = 'frost' | 'heat' | 'drought' | 'flood' | 'pest' | 'nutrient';
+export type AlertType = 'frost' | 'heat' | 'drought' | 'flood' | 'pest' | 'nutrient' | 'wind' | 'storm' | 'hail';
 
 export interface Alert {
   id: number;
@@ -90,7 +146,8 @@ export interface SensorReading {
 
 export type ObservationMetric =
   | 'airTempC' | 'rhPct' | 'vpdKPa' | 'co2Ppm' | 'dliMol'
-  | 'soilMoistureFrac' | 'soilTempC' | 'yieldKg' | 'stage';
+  | 'soilMoistureFrac' | 'soilTempC' | 'yieldKg' | 'stage'
+  | 'precipMm' | 'windSpeedKmh' | 'windDirDeg' | 'leafWetness01' | 'snowDepthCm';
 
 export interface Observation {
   id: string;
@@ -375,6 +432,56 @@ export interface EnvironmentAssetInstance {
   mount: EnvironmentAssetMount;
 }
 
+export interface EnvironmentParentAnchor {
+  /** Asset slug of the structure on the parent plan (e.g. 'greenhouse', 'polytunnel', 'shed'). */
+  slug: string;
+  /** Top-left footprint corner on the parent plan, in metres. */
+  xM: number;
+  yM: number;
+  /** Exterior structure footprint dimensions on the parent plan, in metres. */
+  widthM: number;
+  heightM: number;
+  /** Deterministic contiguous-region identifier (`${slug}@${minCx},${minCz}`). */
+  regionKey: string;
+}
+
+export type BrainstormAccent = 'amber' | 'sky' | 'emerald' | 'rose';
+
+export interface BrainstormPin {
+  id: string;
+  /** Pin X coordinate in plan metres (0..widthM). */
+  xM: number;
+  /** Pin Y/Z coordinate in plan metres (0..heightM). */
+  yM: number;
+  /** Optional vertical mount elevation in metres. */
+  elevationM?: number;
+  text: string;
+  color?: BrainstormAccent;
+  createdAt: string;
+}
+
+export interface BrainstormStroke {
+  id: string;
+  label?: string;
+  color?: BrainstormAccent;
+  elevationM?: number;
+  points: Array<{ xM: number; yM: number }>;
+}
+
+export interface BrainstormVariant {
+  id: string;
+  label: string;
+  plan: PlanState;
+  createdAt: string;
+}
+
+export interface EnvironmentBrainstorm {
+  pins: BrainstormPin[];
+  strokes: BrainstormStroke[];
+  variants: BrainstormVariant[];
+  activeVariantId?: string | null;
+}
+
 export interface Environment {
   id: string;
   farmId: number;
@@ -390,6 +497,12 @@ export interface Environment {
   layout?: EnvironmentLayout;
   instances?: EnvironmentAssetInstance[];
   setpoints?: { heatC?: number; coolC?: number; rhMaxPct?: number; co2Ppm?: number; photoperiodH?: number };
+  /** Optional parent world when this environment is entered through a structure portal. */
+  parentEnvironmentId?: string;
+  /** Proportionate footprint & anchor inside the parent environment's plan. */
+  parentAnchor?: EnvironmentParentAnchor;
+  /** Optional non-destructive 3D brainstorming layer (pins, chalk strokes, A/B design variants). */
+  brainstorm?: EnvironmentBrainstorm;
 }
 
 export type EnvironmentSnapshot = Omit<Environment, 'plan'>;
@@ -404,6 +517,8 @@ export interface CreateEnvironmentInput {
   usableHeightM?: number;
   cellM?: number;
   layout?: EnvironmentLayout;
+  parentEnvironmentId?: string;
+  parentAnchor?: EnvironmentParentAnchor;
 }
 
 export interface SitePlan {
@@ -481,10 +596,12 @@ export type AssetPhysics =
   | { kind: 'fan'; achBoost: number; mixing: number }
   | { kind: 'hvac'; heatingKw: number; coolingKw: number; electricalKw: number }
   | { kind: 'dehumidifier'; litresPerDay: number; derateBelowRh: number }
+  | { kind: 'humidifier'; litresPerDay: number; targetRhPct: number }
   | { kind: 'co2'; targetPpm: number; kgPerDay: number }
   | { kind: 'rack'; tiers: number }
   | { kind: 'soilless'; reservoirL: number }
   | { kind: 'water-store'; litres: number }
+  | { kind: 'sensor'; channels: ReadonlyArray<'temp' | 'rh' | 'soil-moisture' | 'par' | 'co2'> }
   | { kind: 'nursery' };
 
 export interface PlanState {

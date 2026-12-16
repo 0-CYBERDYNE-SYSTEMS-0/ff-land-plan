@@ -14,6 +14,7 @@ export interface ObservationCsvMetricColumn {
 export interface ObservationCsvMapping {
   dateColumn: number;
   timeColumn?: number;
+  dateOrder?: 'auto' | 'mdy' | 'dmy';
   environmentId?: string;
   metricColumns: ObservationCsvMetricColumn[];
 }
@@ -34,6 +35,11 @@ const METRIC_LABELS: Record<ObservationMetric, string> = {
   soilTempC: 'Soil temperature',
   yieldKg: 'Yield',
   stage: 'Stage / biomass fraction',
+  precipMm: 'Precipitation',
+  windSpeedKmh: 'Wind speed',
+  windDirDeg: 'Wind direction',
+  leafWetness01: 'Leaf wetness',
+  snowDepthCm: 'Snow depth',
 };
 
 export const OBSERVATION_METRICS = Object.keys(METRIC_LABELS) as ObservationMetric[];
@@ -51,8 +57,13 @@ export function observationUnits(metric: ObservationMetric): string[] {
     case 'co2Ppm': return ['ppm'];
     case 'dliMol': return ['mol/m²/day'];
     case 'soilMoistureFrac':
-    case 'stage': return ['fraction', '%'];
-    case 'yieldKg': return ['kg', 'g', 'tonne'];
+    case 'stage':
+    case 'leafWetness01': return ['fraction', '%'];
+    case 'yieldKg': return ['kg', 'g', 'tonne', 'lb', 'oz'];
+    case 'precipMm': return ['mm', 'in'];
+    case 'windSpeedKmh': return ['km/h', 'mph', 'm/s'];
+    case 'windDirDeg': return ['°'];
+    case 'snowDepthCm': return ['cm', 'in', 'm'];
   }
 }
 
@@ -147,9 +158,12 @@ export function guessObservationMetric(header: string): ObservationMetric | null
 }
 
 export function guessObservationUnit(header: string, metric: ObservationMetric): string {
-  if (/°\s*f\b|\bfahrenheit\b/i.test(header)) return metric === 'airTempC' || metric === 'soilTempC' ? '°F' : observationUnits(metric)[0]!;
+  if (/°\s*f(?![a-z])|fahrenheit|\u2109/i.test(header)) return metric === 'airTempC' || metric === 'soilTempC' ? '°F' : observationUnits(metric)[0]!;
+  if (/°\s*c(?![a-z])|celsius|\u2103/i.test(header)) return metric === 'airTempC' || metric === 'soilTempC' ? '°C' : observationUnits(metric)[0]!;
   if (/\b(?:hpa|mbar)\b/i.test(header)) return metric === 'vpdKPa' ? 'hPa' : observationUnits(metric)[0]!;
   if (/\bpa\b/i.test(header) && metric === 'vpdKPa') return 'Pa';
+  if (/(?:^|[^a-z])(?:lbs?|pounds?)(?:[^a-z]|$)/i.test(header) && metric === 'yieldKg') return 'lb';
+  if (/(?:^|[^a-z])(?:oz|ounces?)(?:[^a-z]|$)/i.test(header) && metric === 'yieldKg') return 'oz';
   if (/\b(?:grams?|g)\b/i.test(header) && metric === 'yieldKg') return 'g';
   if (/\btonnes?\b/i.test(header) && metric === 'yieldKg') return 'tonne';
   if (/\b(?:fraction|0\s*[-–]\s*1)\b/i.test(header) && (metric === 'soilMoistureFrac' || metric === 'stage' || metric === 'rhPct')) return 'fraction';
@@ -164,28 +178,77 @@ function validIsoDate(date: string): boolean {
   return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === date;
 }
 
-function parseDate(value: string): { date: string; at?: string } | null {
+function parseTimeParts(rawTime: string): { hour24: number; minute: number; second: number; frac: string; tz: string } | null {
+  const match = /^(\d{1,2}):(\d{2})(?::(\d{2})(\.\d{1,3})?)?(?:\s*([AaPp][Mm]))?(Z|[+-]\d{2}:?\d{2})?$/i.exec(rawTime.trim());
+  if (!match) return null;
+  let hour = Number(match[1]);
+  const minute = Number(match[2]);
+  const second = match[3] ? Number(match[3]) : 0;
+  const frac = match[4] ?? '';
+  const meridiem = match[5]?.toUpperCase();
+  const tz = match[6] ?? '';
+  if (minute > 59 || second > 59) return null;
+  if (meridiem) {
+    if (hour < 1 || hour > 12) return null;
+    if (meridiem === 'AM') hour = hour === 12 ? 0 : hour;
+    else hour = hour === 12 ? 12 : hour + 12;
+  } else if (hour > 23) {
+    return null;
+  }
+  return { hour24: hour, minute, second, frac, tz };
+}
+
+function attachOptionalTime(date: string, rawTime?: string): { date: string; at?: string } | null {
+  if (!rawTime || !rawTime.trim()) return { date };
+  const parts = parseTimeParts(rawTime);
+  if (!parts) return null;
+  if (!parts.tz) return { date };
+  const hh = String(parts.hour24).padStart(2, '0');
+  const mm = String(parts.minute).padStart(2, '0');
+  const ss = String(parts.second).padStart(2, '0');
+  const timestamp = `${date}T${hh}:${mm}:${ss}${parts.frac}${parts.tz}`;
+  return Number.isFinite(Date.parse(timestamp)) ? { date, at: new Date(timestamp).toISOString() } : null;
+}
+
+function parseDate(value: string, dateOrder: 'auto' | 'mdy' | 'dmy' = 'auto'): { date: string; at?: string } | null {
   const raw = value.trim();
-  const iso = /^(\d{4})[-/](\d{2})[-/](\d{2})(?:[T ](.+))?$/.exec(raw);
+  const iso = /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:[T ](.+))?$/.exec(raw);
   if (iso) {
-    const date = `${iso[1]}-${iso[2]}-${iso[3]}`;
+    const date = `${iso[1]}-${iso[2]!.padStart(2, '0')}-${iso[3]!.padStart(2, '0')}`;
     if (!validIsoDate(date)) return null;
-    const timestamp = iso[4] ? `${date}T${iso[4]}` : '';
-    const at = timestamp && /(?:Z|[+-]\d{2}:?\d{2})$/i.test(timestamp) && Number.isFinite(Date.parse(timestamp))
+    if (!iso[4]) return { date };
+    const withTime = attachOptionalTime(date, iso[4]);
+    if (withTime) return withTime;
+    const timestamp = `${date}T${iso[4]}`;
+    const at = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(timestamp) && Number.isFinite(Date.parse(timestamp))
       ? new Date(timestamp).toISOString()
       : undefined;
     return { date, ...(at ? { at } : {}) };
   }
 
-  const slash = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(raw);
+  const slash = /^(\d{1,2})\/(\d{1,2})\/(\d{2,4})(?:\s+(.+))?$/.exec(raw);
   if (slash) {
     const first = Number(slash[1]);
     const second = Number(slash[2]);
-    if (first <= 12 && second <= 12) return null;
-    const month = first > 12 ? second : first;
-    const day = first > 12 ? first : second;
-    const date = `${slash[3]}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
-    return validIsoDate(date) ? { date } : null;
+    const rawYear = slash[3]!;
+    if (dateOrder === 'auto' && rawYear.length !== 4) return null;
+    const yearNum = rawYear.length === 2 ? (Number(rawYear) < 70 ? 2000 + Number(rawYear) : 1900 + Number(rawYear)) : Number(rawYear);
+    let month: number;
+    let day: number;
+    if (dateOrder === 'mdy') {
+      month = first;
+      day = second;
+    } else if (dateOrder === 'dmy') {
+      day = first;
+      month = second;
+    } else {
+      if (first <= 12 && second <= 12) return null;
+      month = first > 12 ? second : first;
+      day = first > 12 ? first : second;
+    }
+    const date = `${String(yearNum).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+    if (!validIsoDate(date)) return null;
+    return attachOptionalTime(date, slash[4]);
   }
 
   return null;
@@ -194,15 +257,19 @@ function parseDate(value: string): { date: string; at?: string } | null {
 function combineTime(date: { date: string; at?: string }, rawTime: string): { date: string; at?: string } | null {
   const time = rawTime.trim();
   if (!time) return date;
-  if (!/^\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:?\d{2})?$/i.test(time)) return null;
-  if (date.at || !/(?:Z|[+-]\d{2}:?\d{2})$/i.test(time)) return date;
-  const timestamp = `${date.date}T${time}`;
+  const parts = parseTimeParts(time);
+  if (!parts) return null;
+  if (date.at || !parts.tz) return date;
+  const hh = String(parts.hour24).padStart(2, '0');
+  const mm = String(parts.minute).padStart(2, '0');
+  const ss = String(parts.second).padStart(2, '0');
+  const timestamp = `${date.date}T${hh}:${mm}:${ss}${parts.frac}${parts.tz}`;
   return Number.isFinite(Date.parse(timestamp)) ? { date: date.date, at: new Date(timestamp).toISOString() } : null;
 }
 
 function parseNumber(value: string): number | null {
   const raw = value.trim().replace(/,(?=\d{3}(?:\D|$))/g, '');
-  const match = /^([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)(?:\s*[A-Za-z°%/·²_-]+)?$/.exec(raw);
+  const match = /^([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)(?:\s*[A-Za-z°\u2103\u2109%/·²_-]+)?$/.exec(raw);
   if (!match) return null;
   const number = Number(match[1]);
   return Number.isFinite(number) ? number : null;
@@ -233,19 +300,47 @@ function normalizeValue(value: number, metric: ObservationMetric, unit: string):
       break;
     case 'soilMoistureFrac':
     case 'stage':
+    case 'leafWetness01':
       normalized = unit === '%' ? value / 100 : value;
       if (normalized < 0 || normalized > 1) return null;
       canonicalUnit = 'fraction';
       break;
     case 'yieldKg':
-      normalized = unit === 'g' ? value / 1000 : unit === 'tonne' ? value * 1000 : value;
+      normalized = unit === 'g'
+        ? value / 1000
+        : unit === 'tonne'
+          ? value * 1000
+          : unit === 'lb'
+            ? value * 0.45359237
+            : unit === 'oz'
+              ? value * 0.0283495231
+              : value;
       canonicalUnit = 'kg';
+      break;
+    case 'precipMm':
+      normalized = unit === 'in' ? value * 25.4 : value;
+      canonicalUnit = 'mm';
+      break;
+    case 'windSpeedKmh':
+      normalized = unit === 'mph' ? value * 1.609344 : unit === 'm/s' ? value * 3.6 : value;
+      canonicalUnit = 'km/h';
+      break;
+    case 'windDirDeg':
+      normalized = ((value % 360) + 360) % 360;
+      canonicalUnit = '°';
+      break;
+    case 'snowDepthCm':
+      normalized = unit === 'in' ? value * 2.54 : unit === 'm' ? value * 100 : value;
+      canonicalUnit = 'cm';
       break;
   }
   if ((metric === 'rhPct' && (normalized < 0 || normalized > 100))
     || (metric === 'vpdKPa' && normalized < 0)
     || (metric === 'dliMol' && normalized < 0)
-    || (metric === 'yieldKg' && normalized < 0)) return null;
+    || (metric === 'yieldKg' && normalized < 0)
+    || (metric === 'precipMm' && normalized < 0)
+    || (metric === 'windSpeedKmh' && normalized < 0)
+    || (metric === 'snowDepthCm' && normalized < 0)) return null;
   return { value: normalized, unit: canonicalUnit };
 }
 
@@ -273,8 +368,9 @@ export function mapObservationCsv(
   const observations: Omit<Observation, 'id'>[] = [];
   const errors: string[] = [];
   let skippedValues = 0;
+  const dateOrder = mapping.dateOrder ?? 'auto';
   csv.rows.forEach((row, rowIndex) => {
-    const parsedDate = parseDate(row[mapping.dateColumn] ?? '');
+    const parsedDate = parseDate(row[mapping.dateColumn] ?? '', dateOrder);
     const date = parsedDate && mapping.timeColumn !== undefined
       ? combineTime(parsedDate, row[mapping.timeColumn] ?? '')
       : parsedDate;

@@ -58,10 +58,10 @@ export const seedFarms: Farm[] = [
   {
     id: 5,
     name: 'Grow Tent — Room 1',
-    description: 'Inside a 6×5 m tent: racks, NFT channels and LED runs',
+    description: 'Inside a 2.5×2.0 m pro grow tent: vertical herb racks, NFT hydro channel, LED bar and circulation fans',
     lat: 45.5301,
     lng: -122.6601,
-    areHa: 0.003,
+    areHa: 0.0005,
     soilType: null,
     createdAt: new Date(Date.now() - 1000 * 60 * 60 * 24 * 15).toISOString(),
   },
@@ -88,7 +88,7 @@ export const seedFarms: Farm[] = [
   {
     id: 8,
     name: 'High Tunnel Tomatoes',
-    description: 'A 10×8 m passive poly high tunnel: trellised tomatoes and peppers in ground soil',
+    description: 'A 30×16 m passive poly high tunnel: trellised tomatoes and peppers in ground soil',
     lat: 45.5281,
     lng: -122.6815,
     areHa: 0.008,
@@ -98,7 +98,7 @@ export const seedFarms: Farm[] = [
   {
     id: 9,
     name: 'Vertical Greens Warehouse',
-    description: 'A sealed 12×10 m vertical-farm hall of glowing rack rows — lettuce and basil year-round',
+    description: 'A sealed 36×20 m vertical-farm hall of glowing rack rows — lettuce and basil year-round',
     lat: 45.5521,
     lng: -122.6201,
     areHa: 0.012,
@@ -402,7 +402,7 @@ function buildSouthWheatPlan(): PlanState {
   // every planted cell from its crop's date rather than keying by crop id.
   const now = Date.now();
   const dayMs = 1000 * 60 * 60 * 24;
-  const daysAgo = (d: number) => new Date(now - dayMs * d).toISOString();
+  const daysAgo = (d: number) => new Date(now - dayMs * d).toISOString().slice(0, 10);
 
   const plantedAtByCrop: Record<number, string> = {
     // Spring crops (brassicas, roots, peas, lettuce, spinach) — ~60 days ago.
@@ -443,7 +443,7 @@ function stampPlantedAt(plan: PlanState, daysAgoByCrop: Record<number, number>, 
   const plantedAt: Record<string, string> = {};
   for (const [key, cropId] of Object.entries(plan.planting)) {
     const days = daysAgoByCrop[cropId] ?? fallbackDays;
-    plantedAt[key] = new Date(now - days * DAY_MS).toISOString();
+    plantedAt[key] = new Date(now - days * DAY_MS).toISOString().slice(0, 10);
   }
   plan.plantedAt = plantedAt;
 }
@@ -632,7 +632,7 @@ interface BayGrid {
 }
 
 const BAY_GRIDS: Record<number, BayGrid> = {
-  5: { bayW: 24, bayH: 20, cols: 1, rows: 1 }, //  6 x  5 m — compact grow tent
+  5: { bayW: 10, bayH: 8, cols: 1, rows: 1 },  // 2.5 x 2.0 m — pro walk-in grow tent (~8×6.5 ft)
   6: { bayW: 48, bayH: 32, cols: 2, rows: 2 }, // 24 x 16 m — grow room
   7: { bayW: 40, bayH: 28, cols: 2, rows: 2 }, // 20 x 14 m — glass range
   8: { bayW: 40, bayH: 32, cols: 3, rows: 2 }, // 30 x 16 m — high tunnel
@@ -665,26 +665,24 @@ function buildGrowTentPlan(): PlanState {
     planting: {}, ground: {}, updatedAt: new Date().toISOString(),
   };
 
-  // The canvas IS the tent interior: mylar floor (surface), racks along the
-  // back wall, NFT channel runs down the middle, LED bars over every run, and
-  // a clear mylar aisle at the front.
-  fillGround(plan, 1, 1, 4, 2, 'plant-rack');
-  fillGround(plan, 8, 1, 4, 2, 'plant-rack');
-  fillGround(plan, 15, 1, 4, 2, 'plant-rack');
-  fillGround(plan, 1, 4, 18, 1, 'grow-light');
-  fillGround(plan, 1, 8, 20, 1, 'hydro-channel');
-  fillGround(plan, 1, 9, 20, 1, 'grow-light');
-  fillGround(plan, 1, 12, 20, 1, 'hydro-channel');
-  fillGround(plan, 1, 13, 20, 1, 'grow-light');
-  fillGround(plan, 0, 6, 1, 1, 'clip-fan');
-  fillGround(plan, 23, 10, 1, 1, 'clip-fan');
+  // Authentic 2.5×2.0 m (10×8 cells) walk-in pro grow tent:
+  // Rear row: two neat 1.0×0.5 m herb racks along the back Mylar wall,
+  // Mid row: one clean 2.0×0.25 m NFT hydro channel + paired grow-light bar,
+  // Side edges: two corner clip-fans at canopy height,
+  // Front (+Z): generous 0.75 m open Mylar walkway inside the zippered doorway.
+  fillGround(plan, 0, 0, 4, 2, 'plant-rack');
+  fillGround(plan, 6, 0, 4, 2, 'plant-rack');
+  fillGround(plan, 1, 3, 8, 1, 'hydro-channel');
+  fillGround(plan, 1, 4, 8, 1, 'grow-light');
+  fillGround(plan, 0, 4, 1, 1, 'clip-fan');
+  fillGround(plan, 9, 4, 1, 1, 'clip-fan');
 
-  // Herbs up the racks (plants lift onto the shelf decks), greens in the channels.
-  fillCrop(plan, 1, 1, 4, 2, BASIL);
-  fillCrop(plan, 8, 1, 4, 2, MINT);
-  fillCrop(plan, 15, 1, 4, 2, CHIVES);
-  fillCrop(plan, 1, 8, 20, 1, LETTUCE);
-  fillCrop(plan, 1, 12, 20, 1, SPINACH);
+  // Herbs up the rear racks (Basil left; Mint & Chives right), greens in mid hydro channel.
+  fillCrop(plan, 0, 0, 4, 2, BASIL);
+  fillCrop(plan, 6, 0, 4, 1, MINT);
+  fillCrop(plan, 6, 1, 4, 1, CHIVES);
+  fillCrop(plan, 1, 3, 4, 1, LETTUCE);
+  fillCrop(plan, 5, 3, 4, 1, SPINACH);
 
   stampPlantedAt(plan, {
     [BASIL]: 30, [MINT]: 35, [CHIVES]: 40, [LETTUCE]: 22, [SPINACH]: 26,
@@ -750,27 +748,28 @@ function buildGreenhousePlan(): PlanState {
   const benchCrops2 = [LETTUCE, ARUGULA, PARSLEY, CILANTRO, SPINACH];
   eachBay(plan, grid, (p, ox, oy, index) => {
     for (const bx of benchXs) {
-      fillGround(p, ox + bx, oy + 3, 5, 2, 'grow-bench');
-      fillGround(p, ox + bx, oy + 8, 5, 2, 'grow-bench');
+      fillGround(p, ox + bx, oy + 4, 5, 2, 'grow-bench');
+      fillGround(p, ox + bx, oy + 9, 5, 2, 'grow-bench');
     }
-    fillGround(p, ox + 2, oy + 6, 33, 1, 'grow-light');
-    fillGround(p, ox + 2, oy + 11, 33, 1, 'grow-light');
-    fillGround(p, ox + 2, oy + 14, 36, 1, 'hydro-channel');
-    fillGround(p, ox + 2, oy + 16, 36, 1, 'hydro-channel');
+    fillGround(p, ox + 2, oy + 7, 33, 1, 'grow-light');
+    fillGround(p, ox + 2, oy + 12, 33, 1, 'grow-light');
+    fillGround(p, ox + 2, oy + 15, 36, 1, 'hydro-channel');
+    fillGround(p, ox + 2, oy + 17, 36, 1, 'hydro-channel');
     fillGround(p, ox + 0, oy + 0, 1, 1, 'clip-fan');
     fillGround(p, ox + 39, oy + 0, 1, 1, 'clip-fan');
     fillGround(p, ox + 0, oy + 26, 1, 1, 'clip-fan');
     fillGround(p, ox + 39, oy + 26, 1, 1, 'clip-fan');
-    fillGround(p, ox + 37, oy + 19, 2, 2, 'water-tap');
-    fillGround(p, ox + 30, oy + 19, 1, 1, 'signpost');
+    fillGround(p, ox + 37, oy + 20, 2, 2, 'water-tap');
+    fillGround(p, ox + 30, oy + 20, 1, 1, 'signpost');
 
-    // Benches: fruiting crops front, salads and berries behind.
+    // Compact salads & herbs front the central walkway so sightlines stay wide open;
+    // tall fruiting tomatoes, peppers and cucumbers rise on the inner bench row.
     benchXs.forEach((bx, i) => {
-      fillCrop(p, ox + bx, oy + 3, 5, 2, benchCrops[(i + index) % benchCrops.length]!);
-      fillCrop(p, ox + bx, oy + 8, 5, 2, benchCrops2[(i + index) % benchCrops2.length]!);
+      fillCrop(p, ox + bx, oy + 4, 5, 2, benchCrops2[(i + index) % benchCrops2.length]!);
+      fillCrop(p, ox + bx, oy + 9, 5, 2, benchCrops[(i + index) % benchCrops.length]!);
     });
-    fillCrop(p, ox + 2, oy + 14, 36, 1, LETTUCE);
-    fillCrop(p, ox + 2, oy + 16, 36, 1, SPINACH);
+    fillCrop(p, ox + 2, oy + 15, 36, 1, LETTUCE);
+    fillCrop(p, ox + 2, oy + 17, 36, 1, SPINACH);
   });
 
   stampPlantedAt(plan, {

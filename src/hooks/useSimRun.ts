@@ -32,7 +32,8 @@ import {
 } from '@/lib/sim';
 import { canonicalizeObservations } from '@/lib/sim/observations';
 import { dailyThermalUnits } from '@/lib/sim/crop-model-v2';
-import { effectiveEnvironmentForSurface } from '@/lib/sim/drivers';
+import { dailyGddForCrop, effectiveEnvironmentForSurface } from '@/lib/sim/drivers';
+import type { EnvironmentClimateDay } from '@/lib/sim/environment-climate';
 import { inspectRunModelSupport, type RunModelSupport } from '@/lib/sim/model-inputs';
 import type {
   DailyEnvironment,
@@ -72,6 +73,12 @@ export interface SimRunTimeline {
     allTargets?: boolean;
   }[];
   events: { day: number; kind: string; message: string; metric?: ObservationMetric; innovation?: number }[];
+  /** Live interior climate for the current day when running in an enclosed world. */
+  climate?: EnvironmentClimateDay;
+  /** Live remaining shared water store (L) when asset physics is active. */
+  waterStoreL?: number;
+  /** Physical capacity (L) of the shared water store when configured. */
+  waterStoreCapacityL?: number;
 }
 
 /** Result of authoring one intervention on the ACTIVE run. The RunInspector
@@ -119,7 +126,7 @@ export interface CellDiagnosticRow {
   awcCapMm: number | null;
   bucketMm: number | null;
   nitrogenKgHa: number;
-  stress: { water: number; heat: number; cold: number; nitrogen: number };
+  stress: { water: number; heat: number; cold: number; nitrogen: number; light?: number };
   todayGddC: number | null;
   todayEtMm: number | null;
   todayTMinC: number | null;
@@ -234,6 +241,7 @@ interface CellAgg {
   stressHeat: number;
   stressCold: number;
   stressNitrogen: number;
+  stressLight?: number;
   moistureSum: number;
   nitrogenSum: number;
   gddAccum: number;
@@ -290,6 +298,9 @@ function aggregateCells(state: SimState, layout?: EnvironmentLayout, config?: Ru
       g.stressHeat = Math.max(g.stressHeat, cell.stress.heat);
       g.stressCold = Math.max(g.stressCold, cell.stress.cold);
       g.stressNitrogen = Math.max(g.stressNitrogen, cell.stress.nitrogen);
+      if (cell.stress.light !== undefined) {
+        g.stressLight = Math.max(g.stressLight ?? 0, cell.stress.light);
+      }
       g.moistureSum += cell.moistureFrac;
       g.nitrogenSum += cell.nitrogenKgHa;
       g.gddAccum = Math.max(g.gddAccum, cell.gddAccumC);
@@ -317,6 +328,7 @@ function aggregateCells(state: SimState, layout?: EnvironmentLayout, config?: Ru
         stressHeat: cell.stress.heat,
         stressCold: cell.stress.cold,
         stressNitrogen: cell.stress.nitrogen,
+        ...(cell.stress.light !== undefined ? { stressLight: cell.stress.light } : {}),
         moistureSum: cell.moistureFrac,
         nitrogenSum: cell.nitrogenKgHa,
         gddAccum: cell.gddAccumC,
@@ -349,7 +361,7 @@ export function buildRunProgressRows(
     if (!crop) continue;
     const plantedAt = isoFromDayNumber(start + g.plantedAtDay);
     const d = new Date(`${plantedAt}T00:00:00`);
-    const stress = Math.max(g.stressWater, g.stressHeat, g.stressCold, g.stressNitrogen);
+    const stress = Math.max(g.stressWater, g.stressHeat, g.stressCold, g.stressNitrogen, g.stressLight ?? 0);
     rows.push({
       id: g.cropId,
       name: crop.name,
@@ -400,7 +412,12 @@ export function buildCellDiagnostics(
       ? record.config.modelInputs.cropParameters.find((parameter) => parameter.cropId === g.cropId)?.thermal
       : undefined;
     const sourceThermalToday = !sourceThermalModel
-      ? env?.gddBase10C ?? 0
+      ? (env
+          ? dailyGddForCrop(
+              thermalEnv ? { ...env, tMinC: thermalEnv.tMinC, tMaxC: thermalEnv.tMaxC } : env,
+              crop,
+            )
+          : 0)
       : g.sourceThermalActiveCount === 0
         ? 0
         : g.sourceThermalActiveCount !== g.count || !thermal || !thermalEnv
@@ -420,7 +437,7 @@ export function buildCellDiagnostics(
     const moistureFrac = bucketMm !== null && awcCapMm !== null && awcCapMm > 0
       ? bucketMm / awcCapMm
       : hasRootDiagnostics && g.count > 0 ? g.moistureSum / g.count : null;
-    const temperatures = sourceThermalModel ? thermalEnv ?? env : env;
+    const temperatures = state.climate ? thermalEnv : sourceThermalModel ? thermalEnv ?? env : env;
     rows.push({
       cropId: g.cropId,
       targetKey: g.targetKey,
@@ -441,6 +458,7 @@ export function buildCellDiagnostics(
         heat: g.stressHeat,
         cold: g.stressCold,
         nitrogen: g.stressNitrogen,
+        ...(g.stressLight !== undefined ? { light: g.stressLight } : {}),
       },
       todayGddC: sourceThermalToday,
       todayEtMm: env?.etoMm ?? null,
@@ -510,13 +528,35 @@ export function useSimRun(opts: {
   const pendingSeekRef = useRef<number | null>(null); // seek before ctx landed
   const loadIdRef = useRef(0); // supersedes in-flight ctx loads
 
+  const syncTimelineLive = useCallback((base: SimRunTimeline | null): SimRunTimeline | null => {
+    if (!base) return base;
+    const st = simStateRef.current;
+    const capacity = recordRef.current?.config.assetPhysics?.room.waterStoreL;
+    const nextClimate = st?.climate;
+    const nextWaterStoreL = st?.waterStoreL;
+    if (
+      base.climate === nextClimate &&
+      base.waterStoreL === nextWaterStoreL &&
+      base.waterStoreCapacityL === capacity
+    ) {
+      return base;
+    }
+    return {
+      ...base,
+      climate: nextClimate,
+      waterStoreL: nextWaterStoreL,
+      waterStoreCapacityL: capacity,
+    };
+  }, []);
+
   const maybeCommit = useCallback((force = false) => {
     const now = performance.now();
     if (!force && now - lastCommitRef.current < COMMIT_INTERVAL_MS) return;
     lastCommitRef.current = now;
     setDayIndex(dayIndexRef.current);
+    setTimeline((prev) => syncTimelineLive(prev));
     setTickVersion((v) => v + 1);
-  }, []);
+  }, [syncTimelineLive]);
 
   /** Refold the GHOST from day 0 to `targetDay` (spec §3.5 Phase 4 lockstep
    * fold). Determinism boundary: it steps the ghost's OWN config × OWN
@@ -674,7 +714,7 @@ export function useSimRun(opts: {
         const target = pendingSeekRef.current ?? 0;
         pendingSeekRef.current = null;
         replayTo(target);
-        setTimeline(buildTimeline(rec, runCtx));
+        setTimeline(syncTimelineLive(buildTimeline(rec, runCtx)));
         // A ghost loaded while the context was in flight (?ffrun=…&ffghost=…
         // launches both in one tick) folds now that the shared ctx exists.
         if (ghostRecordRef.current) foldGhostTo(dayIndexRef.current);
@@ -807,7 +847,7 @@ export function useSimRun(opts: {
     setRecord(amended);
     setUnsavedChanges(true);
     replayTo(targetDay);
-    setTimeline(buildTimeline(amended, runCtx));
+    setTimeline(syncTimelineLive(buildTimeline(amended, runCtx)));
     return {
       ok: true,
       day: dayNum - start,

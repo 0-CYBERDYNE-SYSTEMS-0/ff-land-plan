@@ -191,7 +191,12 @@ function enrichSeededEnvironment(farmId: number, environment: Environment, sourc
   return {
     ...environment,
     plan,
-    layout: { access: [], reservations: [], growingSpaces: spaces },
+    layout: {
+      ...(farmId === 5 ? { usableHeightM: 2.1 } : {}),
+      access: [],
+      reservations: [],
+      growingSpaces: spaces,
+    },
     instances,
   };
 }

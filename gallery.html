@@ -5,7 +5,7 @@
   <title>Asset Gallery v2</title>
   <style>
     html, body { margin: 0; padding: 0; background: #ece9dd; }
-    #canvas { position: absolute; top: 0; left: 0; z-index: 0; }
+    #canvas { position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 0; pointer-events: none; }
 
     #bar {
       position: sticky; top: 0; z-index: 6;
@@ -34,7 +34,7 @@
 
     #app {
       position: relative; z-index: 1;
-      display: grid; grid-template-columns: repeat(5, 380px); gap: 16px;
+      display: grid; grid-template-columns: repeat(auto-fill, 380px); gap: 16px;
       padding: 16px; justify-content: center; align-items: start;
     }
     .cell { width: 380px; }

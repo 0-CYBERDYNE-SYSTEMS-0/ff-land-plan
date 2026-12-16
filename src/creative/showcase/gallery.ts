@@ -229,26 +229,39 @@ function applyFilter(): void {
 }
 
 // --- renderer ---------------------------------------------------------------
-let pageH = window.innerHeight;
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
-renderer.setPixelRatio(1);
+// Keep the WebGL canvas viewport-sized (`position: fixed`) instead of document-
+// height (193 cells > 12,000 px, which exceeds Safari/WebKit/iOS max WebGL
+// framebuffer dimensions and blanks the canvas). Only visible cells draw.
+let viewW = window.innerWidth;
+let viewH = window.innerHeight;
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
 renderer.setScissorTest(true);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 
 function syncCanvasSize(): void {
-  const w = Math.max(document.documentElement.scrollWidth, window.innerWidth);
-  const h = Math.max(document.documentElement.scrollHeight, window.innerHeight);
-  pageH = h;
-  renderer.setSize(w, h, false);
-  canvas.style.width = `${w}px`;
-  canvas.style.height = `${h}px`;
+  viewW = Math.max(1, window.innerWidth);
+  viewH = Math.max(1, window.innerHeight);
+  renderer.setSize(viewW, viewH, false);
+  canvas.style.width = `${viewW}px`;
+  canvas.style.height = `${viewH}px`;
 }
 window.addEventListener('resize', syncCanvasSize);
 
 function renderFrame(timeMs: number): void {
   const t = timeMs / 1000;
+  renderer.setScissorTest(false);
+  renderer.setClearColor(0xece9dd, 1);
+  renderer.clear(true, true, false);
+  renderer.setScissorTest(true);
+
   for (const cell of cells) {
     if (!cell.visible && cell !== modalCell) continue;
+    const rect = cell.el.getBoundingClientRect();
+    const onScreen = cell.visible && rect.width > 0 && rect.height > 0 &&
+      rect.bottom > 0 && rect.top < viewH && rect.right > 0 && rect.left < viewW;
+    if (!onScreen && cell !== modalCell) continue;
+
     cell.entry.tick?.(cell.pivot, t, 1 / 60);
     cell.pivot.rotation.y = cell.spinBase + t * 0.3;
     // restore studio defaults so per-entry tune() never leaks between cells
@@ -259,14 +272,12 @@ function renderFrame(timeMs: number): void {
     cell.rig.hemi.intensity = cell.defaultHemi.intensity;
     cell.entry.tune?.(cell.rig);
 
-    const rect = cell.el.getBoundingClientRect();
-    if (rect.width === 0) continue;
-    const left = rect.left + window.scrollX;
-    const top = rect.top + window.scrollY;
-    const glY = pageH - (top + rect.height);
-    renderer.setViewport(left, glY, rect.width, rect.height);
-    renderer.setScissor(left, glY, rect.width, rect.height);
-    renderer.render(cell.scene, cell.camera);
+    if (onScreen) {
+      const glY = viewH - rect.bottom;
+      renderer.setViewport(rect.left, glY, rect.width, rect.height);
+      renderer.setScissor(rect.left, glY, rect.width, rect.height);
+      renderer.render(cell.scene, cell.camera);
+    }
   }
   if (modalCell && modalRenderer && modalCam) {
     modalRenderer.render(modalCell.scene, modalCam);

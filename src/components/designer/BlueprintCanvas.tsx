@@ -1,12 +1,16 @@
-import { Hand, Layers, Sprout } from 'lucide-react';
+import { useState } from 'react';
+import { Hand, Layers, Ruler, Sprout } from 'lucide-react';
 
 import { effectivePlantingArea } from '@/lib/plan';
+import { useUnits } from '@/hooks/useUnits';
+import { feetToMeters, metersToFeet } from '@/lib/units';
 import { cn } from '@/lib/utils';
 import { assetBySlug } from '@/data/assets';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import type { PlanEditor } from './usePlanEditor';
 
-export function BlueprintCanvas({ editor }: { editor: PlanEditor }) {
+export function BlueprintCanvas({ editor, onOpenStarters }: { editor: PlanEditor; onOpenStarters?: () => void }) {
   const {
     canvasRef,
     shellRef,
@@ -24,7 +28,6 @@ export function BlueprintCanvas({ editor }: { editor: PlanEditor }) {
     hoverKey,
     activeCrop,
     activeAsset,
-    tool,
     rectMode,
     rectPreview,
     zoomLabel,
@@ -39,13 +42,46 @@ export function BlueprintCanvas({ editor }: { editor: PlanEditor }) {
     toggleGroundLayer,
     spaceHeld,
     isPanning,
+    cropById,
+    setActiveAssetSlug,
+    setTool,
+    underlayMeta,
+    calibratingUnderlay,
+    cancelUnderlayCalibration,
+    applyUnderlayCalibration,
   } = editor;
+  const { units } = useUnits();
+  const [calibDistance, setCalibDistance] = useState('');
+  const [calibUnit, setCalibUnit] = useState<'ft' | 'm'>(() => (units === 'imperial' ? 'ft' : 'm'));
 
   // P0-4: cursor derives from STATE (re-renders live), not bare refs.
   const grabCursor = spaceHeld || isPanning;
   const plan = planRef.current;
   const layout = environment?.layout;
   const meterScale = plan ? viewportRef.current.cellPx / plan.cellM : 1;
+  const hasTargetCrops = Object.values(plan?.targets ?? {}).some((t) => Object.keys(t.planting ?? {}).length > 0);
+  const hasSpacesOrInstances =
+    (environment?.layout?.growingSpaces.length ?? 0) > 0 || (environment?.instances?.length ?? 0) > 0;
+  const blankPlan = !!plan &&
+    !underlayMeta &&
+    !calibratingUnderlay &&
+    !hasTargetCrops &&
+    !hasSpacesOrInstances &&
+    Object.keys(plan.planting).length === 0 &&
+    Object.keys(plan.ground).length === 0;
+
+  // Always-on cell readout: the 2D map should explain itself at any zoom and
+  // with any tool selected, not only while the Select tool is active.
+  let hoverReadout: string | null = null;
+  if (hoverKey && plan) {
+    const crop = plan.planting[hoverKey] !== undefined ? cropById.get(plan.planting[hoverKey]) : undefined;
+    const groundSlug = plan.ground[hoverKey];
+    const asset = groundSlug ? assetBySlug(groundSlug) : undefined;
+    if (crop && asset) hoverReadout = `${crop.emoji ?? '🌱'} ${crop.name} · ${asset.label}`;
+    else if (crop) hoverReadout = `${crop.emoji ?? '🌱'} ${crop.name}`;
+    else if (asset) hoverReadout = `${asset.emoji} ${asset.label}`;
+    else hoverReadout = 'Empty soil';
+  }
 
   // P1-10: rect HUD chip — reuses the shared area/plants helpers.
   let rectHud: string | null = null;
@@ -80,6 +116,33 @@ export function BlueprintCanvas({ editor }: { editor: PlanEditor }) {
         onPointerLeave={() => setHoverKey(null)}
         onContextMenu={(e) => e.preventDefault()}
       />
+
+      {blankPlan && (
+        <div className="absolute left-1/2 top-1/2 z-10 w-[min(92%,22rem)] -translate-x-1/2 -translate-y-1/2 rounded-xl border border-border bg-background/95 p-4 text-center shadow-lg backdrop-blur">
+          <div className="text-sm font-semibold text-foreground">Start designing your garden</div>
+          <p className="mt-1 text-xs text-muted-foreground">
+            Place a bed, open a starter layout, or paint your first crop.
+          </p>
+          <div className="mt-3 grid gap-2">
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                setActiveAssetSlug('raised-bed');
+                setTool('asset');
+              }}
+            >
+              Place a Raised Bed
+            </Button>
+            <Button size="sm" variant="outline" onClick={() => onOpenStarters?.()}>
+              Use a Starter Layout
+            </Button>
+            <Button size="sm" onClick={() => setTool('brush')}>
+              Paint Crops
+            </Button>
+          </div>
+        </div>
+      )}
 
       {plan && layout && (
         <svg
@@ -175,6 +238,106 @@ export function BlueprintCanvas({ editor }: { editor: PlanEditor }) {
         </svg>
       )}
 
+      {/* 2-point underlay scale calibration overlay */}
+      {plan && calibratingUnderlay && (
+        <>
+          <svg
+            key={`calib:${viewportVersion}`}
+            viewBox={`0 0 ${viewportRef.current.viewW} ${viewportRef.current.viewH}`}
+            preserveAspectRatio="none"
+            className="pointer-events-none absolute inset-0 h-full w-full"
+            aria-hidden="true"
+          >
+            <g transform={`translate(${viewportRef.current.offsetX} ${viewportRef.current.offsetY}) scale(${meterScale})`}>
+              {calibratingUnderlay.p1 && calibratingUnderlay.p2 && (
+                <line
+                  x1={calibratingUnderlay.p1.xM}
+                  y1={calibratingUnderlay.p1.yM}
+                  x2={calibratingUnderlay.p2.xM}
+                  y2={calibratingUnderlay.p2.yM}
+                  stroke="#0ea5e9"
+                  strokeWidth={Math.max(0.03, 2 / Math.max(meterScale, 1))}
+                  strokeDasharray={`${Math.max(0.08, 6 / Math.max(meterScale, 1))} ${Math.max(0.06, 4 / Math.max(meterScale, 1))}`}
+                />
+              )}
+              {[calibratingUnderlay.p1, calibratingUnderlay.p2].map((pt, index) => pt ? (
+                <g key={index}>
+                  <circle
+                    cx={pt.xM}
+                    cy={pt.yM}
+                    r={Math.max(0.08, 6 / Math.max(meterScale, 1))}
+                    fill="#0ea5e9"
+                    stroke="#ffffff"
+                    strokeWidth={Math.max(0.02, 2 / Math.max(meterScale, 1))}
+                  />
+                </g>
+              ) : null)}
+            </g>
+          </svg>
+          <div className="pointer-events-auto absolute left-1/2 top-3 z-20 flex flex-wrap items-center gap-2 -translate-x-1/2 rounded-lg border border-sky-500/40 bg-background/95 px-3 py-2 text-xs shadow-lg backdrop-blur">
+            <Ruler className="h-3.5 w-3.5 text-sky-500 shrink-0" />
+            {!calibratingUnderlay.p1 ? (
+              <span>Click point 1 of a known distance on the photo</span>
+            ) : !calibratingUnderlay.p2 ? (
+              <span>Click point 2 of that known distance</span>
+            ) : (
+              <>
+                <span className="text-muted-foreground">
+                  Measured {calibUnit === 'ft'
+                    ? `${metersToFeet(Math.hypot(calibratingUnderlay.p2.xM - calibratingUnderlay.p1.xM, calibratingUnderlay.p2.yM - calibratingUnderlay.p1.yM)).toFixed(1)} ft`
+                    : `${Math.hypot(calibratingUnderlay.p2.xM - calibratingUnderlay.p1.xM, calibratingUnderlay.p2.yM - calibratingUnderlay.p1.yM).toFixed(2)} m`} → Real length:
+                </span>
+                <Input
+                  type="number"
+                  step="0.1"
+                  min="0.1"
+                  placeholder={calibUnit === 'ft' ? '12' : '4'}
+                  value={calibDistance}
+                  onChange={(e) => setCalibDistance(e.target.value)}
+                  className="h-7 w-20 text-xs"
+                  aria-label="Real distance between calibration points"
+                />
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="h-7 px-2 text-xs"
+                  onClick={() => setCalibUnit((u) => (u === 'ft' ? 'm' : 'ft'))}
+                >
+                  {calibUnit}
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  className="h-7 px-2.5 text-xs"
+                  onClick={() => {
+                    const parsed = Number.parseFloat(calibDistance);
+                    if (!Number.isFinite(parsed) || parsed <= 0) return;
+                    const meters = calibUnit === 'ft' ? feetToMeters(parsed) : parsed;
+                    applyUnderlayCalibration(meters);
+                    setCalibDistance('');
+                  }}
+                >
+                  Apply scale
+                </Button>
+              </>
+            )}
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              className="h-7 px-2 text-xs"
+              onClick={() => {
+                cancelUnderlayCalibration();
+                setCalibDistance('');
+              }}
+            >
+              Cancel
+            </Button>
+          </div>
+        </>
+      )}
+
       {/* P1-10: rectangle-drag HUD */}
       {rectHud && (
         <div className="pointer-events-none absolute left-1/2 top-3 -translate-x-1/2 rounded-md border border-border bg-background/90 px-2.5 py-1 text-xs font-medium tabular-nums text-foreground shadow-sm">
@@ -188,13 +351,11 @@ export function BlueprintCanvas({ editor }: { editor: PlanEditor }) {
         </div>
       )}
 
-      <div className="pointer-events-none absolute bottom-3 left-3 flex flex-wrap items-center gap-2 rounded-md bg-background/90 px-3 py-2 text-xs text-muted-foreground shadow-sm">
-        <span className="flex items-center gap-1"><Hand className="w-3 h-3" /> Space/middle drag pans</span>
-        <span>Wheel zooms around cursor</span>
-        <span>{zoomLabel}</span>
-        {hoverKey && activeCrop && (tool === 'brush' || (tool === 'rect' && rectMode === 'plants')) && (
-          <span className="text-foreground">Painting {activeCrop.name}</span>
-        )}
+      <div className="pointer-events-none absolute bottom-3 left-3 flex max-w-[calc(100%-220px)] items-center gap-2 truncate rounded-md bg-background/90 px-3 py-2 text-xs text-muted-foreground shadow-sm">
+        <span className="hidden items-center gap-1 2xl:flex"><Hand className="w-3 h-3" /> Space/middle drag pans</span>
+        <span className="hidden 2xl:inline">Wheel zooms around cursor</span>
+        <span className="truncate text-foreground">{hoverReadout ?? zoomLabel}</span>
+        {hoverReadout && <span className="hidden shrink-0 sm:inline">{zoomLabel}</span>}
       </div>
 
       {/* P0-2 + P1-8: layer toggles & zoom cluster, bottom-right over the canvas */}

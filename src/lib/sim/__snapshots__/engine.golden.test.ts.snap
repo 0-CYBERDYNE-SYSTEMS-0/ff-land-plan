@@ -3,12 +3,12 @@
 exports[`simulateRun golden outputs > matches the baseline scenario > baseline 1`] = `
 {
   "cell": {
-    "biomassFrac": 0.4322,
+    "biomassFrac": 0.3358,
     "floweringFrac": 0,
-    "gddAccumC": 275.5,
+    "gddAccumC": 359.5,
     "harvested": false,
-    "moistureFrac": 0.9553,
-    "nitrogenKgHa": 450.13,
+    "moistureFrac": 0.9716,
+    "nitrogenKgHa": 467.48,
     "peakPestPressure": 0.1864,
     "pestPressure": 0.186415076340204,
     "readyAtDay": null,
@@ -25,18 +25,18 @@ exports[`simulateRun golden outputs > matches the baseline scenario > baseline 1
   "events": [
     {
       "data": {
-        "biomass": 0.102,
+        "biomass": 0.1102,
         "stage": 1,
       },
-      "dayIndex": 6,
+      "dayIndex": 9,
       "kind": "stage",
     },
     {
       "data": {
-        "biomass": 0.3059,
+        "biomass": 0.306,
         "stage": 2,
       },
-      "dayIndex": 20,
+      "dayIndex": 26,
       "kind": "stage",
     },
   ],
@@ -50,7 +50,7 @@ exports[`simulateRun golden outputs > matches the baseline scenario > baseline 1
     "harvestReadyDay": null,
     "irrigatedMm": 0,
     "matureCells": 0,
-    "meanNitrogenKgHa": 450.1,
+    "meanNitrogenKgHa": 467.5,
     "outbreakDays": 0,
     "rainMm": 60,
     "stressCellDays": 0,
@@ -61,7 +61,7 @@ exports[`simulateRun golden outputs > matches the baseline scenario > baseline 1
       "water": 0,
     },
     "totalYieldKg": 0,
-    "waterUseMm": 33.2,
+    "waterUseMm": 25.7,
     "yieldKgByCrop": {},
   },
   "surface": "outdoor",
@@ -130,12 +130,12 @@ exports[`simulateRun golden outputs > matches the cold-window scenario > cold-wi
 exports[`simulateRun golden outputs > matches the drought scenario > drought 1`] = `
 {
   "cell": {
-    "biomassFrac": 0.284,
+    "biomassFrac": 0.2206,
     "floweringFrac": 0,
-    "gddAccumC": 181.05,
+    "gddAccumC": 236.19,
     "harvested": false,
     "moistureFrac": 0,
-    "nitrogenKgHa": 450.13,
+    "nitrogenKgHa": 467.48,
     "peakPestPressure": 0,
     "pestPressure": 0,
     "readyAtDay": null,
@@ -152,10 +152,10 @@ exports[`simulateRun golden outputs > matches the drought scenario > drought 1`]
   "events": [
     {
       "data": {
-        "biomass": 0.1018,
+        "biomass": 0.1067,
         "stage": 1,
       },
-      "dayIndex": 6,
+      "dayIndex": 9,
       "kind": "stage",
     },
     {
@@ -177,7 +177,7 @@ exports[`simulateRun golden outputs > matches the drought scenario > drought 1`]
     "harvestReadyDay": null,
     "irrigatedMm": 0,
     "matureCells": 0,
-    "meanNitrogenKgHa": 450.1,
+    "meanNitrogenKgHa": 467.5,
     "outbreakDays": 0,
     "rainMm": 0,
     "stressCellDays": 18,
@@ -188,7 +188,7 @@ exports[`simulateRun golden outputs > matches the drought scenario > drought 1`]
       "water": 18,
     },
     "totalYieldKg": 0,
-    "waterUseMm": 42.4,
+    "waterUseMm": 40.5,
     "yieldKgByCrop": {},
   },
   "surface": "outdoor",
@@ -198,12 +198,12 @@ exports[`simulateRun golden outputs > matches the drought scenario > drought 1`]
 exports[`simulateRun golden outputs > matches the greenhouse scenario > greenhouse 1`] = `
 {
   "cell": {
-    "biomassFrac": 0.4207,
+    "biomassFrac": 0.3347,
     "floweringFrac": 0,
-    "gddAccumC": 268.17,
+    "gddAccumC": 358.32,
     "harvested": false,
-    "moistureFrac": 0.0505,
-    "nitrogenKgHa": 439.73,
+    "moistureFrac": 0.2111,
+    "nitrogenKgHa": 461.88,
     "peakPestPressure": 0,
     "pestPressure": 0,
     "readyAtDay": null,
@@ -212,34 +212,34 @@ exports[`simulateRun golden outputs > matches the greenhouse scenario > greenhou
       "cold": 0,
       "heat": 0,
       "nitrogen": 0,
-      "water": 1,
+      "water": 0.72225,
     },
     "stressDaysCount": 30,
-    "stressSum": 1.9769,
+    "stressSum": 1.3623,
   },
   "events": [
     {
       "data": {
-        "biomass": 0.1026,
+        "biomass": 0.1105,
         "stage": 1,
       },
-      "dayIndex": 5,
+      "dayIndex": 8,
       "kind": "stage",
     },
     {
       "data": {
-        "biomass": 0.3142,
+        "value": 0.43,
+      },
+      "dayIndex": 24,
+      "kind": "stress-onset",
+    },
+    {
+      "data": {
+        "biomass": 0.3062,
         "stage": 2,
       },
-      "dayIndex": 18,
+      "dayIndex": 25,
       "kind": "stage",
-    },
-    {
-      "data": {
-        "value": 0.41,
-      },
-      "dayIndex": 21,
-      "kind": "stress-onset",
     },
   ],
   "summary": {
@@ -253,18 +253,18 @@ exports[`simulateRun golden outputs > matches the greenhouse scenario > greenhou
     "harvestReadyDay": null,
     "irrigatedMm": 0,
     "matureCells": 0,
-    "meanNitrogenKgHa": 439.7,
+    "meanNitrogenKgHa": 461.9,
     "outbreakDays": 0,
     "rainMm": 0,
-    "stressCellDays": 9,
+    "stressCellDays": 6,
     "stressDays": {
       "cold": 0,
       "heat": 0,
       "nitrogen": 0,
-      "water": 9,
+      "water": 6,
     },
     "totalYieldKg": 0,
-    "waterUseMm": 30.5,
+    "waterUseMm": 22.6,
     "yieldKgByCrop": {},
   },
   "surface": "greenhouse",

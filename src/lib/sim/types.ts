@@ -238,8 +238,11 @@ export interface RunEnsembleResult {
 /** Provenance chip for one environment value. */
 export type EnvSourceTag =
   | 'open-meteo-archive' // observed ERA5 daily value (Open-Meteo archive API)
+  | 'open-meteo-historical-forecast' // recent NWP bridge covering the 6-day ERA5 ingest lag
   | 'nasa-power' // daily temperature/precipitation from NASA POWER
-  | 'open-meteo-forecast' // reserved for forecast-backed days (not produced yet)
+  | 'open-meteo-forecast' // live 16-day forecast-backed days
+  | 'nws-observation' // NOAA NWS / METAR station ground truth
+  | 'pws-assimilated' // NWP bias-corrected with on-farm personal weather station observations
   | 'era5-normals' // synthesized from ERA5 climate normals (monthly means)
   | 'model-estimate' // v1 proxy formula (documented fallback, e.g. ETO proxy)
   | 'scenario-delta' // = raw source value + run scenario perturbation (see `raw`)
@@ -262,6 +265,14 @@ export interface DailyEnvironment {
   dliNaturalMol?: number;
   /** Total solar radiation in MJ/m²/day; never inferred from DLI. */
   solarRadiationMJm2Day?: number | null;
+  /** Optional rich daily meteorology for photoreal diurnal 3D weather & digital-twin fidelity. */
+  rhMeanPct?: number;
+  windSpeedMaxKmh?: number;
+  windDirDominantDeg?: number;
+  cloudCoverMeanPct?: number;
+  snowfallCm?: number;
+  snowDepthM?: number;
+  weatherCode?: number;
   /** max(0, (tMin + tMax)/2 − 10), °C·day — computed from EFFECTIVE temps so
    * climate scenarios actually move the GDD clock. */
   gddBase10C: number;
@@ -555,6 +566,11 @@ export interface RunConfig {
   /** Auto-harvest ripe cells (biomass 1.0 + grace days) and pay their yield.
    * Default true; false leaves harvests to manual interventions. */
   autoHarvest?: boolean;
+  /** Automatic smart drip irrigation when a cell's moisture drops below 0.45.
+   * Defaults to 'off' for legacy runs and tests; UI defaults 'smart' on enclosed surfaces. */
+  autoIrrigate?: 'off' | 'smart';
+  /** Optional soil overrides (AWC / organic matter / pH) layered over SSURGO or defaults. */
+  soilOverride?: { awcMmPerCm?: number; organicMatterPct?: number; ph?: number };
   /** Climatological mean daily GDD (base 10 °C) over the run window, derived
    * from ERA5 normals — normalizes gddRequired so real weather deviation shows
    * up as schedule delay. Absent → 10 °C·day (≈ a 20 °C mean day). */
@@ -643,6 +659,10 @@ export interface CreateSimRunInput {
   precipMultiplier?: number;
   seed?: number; // default 1
   interventions?: Intervention[];
+  /** Automatic smart drip irrigation mode for this run (defaults to 'off'). */
+  autoIrrigate?: 'off' | 'smart';
+  /** Optional per-run soil overrides (AWC / organic matter / pH). */
+  soilOverride?: { awcMmPerCm?: number; organicMatterPct?: number; ph?: number };
   /** Explicit, target-scoped campaign input. Omission retains ordinary soil defaults. */
   soilCarryByTarget?: Partial<Record<GrowingTargetKey, SoilCarry>>;
 }

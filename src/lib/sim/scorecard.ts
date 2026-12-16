@@ -76,6 +76,11 @@ function predict(
       return amount;
     }
     case 'stage': return stateMean(before, observation, 'biomassFrac');
+    case 'precipMm': return effectiveEnv.precipMm;
+    case 'windSpeedKmh': return effectiveEnv.windSpeedMaxKmh ?? null;
+    case 'windDirDeg': return effectiveEnv.windDirDominantDeg ?? null;
+    case 'leafWetness01': return effectiveEnv.climate ? Math.min(1, effectiveEnv.climate.leafWetHours / 24) : null;
+    case 'snowDepthCm': return effectiveEnv.snowDepthM !== undefined ? effectiveEnv.snowDepthM * 100 : null;
   }
 }
 
