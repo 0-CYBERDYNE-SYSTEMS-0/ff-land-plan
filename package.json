@@ -19,10 +19,12 @@
   "scripts": {
     "dev": "vite",
     "dev:demo": "VITE_FF_ENV_RECORDS=true VITE_FF_ENV_CLIMATE=true VITE_FF_ASSET_PHYSICS=true VITE_FF_TIMELINE=true VITE_FF_CAMPAIGN=true VITE_FF_TWIN=true vite",
+    "dev:beta": "VITE_FF_SIMULATOR_BETA=true VITE_API_BASE_URL= VITE_FF_ENV_RECORDS=true VITE_FF_ENV_CLIMATE=true VITE_FF_ASSET_PHYSICS=true VITE_FF_TIMELINE=true VITE_FF_CAMPAIGN=true VITE_FF_TWIN=true vite --mode beta",
     "build": "tsc -b && vite build",
     "build:server": "vite build --ssr src/server/cli.ts --outDir dist-server",
     "start:server": "node dist-server/cli.js",
-    "build:demo": "VITE_FF_ENV_RECORDS=true VITE_FF_ENV_CLIMATE=true VITE_FF_ASSET_PHYSICS=true VITE_FF_TIMELINE=true VITE_FF_CAMPAIGN=true VITE_FF_TWIN=true tsc -b && VITE_FF_ENV_RECORDS=true VITE_FF_ENV_CLIMATE=true VITE_FF_ASSET_PHYSICS=true VITE_FF_TIMELINE=true VITE_FF_CAMPAIGN=true VITE_FF_TWIN=true vite build",
+    "build:demo": "VITE_FF_ENV_RECORDS=true VITE_FF_ENV_CLIMATE=true VITE_FF_ASSET_PHYSICS=true VITE_FF_TIMELINE=true VITE_FF_CAMPAIGN=true VITE_FF_TWIN=true tsc -b && VITE_FF_ENV_RECORDS=true VITE_FF_ENV_CLIMATE=true VITE_FF_ASSET_PHYSICS=true VITE_FF_TIMELINE=true VITE_FF_CAMPAIGN=true VITE_FF_TWIN=true vite build --mode demo",
+    "build:beta": "tsc -b && VITE_FF_SIMULATOR_BETA=true VITE_API_BASE_URL= VITE_FF_ENV_RECORDS=true VITE_FF_ENV_CLIMATE=true VITE_FF_ASSET_PHYSICS=true VITE_FF_TIMELINE=true VITE_FF_CAMPAIGN=true VITE_FF_TWIN=true vite build --mode beta && VITE_FF_SIMULATOR_BETA=true VITE_API_BASE_URL= VITE_FF_ENV_RECORDS=true VITE_FF_ENV_CLIMATE=true VITE_FF_ASSET_PHYSICS=true VITE_FF_TIMELINE=true VITE_FF_CAMPAIGN=true VITE_FF_TWIN=true node tools/generate-beta-manifest.mjs --dist dist --profile beta",
     "build:pages": "tsc -b && vite build --base=/ff-land-plan/",
     "preview": "vite preview",
     "preview:pages": "node tools/preview-pages.mjs",
