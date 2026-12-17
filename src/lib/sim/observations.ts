@@ -1,6 +1,6 @@
 import { cropLibrary } from '@/data/crops';
 import { growingTargetKey, parseTargetCellKey } from '@/lib/growingTargets';
-import type { Crop, GrowingTargetRef, Observation } from '@/types';
+import type { Crop, EvidenceOrigin, GrowingTargetRef, Observation } from '@/types';
 import { floweringForBiomass, gddRequiredC, stageForBiomass } from './drivers';
 import type { CellState, RunConfig, SimEvent, SimState } from './types';
 
@@ -9,6 +9,12 @@ const METRICS = new Set<Observation['metric']>([
   'precipMm', 'windSpeedKmh', 'windDirDeg', 'leafWetness01', 'snowDepthCm', 'ndvi',
 ]);
 const SOURCES = new Set<Observation['source']>(['manual', 'csv', 'sensor', 'lab', 'photo']);
+const EVIDENCE_ORIGINS = new Set<EvidenceOrigin>(['synthetic', 'measured', 'reference-model', 'unknown']);
+
+/** Return effective durable evidence origin without promoting legacy records to `measured`. */
+export function effectiveEvidenceOrigin(observation: Pick<Observation, 'evidenceOrigin'>): EvidenceOrigin {
+  return observation.evidenceOrigin ?? 'unknown';
+}
 
 function validDate(value: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
@@ -40,6 +46,15 @@ export function canonicalizeObservations(input: readonly Observation[]): Observa
     if (!Number.isFinite(observation.value)) throw new TypeError(`Observation ${observation.id} value must be finite.`);
     if (!observation.unit.trim()) throw new TypeError(`Observation ${observation.id} needs a unit.`);
     if (!SOURCES.has(observation.source)) throw new TypeError(`Observation ${observation.id} has an unsupported source.`);
+    if (observation.evidenceOrigin !== undefined && !EVIDENCE_ORIGINS.has(observation.evidenceOrigin)) {
+      throw new TypeError(`Observation ${observation.id} has an unsupported evidenceOrigin.`);
+    }
+    if (observation.datasetId !== undefined && !observation.datasetId.trim()) {
+      throw new TypeError(`Observation ${observation.id} datasetId cannot be empty.`);
+    }
+    if (observation.manifestDigest !== undefined && !/^[0-9a-f]{16,128}$/i.test(observation.manifestDigest)) {
+      throw new TypeError(`Observation ${observation.id} manifestDigest must be a hex digest.`);
+    }
     if (observation.quality !== undefined && observation.quality !== 'ok' && observation.quality !== 'suspect') {
       throw new TypeError(`Observation ${observation.id} has an unsupported quality.`);
     }

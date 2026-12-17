@@ -687,6 +687,10 @@ export function TwinObservationsPanel({ farmId }: { farmId: number }) {
             ) : (
               <div key={observation.id} className="flex items-center gap-2 border-b border-border/50 py-1 text-[10px]">
                 <span className="min-w-0 flex-1 truncate">{observation.date} · {observation.environmentId ?? 'Farm-level'} · {observationMetricLabel(observation.metric)} {observation.value} {observation.unit}</span>
+                {observation.evidenceOrigin === 'synthetic' && <Badge variant="outline" className="text-[8px] border-amber-500/50 text-amber-700 dark:text-amber-300">synthetic</Badge>}
+                {observation.evidenceOrigin === 'measured' && <Badge variant="outline" className="text-[8px] border-emerald-500/50 text-emerald-700 dark:text-emerald-300">measured</Badge>}
+                {observation.evidenceOrigin === 'reference-model' && <Badge variant="outline" className="text-[8px]">reference</Badge>}
+                {(!observation.evidenceOrigin || observation.evidenceOrigin === 'unknown') && <Badge variant="secondary" className="text-[8px]">origin unknown</Badge>}
                 {observation.quality === 'suspect' && <Badge variant="secondary" className="text-[8px]">suspect</Badge>}
                 <Button size="sm" variant="ghost" className="h-6 px-2 text-[10px]" onClick={() => {
                   setEditingObservationId(observation.id);

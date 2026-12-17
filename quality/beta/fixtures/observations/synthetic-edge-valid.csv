@@ -1,0 +1,5 @@
+date,id,evidenceOrigin,Air temperature (°F),Yield (g),Soil moisture (%),DLI (mol/m²/day),note
+2024-02-29,synthetic-leap,synthetic,"68","1,250",40,0,"leap, ""dark"""
+2024-02-28,synthetic-before,synthetic,50,500,25,"","unknown light"
+2024-02-29,synthetic-leap,synthetic,"68","1,250",40,0,"leap, ""dark"""
+2024-03-01,synthetic-after,synthetic,77,250,30,12,"after leap day"

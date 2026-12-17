@@ -1,0 +1,22 @@
+date,id,evidenceOrigin,environmentId,target,growingSpaceId,levelId,quality,split,Air temperature (°C),Relative humidity (%),DLI (mol/m²/day),Soil moisture (%),baselineC,outdoorMol
+2025-12-18,synthetic-hoophouse:0:2025-12-18,synthetic,synthetic-hoophouse,floor,,,ok,train,17.88,58,12.0,42,18.0,12
+2025-12-19,synthetic-hoophouse:0:2025-12-19,synthetic,synthetic-hoophouse,floor,,,ok,train,18.62,61,13.0,40,18.5,13
+2025-12-20,synthetic-hoophouse:0:2025-12-20,synthetic,synthetic-hoophouse,floor,,,ok,train,18.88,64,14.0,38,19.0,14
+2025-12-21,synthetic-hoophouse:0:2025-12-21,synthetic,synthetic-hoophouse,floor,,,ok,train,19.62,67,15.0,36,19.5,15
+2025-12-22,synthetic-hoophouse:0:2025-12-22,synthetic,synthetic-hoophouse,floor,,,ok,train,19.93,55,16.0,34,20.0,16
+2025-12-23,synthetic-hoophouse:0:2025-12-23,synthetic,synthetic-hoophouse,floor,,,ok,train,20.57,58,17.0,42,20.5,17
+2025-12-24,synthetic-hoophouse:0:2025-12-24,synthetic,synthetic-hoophouse,floor,,,ok,train,21.16,61,18.0,40,21.0,18
+2025-12-25,synthetic-hoophouse:0:2025-12-25,synthetic,synthetic-hoophouse,floor,,,ok,train,17.84,64,12.0,38,18.0,12
+2025-12-26,synthetic-hoophouse:0:2025-12-26,synthetic,synthetic-hoophouse,floor,,,ok,train,18.38,67,13.0,36,18.5,13
+2025-12-27,synthetic-hoophouse:0:2025-12-27,synthetic,synthetic-hoophouse,floor,,,ok,train,19.12,55,14.0,34,19.0,14
+2025-12-28,synthetic-hoophouse:0:2025-12-28,synthetic,synthetic-hoophouse,floor,,,ok,train,19.40,58,15.0,42,19.5,15
+2025-12-29,synthetic-hoophouse:0:2025-12-29,synthetic,synthetic-hoophouse,floor,,,ok,train,20.10,61,16.0,40,20.0,16
+2025-12-30,synthetic-hoophouse:0:2025-12-30,synthetic,synthetic-hoophouse,floor,,,ok,train,20.45,64,17.0,38,20.5,17
+2025-12-31,synthetic-hoophouse:0:2025-12-31,synthetic,synthetic-hoophouse,floor,,,ok,train,21.05,67,18.0,36,21.0,18
+2026-01-01,synthetic-hoophouse:0:2026-01-01,synthetic,synthetic-hoophouse,floor,,,ok,holdout,18.02,55,12.0,34,18.0,12
+2026-01-02,synthetic-hoophouse:0:2026-01-02,synthetic,synthetic-hoophouse,floor,,,ok,holdout,18.48,58,13.0,42,18.5,13
+2026-01-03,synthetic-hoophouse:0:2026-01-03,synthetic,synthetic-hoophouse,floor,,,ok,holdout,18.85,61,14.0,40,19.0,14
+2026-01-04,synthetic-hoophouse:0:2026-01-04,synthetic,synthetic-hoophouse,floor,,,ok,holdout,19.65,64,15.0,38,19.5,15
+2026-01-05,synthetic-hoophouse:0:2026-01-05,synthetic,synthetic-hoophouse,floor,,,ok,holdout,19.80,67,16.0,36,20.0,16
+2026-01-06,synthetic-hoophouse:0:2026-01-06,synthetic,synthetic-hoophouse,floor,,,ok,holdout,20.70,55,17.0,34,20.5,17
+2026-01-07,synthetic-hoophouse:0:2026-01-07,synthetic,synthetic-hoophouse,floor,,,ok,holdout,21.00,58,18.0,42,21.0,18

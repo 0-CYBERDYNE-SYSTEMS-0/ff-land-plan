@@ -1,0 +1,5 @@
+date,evidenceOrigin,id,target,growingSpaceId,levelId,Air temperature (°C)
+2026-01-01,synthetic,conflict,floor,,,20
+2026-01-01,synthetic,conflict,floor,,,21
+2026-01-02,synthetic,unknown,growing-level,missing-rack,missing-tier,18
+2026-01-03,synthetic,broken,floor,,,"23
