@@ -49,6 +49,7 @@ AGENTS.local.md
 .auto-claude/
 
 # Agent tool state (local preferences/plans only — never commit)
+.baton/
 .commandcode/
 .code-review-graph/
 .zcode/
