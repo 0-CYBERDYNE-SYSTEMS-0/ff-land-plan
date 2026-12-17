@@ -102,8 +102,10 @@ const waterFragmentShader = /* glsl */ `
     ) * chop;
 
     // Coupled raindrop impact ripples directly on the open water surface
+    vec2 ringGrad = vec2(0.0);
     if (uRainRate > 0.01 && uPondIce < 0.85) {
-      grad += ffRainRippleGrad(p, uTime, uRainRate) * (1.0 - uPondIce) * 1.45;
+      ringGrad = ffRainRippleGrad(p, uTime, uRainRate) * (1.0 - uPondIce);
+      grad += ringGrad * 1.85;
     }
 
     vec3 N = normalize(vec3(-grad.x, 1.0, -grad.y));
@@ -154,6 +156,7 @@ const waterFragmentShader = /* glsl */ `
     // Dual-lobe GGX-like sun specular glints (attenuated by overcast clouds)
     vec3 H = normalize(L + V);
     float ndh = max(dot(N, H), 0.0);
+    col += skyRef * min(0.32, length(ringGrad) * 1.8);
     float specSharp = pow(ndh, mix(280.0, 90.0, uPondIce)) * 1.95;
     float specBroad = pow(ndh, 36.0) * 0.16;
     col += uSunColor * (specSharp + specBroad) * max(uSunIntensity, 0.0) * sunVis * (1.0 - cloudCov * 0.75);
@@ -161,11 +164,11 @@ const waterFragmentShader = /* glsl */ `
     // Translucent frosted winter pond-ice crust & bank snow rim
     if (uPondIce > 0.01) {
       float iceNoise = ffWFbm3(p * 2.4 + vec2(3.1, -5.2));
-      float crack = smoothstep(0.46, 0.50, abs(ffWNoise2(p * 6.5) - 0.5));
+      float crack = 1.0 - smoothstep(0.004, 0.026, abs(ffWNoise2(p * 1.8 + iceNoise * 0.45) - 0.5));
       float iceMask = clamp(uPondIce * (0.65 + 0.35 * shore + 0.25 * iceNoise), 0.0, 1.0);
       vec3 iceCol = mix(vec3(0.58, 0.72, 0.84), vec3(0.86, 0.92, 0.98), clamp(iceNoise * 0.6 + (1.0 - crack) * 0.35 + uSnowCoverage * shore * 0.65, 0.0, 1.0));
       iceCol *= (0.42 + 0.68 * clamp(dayPower * 0.52, 0.22, 1.0));
-      col = mix(col, iceCol, iceMask * 0.82);
+      col = mix(col, iceCol, iceMask * (0.85 - 0.21 * crack));
     }
 
     // Subtle bank contact shadow & capillary meniscus

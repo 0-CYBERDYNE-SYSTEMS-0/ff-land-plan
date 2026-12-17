@@ -1,4 +1,5 @@
-import type { ObservationInput } from '@/types';
+import { dewPointMagnusC, vaporPressureDeficitKPa } from './canonical';
+import type { ObservationInput, WeatherCurrent } from '@/types';
 import { mapObservationCsv, parseObservationCsv, type ObservationCsvMetricColumn } from '../observationCsv';
 import type { DailyEnvironment } from '../sim/types';
 import type { StationFeedAdapter } from './providers';
@@ -8,6 +9,33 @@ export interface SiteWeatherBias {
   deltaTMaxC: number;
   deltaRhPct: number;
   windShelterFactor: number;
+}
+
+export interface SiteWeatherBiasRecord extends SiteWeatherBias {
+  farmId: number;
+  updatedAt: string;
+  pairedDays: number;
+  source: 'tempest' | 'ecowitt' | 'csv' | 'manual';
+}
+
+export function isNeutralSiteWeatherBias(bias: SiteWeatherBias | null | undefined): boolean {
+  return !bias || (bias.deltaTMinC === 0 && bias.deltaTMaxC === 0
+    && bias.deltaRhPct === 0 && bias.windShelterFactor === 1);
+}
+
+export function applySiteWeatherBiasToLive(current: WeatherCurrent, bias: SiteWeatherBias | null | undefined): WeatherCurrent {
+  if (!bias || isNeutralSiteWeatherBias(bias)) return current;
+  const shift = (bias.deltaTMinC + bias.deltaTMaxC) / 2;
+  const tempC = current.tempC + shift;
+  const humidity = Math.min(100, Math.max(1, current.humidity + bias.deltaRhPct));
+  const wind = Math.max(0, bias.windShelterFactor);
+  return {
+    ...current, tempC, feelsLikeC: current.feelsLikeC + shift, humidity,
+    windSpeedKmh: current.windSpeedKmh * wind,
+    ...(current.windGustsKmh !== undefined ? { windGustsKmh: current.windGustsKmh * wind } : {}),
+    ...(current.dewPointC !== undefined ? { dewPointC: dewPointMagnusC(tempC, humidity) } : {}),
+    ...(current.vpdKPa !== undefined ? { vpdKPa: vaporPressureDeficitKPa(tempC, humidity) } : {}),
+  };
 }
 
 const mean = (values: number[], fallback = 0) =>

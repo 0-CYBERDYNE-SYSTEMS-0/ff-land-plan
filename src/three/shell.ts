@@ -92,6 +92,7 @@ function freeGroup(group: ShellGroup): void {
   group.root.traverse((obj) => {
     const mesh = obj as THREE.Mesh;
     if ((mesh as unknown as { isMesh?: boolean }).isMesh) {
+      if (mesh instanceof THREE.InstancedMesh) mesh.dispose();
       mesh.geometry.dispose();
     }
   });
@@ -156,6 +157,9 @@ export function buildShell(
   const built = maker({ widthM: plan.widthM, depthM: plan.heightM, heightM: context?.usableHeightM });
   if (built.userData.cutaway) {
     root.userData.cutaway = built.userData.cutaway;
+  }
+  if (built.userData.greenhouseActuators) {
+    root.userData.greenhouseActuators = built.userData.greenhouseActuators;
   }
   root.add(built);
   scene.add(root);

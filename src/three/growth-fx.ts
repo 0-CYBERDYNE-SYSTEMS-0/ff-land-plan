@@ -1,3 +1,4 @@
+import { rng } from '@/creative/voxel';
 import * as THREE from 'three';
 
 export interface GrowthFX {
@@ -18,6 +19,7 @@ interface Particle {
 }
 
 export function createGrowthFX(scene: THREE.Scene): GrowthFX {
+  const rand = rng(20261215);
   const particles: Particle[] = [];
   const materials: THREE.MeshBasicMaterial[] = [];
   const meshes: THREE.Mesh[] = [];
@@ -43,15 +45,15 @@ export function createGrowthFX(scene: THREE.Scene): GrowthFX {
         });
         const mesh = new THREE.Mesh(geometry, material);
         mesh.position.copy(pos);
-        mesh.position.y += 0.1 + Math.random() * 0.3;
+        mesh.position.y += 0.1 + rand() * 0.3;
         scene.add(mesh);
 
         particles.push({
           position: pos.clone(),
           velocity: new THREE.Vector3(
-            (Math.random() - 0.5) * 1.5,
-            1.0 + Math.random() * 2.0,
-            (Math.random() - 0.5) * 1.5,
+            (rand() - 0.5) * 1.5,
+            1.0 + rand() * 2.0,
+            (rand() - 0.5) * 1.5,
           ),
           life: PARTICLE_LIFETIME,
           maxLife: PARTICLE_LIFETIME,

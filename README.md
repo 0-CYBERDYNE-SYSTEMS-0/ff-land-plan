@@ -100,16 +100,21 @@ new what-ifs are `createSimRun` runs. Plot Designer uses `getSitePlan` and
 environment-targeted plan reads/writes; every growing world owns a sparse
 `PlanState` independent of the other worlds on its farm.
 
-The API seam mirrors these logical endpoints:
+The API seam and optional backend (`src/server/app.ts`) expose these endpoints:
 
+- `GET    /api/health`
 - `GET    /api/farms`
 - `GET    /api/farms/:id`
 - `POST   /api/farms`
 - `PATCH  /api/farms/:id`
 - `DELETE /api/farms/:id`
 - `GET    /api/farms/:id/weather`
+- `GET    /api/farms/:farmId/weather-bias` returns the saved `SiteWeatherBiasRecord` or 404 when unset.
+- `PUT    /api/farms/:farmId/weather-bias` saves `deltaTMinC`, `deltaTMaxC`, `deltaRhPct`, nonnegative `windShelterFactor`, optional `pairedDays` and `source`, and returns the timestamped record.
+- `DELETE /api/farms/:farmId/weather-bias` clears the calibration.
 - `GET    /api/farms/:id/forecast`
 - `GET    /api/farms/:id/weather/history?limit=24`
+- `GET    /api/farms/:id/weather/alerts` (NOAA NWS severe/extreme weather alerts proxy)
 - `GET    /api/farms/:id/alerts`
 - `PATCH  /api/alerts/:id/read`
 - `POST   /api/farms/:id/alerts/read-all`
@@ -123,6 +128,9 @@ The API seam mirrors these logical endpoints:
 - `POST   /api/observations`
 - `PATCH  /api/observations/:id`
 - `DELETE /api/observations/:id`
+- `POST   /api/farms/:id/webhooks/tempest` (Tempest station telemetry ingest; token-guarded when `FF_WEBHOOK_TOKEN` is set)
+- `POST   /api/farms/:id/webhooks/ecowitt` (Ecowitt JSON, CSV, or `application/x-www-form-urlencoded` ingest; token-guarded)
+- `POST   /api/farms/:id/webhooks/mqtt` (MQTT JSON bridge ingest; token-guarded)
 - `GET    /api/farms/:id/calibrations`
 - `PUT    /api/calibrations/:environmentId`
 - `GET    /api/farms/:id/cells`
@@ -142,12 +150,16 @@ The API seam mirrors these logical endpoints:
 - `GET    /api/farms/:id/selected-environment`
 - `PATCH  /api/farms/:id/selected-environment`
 - `GET    /api/farms/:id/ndvi-estimate`
+- `POST   /api/farms/:id/ndvi/ingest` (NDVI grid + optional canonical `ndvi` observation ingest; token-guarded)
 - `GET    /api/farms/:id/simulations` (legacy records, read-only)
 - `DELETE /api/simulations/:id` (legacy records)
 - `GET    /api/farms/:id/sim-runs`
 - `POST   /api/farms/:id/sim-runs`
 - `PUT    /api/sim-runs/:id` (persist a forked or ensemble-enriched RunRecord)
 - `DELETE /api/sim-runs/:id`
+- `GET    /api/farms/:id/seasons`
+- `PUT    /api/seasons/:id`
+- `DELETE /api/seasons/:id`
 - `GET    /api/crops`
 - `POST   /api/crops`
 
@@ -158,6 +170,17 @@ code always supplies an explicit `environmentId`; it never chooses an
 arbitrary world. Environment metadata owns canonical dimensions, and its
 nested plan mirrors those extents on save. A run freezes environment
 metadata plus one `basePlan` snapshot. Each run targets one growing world.
+
+### Running the optional backend
+
+To share state across devices, ingest live weather-station webhooks (Tempest, Ecowitt, MQTT), or proxy commercial Open-Meteo / NOAA NWS requests with a server-side API key, build and start the built-in Node 20+ server:
+
+```bash
+npm run build:server
+npm run start:server
+```
+
+By default it listens on `http://127.0.0.1:8787/api` and persists atomically to `.farmfriend-data/farmfriend.json`. Configure server variables (`FF_SERVER_PORT`, `FF_SERVER_HOST`, `FF_SERVER_DATA_DIR`, `FF_WEBHOOK_TOKEN`, `FF_OPEN_METEO_BASE_URL`, `FF_OPEN_METEO_API_KEY`, `FF_CORS_ORIGIN`, `FF_SENTINEL_STAC_URL` — see `.env.example`), then point the frontend at it by setting `VITE_API_BASE_URL=http://localhost:8787/api` in `.env.local` before running `npm run dev` or `npm run build`.
 
 ### Swapping in a backend
 

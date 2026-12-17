@@ -2,7 +2,7 @@ import { growingTargetKey, parseTargetCellKey } from '@/lib/growingTargets';
 import { archetypes } from '@/creative/archetypes';
 import type { GrowingTargetRef, Observation, ObservationMetric } from '@/types';
 import { createRun, stepDay, type SimRunCtx } from './engine';
-import { canonicalizeObservations, observationMatchesRun, observationTarget } from './observations';
+import { canonicalizeObservations, isActiveNdviCanopyCell, observationMatchesRun, observationTarget } from './observations';
 import { inspectRunModelSupport } from './model-inputs';
 import type { RunRecord, SimEvent, SimState } from './types';
 
@@ -25,6 +25,7 @@ export interface TwinScorecard {
 
 const METRIC_ORDER: ObservationMetric[] = [
   'airTempC', 'rhPct', 'vpdKPa', 'co2Ppm', 'dliMol', 'soilMoistureFrac', 'soilTempC', 'yieldKg', 'stage',
+  'precipMm', 'windSpeedKmh', 'windDirDeg', 'leafWetness01', 'snowDepthCm', 'ndvi',
 ];
 
 function validDateNumber(date: string): number {
@@ -42,7 +43,8 @@ function stateMean(
 ): number | null {
   const targetKey = growingTargetKey(observationTarget(observation));
   const values = Object.entries(state.cells)
-    .filter(([key]) => growingTargetKey(parseTargetCellKey(key).target) === targetKey)
+    .filter(([key, cell]) => growingTargetKey(parseTargetCellKey(key).target) === targetKey
+      && (observation.metric !== 'ndvi' || isActiveNdviCanopyCell(cell, state.dayIndex)))
     .map(([, cell]) => cell[field]);
   return values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : null;
 }
@@ -60,7 +62,7 @@ function predict(
 ): number | null {
   switch (observation.metric) {
     case 'airTempC': return (effectiveEnv.tMinC + effectiveEnv.tMaxC) / 2;
-    case 'rhPct': return effectiveEnv.climate?.rhPct ?? null;
+    case 'rhPct': return effectiveEnv.climate?.rhPct ?? effectiveEnv.rhMeanPct ?? null;
     case 'vpdKPa': return effectiveEnv.climate?.vpdKPa ?? null;
     case 'co2Ppm': return effectiveEnv.climate?.co2Ppm ?? null;
     case 'dliMol': return effectiveEnv.climate?.dliMol
@@ -75,6 +77,10 @@ function predict(
         .reduce((sum, event) => sum + (event.kind === 'harvested' ? event.data?.yieldKg ?? 0 : 0), 0);
       return amount;
     }
+    case 'ndvi': {
+      const biomass = stateMean(before, observation, 'biomassFrac');
+      return biomass === null ? null : 0.15 + 0.7 * biomass;
+    }
     case 'stage': return stateMean(before, observation, 'biomassFrac');
     case 'precipMm': return effectiveEnv.precipMm;
     case 'windSpeedKmh': return effectiveEnv.windSpeedMaxKmh ?? null;
@@ -88,7 +94,7 @@ function predict(
 export function collectRunPredictionPairs(record: RunRecord, ctx: SimRunCtx = {}): TwinPredictionPair[] {
   if (!inspectRunModelSupport(record.config).canReplay) return [];
   const observations = canonicalizeObservations(record.observations ?? [])
-    .filter((observation) => observationMatchesRun(observation, record.config));
+    .filter((observation) => observation.quality !== 'suspect' && observationMatchesRun(observation, record.config));
   if (observations.length === 0) return [];
   let state = createRun(record.config, ctx);
   const outdoorDliAvailable = record.config.environment
@@ -115,7 +121,7 @@ export function collectRunPredictionPairs(record: RunRecord, ctx: SimRunCtx = {}
         observed: observation.value,
         predicted: observation.metric === 'yieldKg' && record.summary.yieldBasis === 'dry-matter'
           ? null
-          : observation.metric === 'stage'
+          : (observation.metric === 'stage' || observation.metric === 'ndvi')
             && (record.config.cropModelVersion === 'crop-model-v3' || record.config.cropModelVersion === 'crop-model-v4')
             ? null
           : predict(observation, before, result.events, result.effectiveEnv, outdoorDliAvailable),

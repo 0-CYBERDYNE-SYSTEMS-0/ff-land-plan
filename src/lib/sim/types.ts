@@ -334,6 +334,7 @@ export interface NeighborContext {
 /** Living per-cell state. Cells exist only for planted keys (sparse, like
  * PlanState.planting). moistureFrac is the memory: droughts carry over. */
 export interface CellState {
+  canopyDamageFrac?: number;
   cropId: number;
   /** Run day index at which growth starts (0 = present from the start). Water
    * bucket dynamics still run before this day — the cell is in the ground. */
@@ -398,6 +399,7 @@ export interface CellState {
 }
 
 export interface SimState {
+  snowpackDepthM?: number;
   dayIndex: number; // days completed; stepDay(state, day d) returns dayIndex d+1
   /** Current archetype; 'surface' is the one-release legacy climate adapter. */
   archetype: ArchetypeId;
@@ -441,6 +443,8 @@ export type SimEventKind =
   | 'harvest-ready'
   | 'stress-onset'
   | 'stress-end'
+  | 'hail-damage'
+  | 'wind-lodging'
   | 'frost'
   | 'outbreak' // pestPressure crossed 0.6 upward (hysteresis: ends below 0.3)
   | 'outbreak-end'
@@ -468,6 +472,8 @@ export interface SimEventDataByKind {
   'harvest-ready': { biomass?: number; gddAccumC?: number };
   'stress-onset': { value: number };
   'stress-end': { value: number };
+  'hail-damage': { damageFrac: number; weatherCode: number };
+  'wind-lodging': { windSpeedMaxKmh: number; stress: number };
   frost: { tMinC: number };
   outbreak: { pressure: number };
   'outbreak-end': { pressure: number };
@@ -487,6 +493,10 @@ interface SimEventBase {
 }
 
 interface SimEventDataFields {
+  damageFrac: number;
+  weatherCode: number;
+  windSpeedMaxKmh: number;
+  stress: number;
   metric: ObservationMetric;
   innovation: number;
   yieldKg: number;
@@ -527,6 +537,7 @@ export type SimEvent = {
 }[SimEventKind];
 
 export interface RunConfig {
+  siteWeatherBias?: import('../weather/assimilation').SiteWeatherBias;
   farmId: number;
   /** Missing on historical records, which retain the v1 equations. */
   cropModelVersion?: CropModelVersion;
@@ -581,6 +592,7 @@ export interface RunConfig {
 }
 
 export interface RunSummary {
+  twinScorecards?: import('./scorecard').TwinScorecard[];
   daysSimulated: number;
   rainMm: number;
   irrigatedMm: number;
@@ -642,6 +654,7 @@ export interface RunRecord {
 /** Body for Api.createSimRun. The plan is resolved from the store server-side
  * (localApi) / by the backend (rest) — callers never ship a PlanState. */
 export interface CreateSimRunInput {
+  assimilateObservations?: boolean;
   farmId: number;
   /** Omission preserves the ordinary v1 default; v2 is an explicit opt-in. */
   cropModelVersion?: 'crop-model-v1' | 'crop-model-v2';

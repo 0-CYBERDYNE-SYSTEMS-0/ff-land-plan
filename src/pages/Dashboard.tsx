@@ -210,7 +210,9 @@ function FarmCard({
               <CardTitle className="text-base truncate">{farm.name}</CardTitle>
             </div>
             <p className="text-xs text-muted-foreground mt-0.5 truncate">
-              {farm.description ?? `${farm.lat.toFixed(4)}, ${farm.lng.toFixed(4)}`}
+              {farm.locationLabel
+                ? (farm.description ? `${farm.locationLabel} · ${farm.description}` : farm.locationLabel)
+                : (farm.description ?? `${farm.lat.toFixed(4)}, ${farm.lng.toFixed(4)}`)}
             </p>
           </div>
           <div className="flex items-center gap-1 flex-shrink-0">

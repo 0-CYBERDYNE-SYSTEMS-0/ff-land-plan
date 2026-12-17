@@ -27,6 +27,10 @@ import {
 import type { PlanEditor } from '@/components/designer/usePlanEditor';
 import { useUnits } from '@/hooks/useUnits';
 import { createAchievementSystem } from '@/lib/achievements';
+import { useQuery } from '@tanstack/react-query';
+import { applySiteWeatherBiasToLive } from '@/lib/weather/assimilation';
+import { buildForecastTimeline, resolveForecastCanonical } from '@/lib/weather/forecastPlayback';
+import { createAgronomicLensOverlay, type AgronomicLensMode } from '@/three/agronomicLens';
 import { apiFetch } from '@/lib/api';
 import { fetchClimateNormals } from '@/lib/climate';
 import { DEFAULT_BASELINE_TEMP_C, growthProgress, scenarioGrowthMod, stageForScale, SURFACE_PLANT_SCALE, type GrowthModCtx } from '@/lib/scenario-params';
@@ -42,7 +46,7 @@ import { archetypes, ARCHETYPE_FOR_SURFACE, LEGACY_SURFACE_FOR_ARCHETYPE } from 
 import type { DailyEnvironment } from '@/lib/sim/types';
 import type { CellState } from '@/lib/sim/types';
 import { BEES_PER_FLOWERING_CELL, BUTTERFLIES_PER_FLOWERING_CELL, isInsectPollinated } from '@/lib/sim/ecosystem';
-import type { ArchetypeId, BrainstormAccent, Environment, GrowingSpace, GrowingTargetRef, PlanState, PlanSurface, ScenarioType, Weather, WeatherCurrent, Crop } from '@/types';
+import type { ArchetypeId, BrainstormAccent, Environment, GrowingSpace, GrowingTargetRef, PlanState, PlanSurface, ScenarioType, WeatherCurrent, Crop } from '@/types';
 import { compareRuns as compareRunSummaries, inspectRunModelSupport } from '@/lib/sim';
 import type { RunRecord, SimEvent, SimState } from '@/lib/sim';
 import {
@@ -80,7 +84,7 @@ import { buildGround, disposeGround, releaseGroundCache, updateGround, type Grou
 import { optimizeVoxelGeometry } from '@/three/voxelOptimize';
 import { buildShell, disposeShell, releaseShellCache, updateShellCutaway, type ShellGroup } from '@/three/shell';
 import { World3DErrorBoundary } from './World3DErrorBoundary';
-import { createSky, type Sky } from '@/three/sky';
+import { createSky } from '@/three/sky';
 import { buildStructures, buildEnvironmentAssets, disposeStructures, type StructureGroup } from '@/three/structures';
 import { outdoorGradeY } from '@/three/pbrAssets';
 import {
@@ -114,6 +118,7 @@ import {
   type CanonicalWeatherState,
   type WeatherGauntletPresetId,
 } from '@/lib/weather/canonical';
+import { updateGreenhouseActuators, type GreenhouseActuationInput } from '@/three/shells/greenhouse';
 import { partitionEnclosureWeather } from '@/lib/weather/enclosure';
 import { createGrowthFX, type GrowthFX } from '@/three/growth-fx';
 import { createPerfHUD, type PerfHUD } from '@/three/perf';
@@ -663,6 +668,13 @@ function ensureWeatherProbe(): HTMLElement {
   return weatherProbeEl;
 }
 
+const LENSES = {
+  moisture: { name: 'Moisture', low: 'Dry 0%', high: '100% wet', colors: '#b54e34, #f2ae42 30%, #12b47a 60%, #1946bc' },
+  vpd: { name: 'VPD', low: '0.4', high: '2.5+ kPa', colors: '#59d8ed, #10b981 30%, #f6ae32 68%, #c91d48' },
+  frost: { name: 'Frost', low: 'Low risk', high: 'High risk', colors: '#c5f5ff, #56a7ff, #6337cb' },
+  snowpack: { name: 'Snow', low: '0', high: '30+ cm', colors: '#23498b, #55bfe4 27%, #f1fcff' },
+};
+
 const WEATHER_SANDBOX_OPTIONS: ReadonlyArray<{ id: 'live' | WeatherGauntletPresetId; label: string }> = [
   { id: 'live', label: 'Live Weather' },
   { id: 'clear-noon', label: 'Clear Noon' },
@@ -881,7 +893,6 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
   const ghostRunBatchesRef = useRef<GhostRunBatch[]>([]);
 
   // Systems
-  const skyRef = useRef<Sky | null>(null);
   const cloudsRef = useRef<Clouds | null>(null);
   const weatherFXRef = useRef<WeatherFX | null>(null);
   const animalsRef = useRef<AnimalSystem | null>(null);
@@ -941,6 +952,7 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
   const framingKeyRef = useRef<string | null>(null);
   const growthFXRef = useRef<GrowthFX | null>(null);
   const perfHUDRef = useRef<PerfHUD | null>(null);
+  const utilityRef = useRef<HTMLDivElement>(null);
   const audioRef = useRef<AudioAtmosphere | null>(null);
 
   // Live weather consumed by the rAF loop each frame (state below is only for the chip).
@@ -1064,8 +1076,32 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
   const [navHint, setNavHint] = useState<string | null>(null);
   const [tourProgress, setTourProgress] = useState(0);
   const lastTourProgressRef = useRef(0);
-  const [weather, setWeather] = useState<WeatherCurrent | null>(null);
-  const [weatherCached, setWeatherCached] = useState(false);
+  const farmId = editor.farm?.id;
+  const { data: fullWeather } = useQuery({
+    queryKey: ['weather', farmId], queryFn: () => apiFetch.getWeather(farmId!),
+    enabled: farmId !== undefined, staleTime: 15 * 60_000,
+  });
+  const { data: forecast } = useQuery({
+    queryKey: ['forecast', farmId], queryFn: () => apiFetch.getForecast(farmId!),
+    enabled: farmId !== undefined, staleTime: 15 * 60_000,
+  });
+  const weather = fullWeather?.current ?? null;
+  const weatherCached = Boolean(fullWeather?.cached);
+  const forecastFrames = useMemo(() => buildForecastTimeline(fullWeather, forecast), [fullWeather, forecast]);
+  const [forecastIndex, setForecastIndex] = useState<number | null>(() => {
+    const raw = import.meta.env.DEV && readLaunchParams().get('ffforecast');
+    return raw && /^\d+$/.test(raw) ? Number(raw) : null;
+  });
+  const [forecastPlaying, setForecastPlaying] = useState(false);
+  const [forecastSpeed, setForecastSpeed] = useState(1);
+  const [lens, setLens] = useState<AgronomicLensMode>(() => {
+    const mode = import.meta.env.DEV && readLaunchParams().get('fflens');
+    return mode && Object.hasOwn(LENSES, mode) ? mode as AgronomicLensMode : 'off';
+  });
+  const lensRef = useRef(lens);
+  lensRef.current = lens;
+  const lensOverlayRef = useRef<ReturnType<typeof createAgronomicLensOverlay> | null>(null);
+  const lensViewsRef = useRef<Map<string, PlantViewParams> | undefined>(undefined);
   // User unit preference for the dock/drawer temperature formatting.
   const { units } = useUnits();
   // State mirror of weatherRef.tempC so memoized growth rows recompute when
@@ -1078,6 +1114,13 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
   // recompute when the DLI series lands (refs alone don't trigger renders).
   const [monthlyDli, setMonthlyDli] = useState<number[] | null>(null);
   const [showDebug, setShowDebug] = useState(() => readLaunchParams().get('ffdebug') === '1');
+  const launchCamera = useMemo(() => {
+    if (!import.meta.env.DEV) return null;
+    const parts = readLaunchParams().get('ffcam')?.split(',');
+    if (parts?.length !== 6 || parts.some(part => !part.trim())) return null;
+    const values = parts.map(Number);
+    return values.every(Number.isFinite) ? values : null;
+  }, []);
   const weatherOverrides = useMemo(() => parseWeatherUrlOverrides(readLaunchParams().toString()), []);
   const [weatherPreset, setWeatherPreset] = useState<'live' | WeatherGauntletPresetId>(
     () => weatherOverrides.preset ?? 'live',
@@ -1208,6 +1251,7 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
     };
     const floor = specs.find((spec) => spec.target.kind === 'floor');
     if (!floor) return;
+    lensViewsRef.current = viewsByTarget.get(floor.key);
     plantBatchesRef.current = updatePlants(
       plantBatchesRef.current,
       shimFor(floor),
@@ -1953,7 +1997,13 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
     setEngineOrbitEnabled(engineRef.current, editor.tool === 'select' && !orbitPausedRef.current);
   }
 
-  // Fetch weather (graceful offline: warn + keep defaults, never an unhandled rejection)
+  useEffect(() => {
+    weatherRef.current = weather;
+    setAmbientTempC(weather?.tempC ?? null);
+    growthCtxRef.current.ambientTempC = weather?.tempC;
+    canonicalCacheRef.current = null;
+  }, [weather]);
+
   useEffect(() => {
     const farm = editor.farm;
     if (!farm) return;
@@ -1962,19 +2012,6 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
     // farm's DLI until a replacement arrives.
     monthlyDliRef.current = null;
     setMonthlyDli(null);
-    apiFetch
-      .getWeather(farm.id)
-      .then((w: Weather) => {
-        if (cancelled) return;
-        weatherRef.current = w.current; // rAF loop reads this every frame
-        growthCtxRef.current = { ambientTempC: w.current.tempC }; // growth model reads live ambient
-        setWeather(w.current);          // footer chip
-        setAmbientTempC(w.current.tempC); // growth ctx for memoized HUD rows
-        setWeatherCached(Boolean(w.cached));
-      })
-      .catch((err: unknown) => {
-        console.warn('weather unavailable, using defaults', err);
-      });
     // Monthly light (DLI): fetched independently of the weather request so a
     // weather failure (offline, no cache) can't suppress it; localStorage-
     // cached, resolves null offline, never rejects.
@@ -2019,7 +2056,48 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
    * plan WITHOUT remounting this component under wouter) rebuilds the world
    * exactly once per farm — it cannot flip from brush strokes or scrubs.
    */
-  const farmId = editor.farm?.id;
+  const { data: siteBias } = useQuery({
+    queryKey: ['site-weather-bias', farmId],
+    queryFn: () => apiFetch.getSiteWeatherBias(farmId!),
+    enabled: farmId !== undefined,
+    staleTime: 5 * 60_000,
+  });
+  const calibratedWeather = useMemo(
+    () => weather ? applySiteWeatherBiasToLive(weather, siteBias) : runWeatherPreview,
+    [weather, siteBias, runWeatherPreview],
+  );
+  const lastFrame = forecastFrames.length - 1;
+  const frameIndex = Math.min(forecastIndex ?? 0, lastFrame);
+  const frame = !runActive && !drawerOpen && weatherPreset === 'live' && forecastIndex !== null && lastFrame > 0
+    ? forecastFrames[frameIndex] : null;
+  const forecastCanonical = useMemo(() => frame && resolveForecastCanonical(frame, {
+    lat: farmCoordsRef.current.lat, lng: farmCoordsRef.current.lng, siteBias,
+  }), [frame, siteBias, editor.farm?.lat, editor.farm?.lng]);
+  const forecastActiveRef = useRef(false);
+  forecastActiveRef.current = !!frame;
+  const forecastFrameRef = useRef({ frame, canonical: forecastCanonical, index: '-1' });
+  forecastFrameRef.current.frame = frame;
+  forecastFrameRef.current.canonical = forecastCanonical;
+  forecastFrameRef.current.index = frame ? String(frameIndex) : '-1';
+  useEffect(() => {
+    if (runActive || drawerOpen || weatherPreset !== 'live') {
+      setForecastIndex(null);
+      setForecastPlaying(false);
+    }
+  }, [runActive, drawerOpen, weatherPreset]);
+  useEffect(() => {
+    if (!forecastPlaying || !frame) return;
+    if (frameIndex >= lastFrame) {
+      setForecastPlaying(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setForecastIndex(frameIndex + 1), 1000 / forecastSpeed);
+    return () => window.clearTimeout(timer);
+  }, [forecastPlaying, frame, frameIndex, lastFrame, forecastSpeed]);
+  const siteBiasRef = useRef(siteBias);
+  siteBiasRef.current = siteBias;
+  const biasKeyRef = useRef('');
+  biasKeyRef.current = useMemo(() => JSON.stringify(siteBias ?? null), [siteBias]);
   useEffect(() => {
     const container = containerRef.current;
     if (!container || !sceneReady) return;
@@ -2059,8 +2137,6 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
     const sky = createSky(engine.scene, {
       shadowMapSize: engine.isSoftwareRenderer ? 1024 : 2048,
     });
-    sky.fitShadowToPlot(plan.widthM, plan.heightM);
-    skyRef.current = sky;
 
     // Subtle atmospheric horizon fog for open / glazed worlds (sealed interiors clear it)
     const outdoorFog = new THREE.FogExp2(0xcbe4fa, 0.0056);
@@ -2153,7 +2229,7 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
     const framing = resolveWorldFraming(plan, shellRef.current, interiorHeightM, engine.camera.aspect, editor.environment?.id);
     framingKeyRef.current = framing.key;
     const nav = worldNavBounds(plan, shellRef.current, interiorHeightM);
-    engine.setTargetBounds(nav.target);
+    engine.setTargetBounds(launchCamera ? null : nav.target);
     publishFramingProbe({
       framing: framing.interior ? 'interior' : 'exterior',
       surface: shellRef.current?.surface ?? plan.surface ?? 'outdoor',
@@ -2181,6 +2257,10 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
       maxDistance: framing.limits.maxDistance,
       maxPolarAngle: framing.limits.maxPolarAngle,
     });
+    if (launchCamera) {
+      const [px, py, pz, tx, ty, tz] = launchCamera;
+      engine.controls.setLookAt(px, py, pz, tx, ty, tz, false);
+    }
     engine.controls.update(0);
     updateShellCutaway(shellRef.current, engine.camera.position, { forceRoofOpen: xrayModeRef.current });
 
@@ -2255,8 +2335,13 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
     ) as THREE.HemisphereLight | undefined;
 
     // Pre-allocated exclusion rect for enclosed shells (zero rAF allocations)
+    const greenhouseInput: GreenhouseActuationInput = {
+      tempC: 0, rhPct: 0, vpdKPa: undefined, windSpeedKmh: 0, precipIntensity01: 0, directSolarWm2: 0,
+    };
+    const shadowTarget = new THREE.Vector3();
     const exclRect = { minX: 0, minZ: 0, maxX: 0, maxZ: 0 };
 
+    let previewProbeActive = false;
     // Main update function
     const update = (dt: number) => {
       const t = weatherOverrides.freezeClock ? 12.5 : performance.now() * 0.001;
@@ -2284,7 +2369,7 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
       }
 
       // Auto time cycle
-      if (autoTimeRef.current) {
+      if (autoTimeRef.current && !forecastActiveRef.current) {
         timeRef.current = (timeRef.current + dt * 0.02) % 1;
       }
 
@@ -2306,14 +2391,17 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
       const dateIso = simRec
         ? (simRec.envSeries[simDayIdx]?.date ?? scrubDateRef.current)
         : (solsticeDateRef.current ?? scrubDateRef.current);
-      const canonKey = activePreset !== 'live'
+      const preview = forecastActiveRef.current && activePreset === 'live' && !simRec ? forecastFrameRef.current : null;
+      const canonKey = preview ? 'forecast' : activePreset !== 'live'
         ? `preset:${activePreset}`
         : simRec && runWeather
           ? `sim:${simRec.id}:${simDayIdx}:${timeBucket}:${coords.lat.toFixed(2)},${coords.lng.toFixed(2)}`
-          : `live:${liveW.weatherCode}:${liveW.tempC.toFixed(1)}:${liveW.precipMm.toFixed(2)}:${liveW.cloudCover}:${liveW.windSpeedKmh.toFixed(1)}:${liveW.windDirDeg ?? 235}:${dateIso}:${timeBucket}:${coords.lat.toFixed(2)},${coords.lng.toFixed(2)}`;
+          : `live:${biasKeyRef.current}:${liveW.weatherCode}:${liveW.tempC.toFixed(1)}:${liveW.precipMm.toFixed(2)}:${liveW.cloudCover}:${liveW.windSpeedKmh.toFixed(1)}:${liveW.windDirDeg ?? 235}:${dateIso}:${timeBucket}:${coords.lat.toFixed(2)},${coords.lng.toFixed(2)}`;
 
       let canonical: CanonicalWeatherState;
-      if (canonicalCacheRef.current?.key === canonKey) {
+      if (preview?.canonical) {
+        canonical = preview.canonical;
+      } else if (canonicalCacheRef.current?.key === canonKey) {
         canonical = canonicalCacheRef.current.state;
       } else {
         if (activePreset !== 'live') {
@@ -2324,7 +2412,8 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
             lng: coords.lng,
           });
         } else {
-          canonical = resolveCanonicalWeatherFromLive(liveW, {
+          const calibrated = runWeather || !weatherRef.current ? liveW : applySiteWeatherBiasToLive(liveW, siteBiasRef.current);
+          canonical = resolveCanonicalWeatherFromLive(calibrated, {
             dateISO: dateIso,
             timeOfDay01: timeRef.current,
             lat: coords.lat,
@@ -2336,13 +2425,25 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
       }
 
       const partitioned = partitionEnclosureWeather(canonical, surface, archetypeRef.current);
+      let actuation;
+      if (shellRef.current?.archetype === 'greenhouse-glass') {
+        const climate = simRec && activePreset === 'live'
+          ? simRunRef.current?.simStateRef.current?.climate ?? runEnvRef.current?.climate : undefined;
+        greenhouseInput.tempC = climate ? (climate.tMinC + climate.tMaxC) / 2 : partitioned.interior.interiorTempC;
+        greenhouseInput.rhPct = climate?.rhPct ?? partitioned.interior.interiorRhPct;
+        greenhouseInput.vpdKPa = climate?.vpdKPa;
+        greenhouseInput.windSpeedKmh = canonical.windSpeedKmh;
+        greenhouseInput.precipIntensity01 = canonical.precipIntensity01;
+        greenhouseInput.directSolarWm2 = canonical.directSolarWm2;
+        actuation = updateGreenhouseActuators(shellRef.current, greenhouseInput, dt, weatherOverrides.freezeClock);
+      }
       const livePlan = editor.planRef.current;
       let activeExcl: { minX: number; minZ: number; maxX: number; maxZ: number } | null = null;
       if (livePlan && !partitioned.interior.precipAllowed) {
-        exclRect.minX = -(livePlan.widthM / 2) + 0.10;
-        exclRect.maxX = livePlan.widthM / 2 - 0.10;
-        exclRect.minZ = -(livePlan.heightM / 2) + 0.10;
-        exclRect.maxZ = livePlan.heightM / 2 - 0.10;
+        exclRect.minX = -(livePlan.widthM / 2);
+        exclRect.maxX = livePlan.widthM / 2;
+        exclRect.minZ = -(livePlan.heightM / 2);
+        exclRect.maxZ = livePlan.heightM / 2;
         activeExcl = exclRect;
       }
 
@@ -2358,10 +2459,10 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
       });
 
       // Sky — physically calibrated Rayleigh+Mie+Ozone + suncalc + dynamic sun-stripped PMREM IBL
-      sky.updateFromWeather(canonical, timeRef.current, sealedInterior, fxRes.lightningFlash, weatherOverrides.veilFlags);
+      sky.updateFromWeather(canonical, preview?.frame?.timeOfDay01 ?? timeRef.current, sealedInterior, fxRes.lightningFlash, weatherOverrides.veilFlags);
 
       // DEV-only probes
-      if (import.meta.env.DEV && (visDemo !== null || showDebugRef.current || activePreset !== 'live')) {
+      if (import.meta.env.DEV && (visDemo !== null || showDebugRef.current || activePreset !== 'live' || preview || lensRef.current !== 'off' || previewProbeActive)) {
         const el = ensureBridgeProbe();
         const padInfo = __padProbe();
         const padTxt = padInfo ? ` ff-pads flat=${padInfo.flat} hilled=${padInfo.hilled} c=[${padInfo.sample}] ${padInfo.dbg}` : ' ff-pads none';
@@ -2371,7 +2472,13 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
           : `ff-env-bridge off (live)${stats ? ` ff-viscells n=${stats.n} wLo=${stats.wLo.toFixed(2)} wHi=${stats.wHi.toFixed(2)} mLo=${stats.mLo.toFixed(2)} mHi=${stats.mHi.toFixed(2)}` : ''}${padTxt}`;
 
         const wp = ensureWeatherProbe();
+        previewProbeActive = !!preview || lensRef.current !== 'off';
+        wp.setAttribute('data-lens', lensRef.current);
+        wp.setAttribute('data-forecast-idx', preview?.index ?? '-1');
         const diag = weatherFX.getDiagnostics();
+        wp.setAttribute('data-vent-open', (actuation?.ventOpen01 ?? 0).toFixed(2));
+        wp.setAttribute('data-shade', (actuation?.shadeDeploy01 ?? 0).toFixed(2));
+        wp.setAttribute('data-misting', (actuation?.misting01 ?? 0).toFixed(2));
         wp.setAttribute('data-regime', canonical.regime);
         wp.setAttribute('data-source', canonical.source);
         wp.setAttribute('data-wet', canonical.surfaceWetness01.toFixed(2));
@@ -2392,6 +2499,10 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
       // Sealed opaque shells vs open/glazed worlds + 5-term veil-audited fog density
       sky.mesh.visible = !sealedInterior;
       sky.sunLight.castShadow = !sealedInterior;
+      if (!sealedInterior && sky.sunLight.castShadow && livePlan) {
+        engine.controls.getTarget(shadowTarget, false);
+        sky.syncShadowToCamera(engine.camera.position, shadowTarget, livePlan.widthM, livePlan.heightM, isEnclosedSurface(surface));
+      }
       if (sealedInterior) {
         if (engine.scene.background !== STUDIO_INTERIOR_BG) engine.scene.background = STUDIO_INTERIOR_BG;
         if (engine.scene.fog !== null) engine.scene.fog = null;
@@ -2627,6 +2738,9 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
 
     return () => {
       engine.removeUpdate(update);
+      lensOverlayRef.current?.dispose();
+      lensOverlayRef.current = null;
+      lensViewsRef.current = undefined;
       ro.disconnect();
       canvas.removeEventListener('pointerdown', onPointerDown);
       canvas.removeEventListener('pointermove', onPointerMove);
@@ -2693,6 +2807,23 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
       engineRef.current = null;
     };
   }, [sceneReady, farmId]); // mount-once per farm: see comment above the effect
+
+  // The utility bar wraps on narrow canvases. Keep the optional FPS counter clear of its controls.
+  useEffect(() => {
+    const bar = utilityRef.current;
+    const hud = containerRef.current?.querySelector<HTMLElement>('#ff-perf-hud');
+    if (!showDebug || !bar || !hud) return;
+    const position = () => {
+      const legend = bar.querySelector<HTMLElement>('[data-lens-legend]');
+      const overlaps = legend && legend.getBoundingClientRect().right > hud.getBoundingClientRect().left;
+      const height = overlaps ? legend.offsetTop + legend.offsetHeight : bar.offsetHeight;
+      hud.style.top = Math.max(56, bar.offsetTop + height + 4) + 'px';
+    };
+    const observer = new ResizeObserver(position);
+    observer.observe(bar);
+    observer.observe(hud);
+    return () => observer.disconnect();
+  }, [sceneReady, farmId, showDebug, lens]);
 
   // Selection ring (blueprint-selected cell): creation is keyed to the world
   // mount exactly like the init effect (one ring per engine, disposed with
@@ -2826,9 +2957,8 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
     // Keep the target clamp and navigation volume in sync with the built shell
     // (interior for enclosed worlds, plan-plus-margin outside).
     const interiorHeightM = shellInteriorHeightM(plan, shellRef.current, editor.archetype, editor.environment);
-    skyRef.current?.fitShadowToPlot(plan.widthM, plan.heightM);
     const nav = worldNavBounds(plan, shellRef.current, interiorHeightM);
-    engine.setTargetBounds(nav.target);
+    engine.setTargetBounds(launchCamera ? null : nav.target);
 
     // A surface swap or canvas resize changes the framing identity: re-apply
     // the interior/exterior load-in frame and its clip/zoom limits. A brush
@@ -3025,6 +3155,31 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
     setRunWeatherPreview(bridged);
     applyRunGrowth();
   }, [runActive, runTickVersion, sceneReady, editor.cropById, editor.planVersion]);
+
+  // Update outside the render loop, after the run projection has populated floor readings.
+  useEffect(() => {
+    if (lens === 'off') {
+      if (lensOverlayRef.current) lensOverlayRef.current.mesh.visible = false;
+      return;
+    }
+    const engine = engineRef.current;
+    const plan = editor.featureEnabled ? editor.canonicalPlanRef.current ?? editor.planRef.current : editor.planRef.current;
+    if (!engine || !plan) return;
+    const coords = farmCoordsRef.current;
+    const canonical = weatherPreset !== 'live' ? GAUNTLET_WEATHER_PRESETS[weatherPreset]
+      : forecastCanonical ?? (runRecord
+        ? resolveCanonicalWeatherFromSimDay(runRecord.envSeries, runDayIndex, timeOfDay, coords)
+        : resolveCanonicalWeatherFromLive(calibratedWeather ?? DEFAULT_WEATHER, { ...coords, dateISO: scrubDate, timeOfDay01: timeOfDay }));
+    const climate = runActive ? simRunRef.current?.simStateRef.current?.climate : undefined;
+    const surface = shellRef.current?.surface ?? activeSurface;
+    const { interior } = partitionEnclosureWeather(canonical, surface, editor.archetype, climate
+      ? { tempC: (climate.tMinC + climate.tMaxC) / 2, rhPct: climate.rhPct } : undefined);
+    lensOverlayRef.current ??= createAgronomicLensOverlay(engine.scene);
+    lensOverlayRef.current.update(lens, planWithSurface(plan, surface), {
+      canonical, interior, viewByCell: runActive ? lensViewsRef.current : undefined,
+    });
+  }, [lens, sceneReady, farmId, editor.planVersion, editor.archetype, activeSurface, weatherPreset, calibratedWeather,
+    forecastCanonical, runRecord, runDayIndex, runTickVersion, timeOfDay, scrubDate]);
 
   // DEV-only (ffvis=stress|lifecycle|drought): deterministic synthetic cell
   // states over the live plan → REAL projectPlant → viewByCell
@@ -3499,7 +3654,8 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
   // The last completed sim day produced the current state (dayIndex counts
   // completed steps) — it drives the provenance chips and the date display.
   const todayEnv = runRecord ? runDayEnv(runRecord, runDayIndex) : null;
-  const displayDate = runRecord ? runDateISO(runRecord, runDayIndex) : scrubDate;
+  const displayDate = runRecord ? runDateISO(runRecord, runDayIndex) : frame?.dateISO ?? scrubDate;
+  const firstDaily = forecastFrames.findIndex(f => f.horizon === 'daily7d');
   const runEnded = simRun?.ended ?? false;
   const runPlaying = simRun?.playing ?? false;
 
@@ -3624,8 +3780,8 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
         </div>
       )}
 
-      {/* Top-left frosted-glass utility pill — stays single-line (<= 38 px tall) so breadcrumbs & Perf HUD clear it cleanly */}
-      <div className={`pointer-events-none absolute left-3 top-3 flex items-center gap-0.5 whitespace-nowrap rounded-lg border border-border/60 bg-background/90 p-1 shadow-md backdrop-blur-md transition-opacity duration-300 ${dimCls}`}>
+      {/* Top-left frosted-glass utility pill — stays single-line when wide, wraps cleanly with utilityRef keeping Perf HUD clear */}
+      <div ref={utilityRef} className={`pointer-events-none absolute left-3 top-3 flex max-w-[calc(100%-1.5rem)] flex-wrap items-center gap-0.5 whitespace-nowrap rounded-lg border border-border/60 bg-background/90 p-1 shadow-md backdrop-blur-md transition-opacity duration-300 ${dimCls}`}>
         {onToggleStudioMode && (
           <button
             type="button"
@@ -3684,13 +3840,14 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
         </button>
         <button
           type="button"
+          disabled={!!frame}
           onClick={cycleSunPreset}
           title={`Cycle lighting (${formatTimeOfDay(timeOfDay)} — Morning · Noon · Golden Hour · Dusk · Night)`}
           aria-label="Cycle time of day lighting"
           className="pointer-events-auto flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs font-medium whitespace-nowrap text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
         >
           <SunMoodIcon className="h-3.5 w-3.5 shrink-0 text-amber-500" />
-          <span className="hidden sm:inline tabular-nums">{formatTimeOfDay(timeOfDay)}</span>
+          <span className="hidden sm:inline tabular-nums">{formatTimeOfDay(frame?.timeOfDay01 ?? timeOfDay)}</span>
         </button>
         <label
           title="Weather condition (Live Open-Meteo / Sim or photoreal sandbox preset)"
@@ -3702,6 +3859,8 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
             value={weatherPreset}
             onChange={(e) => {
               const next = e.target.value as 'live' | WeatherGauntletPresetId;
+              setForecastIndex(null);
+              setForecastPlaying(false);
               setWeatherPreset(next);
               weatherPresetRef.current = next;
               canonicalCacheRef.current = null;
@@ -3715,6 +3874,34 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
             ))}
           </select>
         </label>
+        {!runActive && forecastFrames.length > 1 && (
+          <button type="button" aria-pressed={!!frame} title="Preview forecast weather"
+            className={`pointer-events-auto rounded-md px-2 py-1.5 text-xs font-medium ${frame ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-accent'}`}
+            onClick={() => {
+              setForecastPlaying(false);
+              setForecastIndex(frame ? null : 0);
+              if (!frame) {
+                setPlaying(false);
+                setWeatherPreset('live');
+              }
+            }}>Forecast</button>
+        )}
+        <label className="pointer-events-auto flex items-center gap-1 rounded-md px-2 py-1.5 text-xs font-medium text-muted-foreground hover:bg-accent">
+          Lens
+          <select aria-label="Agronomic lens" className="cursor-pointer bg-transparent text-foreground"
+            value={lens} onChange={e => setLens(e.target.value as AgronomicLensMode)}>
+            <option value="off">Off</option>
+            {Object.entries(LENSES).map(([mode, info]) => <option key={mode} value={mode}>{info.name}</option>)}
+          </select>
+        </label>
+        {lens !== 'off' && (
+          <div data-lens-legend className="absolute left-0 top-full mt-2 flex items-center gap-2 whitespace-nowrap rounded-full border border-border/60 bg-background/90 px-3 py-1.5 text-[11px] shadow-md backdrop-blur-md">
+            <strong>{LENSES[lens].name}</strong>
+            {LENSES[lens].low}
+            <span className="h-2 w-24 rounded-full" style={{ background: `linear-gradient(to right, ${LENSES[lens].colors})` }} />
+            {LENSES[lens].high}
+          </div>
+        )}
         <button
           type="button"
           onClick={() => setShowHistory((s) => !s)}
@@ -3762,6 +3949,41 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
 
       {/* Bottom dock — unified frosted-glass control bar */}
       <div className={`pointer-events-none absolute inset-x-3 bottom-3 flex flex-wrap items-center justify-center gap-2 transition-opacity duration-300 ${dimCls}`}>
+        {frame && forecastCanonical && (
+          <div className="flex basis-full justify-center">
+            <section aria-label="Forecast time-lapse" className="pointer-events-auto w-full max-w-xl rounded-xl border border-border/60 bg-background/90 px-3 py-2 text-xs shadow-lg backdrop-blur-md">
+              <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 tabular-nums">
+                <strong>{frame.subLabel} · {frame.horizon === 'nowcast15m' ? 'Nowcast' : frame.label}</strong>
+                <span>{frame.current.weatherDesc} · {formatTemp(forecastCanonical.tempC, units, 1)} · {frame.current.precipMm.toFixed(1)} mm/h · {forecastCanonical.windSpeedKmh.toFixed(0)} km/h</span>
+              </div>
+              <div className="mt-1.5 flex items-center gap-2">
+                <button type="button" aria-label={forecastPlaying ? 'Pause forecast' : 'Play forecast'}
+                  className="rounded-full bg-primary p-1.5 text-primary-foreground"
+                  onClick={() => {
+                    if (!forecastPlaying && frameIndex === lastFrame) setForecastIndex(0);
+                    setForecastPlaying(!forecastPlaying);
+                  }}>
+                  {forecastPlaying ? <Pause className="size-3.5" /> : <Play className="size-3.5" />}
+                </button>
+                <select aria-label="Forecast speed" className="cursor-pointer bg-transparent font-medium"
+                  value={forecastSpeed} onChange={e => setForecastSpeed(Number(e.target.value))}>
+                  {[1, 2, 4].map(speed => <option key={speed} value={speed}>{speed}×</option>)}
+                </select>
+                <input type="range" min={0} max={lastFrame} value={frameIndex} aria-label="Forecast time" aria-valuetext={frame.subLabel}
+                  onChange={e => { setForecastPlaying(false); setForecastIndex(Number(e.target.value)); }}
+                  className="min-w-0 flex-1 cursor-pointer accent-primary" />
+                {(['Now', '6h', '7d'] as const).map((label, i) => (
+                  <button type="button" key={label} className="rounded-md px-1 py-1 font-medium hover:bg-accent disabled:opacity-40"
+                    disabled={i === 1 ? firstDaily === 0 : i === 2 && firstDaily < 0}
+                    onClick={() => {
+                      setForecastPlaying(false);
+                      setForecastIndex(i === 0 ? 0 : i === 1 && firstDaily > 0 ? firstDaily - 1 : lastFrame);
+                    }}>{label}</button>
+                ))}
+              </div>
+            </section>
+          </div>
+        )}
         <button
           type="button"
           onClick={() => setDrawerOpen(true)}
@@ -3771,11 +3993,11 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
           <span aria-hidden className={`h-2 w-2 shrink-0 rounded-full ${runActive ? (runEnded ? 'bg-green-500' : 'bg-primary') : seasonComplete ? 'bg-amber-500' : 'bg-primary'}`} />
           <span className="whitespace-nowrap tabular-nums">
             {new Date(`${displayDate}T00:00:00`).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}
-            {seasonDay !== null && !runActive && <> · Day {Math.min(seasonDay, 365)}</>}
-            {!runActive && (weatherPreset !== 'live' || weather) && (() => {
+            {seasonDay !== null && !runActive && !frame && <> · Day {Math.min(seasonDay, 365)}</>}
+            {!runActive && (weatherPreset !== 'live' || weather || forecastCanonical) && (() => {
               const chipTempC = weatherPreset !== 'live'
                 ? GAUNTLET_WEATHER_PRESETS[weatherPreset].tempC
-                : weather!.tempC;
+                : forecastCanonical?.tempC ?? calibratedWeather!.tempC;
               return (
                 <> · {editor.surface !== 'outdoor' ? `Sheltered · ${formatTemp(chipTempC, units, 0)} out` : formatTemp(chipTempC, units, 0)}</>
               );
@@ -3798,6 +4020,8 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
             disabled={runReplayUnavailable}
             onClick={() => {
               if (runReplayUnavailable) return;
+              setForecastIndex(null);
+              setForecastPlaying(false);
               hasUserActedRef.current = true; // starting/pausing a simulation releases mount-time achievement suppression
               if (runActive) {
                 if (runPlaying) simRunRef.current?.pause();
@@ -3944,7 +4168,7 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
         scenario={scenario}
         onScenario={setScenario}
         scenarioLocked={runActive}
-        weather={weather ?? runWeatherPreview}
+        weather={calibratedWeather}
         weatherCached={weatherCached}
         climateBaseline={climateBaseline}
         cropProgress={runActive ? runProgressRows : cropProgress}

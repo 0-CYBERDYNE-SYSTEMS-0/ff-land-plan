@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import {
   Area,
@@ -12,6 +13,8 @@ import {
   ArrowLeft,
   CloudRain,
   Droplets,
+  Loader2,
+  LocateFixed,
   MapPin,
   RefreshCw,
   Sun,
@@ -25,7 +28,11 @@ import { useUnits } from '@/hooks/useUnits';
 import { apiFetch } from '@/lib/api';
 import { getActiveFarmPlan } from '@/lib/activePlan';
 import { formatRain, formatTemp, formatWind } from '@/lib/units';
-import { useFarm } from '@/hooks/useFarms';
+import { toast } from 'sonner';
+import { useFarm, useUpdateFarm } from '@/hooks/useFarms';
+import { hydrateLocationContext } from '@/lib/contextCapture';
+import { estimateFrostDates } from '@/lib/frost';
+import { formatLocationLabel, requestBrowserLocation } from '@/lib/geolocation';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -173,6 +180,44 @@ export function Weather({ farmId }: { farmId: number }) {
   const navigate = useNavigation();
   const { units } = useUnits();
   const { data: farm } = useFarm(farmId);
+  const updateFarm = useUpdateFarm();
+  const [locating, setLocating] = useState(false);
+
+  const handleUseMyLocation = async () => {
+    if (!farm || locating) return;
+    setLocating(true);
+    try {
+      const fix = await requestBrowserLocation();
+      const loc = await hydrateLocationContext(fix.lat, fix.lng).catch(() => null);
+      const label = formatLocationLabel({
+        city: loc?.place?.city,
+        region: loc?.place?.region,
+        country: loc?.place?.country,
+      });
+      const fallbackFrost = estimateFrostDates(fix.lat, fix.elevationM ?? farm.elevationM ?? 0);
+      await updateFarm.mutateAsync({
+        id: farm.id,
+        patch: {
+          lat: fix.lat,
+          lng: fix.lng,
+          locationLabel: label,
+          ...(fix.elevationM !== null ? { elevationM: fix.elevationM } : {}),
+          lastFrost: loc?.climateNormals ? (loc.climateNormals.lastFrost ?? null) : (fallbackFrost.lastFrost ?? null),
+          firstFrost: loc?.climateNormals ? (loc.climateNormals.firstFrost ?? null) : (fallbackFrost.firstFrost ?? null),
+          ...(loc?.soilProfile?.soilType ? { soilType: loc.soilProfile.soilType } : {}),
+        },
+      });
+      toast.success(
+        label
+          ? `Updated farm location to ${label}`
+          : `Updated farm location to ${fix.lat.toFixed(4)}, ${fix.lng.toFixed(4)}`,
+      );
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setLocating(false);
+    }
+  };
   const { data: plan } = useQuery({
     queryKey: ['plan', farmId],
     queryFn: () => getActiveFarmPlan(farmId),
@@ -245,17 +290,35 @@ export function Weather({ farmId }: { farmId: number }) {
                 </Badge>
               )}
             </h1>
-            <p className="text-sm text-muted-foreground flex items-center gap-1.5 mt-0.5">
-              <MapPin className="w-3.5 h-3.5" />
-              {farm?.name} — {farm?.lat.toFixed(4)}, {farm?.lng.toFixed(4)}
+            <p className="text-sm text-muted-foreground flex flex-wrap items-center gap-1.5 mt-0.5">
+              <MapPin className="w-3.5 h-3.5 shrink-0" />
+              <span>
+                {farm?.name}
+                {farm?.locationLabel
+                  ? ` — ${farm.locationLabel} (${farm.lat.toFixed(4)}, ${farm.lng.toFixed(4)})`
+                  : farm
+                    ? ` — ${farm.lat.toFixed(4)}, ${farm.lng.toFixed(4)}`
+                    : ''}
+              </span>
             </p>
           </div>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
             <span className="live-pulse w-2 h-2 rounded-full bg-primary block" />
             Open-Meteo API
           </div>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => void handleUseMyLocation()}
+            disabled={!farm || locating || updateFarm.isPending}
+            className="gap-1.5 text-xs"
+            data-testid="btn-weather-use-my-location"
+          >
+            {locating ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <LocateFixed className="w-3.5 h-3.5" />}
+            Use my location
+          </Button>
           <Button
             variant="outline"
             size="sm"

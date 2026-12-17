@@ -2,11 +2,11 @@ import { cropLibrary } from '@/data/crops';
 import { growingTargetKey, parseTargetCellKey } from '@/lib/growingTargets';
 import type { Crop, GrowingTargetRef, Observation } from '@/types';
 import { floweringForBiomass, gddRequiredC, stageForBiomass } from './drivers';
-import type { RunConfig, SimEvent, SimState } from './types';
+import type { CellState, RunConfig, SimEvent, SimState } from './types';
 
 const METRICS = new Set<Observation['metric']>([
   'airTempC', 'rhPct', 'vpdKPa', 'co2Ppm', 'dliMol', 'soilMoistureFrac', 'soilTempC', 'yieldKg', 'stage',
-  'precipMm', 'windSpeedKmh', 'windDirDeg', 'leafWetness01', 'snowDepthCm',
+  'precipMm', 'windSpeedKmh', 'windDirDeg', 'leafWetness01', 'snowDepthCm', 'ndvi',
 ]);
 const SOURCES = new Set<Observation['source']>(['manual', 'csv', 'sensor', 'lab', 'photo']);
 
@@ -54,6 +54,12 @@ export function canonicalizeObservations(input: readonly Observation[]): Observa
     if ((observation.metric === 'soilMoistureFrac' || observation.metric === 'stage') && observation.unit !== 'fraction') {
       throw new TypeError(`Observation ${observation.id} ${observation.metric} values must use unit "fraction".`);
     }
+    if (observation.metric === 'ndvi') {
+      if (observation.unit !== 'index' && observation.unit !== 'fraction') {
+        throw new TypeError('NDVI must use index or fraction units.');
+      }
+      observation.value = Math.max(0, Math.min(1, observation.value));
+    }
     if (observation.at !== undefined && !Number.isFinite(Date.parse(observation.at))) {
       throw new TypeError(`Observation ${observation.id} at must be a valid timestamp.`);
     }
@@ -87,6 +93,14 @@ export function observationMatchesRun(observation: Observation, config: RunConfi
   return observation.farmId === config.farmId && environmentMatches && targetMatches;
 }
 
+export function isActiveNdviCanopyCell(cell: CellState, dayIndex: number): boolean {
+  return dayIndex >= cell.plantedAtDay && !cell.harvested && !cell.dead && cell.biomassFrac < 1;
+}
+
+function positiveFinite(value: number | null | undefined): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0;
+}
+
 function observationCells(state: SimState, observation: Observation): [string, SimState['cells'][string]][] {
   const targetKey = growingTargetKey(observationTarget(observation));
   return Object.entries(state.cells).filter(([key]) => growingTargetKey(parseTargetCellKey(key).target) === targetKey);
@@ -109,12 +123,15 @@ export function assimilateObservations(
   crops: readonly Crop[] = config.modelInputs?.crops ?? cropLibrary,
 ): { state: SimState; events: SimEvent[] } {
   const todays = observations
-    .filter((observation) => observation.date === date && observationMatchesRun(observation, config)
-      && (observation.metric === 'soilMoistureFrac' || observation.metric === 'stage'))
+    .filter((observation) => observation.quality !== 'suspect' && observation.date === date && observationMatchesRun(observation, config)
+      && (observation.metric === 'soilMoistureFrac' || observation.metric === 'stage' || observation.metric === 'ndvi'))
     .sort(compareObservation);
   if (todays.length === 0) return { state: inputState, events: [] };
 
   const cropById = new Map(crops.map((crop) => [crop.id, crop]));
+  const inputs = config.modelInputs;
+  const override = config.soilOverride?.awcMmPerCm;
+  const awc = positiveFinite(override) ? override : inputs?.soil?.awcMmPerCm;
   let cells = inputState.cells;
   let cellsOwned = false;
   const ownCells = () => {
@@ -127,39 +144,51 @@ export function assimilateObservations(
   let modelQualificationReasons: string[] | undefined;
   for (const observation of todays) {
     const target = observationTarget(observation);
-    const matchedCells = observationCells({ ...inputState, cells }, observation);
+    const ndvi = observation.metric === 'ndvi';
+    const matchedCells = observationCells({ ...inputState, cells }, observation)
+      .filter(([, cell]) => !ndvi || isActiveNdviCanopyCell(cell, inputState.dayIndex));
     if (matchedCells.length === 0) continue;
-    if (observation.metric === 'stage'
+    if ((observation.metric === 'stage' || ndvi)
       && (config.cropModelVersion === 'crop-model-v3' || config.cropModelVersion === 'crop-model-v4')) {
       modelQualificationReasons ??= [...(inputState.modelQualificationReasons ?? [])];
-      const reason = `Stage observations are not assimilated for ${config.cropModelVersion}: no source-supported intermediate-stage mapping exists, and biomassFrac only marks the source maturity endpoint.`;
+      const reason = `${ndvi ? 'NDVI' : 'Stage'} observations are not assimilated for ${config.cropModelVersion}: no source-supported intermediate-stage mapping exists, and biomassFrac only marks the source maturity endpoint.`;
       if (!modelQualificationReasons.includes(reason)) modelQualificationReasons.push(reason);
       continue;
     }
     const values = matchedCells.map(([, cell]) => observation.metric === 'soilMoistureFrac' ? cell.moistureFrac : cell.biomassFrac);
     const predicted = values.reduce((sum, value) => sum + value, 0) / values.length;
-    const observed = Math.min(1, Math.max(0, observation.value));
+    const observed = Math.min(1, Math.max(0, ndvi ? (observation.value - 0.15) / 0.7 : observation.value));
     const innovation = observed - predicted;
 
     for (const [key, cell] of matchedCells) {
       if (observation.metric === 'soilMoistureFrac') {
         const moistureFrac = Math.min(1, Math.max(0, cell.moistureFrac + 0.5 * (observed - cell.moistureFrac)));
-        if (moistureFrac === cell.moistureFrac) continue;
+        let rootZoneWaterMm = cell.rootZoneWaterMm;
+        if (rootZoneWaterMm !== undefined && positiveFinite(awc)) {
+          const root = cell.rootZoneDepthCm === undefined && inputs && inputs.model !== 'run-inputs-v1'
+            ? inputs.cropParameters.find(p => p.cropId === cell.cropId)?.rootZone : undefined;
+          const depthCm = cell.rootZoneDepthCm ?? root?.rootDevelopment?.initialRootDepthCm ?? root?.effectiveRootDepthCm;
+          if (positiveFinite(depthCm)) rootZoneWaterMm = moistureFrac * awc * depthCm;
+        }
+        if (moistureFrac === cell.moistureFrac && rootZoneWaterMm === cell.rootZoneWaterMm) continue;
         ownCells();
-        cells[key] = { ...cell, moistureFrac };
+        cells[key] = { ...cell, moistureFrac, ...(rootZoneWaterMm !== undefined ? { rootZoneWaterMm } : {}) };
         continue;
       }
 
-      const biomassFrac = round4(Math.max(cell.biomassFrac, cell.biomassFrac + 0.3 * (observed - cell.biomassFrac)));
+      const change = (ndvi ? 0.25 : 0.3) * (observed - cell.biomassFrac);
+      const biomassFrac = round4(cell.biomassFrac + (ndvi ? change : Math.max(0, change)));
       if (biomassFrac === cell.biomassFrac) continue;
       const crop = cropById.get(cell.cropId);
-      const required = crop ? gddRequiredC(crop, config.meanDailyGddC) : 1;
+      const thermal = ndvi && config.modelInputs?.model === 'run-inputs-v2'
+        ? config.modelInputs.cropParameters.find(p => p.cropId === cell.cropId)?.thermal : null;
+      const required = thermal?.gddToMaturityCdays[1] ?? (crop ? gddRequiredC(crop, config.meanDailyGddC) : 1);
       const crossedReady = cell.biomassFrac < 1 && biomassFrac >= 1;
       ownCells();
       cells[key] = {
         ...cell,
         biomassFrac,
-        gddAccumC: Math.max(cell.gddAccumC, biomassFrac * required),
+        gddAccumC: ndvi ? biomassFrac * required : Math.max(cell.gddAccumC, biomassFrac * required),
         stage: stageForBiomass(biomassFrac),
         floweringFrac: round4(floweringForBiomass(biomassFrac)),
         ...(crossedReady ? { readyAtDay: inputState.dayIndex } : {}),

@@ -13,6 +13,7 @@ export interface Farm {
   areHa: number;
   soilType: SoilType | null;
   createdAt: string;
+  locationLabel?: string | null;
   elevationM?: number | null;
   // "MM-DD", user-overridable; defaulted from the latitude heuristic in lib/frost.ts.
   // null = frost-free climate (|lat| < 10).
@@ -147,7 +148,7 @@ export interface SensorReading {
 export type ObservationMetric =
   | 'airTempC' | 'rhPct' | 'vpdKPa' | 'co2Ppm' | 'dliMol'
   | 'soilMoistureFrac' | 'soilTempC' | 'yieldKg' | 'stage'
-  | 'precipMm' | 'windSpeedKmh' | 'windDirDeg' | 'leafWetness01' | 'snowDepthCm';
+  | 'precipMm' | 'windSpeedKmh' | 'windDirDeg' | 'leafWetness01' | 'snowDepthCm' | 'ndvi';
 
 export interface Observation {
   id: string;

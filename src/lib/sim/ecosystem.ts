@@ -9,6 +9,7 @@
 // except 'plant' interventions, which rebuild the neighbor cache.
 
 import type { Crop } from '@/types';
+import { diseasePressureGain } from './weatherBiology';
 import { uniform01 } from './rng';
 import { growingTargetKey, parseTargetCellKey } from '@/lib/growingTargets';
 import type { CellState, NeighborContext } from './types';
@@ -245,6 +246,9 @@ export const PEST_OUTBREAK = 0.6;
 export const PEST_OUTBREAK_END = 0.3;
 
 export interface PestDayInput {
+  rhMeanPct?: number;
+  leafWetHours?: number;
+  cropFamily?: string;
   tMeanC: number;
   tMinShelteredC: number;
   precipMm: number;
@@ -273,6 +277,7 @@ export function stepPestPressure(
   } else {
     p *= 1 - PEST_DECAY_PER_DAY;
   }
+  p += diseasePressureGain(d.tMeanC, d.rhMeanPct, d.leafWetHours, d.cropFamily);
   return Math.min(1, Math.max(0, p));
 }
 

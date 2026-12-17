@@ -76,6 +76,7 @@ export interface WeatherFX {
 }
 
 const MAX_RAIN = 4200;
+const MAX_EXTERIOR_RAIN = 9000;
 const MAX_SNOW = 2800;
 const MAX_HAIL = 960;
 const MAX_SPLASHES = 520;
@@ -144,6 +145,7 @@ const rainVertexShader = /* glsl */ `
   attribute float aRand;
   varying vec2 vUv;
   varying float vAlpha;
+  varying vec2 vRainXZ;
 
   void main() {
     vUv = uv;
@@ -163,7 +165,7 @@ const rainVertexShader = /* glsl */ `
     float camDist = length(pos - uCameraPos);
     // Keep foreground drops safely back from the lens so NO raindrop turns into a wide ribbon!
     float nearFade = smoothstep(3.2, 6.8, camDist);
-    float farFade = 1.0 - smoothstep(vol.x * (uHasExclusion > 0.5 ? 0.44 : 0.36), vol.x * 0.52, camDist);
+    float farFade = 1.0 - smoothstep(vol.x * (uHasExclusion > 0.5 ? 0.50 : 0.36), vol.x * (uHasExclusion > 0.5 ? 0.62 : 0.52), camDist);
     float vis = (1.0 - inExcl) * aboveGround * nearFade * farFade;
 
     // Velocity-aligned cylindrical billboard with angular-width cap so streaks stay razor-thin at all depths
@@ -176,6 +178,7 @@ const rainVertexShader = /* glsl */ `
     float h = min(uStreakLen * (0.65 + 0.72 * aRand), camDist * 0.11) * vis;
     vec3 world = pos + side * (position.x * w) + vAxis * (position.y * h);
 
+    vRainXZ = world.xz;
     vAlpha = vis * (0.52 + 0.48 * aRand);
     gl_Position = projectionMatrix * viewMatrix * vec4(world, 1.0);
   }
@@ -188,7 +191,14 @@ const rainFragmentShader = /* glsl */ `
   varying vec2 vUv;
   varying float vAlpha;
 
+  uniform float uHasExclusion;
+  uniform vec4 uExclusionRect;
+  varying vec2 vRainXZ;
+
   void main() {
+    // A tilted streak with an exterior center can still cross the glazing.
+    if (uHasExclusion > 0.5 && all(greaterThanEqual(vRainXZ, uExclusionRect.xy))
+        && all(lessThanEqual(vRainXZ, uExclusionRect.zw))) discard;
     if (vAlpha <= 0.005 || uOpacity <= 0.004) discard;
     // Uneven tapered capsule drop streak (brighter head near bottom, soft motion-blurred tail upward)
     float dx = abs(vUv.x - 0.5) * 2.0;
@@ -542,7 +552,7 @@ export function createWeatherFX(scene: THREE.Scene): WeatherFX {
   scene.add(snowGroup);
 
   // 1. Rain Streaks Mesh
-  const rainGeo = makeInstancedQuad(MAX_RAIN, 0x52a1f311);
+  const rainGeo = makeInstancedQuad(MAX_EXTERIOR_RAIN, 0x52a1f311);
   const rainMat = new THREE.ShaderMaterial({
     vertexShader: rainVertexShader,
     fragmentShader: rainFragmentShader,
@@ -853,15 +863,16 @@ export function createWeatherFX(scene: THREE.Scene): WeatherFX {
       w.precipKind === 'sleet';
     if (isRainKind && w.precipIntensity01 > 0.02) {
       const isDrizzle = w.precipKind === 'drizzle';
-      activeRainCount = Math.round(MAX_RAIN * Math.min(1, 0.25 + w.precipIntensity01 * 0.75));
+      const capacity = interior.precipAllowed ? MAX_RAIN : MAX_EXTERIOR_RAIN;
+      activeRainCount = Math.round(capacity * Math.min(1, 0.25 + w.precipIntensity01 * 0.75));
       rainGeo.instanceCount = activeRainCount;
       // When inside a glazed greenhouse/hoophouse, widen the camera-wrapped rain box beyond the
       // excluded shell footprint so heavy exterior rain sheets visibly pour outside every window!
       if (!interior.precipAllowed) {
-        (rainMat.uniforms.uVolume!.value as THREE.Vector3).set(34, 15, 34);
-        rainMat.uniforms.uStreakWidth!.value = 0.015;
+        (rainMat.uniforms.uVolume!.value as THREE.Vector3).set(40, 15, 40);
+        rainMat.uniforms.uStreakWidth!.value = 0.019;
         rainMat.uniforms.uStreakLen!.value = 0.78;
-        rainMat.uniforms.uOpacity!.value = 0.68;
+        rainMat.uniforms.uOpacity!.value = 0.80;
       } else {
         (rainMat.uniforms.uVolume!.value as THREE.Vector3).set(26, 15, 26);
         rainMat.uniforms.uStreakWidth!.value = isDrizzle ? 0.007 : 0.009 + w.precipIntensity01 * 0.004;

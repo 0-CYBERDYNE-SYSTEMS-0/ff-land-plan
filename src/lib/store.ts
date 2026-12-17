@@ -15,6 +15,7 @@ import type {
   SitePlan,
   Simulation,
 } from '@/types';
+import type { SiteWeatherBiasRecord } from './weather/assimilation';
 import type { RunRecord } from '@/lib/sim/types';
 import {
   dispatchStorageConflict,
@@ -69,6 +70,7 @@ function indexedDbRunsAreAuthoritative(): boolean {
 }
 
 export interface AppState {
+  siteWeatherBiasByFarm: Record<number, SiteWeatherBiasRecord>;
   version?: 2;
   /** True after legacy profiles have received their missing sample records. */
   sampleDataInitialized: true;
@@ -111,7 +113,8 @@ interface CompactSeedSiteRef {
   environments?: CompactSeedPlanOverride[];
 }
 
-interface StoredAppState extends AppState {
+interface StoredAppState extends Omit<AppState, 'siteWeatherBiasByFarm'> {
+  siteWeatherBiasByFarm?: AppState['siteWeatherBiasByFarm'];
   omittedSeedPlans?: CompactSeedPlanRef[];
   omittedSeedSites?: CompactSeedSiteRef[];
   dedupedPlanIds?: number[];
@@ -431,6 +434,7 @@ function serializeStateForStorage(current: AppState): StoredAppState {
 
   return {
     ...current,
+    siteWeatherBiasByFarm: Object.keys(current.siteWeatherBiasByFarm).length ? current.siteWeatherBiasByFarm : undefined,
     plans: compactPlans,
     sites: compactSites,
     ...(omittedSeedPlans.length > 0 ? { omittedSeedPlans } : {}),
@@ -510,6 +514,7 @@ function seedState(): AppState {
     sampleDataInitialized: true,
     demoSeedsVersion: DEMO_SEEDS_VERSION,
     deletedSampleFarmIds: [],
+    siteWeatherBiasByFarm: {},
     farms,
     customCrops: [],
     cells: [...seedCells],
@@ -547,10 +552,21 @@ function assertStoredBlob(value: unknown): asserts value is Partial<StoredAppSta
       throw new Error(`Stored app data field "${key}" is invalid.`);
     }
   }
-  const recordKeys = ['readings', 'ndvi', 'plans', 'sites', 'selectedEnvironmentIds', 'alertReads', 'counters'] as const;
+  const recordKeys = ['siteWeatherBiasByFarm', 'readings', 'ndvi', 'plans', 'sites', 'selectedEnvironmentIds', 'alertReads', 'counters'] as const;
   for (const key of recordKeys) {
     if (value[key] !== undefined && !isRecord(value[key])) {
       throw new Error(`Stored app data field "${key}" is invalid.`);
+    }
+  }
+  if (isRecord(value.siteWeatherBiasByFarm)) {
+    for (const [key, bias] of Object.entries(value.siteWeatherBiasByFarm)) {
+      if (!isRecord(bias) || !Number.isInteger(bias.farmId) || String(bias.farmId) !== key
+        || ![bias.deltaTMinC, bias.deltaTMaxC, bias.deltaRhPct, bias.windShelterFactor, bias.pairedDays].every(Number.isFinite)
+        || Number(bias.windShelterFactor) < 0 || !Number.isInteger(bias.pairedDays) || Number(bias.pairedDays) < 0
+        || typeof bias.updatedAt !== 'string' || !Number.isFinite(Date.parse(bias.updatedAt))
+        || typeof bias.source !== 'string' || !['tempest', 'ecowitt', 'csv', 'manual'].includes(bias.source)) {
+        throw new Error('Stored site weather calibration is invalid.');
+      }
     }
   }
   if (Array.isArray(value.deletedSampleFarmIds) && value.deletedSampleFarmIds.some((id) => !Number.isInteger(id))) {
@@ -656,6 +672,8 @@ function load(): AppState {
     merged.sampleDataInitialized = true;
     merged.demoSeedsVersion = Math.max(DEMO_SEEDS_VERSION, storedDemoSeedsVersion);
     merged.deletedSampleFarmIds = deletedSampleFarmIds;
+    merged.siteWeatherBiasByFarm = parsed.siteWeatherBiasByFarm ?? {};
+    for (const id of deletedSamples) delete merged.siteWeatherBiasByFarm[id];
 
     // Sim runs are additive user data (never seeded): keep the stored list
     // as-is; missing/corrupt key degrades to empty.

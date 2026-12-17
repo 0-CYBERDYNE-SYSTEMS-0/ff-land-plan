@@ -182,6 +182,7 @@ export interface StructureWeatherOpts {
   snowCapScale: number;
   /** Unique suffix for Three.js shader cache key. */
   cacheId: string;
+  worldSpaceNoise?: boolean;
 }
 
 /**
@@ -194,7 +195,7 @@ export function attachStructureWeatherShader<T extends THREE.MeshStandardMateria
   mat: T,
   opts: StructureWeatherOpts,
 ): T {
-  const key = `ff-struct-weather-v1:${opts.cacheId}:${mat.map ? 'm' : 'n'}:${mat.normalMap ? 'N' : 'f'}`;
+  const key = `ff-struct-weather-v2:${opts.worldSpaceNoise ? 'world' : 'local'}:${opts.cacheId}:${mat.map ? 'm' : 'n'}:${mat.normalMap ? 'N' : 'f'}`;
   mat.customProgramCacheKey = () => key;
   mat.onBeforeCompile = (shader) => {
     bindWeatherSurfaceUniforms(shader);
@@ -206,6 +207,8 @@ export function attachStructureWeatherShader<T extends THREE.MeshStandardMateria
         'void main() {',
         `uniform float uSnowCoverage;
 uniform float uSnowCapScale;
+uniform vec4 uExclusionRect;
+uniform float uHasExclusion;
 varying vec3 vWPosS;
 varying vec3 vWNormS;
 varying vec3 vLocalPosS;
@@ -220,15 +223,24 @@ void main() {`,
   #ifdef USE_INSTANCING
     ffSNMat = ffSNMat * mat3(instanceMatrix);
   #endif
-  vWNormS = normalize(ffSNMat * objectNormal);
+  mat3 ffWorldToLocal = inverse(ffSNMat);
+  vWNormS = normalize(objectNormal * ffWorldToLocal);
   // Physical upward snow pillow lift on flat/sloped roofs & cap rails (strictly zero on vertical walls!)
-  float ffVertUp = smoothstep(0.45, 0.85, vWNormS.y);
-  transformed.y += 0.048 * ffVertUp * uSnowCoverage * uSnowCapScale;
+  float ffVertUp = smoothstep(0.55, 0.88, vWNormS.y);
   vec4 ffSWPos = vec4(transformed, 1.0);
   #ifdef USE_INSTANCING
     ffSWPos = instanceMatrix * ffSWPos;
   #endif
   ffSWPos = modelMatrix * ffSWPos;
+  if (uSnowCoverage > 0.0 && ffVertUp > 0.0) {
+    bool sheltered = uHasExclusion > 0.5 && all(greaterThanEqual(ffSWPos.xz, uExclusionRect.xy))
+      && all(lessThanEqual(ffSWPos.xz, uExclusionRect.zw));
+    if (!sheltered) {
+      float lift = 0.068 * ffVertUp * uSnowCoverage * uSnowCapScale;
+      transformed += ffWorldToLocal[1] * lift;
+      ffSWPos.y += lift;
+    }
+  }
   vWPosS = ffSWPos.xyz;
   vCloudXZ = ffSWPos.xz;`,
       );
@@ -265,11 +277,12 @@ void main() {`,
         `#include <color_fragment>
   float ffOutS = ffOutsideExcl(vWPosS.xz, uExclusionRect, uHasExclusion);
   float ffUpS = clamp(vWNormS.y, 0.0, 1.0);
-  // Model-locked coverage pattern (uses vLocalPosS so rotating/moving objects never slide snow!)
-  float ffCapNoise = ffWFbm3(vLocalPosS.xz * 1.45 + vLocalPosS.y * 0.35 + vec2(2.3, -4.1));
-  float ffSnowTop = smoothstep(0.26, 0.68, ffUpS);
-  float ffSnowCap = ffSnowTop * smoothstep(1.0 - uSnowCoverage - 0.22, 1.0 - uSnowCoverage + 0.14, ffCapNoise) * uSnowCapScale * ffOutS;
-  float ffFrostS = smoothstep(0.26, 0.72, ffUpS) * (0.50 + 0.50 * ffWNoise2(vLocalPosS.xz * 6.0)) * uFrostRime * ffOutS;
+  // Shared ground coordinates bridge neighboring soil instances without moving prop textures.
+  vec3 ffNoisePos = ${opts.worldSpaceNoise ? 'vec3(vWPosS.x, 0.0, vWPosS.z)' : 'vLocalPosS'};
+  float ffCapNoise = ffWFbm3(ffNoisePos.xz * 1.45 + ffNoisePos.y * 0.35 + vec2(2.3, -4.1));
+  float ffSnowTop = smoothstep(0.35, 0.68, ffUpS);
+  float ffSnowCap = step(0.0001, uSnowCoverage) * ffSnowTop * smoothstep(1.0 - uSnowCoverage - 0.22, 1.0 - uSnowCoverage + 0.14, ffCapNoise) * uSnowCapScale * ffOutS;
+  float ffFrostS = smoothstep(0.26, 0.72, ffUpS) * (0.50 + 0.50 * ffWNoise2(ffNoisePos.xz * 6.0)) * uFrostRime * ffOutS;
   // Porous rain wetness & clearcoat black-ice darken timber, stone, soil & bark deeply (saturated glossy wet!)
   float ffWetDark = ((0.38 * uPorosity + 0.08) * uWetness + (0.28 * uPorosity + 0.08) * uIceGlaze) * (0.40 + 0.60 * ffUpS) * ffOutS;
   diffuseColor.rgb *= (1.0 - min(0.55, ffWetDark));
@@ -284,12 +297,16 @@ void main() {`,
         `#include <roughnessmap_fragment>
   float ffOutSR = ffOutsideExcl(vWPosS.xz, uExclusionRect, uHasExclusion);
   float ffUpSR = clamp(vWNormS.y, 0.0, 1.0);
-  float ffCapNR = ffWFbm3(vLocalPosS.xz * 1.45 + vLocalPosS.y * 0.35 + vec2(2.3, -4.1));
-  float ffSnowCapR = smoothstep(0.26, 0.68, ffUpSR) * smoothstep(1.0 - uSnowCoverage - 0.22, 1.0 - uSnowCoverage + 0.14, ffCapNR) * uSnowCapScale * ffOutSR;
+  float ffSnowCapR = ffSnowCap;
   // Wet sheen + freezing-rain clearcoat black-ice glaze + matte granular snow
   roughnessFactor = clamp(roughnessFactor * (1.0 - (0.48 + 0.18 * uPorosity) * uWetness * (0.45 + 0.55 * ffUpSR) * ffOutSR), 0.05, 0.98);
   roughnessFactor = mix(roughnessFactor, 0.03, uIceGlaze * (0.45 + 0.55 * ffUpSR) * ffOutSR * 0.95);
   roughnessFactor = mix(roughnessFactor, 0.82, ffSnowCapR);`,
+      )
+      .replace(
+        '#include <metalnessmap_fragment>',
+        `#include <metalnessmap_fragment>
+  metalnessFactor *= 1.0 - ffSnowCap;`,
       )
       .replace(
         '#include <lights_fragment_end>',
@@ -302,7 +319,7 @@ void main() {`,
   // Crisp normal-perturbed dielectric specular glint on rain-slick roofs & freezing-rain clearcoat ice
   float ffGlazeSheen = max(uIceGlaze * (0.55 + 0.45 * ffUpSR), uWetness * ffUpSR * 0.42) * (1.0 - ffSnowCapR) * ffOutSR;
   if (ffGlazeSheen > 0.02) {
-    float ffIceBump = ffWNoise2(vLocalPosS.xz * 9.5 + vLocalPosS.y * 6.0) - 0.5;
+    float ffIceBump = ffWNoise2(ffNoisePos.xz * 9.5 + ffNoisePos.y * 6.0) - 0.5;
     vec3 ffIceN = normalize(ffNormWS + vec3(ffIceBump * 0.18, 0.0, -ffIceBump * 0.14));
     float ffNdotVS = clamp(dot(ffIceN, ffViewS), 0.0, 1.0);
     float ffFresS = 0.03 + 0.97 * pow(1.0 - ffNdotVS, 4.2);
@@ -326,7 +343,7 @@ void main() {`,
   } else if (uWeatherDebugMode == 4) {
     gl_FragColor = vec4(mix(vec3(0.08), normalize(vWNormS) * 0.5 + 0.5, ffSnowCapR), 1.0);
   } else if (uWeatherDebugMode == 5) {
-    float ffDbgF = smoothstep(0.26, 0.72, ffUpSR) * uFrostRime * ffOutSR;
+    float ffDbgF = ffFrostS;
     gl_FragColor = vec4(vec3(0.2, 0.78, 1.0) * ffDbgF, 1.0);
   } else if (uWeatherDebugMode == 6) {
     gl_FragColor = vec4(vec3(ffCloudS), 1.0);
@@ -398,14 +415,14 @@ ${WEATHER_SNOW_FIELD_GLSL}
 
 // Clean-room non-periodic organic sliding rain rivulets + fine refractive beads on glazing panes.
 // Uses high-frequency domain-warped columns with random sparse drop-out (ZERO polka-dot grid!).
-vec4 ffGlassDropletField(vec2 paneUV, float time, float intensity) {
+vec4 ffGlassDropletField(vec2 paneUV, float time, float intensity, float roof) {
   if (intensity <= 0.01) return vec4(0.0);
   // Subtle organic domain warp breaks any periodic grid alignment
   float warp = (ffWNoise2(paneUV * 1.45 + vec2(2.1, -3.4)) - 0.5) * 0.24;
   vec2 wUV = vec2(paneUV.x + warp, paneUV.y);
 
   // Layer 1: slender irregular vertical rain rivulets sliding down glass
-  vec2 st1 = wUV * vec2(11.5, 2.1);
+  vec2 st1 = wUV * vec2(11.5, mix(2.1, 1.15, roof));
   vec2 cid1 = floor(st1);
   float colSeed = ffWHash2(vec2(cid1.x, 4.31));
   float colActive = step(0.46, colSeed); // sparse organic rivulets, not every column
@@ -428,7 +445,7 @@ vec4 ffGlassDropletField(vec2 paneUV, float time, float intensity) {
 
   // Slender meandering vertical water streak left behind the sliding head
   float above1 = smoothstep(dropY, dropY + 0.05, gv1.y) * smoothstep(0.49, 0.04, gv1.y);
-  float streakDist = abs(gv1.x - dropX);
+  float streakDist = abs(gv1.x - dropX) / (1.0 + 0.65 * roof);
   float rivulet = smoothstep(0.065, 0.012, streakDist) * above1 * cellOn * 0.72;
   float streakEdge = smoothstep(0.095, 0.045, streakDist) * (1.0 - smoothstep(0.045, 0.015, streakDist)) * above1 * cellOn;
 
@@ -443,7 +460,7 @@ vec4 ffGlassDropletField(vec2 paneUV, float time, float intensity) {
   float glint2 = smoothstep(0.16, 0.03, length(dv2 - vec2(-0.03, 0.05))) * beadOn;
 
   float darkMask = clamp((darkRim1 * 0.85 + rivulet * 0.75 + streakEdge * 0.55 + head2 * 0.45) * intensity, 0.0, 1.0);
-  float specGlint = clamp((glint1 * 1.15 + streakEdge * 0.48 + glint2 * 0.65) * intensity, 0.0, 1.0);
+  float specGlint = clamp((glint1 * 1.15 + streakEdge * (0.48 + 0.65 * roof) + glint2 * 0.65) * intensity, 0.0, 1.0);
   vec2 refractSlope = (dv1 * head1 * 2.8 + vec2(gv1.x - dropX, 0.0) * rivulet * 3.5 + dv2 * head2 * 1.8) * intensity;
   return vec4(refractSlope, darkMask, specGlint);
 }
@@ -453,23 +470,35 @@ void main() {`,
         '#include <color_fragment>',
         `#include <color_fragment>
   vec3 ffAbsN = abs(vWNormG);
+  float ffIsRoof = smoothstep(0.45, 0.78, abs(vWNormG.y));
   // Sidewalls slide down -Y; pitched greenhouse roofs run down the slope along local run axis!
   vec2 ffPaneUV = ffAbsN.y > 0.65
-    ? vec2(vWPosG.x * 1.15, vWPosG.z * 1.35 + vWPosG.y * 0.9)
+    ? vec2((ffAbsN.x > ffAbsN.z ? vWPosG.z : vWPosG.x) * 1.15, vWPosG.y * 2.6)
     : (ffAbsN.x > ffAbsN.z ? vec2(vWPosG.z, vWPosG.y) : vec2(vWPosG.x, vWPosG.y));
   float ffDropLevel = max(uGlassRaindrops, 0.0);
-  vec4 ffDrops = ffGlassDropletField(ffPaneUV, uWorldTime, ffDropLevel);
+  vec4 ffDrops = ffGlassDropletField(ffPaneUV, uWorldTime, ffDropLevel, ffIsRoof);
+  if (ffIsRoof * ffDropLevel > 0.01) {
+    // Longer runoff threads remain legible on foreshortened panes. The two
+    // sides of each thread bend the dark sky and catch a narrow silver rim.
+    vec2 flow = ffPaneUV * vec2(3.2, 0.72);
+    flow.y += uWorldTime * 0.45;
+    float thread = ffWNoise2(flow + ffWNoise2(flow * 2.4) * 0.22) - 0.5;
+    float strength = ffIsRoof * ffDropLevel * smoothstep(0.32, 0.72, ffWNoise2(flow * 0.53));
+    ffDrops.z += strength * (1.0 - smoothstep(0.01, 0.065, abs(thread)));
+    ffDrops.w += strength * (1.0 - smoothstep(0.004, 0.035, abs(thread - 0.044)));
+    ffDrops.zw = min(vec2(1.0), ffDrops.zw);
+  }
 
   // Soft wispy dew-point condensation hugging lower cool glazing while keeping upper glass transparent to exterior storm!
   float ffCondNoise = ffWFbm3(vWPosG.xz * 0.95 + vWPosG.y * 1.15);
   float ffLowCool = 1.0 - smoothstep(0.45, 2.35, vWPosG.y);
-  float ffCond = clamp(uGlassCondensation * (0.28 + 0.72 * ffLowCool) * smoothstep(0.18, 0.78, ffCondNoise) * (1.0 - ffDrops.z * 0.65), 0.0, 0.75);
+  float ffCond = clamp(uGlassCondensation * (1.0 - 0.55 * ffIsRoof) * (0.28 + 0.72 * ffLowCool) * smoothstep(0.18, 0.78, ffCondNoise) * (1.0 - ffDrops.z * 0.65), 0.0, 0.75);
 
   // Crystalline frost along cold glazing edges/corners
   float ffFrostG = clamp(max(uGlassFrost, uFrostRime * 0.85 * smoothstep(0.18, 0.65, vWNormG.y)) * smoothstep(0.28, 0.78, ffWNoise2(vWPosG.xz * 3.6 + vWPosG.y * 4.2)), 0.0, 0.88);
 
   // Exterior pitched-roof snow accumulation (covers gently pitched 16°+ glass/poly roofs, strictly 0 on vertical walls!)
-  float ffRoofUp = smoothstep(0.18, 0.56, vWNormG.y);
+  float ffRoofUp = smoothstep(0.35, 0.56, vWNormG.y);
   float ffSnowG = ffRoofUp * max(uRoofSnowCap, uSnowCoverage * 0.92) * smoothstep(0.14, 0.58, ffWFbm3(vWPosG.xz * 0.58 + vec2(4.2, -1.9)));
 
   // Photographic rain-on-glass: subtle dark refractive rivulets + crisp sparkling meniscus glints + soft lower condensation
@@ -477,13 +506,13 @@ void main() {`,
   diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.92, 0.95, 0.99), ffSnowG * 0.96);
   diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.18, 0.24, 0.30), ffDrops.z * 0.52 * (1.0 - uIsPoly * 0.35));
   diffuseColor.rgb += vec3(0.68, 0.78, 0.90) * ffDrops.w * (1.0 - uIsPoly * 0.30);
-  diffuseColor.a = clamp(diffuseColor.a + ffCond * 0.24 + ffFrostG * 0.32 + ffDrops.z * 0.28 + ffDrops.w * 0.26 + ffSnowG * 0.82, 0.14, 0.96);`,
+  diffuseColor.a = clamp(diffuseColor.a * (1.0 - 0.32 * ffIsRoof * ffDropLevel) + ffCond * 0.24 + ffFrostG * 0.32 + ffDrops.z * 0.28 + ffDrops.w * (0.26 + 0.28 * ffIsRoof) + ffSnowG * 0.82, 0.14, 0.96);`,
       )
       .replace(
         '#include <roughnessmap_fragment>',
         `#include <roughnessmap_fragment>
-  float ffCondR = clamp(uGlassCondensation * (0.28 + 0.72 * (1.0 - smoothstep(0.45, 2.35, vWPosG.y))), 0.0, 0.75);
-  float ffRoofUpR = smoothstep(0.18, 0.56, vWNormG.y);
+  float ffCondR = clamp(uGlassCondensation * (1.0 - 0.55 * ffIsRoof) * (0.28 + 0.72 * (1.0 - smoothstep(0.45, 2.35, vWPosG.y))), 0.0, 0.75);
+  float ffRoofUpR = smoothstep(0.35, 0.56, vWNormG.y);
   float ffSnowGR = ffRoofUpR * max(uRoofSnowCap, uSnowCoverage * 0.92) * smoothstep(0.14, 0.58, ffWFbm3(vWPosG.xz * 0.58 + vec2(4.2, -1.9)));
   roughnessFactor = clamp(roughnessFactor + ffCondR * 0.45 + uGlassFrost * 0.35, 0.02, 0.92);
   roughnessFactor = mix(roughnessFactor, 0.02, clamp(uGlassRaindrops + uIceGlaze, 0.0, 1.0) * 0.78);
@@ -493,13 +522,14 @@ void main() {`,
         '#include <normal_fragment_maps>',
         `#include <normal_fragment_maps>
   if (uGlassRaindrops > 0.01) {
-    vec3 ffAbsNN = abs(vWNormG);
-    vec2 ffPUV = ffAbsNN.y > 0.65
-      ? vec2(vWPosG.x * 1.15, vWPosG.z * 1.35 + vWPosG.y * 0.9)
-      : (ffAbsNN.x > ffAbsNN.z ? vec2(vWPosG.z, vWPosG.y) : vec2(vWPosG.x, vWPosG.y));
-    vec4 ffD = ffGlassDropletField(ffPUV, uWorldTime, uGlassRaindrops);
-    normal = normalize(normal + vec3(ffD.x, ffD.y, 0.0) * (0.48 * (1.0 - uIsPoly * 0.32)));
+    normal = normalize(normal + vec3(ffDrops.xy, 0.0) * ((0.48 + 0.18 * ffIsRoof) * (1.0 - uIsPoly * 0.32)));
   }`,
+      )
+      .replace(
+        '#include <opaque_fragment>',
+        `// A wet pane catches the sky even when the underside is in shadow.
+  outgoingLight += vec3(0.70, 0.82, 0.96) * ffDrops.w * ffIsRoof * (1.0 - uIsPoly * 0.35);
+  #include <opaque_fragment>`,
       )
       .replace(
         '#include <dithering_fragment>',

@@ -16,6 +16,8 @@
  * - ZERO floor slab covering `ground.ts`.
  */
 import * as THREE from 'three';
+import type { ShellGroup } from '../shell';
+import { smoothstep, vaporPressureDeficitKPa } from '@/lib/weather/canonical';
 import { getPbrTextureSet } from '@/three/pbrAssets';
 import { getShellTextures } from '@/three/shellTextures';
 import { attachGlazingWeatherShader } from '@/three/weatherSurface';
@@ -28,6 +30,90 @@ import {
   resolveShellHeight,
   type ShellSpec,
 } from './common';
+
+export interface GreenhouseActuationInput {
+  tempC: number;
+  rhPct?: number;
+  vpdKPa?: number;
+  precipIntensity01: number;
+  windSpeedKmh: number;
+  directSolarWm2: number;
+}
+
+export interface GreenhouseActuationTargets {
+  ventOpen01: number;
+  shadeDeploy01: number;
+  misting01: number;
+}
+
+interface GreenhouseActuators {
+  alongX: boolean;
+  slopeAngle: number;
+  vents: { pivot: THREE.Group; stay: THREE.Mesh; base: THREE.Vector3; tip: THREE.Vector3; length: number; side: number }[];
+  shades: THREE.Mesh[];
+  mist: THREE.InstancedMesh<THREE.ConeGeometry, THREE.ShaderMaterial> | null;
+  current: GreenhouseActuationTargets;
+  target: GreenhouseActuationTargets;
+}
+
+function targets(): GreenhouseActuationTargets {
+  return { ventOpen01: 0, shadeDeploy01: 0, misting01: 0 };
+}
+
+function resolveTargets(input: GreenhouseActuationInput, out: GreenhouseActuationTargets) {
+  const { tempC, precipIntensity01, windSpeedKmh, directSolarWm2 } = input;
+  const vpd = input.vpdKPa ?? vaporPressureDeficitKPa(tempC, input.rhPct ?? 70);
+  out.ventOpen01 = precipIntensity01 > 0.25 || windSpeedKmh > 45 || tempC < 12
+    ? 0 : Math.max(smoothstep(22, 30, tempC), 1 - smoothstep(0.1, 0.45, vpd));
+  out.shadeDeploy01 = smoothstep(550, 850, directSolarWm2) * smoothstep(26, 31, tempC);
+  out.misting01 = smoothstep(1.65, 2.7, vpd) * smoothstep(25, 30, tempC);
+  return out;
+}
+
+export function computeGreenhouseActuationTargets(input: GreenhouseActuationInput): GreenhouseActuationTargets {
+  return resolveTargets(input, targets());
+}
+
+const inactive = Object.freeze(targets());
+const up = new THREE.Vector3(0, 1, 0);
+const direction = new THREE.Vector3();
+const maxPitch = 0.36;
+
+/** The returned readings belong to the shell and are reused on every frame. */
+export function updateGreenhouseActuators(shell: ShellGroup | null, input: GreenhouseActuationInput,
+  dt: number, freezeClock = false): GreenhouseActuationTargets {
+  const rig: GreenhouseActuators | undefined = shell?.root.userData.greenhouseActuators;
+  if (!rig) return inactive;
+  const { current, alongX, vents, shades, mist } = rig;
+  const goal = resolveTargets(input, rig.target);
+  const blend = freezeClock ? 1 : 1 - Math.exp(-2.5 * Math.max(0, dt));
+  current.ventOpen01 = freezeClock ? goal.ventOpen01 : current.ventOpen01 + (goal.ventOpen01 - current.ventOpen01) * blend;
+  current.shadeDeploy01 = freezeClock ? goal.shadeDeploy01 : current.shadeDeploy01 + (goal.shadeDeploy01 - current.shadeDeploy01) * blend;
+  current.misting01 = freezeClock ? goal.misting01 : current.misting01 + (goal.misting01 - current.misting01) * blend;
+
+  const pitch = rig.slopeAngle - maxPitch * current.ventOpen01;
+  for (let i = 0; i < vents.length; i++) {
+    const { pivot, stay, base, tip, length, side } = vents[i];
+    if (alongX) pivot.rotation.x = side * pitch;
+    else pivot.rotation.z = -side * pitch;
+    direction.copy(tip).applyQuaternion(pivot.quaternion).add(pivot.position).sub(base);
+    stay.position.copy(base).addScaledVector(direction, 0.5);
+    stay.scale.y = direction.length() / length;
+    stay.quaternion.setFromUnitVectors(up, direction.normalize());
+  }
+  for (let i = 0; i < shades.length; i++) {
+    const shade = shades[i];
+    shade.visible = current.shadeDeploy01 > 0.02;
+    shade.scale.x = current.shadeDeploy01;
+  }
+  if (mist) {
+    mist.visible = current.misting01 > 0.02;
+    const uniforms = mist.material.uniforms;
+    uniforms.opacity.value = mist.material.opacity = 0.19 * current.misting01;
+    uniforms.time.value = freezeClock ? 0 : uniforms.time.value + dt;
+  }
+  return current;
+}
 
 export function makeArchGreenhouseShell(spec: ShellSpec): THREE.Group {
   const H = resolveShellHeight(spec, 2.9, 1.6);
@@ -172,16 +258,71 @@ export function makeArchGreenhouseShell(spec: ShellSpec): THREE.Group {
   const slopeLen = Math.hypot(slopeHalfW, actualRise);
   const slopeAngle = Math.atan2(actualRise, slopeHalfW);
 
+  const rig: GreenhouseActuators = {
+    alongX, slopeAngle, vents: [], shades: [], mist: null, current: targets(), target: targets(),
+  };
+  root.userData.greenhouseActuators = rig;
+  rig.current.ventOpen01 = 1;
+  const shadeMat = new THREE.MeshStandardMaterial({
+    color: '#fffef5', roughness: 0.95, transparent: true, opacity: 0.58, side: THREE.DoubleSide, depthWrite: false,
+  });
+  const shadeWidth = baySpan * 0.95;
+  // Translate the mesh's local origin to the gutter so deployment unrolls across the bay.
+  const shadeGeo = new THREE.PlaneGeometry(shadeWidth, runM * 0.98).translate(shadeWidth / 2, 0, 0);
+  const nozzles = Math.min(16, Math.ceil(runM / 2.4));
+  if (baySpan >= 2.6 && eaveH >= 1.9) {
+    const mistMat = new THREE.ShaderMaterial({
+      transparent: true, depthWrite: false,
+      uniforms: { time: { value: 0 }, opacity: { value: 0 } },
+      vertexShader: `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.);
+        }`,
+      fragmentShader: `
+        varying vec2 vUv;
+        uniform float time, opacity;
+        void main() {
+          float spray = 0.78 + 0.22 * sin(24.0 * vUv.y + time * 5.0 + 6.283 * vUv.x);
+          gl_FragColor = vec4(0.87, 0.96, 1., opacity * spray * smoothstep(0., 0.95, vUv.y));
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
+        }`,
+    });
+    rig.mist = new THREE.InstancedMesh(new THREE.ConeGeometry(0.23, 0.72, 10, 1, true), mistMat, bays * 2 * nozzles);
+    rig.mist.visible = false;
+    frame.add(rig.mist);
+  }
+
   for (let b = 0; b < bays; b++) {
     const bayCs = -halfSpan + (b + 0.5) * baySpan;
     const negS = -halfSpan + b * baySpan;
     const posS = negS + baySpan;
 
+    const shade = new THREE.Mesh(shadeGeo, shadeMat);
+    shade.position.copy(pt(bayCs - shadeWidth / 2, eaveH - 0.08, 0));
+    shade.rotation.set(-Math.PI / 2, alongX ? -Math.PI / 2 : 0, 0, 'YXZ');
+    shade.visible = false;
+    shade.scale.x = 0;
+    rig.shades.push(shade);
+    roof.add(shade);
+
     // Ridge beam running along `runM`
     boxSR(frame, 0.06, 0.072, runM, bayCs, H - 0.02, 0, aluMat);
 
     // Slender overhead galvanized Dutch Venlo heating/irrigation rail pipes tucked high under eave
-    if (baySpan >= 2.6 && eaveH >= 1.9) {
+    if (rig.mist) {
+      for (let rail = 0; rail < 2; rail++) {
+        const s = bayCs + (rail ? 1 : -1) * baySpan * 0.28;
+        for (let n = 0; n < nozzles; n++) {
+          const r = -halfRun + runM * (n + 0.5) / nozzles;
+          // Seat the cone apex on the underside of the irrigation pipe.
+          const center = pt(s, eaveH - 0.045 - 0.014 - 0.36, r);
+          rig.mist.setMatrixAt((b * 2 + rail) * nozzles + n, new THREE.Matrix4().makeTranslation(center));
+        }
+      }
+      rig.mist.instanceMatrix.needsUpdate = true;
       runCyl(frame, 0.014, runM - 0.12, 8, bayCs - baySpan * 0.28, eaveH - 0.045, 0, darkAluMat);
       runCyl(frame, 0.014, runM - 0.12, 8, bayCs + baySpan * 0.28, eaveH - 0.045, 0, darkAluMat);
     }
@@ -371,7 +512,7 @@ export function makeArchGreenhouseShell(spec: ShellSpec): THREE.Group {
   // --- 3. Multi-Bay Venlo Sloped Glass Roof + Hinged Open Ridge Vents -------
   const roofBarCount = Math.max(3, Math.min(26, Math.round(runM / 0.85)));
   const roofBarStep = runM / roofBarCount;
-  const ventPitch = 0.36; // ~21° propped-open ridge vent tilt
+  const ventPitch = maxPitch; // ~21° propped-open ridge vent tilt
 
   for (let b = 0; b < bays; b++) {
     const bayCs = -halfSpan + (b + 0.5) * baySpan;
@@ -428,7 +569,10 @@ export function makeArchGreenhouseShell(spec: ShellSpec): THREE.Group {
         const tipY = H - Math.sin(slopeAngle - ventPitch) * ventDepth;
         const baseS = bayCs + side * Math.cos(slopeAngle) * ventDepth;
         const baseY = H - Math.sin(slopeAngle) * ventDepth;
-        addStrut(roof, pt(baseS, baseY, vr), pt(tipS, tipY, vr), 0.006, darkAluMat);
+        const base = pt(baseS, baseY - 0.035, vr);
+        const end = pt(tipS, tipY, vr);
+        const stay = addStrut(roof, base, end, 0.006, darkAluMat)!;
+        rig.vents.push({ pivot: ventPivot, stay, base, tip: pt(side * ventDepth, 0, 0), length: base.distanceTo(end), side });
       }
     }
   }

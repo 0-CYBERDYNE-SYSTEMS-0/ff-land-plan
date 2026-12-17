@@ -42,9 +42,17 @@ const DEBUG_MASK_SPECS = [
   { id: 'dawn-frost-dew', farmId: 1, fftime: 0.25, dbg: 'frostMask' },
 ];
 
+const pondCamera = '20.6,3.2,14.6,16.5,0.12,9.5';
 const POND_CHECK_SPECS = [
-  { id: 'pond-rain-ripples', preset: 'heavy-rainstorm', farmId: 3, fftime: 0.52 },
-  { id: 'pond-winter-ice', preset: 'snowfall-accumulation', farmId: 3, fftime: 0.48 },
+  { id: 'pond-rain-ripples', preset: 'heavy-rainstorm', farmId: 2, fftime: 0.52, camera: pondCamera },
+  { id: 'pond-winter-ice', preset: 'snowfall-accumulation', farmId: 2, fftime: 0.48, camera: pondCamera },
+];
+
+const roofCamera = '14,11,5,6.8,1.4,-0.5';
+const ROOF_CHECK_SPECS = [
+  { id: 'shed-coop-roof-snow', preset: 'snowfall-accumulation', farmId: 1, fftime: 0.48, camera: roofCamera },
+  { id: 'shed-coop-roof-snowMask', preset: 'snowfall-accumulation', farmId: 1, fftime: 0.48, camera: roofCamera, dbg: 'snowMask' },
+  { id: 'shed-coop-roof-frostMask', preset: 'dawn-frost-dew', farmId: 1, fftime: 0.25, camera: roofCamera, dbg: 'frostMask' },
 ];
 
 function parseArgs(argv) {
@@ -358,16 +366,15 @@ async function main() {
         results.push({ ...spec, pngPath, ...cap });
         console.log(`[MASK ${cap.ok ? 'PASS' : 'FAIL'}] ${spec.id}:${spec.dbg}`);
       }
-      // Also capture Farm 3 pond-water coupling verification (rain ripples + winter pond ice)
-      if (!opts.only) {
-        for (const ps of POND_CHECK_SPECS) {
-          const url = `${opts.baseUrl}/?ffview=world&ffweather=${ps.preset}&fftime=${ps.fftime}&fffreeze=1&ffdebug=1#/farms/${ps.farmId}/map`;
-          const pngPath = join(opts.outDir, `${ps.id}.png`);
-          const cap = await captureOne(page, url, pngPath, opts.settleMs);
-          const metrics = measureCanvasRegion(pngPath, cap.canvasBox);
-          results.push({ ...ps, pngPath, ...cap, metrics });
-          console.log(`[POND ${cap.ok ? 'PASS' : 'FAIL'}] ${ps.id} (farm ${ps.farmId}) | ${cap.perfText ?? 'no-perf'}`);
-        }
+      for (const ps of [...POND_CHECK_SPECS, ...ROOF_CHECK_SPECS]) {
+        if (opts.only && !opts.only.has(ps.id)) continue;
+        const mask = ps.dbg ? `&ffweatherDbg=${ps.dbg}` : '';
+        const url = `${opts.baseUrl}/?ffview=world&ffweather=${ps.preset}&fftime=${ps.fftime}&ffcam=${ps.camera}${mask}&fffreeze=1&ffdebug=1#/farms/${ps.farmId}/map`;
+        const pngPath = join(opts.outDir, `${ps.id}.png`);
+        const cap = await captureOne(page, url, pngPath, opts.settleMs);
+        const metrics = measureCanvasRegion(pngPath, cap.canvasBox);
+        results.push({ ...ps, pngPath, ...cap, metrics });
+        console.log(`[DETAIL ${cap.ok ? 'PASS' : 'FAIL'}] ${ps.id} (farm ${ps.farmId}) | luma=${metrics.meanLuma} c8=${metrics.localContrast8x8}`);
       }
     }
 

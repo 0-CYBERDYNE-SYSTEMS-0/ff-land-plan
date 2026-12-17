@@ -2,10 +2,7 @@
 // table in README.md ("Data" section). Selected via VITE_API_BASE_URL in
 // src/lib/api.ts; when unset, the app stays local-first on localApi.
 //
-// Honesty note: this client is type-conformance-verified against `Api` at
-// compile time only — it ships unexercised against a live server. Endpoint
-// shapes follow the README contract; assumptions are called out inline where
-// the table left room for interpretation.
+// Live-tested against src/server/app.ts over HTTP in src/server/server.test.ts.
 //
 // Dependency-free: plain fetch, JSON in/out. Non-ok responses throw
 // `new Error("<status>: <body text>")` (body best-effort). `baseUrl` should
@@ -82,6 +79,17 @@ export function createRestApi(baseUrl: string): Api {
     },
 
     // Weather -----------------------------------------------------------------
+    getSiteWeatherBias: async (farmId) => {
+      try {
+        return await request<import('./weather/assimilation').SiteWeatherBiasRecord>(`/farms/${farmId}/weather-bias`);
+      } catch (err) {
+        if (err instanceof Error && err.message.startsWith('404:')) return null;
+        throw err;
+      }
+    },
+    saveSiteWeatherBias: (farmId, bias) =>
+      request(`/farms/${farmId}/weather-bias`, { method: 'PUT', body: JSON.stringify(bias) }),
+    deleteSiteWeatherBias: (farmId) => request<void>(`/farms/${farmId}/weather-bias`, { method: 'DELETE' }),
     getWeather: (farmId) => request<Weather>(`/farms/${farmId}/weather`),
     getForecast: (farmId) => request<ForecastDay[]>(`/farms/${farmId}/forecast`),
     getWeatherHistory: (farmId, limit) =>
@@ -145,11 +153,6 @@ export function createRestApi(baseUrl: string): Api {
     // Legacy voxel cells / NDVI -------------------------------------------------
     listCells: (farmId) => request<FarmCell[]>(`/farms/${farmId}/cells`),
     setCellCrop: (farmId, cellId, cropId) =>
-      // Assumption: the README endpoint table defines only GET/POST on
-      // `/farms/:id/cells`, so the crop assignment posts to that collection
-      // with the cell id in the body (`{ id, cropId }`) — POST-with-existing-id
-      // acts as an upsert of the cell's crop. A dedicated PATCH route would be
-      // more RESTful but would invent an undocumented endpoint.
       request<FarmCell>(`/farms/${farmId}/cells`, {
         method: 'POST',
         body: JSON.stringify({ id: cellId, cropId }),
@@ -236,7 +239,7 @@ export function createRestApi(baseUrl: string): Api {
         body: JSON.stringify(run),
       }),
     deleteSimRun: async (id) => {
-      await request<void>(`/sim-runs/${id}`, { method: 'DELETE' });
+      await request<void>(`/sim-runs/${encodeURIComponent(id)}`, { method: 'DELETE' });
     },
 
     // Campaign seasons (small summaries; detailed run replay stays with runs) --

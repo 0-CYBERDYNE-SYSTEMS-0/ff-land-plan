@@ -32,6 +32,7 @@ import { seedFarms } from '@/data/seed';
 import { assetLibrary } from '@/data/assets';
 import { ARCHETYPE_FOR_SURFACE, archetypes } from '@/creative/archetypes';
 import { assertStoreWritable, state, persistWithAck, ensureLegacySimRunsMigrated } from '@/lib/store';
+import { sanitizeLocationLabel } from '@/lib/geolocation';
 import { deleteFarmRecords, deleteRecord, getAllRecords, getRecord, putRecord } from '@/lib/db';
 import { deriveAlerts, fetchFarmWeather, type FarmWeather } from '@/lib/weather';
 import { fetchClimateNormals } from '@/lib/climate';
@@ -46,12 +47,29 @@ import { NO_CLIMATE_EQUIPMENT } from '@/lib/sim/environment-climate';
 import { equipmentTermsFor } from '@/lib/sim/equipment';
 import type { CreateSimRunInput, RunAssetPhysicsSnapshot, RunConfig, RunRecord } from '@/lib/sim/types';
 import type { FarmCalibration } from '@/lib/sim/calibration';
-import { canonicalizeObservations } from '@/lib/sim/observations';
+import type { SiteWeatherBias, SiteWeatherBiasRecord } from './weather/assimilation';
+import { collectRunPredictionPairs, computeTwinScorecards } from './sim/scorecard';
+import { canonicalizeObservations, observationMatchesRun } from '@/lib/sim/observations';
 import { environmentSnapshot, legacyPlanForEnvironment, makeEnvironment, normalizeEnvironment, siteForEnvironments } from '@/lib/environment-model';
 import { growingTargetKey, parseTargetCellKey } from '@/lib/growingTargets';
 import { normalizeSeasonRecord } from '@/lib/campaign';
 import { ASSET_PHYSICS_ENABLED, CAMPAIGN_ENABLED, ENV_CLIMATE_ENABLED, ENV_RECORDS_ENABLED, TIMELINE_ENABLED, TWIN_ENABLED } from '@/lib/featureFlags';
 import { fetchMonthlyDli } from '@/lib/light';
+
+async function persistSiteBias(farmId: number, record: SiteWeatherBiasRecord | null) {
+  assertStoreWritable();
+  farmOrThrow(farmId);
+  const previous = state.siteWeatherBiasByFarm[farmId];
+  if (record) state.siteWeatherBiasByFarm[farmId] = record;
+  else delete state.siteWeatherBiasByFarm[farmId];
+  try {
+    await persistWithAck();
+  } catch (error) {
+    if (previous) state.siteWeatherBiasByFarm[farmId] = previous;
+    else delete state.siteWeatherBiasByFarm[farmId];
+    throw error;
+  }
+}
 
 function farmOrThrow(id: number): Farm {
   const f = state.farms.find((x) => x.id === id);
@@ -156,7 +174,7 @@ function nextEnvironmentId(farmId: number, environments: Environment[]): string 
   return `env:${farmId}:${seq}`;
 }
 
-function cloneEnvironmentWithNewIds(source: Environment, id: string): Environment {
+export function cloneEnvironmentWithNewIds(source: Environment, id: string): Environment {
   const copied = structuredClone(source);
   copied.id = id;
   copied.label = `${source.label} copy`;
@@ -199,7 +217,7 @@ function cloneEnvironmentWithNewIds(source: Environment, id: string): Environmen
   return copied;
 }
 
-function climateEquipment(terms: ReturnType<typeof equipmentTermsFor>): ClimateEquipmentInput {
+export function climateEquipment(terms: ReturnType<typeof equipmentTermsFor>): ClimateEquipmentInput {
   return {
     ppfdUmol: terms.ppfdUmol,
     lightingW: terms.lightingW,
@@ -296,7 +314,7 @@ function hydroRequiredCellsForTarget(
   return cells;
 }
 
-function runAssetPhysicsSnapshot(environment: Environment, plan: PlanState): RunAssetPhysicsSnapshot {
+export function runAssetPhysicsSnapshot(environment: Environment, plan: PlanState): RunAssetPhysicsSnapshot {
   const archetype = archetypes[environment.archetype];
   const targets: GrowingTargetRef[] = [
     { kind: 'floor' },
@@ -322,7 +340,7 @@ function runAssetPhysicsSnapshot(environment: Environment, plan: PlanState): Run
   return { model: 'assets-v1', room, targets: targetTerms, soillessCells, hydroRequiredCells };
 }
 
-function soilCarryInputsForRun(
+export function soilCarryInputsForRun(
   carryByTarget: CreateSimRunInput['soilCarryByTarget'],
   environment: Environment | undefined,
 ): RunConfig['soilCarryByTarget'] {
@@ -362,6 +380,9 @@ export interface Api {
   deleteFarm: (id: number) => Promise<void>;
 
   // Weather (real, Open-Meteo)
+  getSiteWeatherBias: (farmId: number) => Promise<SiteWeatherBiasRecord | null>;
+  saveSiteWeatherBias: (farmId: number, bias: SiteWeatherBias & Partial<SiteWeatherBiasRecord>) => Promise<SiteWeatherBiasRecord>;
+  deleteSiteWeatherBias: (farmId: number) => Promise<void>;
   getWeather: (farmId: number) => Promise<Weather>;
   getForecast: (farmId: number) => Promise<ForecastDay[]>;
   getWeatherHistory: (farmId: number, limit?: number) => Promise<WeatherHistoryPoint[]>;
@@ -435,6 +456,7 @@ export const localApi: Api = {
     assertStoreWritable();
     const farm: Farm = {
       ...input,
+      ...(input.locationLabel !== undefined ? { locationLabel: sanitizeLocationLabel(input.locationLabel) } : {}),
       id: state.counters.farm++,
       createdAt: new Date().toISOString(),
     };
@@ -445,7 +467,10 @@ export const localApi: Api = {
   updateFarm: async (id, patch) => {
     assertStoreWritable();
     const f = farmOrThrow(id);
-    Object.assign(f, patch);
+    const nextPatch = patch.locationLabel !== undefined
+      ? { ...patch, locationLabel: sanitizeLocationLabel(patch.locationLabel) }
+      : patch;
+    Object.assign(f, nextPatch);
     await persistWithAck();
     return { ...f };
   },
@@ -461,6 +486,7 @@ export const localApi: Api = {
       state.simRuns = state.simRuns.filter((r) => r.farmId !== id);
     }
     state.sensors = state.sensors.filter((s) => s.farmId !== id);
+    delete state.siteWeatherBiasByFarm[id];
     delete state.plans[id];
     delete state.sites[id];
     delete state.selectedEnvironmentIds[id];
@@ -488,6 +514,23 @@ export const localApi: Api = {
   },
 
   // Weather
+  getSiteWeatherBias: async (farmId) => {
+    farmOrThrow(farmId);
+    return structuredClone(state.siteWeatherBiasByFarm[farmId] ?? null);
+  },
+  saveSiteWeatherBias: async (farmId, bias) => {
+    const { deltaTMinC, deltaTMaxC, deltaRhPct, windShelterFactor, pairedDays = 0, source = 'manual' } = bias;
+    if (![deltaTMinC, deltaTMaxC, deltaRhPct, windShelterFactor].every(Number.isFinite)
+      || windShelterFactor < 0 || !Number.isInteger(pairedDays) || pairedDays < 0
+      || !['tempest', 'ecowitt', 'csv', 'manual'].includes(source)) {
+      throw new TypeError('Invalid site weather calibration.');
+    }
+    const record = { farmId, deltaTMinC, deltaTMaxC, deltaRhPct, windShelterFactor,
+      pairedDays, source, updatedAt: new Date().toISOString() };
+    await persistSiteBias(farmId, record);
+    return { ...record };
+  },
+  deleteSiteWeatherBias: (farmId) => persistSiteBias(farmId, null),
   getWeather: async (farmId) => (await farmWeather(farmOrThrow(farmId))).weather,
   getForecast: async (farmId) => (await farmWeather(farmOrThrow(farmId))).forecast,
   getWeatherHistory: async (farmId, limit = 24) =>
@@ -957,6 +1000,11 @@ export const localApi: Api = {
       lat: farm.lat,
       lng: farm.lng,
     };
+    const siteBias = state.siteWeatherBiasByFarm[farm.id];
+    if (siteBias) {
+      const { deltaTMinC, deltaTMaxC, deltaRhPct, windShelterFactor } = siteBias;
+      config.siteWeatherBias = { deltaTMinC, deltaTMaxC, deltaRhPct, windShelterFactor };
+    }
     const farmSoilOverride = (farm as Farm & { soilOverride?: SoilOverride }).soilOverride;
     const effectiveSoilOverride = input.soilOverride ?? farmSoilOverride;
     if (effectiveSoilOverride) {
@@ -979,6 +1027,7 @@ export const localApi: Api = {
       tempDeltaC: config.tempDeltaC,
       precipMultiplier: config.precipMultiplier,
       climateNormals: normals,
+      siteBias: config.siteWeatherBias,
       weatherOverrides: extractWeatherOverrides(config.interventions),
       ...(climateEnabled ? { monthlyDli } : {}),
     });
@@ -991,7 +1040,12 @@ export const localApi: Api = {
       : soil;
     const runCtx = { soil: effectiveSoil, crops: [...cropLibrary, ...state.customCrops] };
     config.modelInputs = freezeRunModelInputs(config, runCtx);
-    const { summary } = simulateRun(config, envSeries, runCtx);
+    const endDate = envSeries[envSeries.length - 1]?.date;
+    const frozenObs = TWIN_ENABLED && input.assimilateObservations !== false && endDate
+      ? canonicalizeObservations((await getAllRecords<Observation>('observations')).filter(o =>
+        o.date >= config.startDate && o.date <= endDate && observationMatchesRun(o, config)))
+      : [];
+    const { summary } = simulateRun(config, envSeries, runCtx, frozenObs);
     const record: RunRecord = {
       id: newSimRunId(input.farmId),
       farmId: input.farmId,
@@ -1006,6 +1060,10 @@ export const localApi: Api = {
       summary,
       status: 'complete',
     };
+    if (frozenObs.length) {
+      record.observations = frozenObs;
+      summary.twinScorecards = computeTwinScorecards(collectRunPredictionPairs(record, runCtx), endDate, config.dayCount);
+    }
     // Cap IndexedDB to the newest 40 complete records; the environment series
     // no longer shares the localStorage plan/settings blob.
     await storeRunWithCap(record, runStorage);
