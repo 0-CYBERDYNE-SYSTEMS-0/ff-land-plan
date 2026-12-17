@@ -23,6 +23,7 @@ import {
   House,
   LandPlot,
   Loader2,
+  LocateFixed,
   MapPin,
   Mic,
   MicOff,
@@ -38,8 +39,9 @@ import { toast } from 'sonner';
 import { Badge } from '@/components/ui/badge';
 import { cropLibrary } from '@/data/crops';
 import { fetchClimateNormals } from '@/lib/climate';
-import { extractPhotoContext, parseFarmerNote } from '@/lib/contextCapture';
+import { extractPhotoContext, hydrateLocationContext, parseFarmerNote } from '@/lib/contextCapture';
 import { estimateFrostDates, isValidMonthDay } from '@/lib/frost';
+import { formatLocationLabel, requestBrowserLocation, sanitizeLocationLabel } from '@/lib/geolocation';
 import { searchPlaces, type GeocodeResult } from '@/lib/geocode';
 import { fetchSoilProfile } from '@/lib/soil';
 import type { PlanSurface, SoilType } from '@/types';
@@ -89,6 +91,7 @@ const schema = z.object({
   description: z.string().optional().nullable(),
   lat: z.coerce.number().min(-90, 'Latitude must be between -90 and 90').max(90, 'Latitude must be between -90 and 90'),
   lng: z.coerce.number().min(-180, 'Longitude must be between -180 and 180').max(180, 'Longitude must be between -180 and 180'),
+  locationLabel: z.string().max(120).optional().nullable(),
   elevationM: z.coerce.number().optional().nullable(),
   soilType: z.enum(soilTypes as [SoilType, ...SoilType[]]).optional().nullable(),
   lastFrost: z
@@ -121,6 +124,7 @@ export function FarmForm({ farmId }: { farmId?: number }) {
   const [placeQuery, setPlaceQuery] = useState('');
   const [placeResults, setPlaceResults] = useState<GeocodeResult[]>([]);
   const [placeLoading, setPlaceLoading] = useState(false);
+  const [locatingGps, setLocatingGps] = useState(false);
   const [localDataBadge, setLocalDataBadge] = useState<string | null>(null);
   const [hydratingLocal, setHydratingLocal] = useState(false);
   const hydrateSeqRef = useRef(0);
@@ -144,6 +148,7 @@ export function FarmForm({ farmId }: { farmId?: number }) {
       description: '',
       lat: 45.5231,
       lng: -122.6765,
+      locationLabel: '',
       elevationM: 0,
       soilType: 'loam',
       lastFrost: defaultFrost.lastFrost ?? '',
@@ -181,6 +186,7 @@ export function FarmForm({ farmId }: { farmId?: number }) {
         // 45.523101806640625 (audit X-008).
         lat: +farm.lat.toFixed(6),
         lng: +farm.lng.toFixed(6),
+        locationLabel: farm.locationLabel ?? '',
         elevationM: farm.elevationM ?? 0,
         soilType: farm.soilType ?? 'loam',
         lastFrost: farm.lastFrost !== undefined ? farm.lastFrost ?? '' : fallbackFrost.lastFrost ?? '',
@@ -189,6 +195,7 @@ export function FarmForm({ farmId }: { farmId?: number }) {
         heightM: 8,
         surface: 'outdoor',
       });
+      setPlaceQuery(farm.locationLabel ?? '');
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [farm?.id]);
@@ -199,6 +206,7 @@ export function FarmForm({ farmId }: { farmId?: number }) {
   const watchSoil = form.watch('soilType');
   const watchLastFrost = form.watch('lastFrost');
   const watchFirstFrost = form.watch('firstFrost');
+  const watchLocationLabel = form.watch('locationLabel');
 
   const applySurface = (surface: PlanSurface) => {
     form.setValue('surface', surface);
@@ -264,22 +272,85 @@ export function FarmForm({ farmId }: { farmId?: number }) {
   };
 
   const applyPlace = (place: GeocodeResult) => {
+    const label = formatLocationLabel({
+      city: place.name,
+      region: place.admin1,
+      country: place.country,
+    });
     form.setValue('lat', Number(place.latitude.toFixed(4)));
     form.setValue('lng', Number(place.longitude.toFixed(4)));
+    form.setValue('locationLabel', label ?? '');
     form.setValue('elevationM', place.elevation ?? 0);
     if (!form.getValues('name')) form.setValue('name', place.name);
     applyFrostEstimate(place.latitude, place.elevation ?? 0);
-    setPlaceQuery(`${place.name}${place.admin1 ? `, ${place.admin1}` : ''}${place.country ? `, ${place.country}` : ''}`);
+    setPlaceQuery(label ?? place.name);
     setPlaceResults([]);
     setLocalDataBadge(null);
     hydrateLocationFromServices(place.latitude, place.longitude);
   };
 
+  const handleUseMyLocation = async () => {
+    if (locatingGps) return;
+    setLocatingGps(true);
+    const seq = ++hydrateSeqRef.current;
+    try {
+      const fix = await requestBrowserLocation();
+      if (hydrateSeqRef.current !== seq) return;
+      form.setValue('lat', fix.lat);
+      form.setValue('lng', fix.lng);
+      form.setValue('locationLabel', '');
+      if (fix.elevationM !== null) form.setValue('elevationM', fix.elevationM);
+      setPlaceResults([]);
+      applyFrostEstimate(fix.lat, fix.elevationM ?? 0);
+      setLocalDataBadge(null);
+      setHydratingLocal(true);
+
+      const loc = await hydrateLocationContext(fix.lat, fix.lng).catch(() => null);
+      if (hydrateSeqRef.current !== seq) return;
+
+      const label = formatLocationLabel({
+        city: loc?.place?.city,
+        region: loc?.place?.region,
+        country: loc?.place?.country,
+      });
+      if (label) {
+        form.setValue('locationLabel', label);
+        setPlaceQuery(label);
+        if (!form.getValues('name')) {
+          form.setValue('name', `${loc?.place?.city ?? label.split(',')[0]} Garden`);
+        }
+      }
+      const updatedSources: string[] = [];
+      if (loc?.climateNormals) {
+        form.setValue('lastFrost', loc.climateNormals.lastFrost ?? '');
+        form.setValue('firstFrost', loc.climateNormals.firstFrost ?? '');
+        updatedSources.push('ERA5');
+      }
+      if (loc?.soilProfile?.soilType) {
+        form.setValue('soilType', loc.soilProfile.soilType);
+        updatedSources.push(loc.soilProfile.source === 'usda-sda' ? 'USDA soil' : 'SoilGrids');
+      }
+      const badgeParts = [
+        loc?.hardinessZone ? `Zone ${loc.hardinessZone.toUpperCase()}` : null,
+        updatedSources.length > 0 ? `Updated from local ${updatedSources.join(' & ')} data` : null,
+      ].filter(Boolean);
+      if (badgeParts.length > 0) setLocalDataBadge(badgeParts.join(' · '));
+      toast.success(label ? `Location set to ${label}` : `Location set to ${fix.lat.toFixed(4)}, ${fix.lng.toFixed(4)}`);
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setLocatingGps(false);
+      if (hydrateSeqRef.current === seq) setHydratingLocal(false);
+    }
+  };
+
   const handleQuickPhoto = async (file: File) => {
     setQuickPhotoBusy(true);
     setQuickPhotoBadge(null);
+    const seq = ++hydrateSeqRef.current;
     try {
       const ctx = await extractPhotoContext(file);
+      if (hydrateSeqRef.current !== seq) return;
       if (!ctx.hasGps || ctx.latitude === null || ctx.longitude === null) {
         toast.info('Photo had no GPS metadata — use Place search or describe your garden.');
         return;
@@ -288,9 +359,15 @@ export function FarmForm({ farmId }: { farmId?: number }) {
       form.setValue('lng', Number(ctx.longitude.toFixed(4)));
       if (ctx.altitudeM !== null) form.setValue('elevationM', Math.round(ctx.altitudeM));
       const loc = ctx.location;
-      if (loc?.place?.displayLabel) {
-        setPlaceQuery(loc.place.displayLabel);
-        if (!form.getValues('name')) form.setValue('name', `${loc.place.city ?? loc.place.displayLabel} Garden`);
+      const photoLabel = formatLocationLabel({
+        city: loc?.place?.city,
+        region: loc?.place?.region,
+        country: loc?.place?.country,
+      }) ?? sanitizeLocationLabel(loc?.place?.displayLabel);
+      form.setValue('locationLabel', photoLabel ?? '');
+      if (photoLabel) {
+        setPlaceQuery(photoLabel);
+        if (!form.getValues('name')) form.setValue('name', `${loc?.place?.city ?? photoLabel} Garden`);
       }
       if (loc?.climateNormals) {
         form.setValue('lastFrost', loc.climateNormals.lastFrost ?? '');
@@ -425,6 +502,7 @@ export function FarmForm({ farmId }: { farmId?: number }) {
       description: values.description || null,
       lat: values.lat,
       lng: values.lng,
+      locationLabel: sanitizeLocationLabel(values.locationLabel),
       elevationM: values.elevationM ?? null,
       areHa,
       soilType: values.soilType ?? null,
@@ -480,7 +558,8 @@ export function FarmForm({ farmId }: { farmId?: number }) {
     const frost = watchLastFrost && watchFirstFrost
       ? `Est. frost-free: ${monthDayLabel(watchLastFrost)} – ${monthDayLabel(watchFirstFrost)}`
       : 'Frost-free climate';
-    return `${frost} · ${watchSoil ?? 'loam'} soil`;
+    const placePrefix = watchLocationLabel ? `${watchLocationLabel} · ` : '';
+    return `${placePrefix}${frost} · ${watchSoil ?? 'loam'} soil`;
   })();
 
   return (
@@ -757,8 +836,8 @@ export function FarmForm({ farmId }: { farmId?: number }) {
           <CardContent className="space-y-3">
             <div className="space-y-2">
               <Label className="text-xs">Place search</Label>
-              <div className="flex gap-2">
-                <div className="relative flex-1">
+              <div className="flex flex-wrap gap-2">
+                <div className="relative flex-1 min-w-[180px]">
                   <Search className="absolute left-2 top-2.5 h-3.5 w-3.5 text-muted-foreground" />
                   <Input
                     value={placeQuery}
@@ -776,6 +855,18 @@ export function FarmForm({ farmId }: { farmId?: number }) {
                 <Button type="button" variant="outline" size="sm" className="h-8 gap-1.5" onClick={runPlaceSearch} disabled={placeLoading}>
                   {placeLoading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Search className="h-3.5 w-3.5" />}
                   Search
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-8 gap-1.5"
+                  onClick={() => void handleUseMyLocation()}
+                  disabled={locatingGps}
+                  data-testid="btn-use-my-location"
+                >
+                  {locatingGps ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <LocateFixed className="h-3.5 w-3.5" />}
+                  Use my location
                 </Button>
               </div>
               {placeResults.length > 0 && (
@@ -831,7 +922,7 @@ export function FarmForm({ farmId }: { farmId?: number }) {
                   className="h-8 text-sm"
                   aria-invalid={form.formState.errors.lat ? true : undefined}
                   data-testid="input-lat"
-                  {...form.register('lat')}
+                  {...form.register('lat', { onChange: () => form.setValue('locationLabel', '') })}
                 />
                 {form.formState.errors.lat && (
                   <p className="text-xs text-destructive">{form.formState.errors.lat.message}</p>
@@ -848,7 +939,7 @@ export function FarmForm({ farmId }: { farmId?: number }) {
                   className="h-8 text-sm"
                   aria-invalid={form.formState.errors.lng ? true : undefined}
                   data-testid="input-lng"
-                  {...form.register('lng')}
+                  {...form.register('lng', { onChange: () => form.setValue('locationLabel', '') })}
                 />
                 {form.formState.errors.lng && (
                   <p className="text-xs text-destructive">{form.formState.errors.lng.message}</p>

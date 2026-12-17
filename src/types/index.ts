@@ -13,6 +13,7 @@ export interface Farm {
   areHa: number;
   soilType: SoilType | null;
   createdAt: string;
+  locationLabel?: string | null;
   elevationM?: number | null;
   // "MM-DD", user-overridable; defaulted from the latitude heuristic in lib/frost.ts.
   // null = frost-free climate (|lat| < 10).

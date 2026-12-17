@@ -79,9 +79,15 @@ it('serves health, CORS and bounded JSON errors', async () => {
 
 it('persists farm, plan, environment and selection edits across restarts and deletes cleanly', async () => {
   expect((await api.listFarms()).length).toBeGreaterThanOrEqual(9);
-  const farm = await api.createFarm({ ...await api.getFarm(1), name: 'West' });
+  const farm = await api.createFarm({ ...await api.getFarm(1), name: 'West', locationLabel: '  Portland, Oregon  ' });
   const id = farm.id;
-  await api.updateFarm(id, { name: 'East' });
+  expect(farm.locationLabel).toBe('Portland, Oregon');
+  await api.updateFarm(id, { name: 'East', locationLabel: 'Bend, Oregon' });
+  expect((await fetch(base + '/farms/' + id, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ locationLabel: 42 }),
+  })).status).toBe(400);
   expect(await api.getPlan(id)).toBeNull();
   const env = await api.createEnvironment(id, { archetype: 'open-field', widthM: 4, heightM: 3 });
   await api.saveEnvironment({ ...env, label: 'Edited' });
@@ -101,6 +107,7 @@ it('persists farm, plan, environment and selection edits across restarts and del
   await app.close();
   await boot();
   expect((await api.getFarm(id)).name).toBe('East');
+  expect((await api.getFarm(id)).locationLabel).toBe('Bend, Oregon');
   expect(await api.getSelectedEnvironmentId(id)).toBe(env.id);
   expect(await api.getEnvironment(id, copy.id)).toEqual(copy);
   await api.deleteEnvironment(id, copy.id);

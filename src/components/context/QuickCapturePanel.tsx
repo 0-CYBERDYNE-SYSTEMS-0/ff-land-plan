@@ -40,6 +40,7 @@ import {
   type PhotoContextResult,
 } from '@/lib/contextCapture';
 import { TWIN_ENABLED } from '@/lib/featureFlags';
+import { formatLocationLabel } from '@/lib/geolocation';
 import {
   guessObservationMetric,
   guessObservationUnit,
@@ -297,16 +298,27 @@ export function QuickCapturePanel({
     if (!farmId) return;
     setSavingPhotoAction(true);
     try {
+      const locationLabel = formatLocationLabel({
+        city: patch.city,
+        region: patch.region,
+        country: patch.country,
+      });
       await apiFetch.updateFarm(farmId, {
         lat: patch.lat,
         lng: patch.lng,
+        ...(locationLabel ? { locationLabel } : {}),
         ...(patch.elevationM !== null && patch.elevationM !== undefined ? { elevationM: patch.elevationM } : {}),
         ...(patch.lastFrost !== undefined ? { lastFrost: patch.lastFrost } : {}),
         ...(patch.firstFrost !== undefined ? { firstFrost: patch.firstFrost } : {}),
         ...(patch.soilType ? { soilType: patch.soilType } : {}),
       });
       await queryClient.invalidateQueries({ queryKey: ['farms'] });
+      await queryClient.invalidateQueries({ queryKey: ['farms', farmId] });
       await queryClient.invalidateQueries({ queryKey: ['farm', farmId] });
+      await queryClient.invalidateQueries({ queryKey: ['weather', farmId] });
+      await queryClient.invalidateQueries({ queryKey: ['forecast', farmId] });
+      await queryClient.invalidateQueries({ queryKey: ['weather-history', farmId] });
+      await queryClient.invalidateQueries({ queryKey: ['alerts', farmId] });
       toast.success('Updated farm location, frost dates & soil from photo');
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Could not update farm.');

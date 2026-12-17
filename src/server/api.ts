@@ -5,6 +5,7 @@ import { cloneEnvironmentWithNewIds, type Api } from '@/lib/localApi';
 import { legacyPlanForEnvironment, makeEnvironment, normalizeEnvironment, siteForEnvironments } from '@/lib/environment-model';
 import { canonicalizeObservations } from '@/lib/sim/observations';
 import { deriveAlerts } from '@/lib/weather';
+import { sanitizeLocationLabel } from '@/lib/geolocation';
 import type { Environment, Farm, PlanState, SitePlan } from '@/types';
 import { addObservations } from './iot';
 import { createRun } from './runs';
@@ -16,7 +17,8 @@ const now = () => new Date().toISOString();
 
 function validateFarm(f: Omit<Farm, 'id' | 'createdAt'>) {
   check(f.name?.trim() && Number.isFinite(f.lat) && Math.abs(f.lat) <= 90
-    && Number.isFinite(f.lng) && Math.abs(f.lng) <= 180 && Number.isFinite(f.areHa), 'Invalid farm');
+    && Number.isFinite(f.lng) && Math.abs(f.lng) <= 180 && Number.isFinite(f.areHa)
+    && (f.locationLabel === undefined || f.locationLabel === null || (typeof f.locationLabel === 'string' && f.locationLabel.length <= 160)), 'Invalid farm');
 }
 
 function validatePlan(plan: PlanState, farmId: number) {
@@ -74,7 +76,12 @@ export function createMethods(store: FarmStore, proxy: ReturnType<typeof createW
     getFarm: id => farmFor(store.state, id),
     createFarm: input => write(s => {
       validateFarm(input);
-      const farm = { ...input, id: s.counters.farm++, createdAt: now() };
+      const farm: Farm = {
+        ...input,
+        ...(input.locationLabel !== undefined ? { locationLabel: sanitizeLocationLabel(input.locationLabel) } : {}),
+        id: s.counters.farm++,
+        createdAt: now(),
+      };
       s.farms.unshift(farm);
       return farm;
     }),
@@ -86,6 +93,10 @@ export function createMethods(store: FarmStore, proxy: ReturnType<typeof createW
       if (patch.lng !== undefined) farm.lng = patch.lng;
       if (patch.areHa !== undefined) farm.areHa = patch.areHa;
       if (patch.soilType !== undefined) farm.soilType = patch.soilType;
+      if (patch.locationLabel !== undefined) {
+        check(patch.locationLabel === null || (typeof patch.locationLabel === 'string' && patch.locationLabel.length <= 160), 'Invalid farm');
+        farm.locationLabel = sanitizeLocationLabel(patch.locationLabel);
+      }
       if (patch.elevationM !== undefined) farm.elevationM = patch.elevationM;
       if (patch.lastFrost !== undefined) farm.lastFrost = patch.lastFrost;
       if (patch.firstFrost !== undefined) farm.firstFrost = patch.firstFrost;

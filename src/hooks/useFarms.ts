@@ -41,6 +41,12 @@ export function useUpdateFarm() {
     onSuccess: (farm) => {
       qc.invalidateQueries({ queryKey: farmKeys.all });
       qc.invalidateQueries({ queryKey: farmKeys.byId(farm.id) });
+      qc.invalidateQueries({ queryKey: ['farm', farm.id] });
+      qc.invalidateQueries({ queryKey: ['weather', farm.id] });
+      qc.invalidateQueries({ queryKey: ['forecast', farm.id] });
+      qc.invalidateQueries({ queryKey: ['weather-history', farm.id] });
+      qc.invalidateQueries({ queryKey: ['alerts', farm.id] });
+      qc.invalidateQueries({ queryKey: ['growing-world-weather', farm.id] });
     },
   });
 }

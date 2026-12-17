@@ -32,6 +32,7 @@ import { seedFarms } from '@/data/seed';
 import { assetLibrary } from '@/data/assets';
 import { ARCHETYPE_FOR_SURFACE, archetypes } from '@/creative/archetypes';
 import { assertStoreWritable, state, persistWithAck, ensureLegacySimRunsMigrated } from '@/lib/store';
+import { sanitizeLocationLabel } from '@/lib/geolocation';
 import { deleteFarmRecords, deleteRecord, getAllRecords, getRecord, putRecord } from '@/lib/db';
 import { deriveAlerts, fetchFarmWeather, type FarmWeather } from '@/lib/weather';
 import { fetchClimateNormals } from '@/lib/climate';
@@ -454,6 +455,7 @@ export const localApi: Api = {
     assertStoreWritable();
     const farm: Farm = {
       ...input,
+      ...(input.locationLabel !== undefined ? { locationLabel: sanitizeLocationLabel(input.locationLabel) } : {}),
       id: state.counters.farm++,
       createdAt: new Date().toISOString(),
     };
@@ -464,7 +466,10 @@ export const localApi: Api = {
   updateFarm: async (id, patch) => {
     assertStoreWritable();
     const f = farmOrThrow(id);
-    Object.assign(f, patch);
+    const nextPatch = patch.locationLabel !== undefined
+      ? { ...patch, locationLabel: sanitizeLocationLabel(patch.locationLabel) }
+      : patch;
+    Object.assign(f, nextPatch);
     await persistWithAck();
     return { ...f };
   },
