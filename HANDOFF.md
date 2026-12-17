@@ -1,78 +1,64 @@
 # HANDOFF — FarmFriend Land Plan
 
-> Current checkout (2026-10-17): FarmFriend is a local-first farm planner and
-> simulator built with React 19, TypeScript, and Vite 8. This document preserves
-> dated implementation logs; where their dependency or CI notes conflict with
-> the current checkout, use `package.json` and `README.md` as the source of truth.
-> Current priorities and open gaps: see [`ROADMAP.md`](ROADMAP.md).
+> Current checkout (2026-12-16): FarmFriend (`AGPL-3.0-only`) is a local-first
+> farm planner and deterministic digital-twin simulator built with React 19,
+> TypeScript, and Vite 8, with an optional Node 20+ backend (`src/server/`).
+> This document preserves dated implementation logs below; where historical
+> entries conflict with the current checkout, use `package.json`, `README.md`,
+> and `AGENTS.md` as the source of truth.
+> Note: [`ROADMAP.md`](ROADMAP.md) is dated 2026-09-30 (pre-twin and
+> pre-photoreal); beta qualification specs live under `quality/beta/`.
 
-## Current pause checkpoint — 2026-10-28
+## Current checkpoint — 2026-12-16
 
-Development is paused. The app is locally runnable for exploratory plan and
-simulation workflows; this is not a qualified full-simulator beta and does not
-imply deployment.
+All active branches have been consolidated and merged into a single `main`
+branch via green PRs. The app is locally runnable (client and optional backend);
+this checkpoint does **not** claim full-simulator beta qualification under
+`quality/beta/` (including A-05 / `02A–05` acceptance) or imply public
+deployment.
 
-- **Integration checkout:** `/Users/scrimwiggins/Dev/ff-land-plan-beta-integration`,
-  branch `integration/beta-readiness-main-20261027`, HEAD
-  `18d54f4548ee5e12837479d3aba583b66b7388d8`. Draft PR [#82](https://github.com/0-CYBERDYNE-SYSTEMS-0/ff-land-plan/pull/82)
-  is open to `main` at base `59a93ee6ee26e98b728f84420bba7750f04ab5fe`.
-- **Uncommitted A-05 preregistration files:** `implementation-notes.md`,
-  `quality/beta/02A-MODEL-DECISION.md`,
-  `quality/beta/evidence/model-coverage.json`, and
-  `quality/beta/evidence/fao56-v2-yuma-lettuce-root-drydown-production-synthetic.json`.
-  Fixture `FAO56-V2-YUMA-LETTUCE-ROOT-DRYDOWN-PRODUCTION-SYNTHETIC-01` records
-  initial-water arms 0.25 and 1.0. Its worker-calculated setup digest
-  `e19501fa67e5cb8346da44475799fdaf7308d7a364eaadc9c2c8fd03f289c68c` is not
-  independently verified. S3’s hand calculation used an earlier 0.5 versus 1.0
-  arm and is stale; review the registered 0.25 arm before candidate execution.
-  The source PDF hash was independently verified; study data are available on
-  request and are not included. No A-05 candidate test, commit, push, or candidate
-  PR CI has occurred. Treat this as a draft pending independent review of the
-  actual 0.25/1.0 setup and digest, then preregistration commit and exact-head PR
-  CI; candidate execution remains prohibited until those gates pass. A-05 and
-  overall 02A remain **UNVERIFIED**.
-- **Local app probe (not a verified workflow):** from the integration checkout,
-  run `npm run dev` (run `npm ci` first only if dependencies are absent), then
-  open the documented map route `http://localhost:5173/#/farms/1/map`. Use the
-  app's navigation to probe Simulations run/save/reopen/seek/replay, then probe
-  Blueprint and World playback/comparison. Do not assume those navigation steps
-  or actions work: record any missing step as a product gap. This probe does not
-  qualify the simulator or imply deployment.
-- **Resume sequence:** prioritize one independent grow end to end: probe plan
-  setup → run → save/reopen/replay → Blueprint/3D playback, and unblock missing
-  steps. Treat each link as unverified until observed; record gaps. Then have the
-  actual A-05 0.25/1.0 preregistration independently reviewed, commit the
-  preregistration/docs, and pass exact-head PR CI before its candidate test.
-  Finish all 02A acceptance before advancing through
-  `02A → 02B → 02C → 02D → 02E → BETA-02 integration → 03 → 04 → 05`.
-  Prefer thin end-to-end slices; avoid isolated evidence work unless it closes a
-  specific acceptance blocker.
-- **Binding full-simulator scope:** all nine worlds—open field, garden beds, glass
-  greenhouse, hoophouse, cold frame, grow tent, grow room, vertical-farm
-  warehouse, and container farm; species defaults and supported sourced
-  cultivars with uncertainty and measured-confidence boundaries; independent
-  runs and coordinated site runs with shared resources; crop/date, equipment,
-  and management experiments before and during growth, with immutable scenarios
-  and dated events; harvest and resource consequences; Blueprint setup and
-  interactive 3D playback/comparison; single and multiple seasons, rotations,
-  repeat harvests, and perennials; and manual, generic CSV, and explicitly
-  synthetic observation input. Do not narrow this to a planner-only release.
-- **Separate root worktree:** `/Users/scrimwiggins/Dev/ff-land-plan`, branch
-  `feat/beta-readiness`, HEAD `820281142fd8fa85cd157cdbd8167b39fab8dbdb`, one
-  commit ahead, with untracked `marketing/farmfriend-demo/`. Preserve it and
-  keep marketing captures out of release inputs.
-- **Herdr handoff:** use `HERDR_ENV=1`; current workspace is `wS` (`ff-land-plan`).
-  p2 `a04-candidate-worker` and p4 `a04-candidate-validator` are done and ready
-  for input. Their pane headings identify GPT-6 Luna max; those model names come
-  from pane headings, not workspace inventory. Rebrief fully with
-  `herdr agent prompt`; keep validators read-only. p3 `a04-auth-blocked`, p6
-  `a04-contract-reader`, and p7 `a04-source-validator` are idle; their pane
-  transcripts show logout/token-refresh warnings, so recheck authentication
-  before assigning. Collaboration fallback
-  `/root/a04_source_provenance_validator` passed its source audit and is on
-  standby.
-  Inventory with `herdr status`, `herdr workspace list`, and `herdr agent list`
-  after confirming `HERDR_ENV=1`.
+- **Git & workspace state:** single worktree at `/Users/scrimwiggins/Dev/ff-land-plan`,
+  branch `main` synced with `origin/main` at `f608736` (the only branch locally
+  and on `origin` outside active PR branches; `deleteBranchOnMerge` is enabled
+  on GitHub). Zero stashes; the former `ff-land-plan-phase2` worktree and stale
+  merged/closed branches were removed. Older unmerged prototype
+  `feat/jev-advice-seam` (which included PR #40 `marketing/landplan-announcement`)
+  is preserved on `origin` as annotated tag `archive/jev-advice-seam-20260926`
+  (`b72147c`), alongside `restore-point/pre-10x-20261207`,
+  `restore-point/pre-visual-tier12-20261208`, and
+  `restore-point/pre-beta-sim-env-20261212`. Keep untracked
+  `marketing/farmfriend-demo/` intact and out of release inputs.
+- **Recently landed on `main`:**
+  - **PR #95 (`83e6ec8`):** flagship Lane E voxel environment craft overhaul +
+    enclosed-world framing.
+  - **PR #97 (`22826ea`):** photoreal 9-world architectural `World3D` overhaul,
+    coupled weather engine Phase 1 (`quality/SPEC-WEATHER-SYSTEM.md`), nested
+    proportionate structure portals (including `container-farm`), full-bleed
+    read-only default 3D chrome + `3D Edit` Studio mode, 3D Brainstorm overlay
+    with floating pin labels, cross-world physics, exterior-through-glass,
+    exploded rack tier inspector, lazy `SiteCampus3D`, and 5 new CEA fixtures
+    (16 total; `quality/RFC-SPATIAL-WORLDS-AND-3D-STUDIO.md`).
+  - **PR #98 (`eb75ab3`):** 17 minor/patch npm dependency updates.
+  - **PR #99 (`f608736`):** Digital-Twin Weather Phase 2 (Tracks 1–5: persisted
+    `SiteWeatherBias` & closed twin assimilation with `ndvi` + scorecards,
+    weather-coupled `v1` crop biology & 3D Venlo greenhouse actuation, live
+    forecast time-lapse scrubber & opt-in 3D agronomic lenses, Track 4 visual
+    polish + `sky.syncShadowToCamera()` + `SiteCampus3D` alignment, and optional
+    Node 20+ backend under `src/server/`), `PORT` env support in Playwright
+    Pages smoke, browser geolocation lookup & persisted `Farm.locationLabel`
+    (`src/lib/geolocation.ts`), and `.baton/` in `.gitignore`.
+- **Latest verification baseline (PR #99, `ee149e7`):** `npm run typecheck`
+  (0 errors), `npm test` (94 files / 577 passed, 1 skipped), `npm run build`
+  (`SiteCampus3D`, `World3D`, and `three` lazy chunks intact),
+  `npm run build:server` (`dist-server/cli.js`), `npm run check:private` (926
+  tracked files clean), `git diff --check`, and GitHub Actions PR checks
+  (including Playwright production Pages-path smoke) passed.
+- **Prior 2026-10-28 beta checkpoint (superseded as a workspace state):** the
+  separate `ff-land-plan-beta-integration` checkout and draft PR #82 are gone,
+  and its stale Herdr pane IDs no longer apply. The binding full-simulator
+  release scope and `02A–05` acceptance specs (including unverified A-05
+  preregistration/qualification items) remain tracked under `quality/beta/`
+  (see `quality/beta/README.md` and `quality/beta/02A-MODEL-DECISION.md`).
 
 ## Open-source quickstart
 
@@ -85,10 +71,14 @@ npm ci
 npm run dev
 ```
 
-Verify changes with `npm test`, `npm run typecheck`, and `npm run build`. The
-GitHub Pages production build uses `npm run build:pages`; `npm run test:e2e`
-checks the build under `/ff-land-plan/`. Pages deployment is manual and requires
-an approved workflow run after Pages is enabled separately in repository settings.
+Verify changes with `npm test`, `npm run typecheck`, `npm run build`, and
+`npm run check:private`. To run the optional multi-device Node backend, run
+`npm run build:server` and `npm run start:server` (see `README.md` for env vars
+and `VITE_API_BASE_URL`). The GitHub Pages production build uses
+`npm run build:pages`; `npm run test:e2e` checks the build under
+`/ff-land-plan/` (honors `PORT`), matching GitHub Actions CI. Pages deployment
+is manual and requires an approved workflow run after Pages is enabled
+separately in repository settings.
 
 Weather, soil, and climate data come from public providers. Open-Meteo's free API
 is for non-commercial use; commercial deployments need an appropriate
@@ -419,11 +409,17 @@ is in `quality/MISSION-ENVIRONMENTS.md` Gate 10 and the same-date
 | Creative voxel asset forge — 157 builders, 4 gauntlet lanes (see `quality/ASSETS.md`) | ✅ `01d67a6` |
 | Beta hardening: live weather→3D plumbing, single-sun lighting, REST API seam (`VITE_API_BASE_URL`), automated smoke gate (`tools/appshot.mjs`) | ✅ `e6e4031` · `quality/MISSION-BETA.md` |
 | Blueprint power tools + full asset wiring: ghost/fill/line/pick/5×5, spacing & companion overlays, layer toggles, zoom cluster, starter templates, barn/livestock wake-up, region-merge structures, dressing props | ✅ `2c29eb9` · `quality/MISSION-BLUEPRINT.md` |
-| Environments readiness refinement: parametric shells (footprint + saved usable height), unscaled equipment mounts with explicit elevations, fixture/crop/light alignment, layout readiness audit + panel, diorama composition, seeded collision fixes | ✅ uncommitted on `feat/beta-readiness` · `quality/MISSION-ENVIRONMENTS.md` Gate 9 |
-| Interior-first worlds: interior load-in framing + dynamic clip planes, eye-height `Walk`/`Fly` nav with interior bounds, bay-tiled enclosed demo worlds (up to 36×20 m), farm-9 growing spaces derived from the shipped layout, lossless ground face-cull (3.4–3.9× fewer triangles) | ✅ uncommitted on `feat/beta-readiness` · `quality/MISSION-ENVIRONMENTS.md` Gate 10 |
+| Environments readiness refinement: parametric shells (footprint + saved usable height), unscaled equipment mounts with explicit elevations, fixture/crop/light alignment, layout readiness audit + panel, diorama composition, seeded collision fixes | ✅ merged (`main`) · `quality/MISSION-ENVIRONMENTS.md` Gate 9 |
+| Interior-first worlds: interior load-in framing + dynamic clip planes, eye-height `Walk`/`Fly` nav with interior bounds, bay-tiled enclosed demo worlds (up to 36×20 m), farm-9 growing spaces derived from the shipped layout, lossless ground face-cull | ✅ merged (`main`) · `quality/MISSION-ENVIRONMENTS.md` Gate 10 |
+| Flagship Lane E voxel environment craft overhaul (21/21 unit pieces + Wave 2 scenes) | ✅ PR #95 (`83e6ec8`) · `quality/MISSION-ENVIRONMENTS-CRAFT.md` |
+| Photoreal 9-world `World3D`, coupled weather Phase 1, nested structure portals, 3D Studio, Brainstorm overlay, `SiteCampus3D`, read-only default 3D & 16 CEA fixtures | ✅ PR #97 (`22826ea`) · `quality/RFC-SPATIAL-WORLDS-AND-3D-STUDIO.md` |
+| Digital-Twin Weather Phase 2 (Tracks 1–5: persisted `SiteWeatherBias`, twin assimilation + NDVI scorecards, `v1` weather biology, Venlo actuation, forecast time-lapse, 3D lenses, `syncShadowToCamera`, optional `src/server/` backend) + geolocation & `locationLabel` | ✅ PR #99 (`f608736`) · `quality/SPEC-WEATHER-SYSTEM.md` |
 
-The tree was clean at that handoff; `feat/beta-readiness` now carries both
-uncommitted bodies of work described in the 2026-11-11 sections above. Dead code removed: `src/three/groundTexture.ts` (the
+All items above are merged on `main` (see the top checkpoint and
+`implementation-notes.md` for details). Note: `src/lib/restApi.ts` is now
+exercised against live `createFarmFriendServer()` HTTP calls in
+`src/server/server.test.ts` (superseding the archival 2026-08-25 note above).
+Dead code removed: `src/three/groundTexture.ts` (the
 baked ground-plane texture, superseded by the creative voxel-tile ground
 `src/three/ground.ts`) was deleted in the 2026-09-04 cleanup pass — build
 re-verified, three.js still its own lazy chunk.
