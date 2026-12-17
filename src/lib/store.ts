@@ -44,6 +44,9 @@ export { clearApiCaches };
 
 const STORAGE_KEY = 'ff-pro:v1';
 const RUN_MIGRATION_KEY = 'ff-pro:idb-runs-authoritative:v1';
+export const STORE_STORAGE_KEY = STORAGE_KEY;
+export const STORE_RUN_MIGRATION_KEY = RUN_MIGRATION_KEY;
+export const RESTORE_MARKER_KEY = 'ff-pro:restore-journal:v1';
 const LOCAL_STORAGE_OPERATION = 'localStorage persist';
 const DEMO_SEEDS_VERSION = 1;
 
@@ -56,6 +59,7 @@ export interface StoreRecoveryState {
 export let storeRecovery: StoreRecoveryState | null = null;
 let needsInitializationPersist = false;
 let storageConflict = false;
+let restorePaused = false;
 let editorHasPendingWork = false;
 let saveRevision = 0;
 let durableSaveRevision = 0;
@@ -809,6 +813,99 @@ export function getStoreSaveRevisions(): { requested: number; durable: number } 
   return { requested: saveRevision, durable: durableSaveRevision };
 }
 
+export function hasUnsavedStoreChanges(): boolean {
+  return dirty || saveRevision > durableSaveRevision || editorHasPendingWork;
+}
+
+export function getCanonicalAppStateSnapshot(): AppState {
+  return structuredClone(state);
+}
+
+export function serializeAppStateForStorage(snapshot: AppState = state): StoredAppState {
+  return serializeStateForStorage(snapshot);
+}
+
+/** Validate, rehydrate, and idempotently migrate a parsed backup appState in memory. */
+export function normalizeImportedAppState(rawValue: unknown): AppState {
+  assertStoredBlob(rawValue);
+  const rehydrated = rehydrateCompactState(rawValue);
+  const migrated = ENV_RECORDS_ENABLED
+    ? migrateEnvironmentStore(rehydrated)
+    : {
+        ...rehydrated,
+        sites: rehydrated.sites ?? {},
+        selectedEnvironmentIds: rehydrated.selectedEnvironmentIds ?? {},
+      };
+  const parsed = { ...rehydrated, ...migrated } as Partial<AppState>;
+  const fresh = seedState();
+  const deletedSampleFarmIds = Array.isArray(parsed.deletedSampleFarmIds)
+    ? parsed.deletedSampleFarmIds.filter((id): id is number => Number.isInteger(id))
+    : [];
+  const farms = Array.isArray(parsed.farms) ? structuredClone(parsed.farms) : [];
+  const maxFarmId = farms.reduce((m, f) => Math.max(m, f.id), 0);
+  const counters = {
+    ...fresh.counters,
+    ...(parsed.counters ?? {}),
+    farm: Math.max(parsed.counters?.farm ?? fresh.counters.farm, maxFarmId + 1),
+  };
+  const merged: AppState = {
+    ...fresh,
+    ...structuredClone(parsed),
+    farms,
+    customCrops: Array.isArray(parsed.customCrops) ? structuredClone(parsed.customCrops) : [],
+    cells: Array.isArray(parsed.cells) ? structuredClone(parsed.cells) : [],
+    sensors: Array.isArray(parsed.sensors) ? structuredClone(parsed.sensors) : [],
+    readings: isRecord(parsed.readings) ? structuredClone(parsed.readings) : {},
+    simulations: Array.isArray(parsed.simulations) ? structuredClone(parsed.simulations) : [],
+    ndvi: isRecord(parsed.ndvi) ? structuredClone(parsed.ndvi) : {},
+    plans: isRecord(parsed.plans) ? structuredClone(parsed.plans) : {},
+    sites: isRecord(parsed.sites) ? structuredClone(parsed.sites) : {},
+    selectedEnvironmentIds: isRecord(parsed.selectedEnvironmentIds) ? structuredClone(parsed.selectedEnvironmentIds) : {},
+    alertReads: isRecord(parsed.alertReads) ? structuredClone(parsed.alertReads) : {},
+    simRuns: Array.isArray(parsed.simRuns) ? structuredClone(parsed.simRuns) : [],
+    siteWeatherBiasByFarm: isRecord(parsed.siteWeatherBiasByFarm) ? structuredClone(parsed.siteWeatherBiasByFarm) : {},
+    sampleDataInitialized: true,
+    demoSeedsVersion: typeof parsed.demoSeedsVersion === 'number' && Number.isInteger(parsed.demoSeedsVersion)
+      ? Math.max(DEMO_SEEDS_VERSION, parsed.demoSeedsVersion)
+      : DEMO_SEEDS_VERSION,
+    deletedSampleFarmIds,
+    counters,
+  };
+  return ENV_RECORDS_ENABLED ? { ...merged, version: 2 } : merged;
+}
+
+export function pauseStoreMutations(): void {
+  restorePaused = true;
+}
+
+export function resumeStoreMutations(): void {
+  restorePaused = false;
+}
+
+export function cancelPendingStorePersist(): void {
+  if (writeTimer) {
+    clearTimeout(writeTimer);
+    writeTimer = null;
+  }
+  dirty = false;
+  rejectPersistAcknowledgements(new Error('Pending save cancelled by workspace restore.'));
+}
+
+export function applyRestoredAppState(next: AppState): void {
+  cancelPendingStorePersist();
+  storeRecovery = null;
+  storageConflict = false;
+  storageConflictMessage = null;
+  simRunMigration = null;
+  const cloned = structuredClone(next);
+  for (const key of Object.keys(state) as Array<keyof AppState>) {
+    if (!(key in cloned)) delete state[key];
+  }
+  Object.assign(state, cloned);
+  saveRevision += 1;
+  durableSaveRevision = saveRevision;
+}
+
 export function getStoreConflict(): string | null {
   return storageConflictMessage;
 }
@@ -839,6 +936,9 @@ export async function retryStorageWrite(): Promise<boolean> {
 }
 
 export function assertStoreWritable(): void {
+  if (restorePaused) {
+    throw new Error('Workspace backup or restore is currently in progress.');
+  }
   if (storeRecovery) {
     const error = new Error('Stored FarmFriend data needs recovery before it can be edited. Download the original data and reload after recovery.');
     dispatchStorageFailed('stored data recovery', error);
@@ -857,6 +957,7 @@ function flush(): boolean {
     writeTimer = null;
   }
   if (!dirty) return true; // nothing changed since the last committed write
+  if (restorePaused) return false;
   if (storeRecovery || storageConflict) {
     rejectPersistAcknowledgements(new Error(storageConflictMessage
       ?? 'Stored FarmFriend data needs recovery before it can be saved.'));
@@ -929,7 +1030,15 @@ export async function persistWithAck(): Promise<StorePersistAck> {
   });
 }
 
-if (needsInitializationPersist) {
+function hasPendingRestoreMarker(): boolean {
+  try {
+    return typeof localStorage !== 'undefined' && localStorage.getItem(RESTORE_MARKER_KEY) !== null;
+  } catch {
+    return false;
+  }
+}
+
+if (needsInitializationPersist && !hasPendingRestoreMarker()) {
   try {
     persist();
     persistNow();
