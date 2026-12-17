@@ -39,6 +39,26 @@ import {
   type PlanStats,
 } from '@/lib/plan';
 import { growingTargetKey, planForTarget, planWithTarget } from '@/lib/growingTargets';
+import { auditEnvironmentGeometry } from '@/lib/environmentPhysics';
+import { emptyBrainstorm, hasBrainstormContent, type GhostArchitectProposal } from '@/lib/brainstorm';
+import {
+  buildPortalAnchor,
+  buildPortalEnvironmentInput,
+  extractStructurePortals,
+  findLinkedPortalEnvironment,
+  portalDimensionsForEnvironment,
+  resolveEnvironmentAncestry,
+  type StructurePortalCandidate,
+} from '@/lib/structurePortals';
+import {
+  deleteGroundRegionInPlan,
+  extractMovableStructures,
+  moveGroundRegionInPlan,
+  moveOrResizeEquipmentInstance,
+  resizeGroundRegionInPlan,
+  rotateGroundRegionInPlan,
+  type GridBounds,
+} from '@/lib/spatialMutations';
 import { drawPlanInteractive, drawPlanStatic, renderPlanToPng, type RenderOptions, type SimOverlayChannels, type UnderlayRenderOptions } from '@/lib/renderPlan';
 import {
   deleteUnderlayBlob,
@@ -48,7 +68,7 @@ import {
   type UnderlayMeta,
 } from '@/lib/underlayStore';
 import { parsePlanJson, serializePlanJson } from '@/lib/planTransfer';
-import { isInputCaptured } from '@/lib/inputArbiter';
+import { isInputCaptured, isStudioNavActive } from '@/lib/inputArbiter';
 import { useFarm } from '@/hooks/useFarms';
 import { useTheme } from '@/hooks/useTheme';
 import type {
@@ -366,6 +386,12 @@ function sameCell(a: string | null, b: string | null) {
 }
 
 // P1-3: integer Bresenham walk, inclusive of both endpoints.
+let nextBrainstormSeq = 1;
+
+function nextBrainstormId(prefix: 'pin' | 'stroke' | 'var', suffix: string): string {
+  return `${prefix}:${Date.now().toString(36)}:${(nextBrainstormSeq++).toString(36)}:${suffix}`;
+}
+
 export function bresenhamCells(x0: number, y0: number, x1: number, y1: number): Array<[number, number]> {
   const cells: Array<[number, number]> = [];
   let cx = x0;
@@ -2060,6 +2086,21 @@ export function usePlanEditor(farmId: number) {
       heightM,
       plan,
       layout,
+      ...(proposed.parentAnchor
+        ? { parentAnchor: { ...proposed.parentAnchor } }
+        : current.parentAnchor
+          ? { parentAnchor: { ...current.parentAnchor } }
+          : {}),
+      ...(proposed.parentEnvironmentId
+        ? { parentEnvironmentId: proposed.parentEnvironmentId }
+        : current.parentEnvironmentId
+          ? { parentEnvironmentId: current.parentEnvironmentId }
+          : {}),
+      ...(proposed.brainstorm
+        ? { brainstorm: structuredClone(proposed.brainstorm) }
+        : current.brainstorm
+          ? { brainstorm: structuredClone(current.brainstorm) }
+          : {}),
       ...(current.instances ? { instances: current.instances.filter((item) => {
         const mount = item.mount;
         return item.x + item.widthM <= widthM && item.y + item.depthM <= heightM &&
@@ -2803,8 +2844,8 @@ export function usePlanEditor(farmId: number) {
       else if (key === 'l') setTool('line');
       else if (key === 'g') setTool('fill');
       else if (key === 'i') setTool('pick');
-      else if (key === 'a') setTool('asset');
-      else if (key === 'e') setTool('erase');
+      else if (key === 'a' && !isStudioNavActive()) setTool('asset');
+      else if (key === 'e' && !isStudioNavActive()) setTool('erase');
     };
     const onKeyUp = (event: KeyboardEvent) => {
       if (event.code === 'Space') {
@@ -3003,6 +3044,473 @@ export function usePlanEditor(farmId: number) {
   const antagonists = pairings.filter((p) => p.kind === 'antagonist');
   const companions = pairings.filter((p) => p.kind === 'companion');
 
+  // --- Nested Structure Portals (Slice 01) & 3D Studio Spatial Ops (Slice 02) ---
+  const environmentAncestry = useMemo(
+    () => resolveEnvironmentAncestry(environment, sitePlan?.environments ?? []),
+    [environment, sitePlan?.environments],
+  );
+
+  const structurePortals = useMemo(() => {
+    const basePlan = canonicalPlanRef.current ?? planRef.current;
+    if (!basePlan) return [];
+    return extractStructurePortals(basePlan, environment?.id, sitePlan?.environments ?? []);
+  }, [environment?.id, sitePlan?.environments, planVersion]);
+
+  const movableStructures = useMemo(() => {
+    const basePlan = canonicalPlanRef.current ?? planRef.current;
+    if (!basePlan) return [];
+    return extractMovableStructures(basePlan, environment);
+  }, [environment, planVersion]);
+
+  const environmentIssues = useMemo(
+    () => (environment ? auditEnvironmentGeometry(environment) : []),
+    [environment],
+  );
+
+  const syncPortalChildAfterAnchorEdit = useCallback(async (
+    parentEnv: Environment,
+    slug: string,
+    oldBounds: GridBounds,
+    newBounds: GridBounds,
+  ) => {
+    const site = siteRef.current;
+    if (!site) return;
+    const cellM = parentEnv.cellM > 0 ? parentEnv.cellM : 0.25;
+    const oldAnchorCandidate = {
+      regionKey: `${slug}@${oldBounds.minCx},${oldBounds.minCz}`,
+      slug,
+      xM: Math.round(oldBounds.minCx * cellM * 1000) / 1000,
+      yM: Math.round(oldBounds.minCz * cellM * 1000) / 1000,
+      widthM: Math.round((oldBounds.maxCx - oldBounds.minCx + 1) * cellM * 1000) / 1000,
+      heightM: Math.round((oldBounds.maxCz - oldBounds.minCz + 1) * cellM * 1000) / 1000,
+    };
+    const linked = findLinkedPortalEnvironment(parentEnv.id, oldAnchorCandidate, site.environments);
+    if (!linked) return;
+
+    const nextXM = Math.round(newBounds.minCx * cellM * 1000) / 1000;
+    const nextYM = Math.round(newBounds.minCz * cellM * 1000) / 1000;
+    const nextWidthM = Math.round((newBounds.maxCx - newBounds.minCx + 1) * cellM * 1000) / 1000;
+    const nextHeightM = Math.round((newBounds.maxCz - newBounds.minCz + 1) * cellM * 1000) / 1000;
+    const dims = portalDimensionsForEnvironment(nextWidthM, nextHeightM, linked.cellM);
+    const nextAnchor = buildPortalAnchor({
+      slug,
+      xM: nextXM,
+      yM: nextYM,
+      widthM: nextWidthM,
+      heightM: nextHeightM,
+      regionKey: `${slug}@${newBounds.minCx},${newBounds.minCz}`,
+    });
+
+    const layout = layoutWithinBounds(linked.layout, dims.widthM, dims.heightM);
+    const plan = pruneTargetsForLayout(clampPlan({ ...linked.plan, widthM: dims.widthM, heightM: dims.heightM }), layout);
+    const updatedChild: Environment = {
+      ...linked,
+      widthM: dims.widthM,
+      heightM: dims.heightM,
+      plan,
+      layout,
+      parentAnchor: nextAnchor,
+    };
+    try {
+      const saved = await apiFetch.saveEnvironment(updatedChild);
+      const currentSite = siteRef.current;
+      if (currentSite) {
+        updateSiteCache({
+          ...currentSite,
+          environments: currentSite.environments.map((e) => (e.id === saved.id ? saved : e)),
+        });
+      }
+    } catch {
+      // Non-fatal: child portal will re-sync on next entry.
+    }
+  }, [updateSiteCache]);
+
+  const enterStructurePortal = useCallback(async (candidate: StructurePortalCandidate): Promise<Environment | null> => {
+    if (!ENV_RECORDS_ENABLED) {
+      toast.info('Enable growing-world environments to enter structures.');
+      return null;
+    }
+    const parent = environmentRef.current;
+    if (!parent) return null;
+    finishStroke();
+    await environmentMutationRef.current?.catch(() => undefined);
+    await flushAutosave();
+
+    const site = siteRef.current;
+    const existing = findLinkedPortalEnvironment(parent.id, candidate, site?.environments ?? []);
+    if (existing) {
+      const dims = portalDimensionsForEnvironment(candidate.widthM, candidate.heightM, existing.cellM);
+      const anchor = buildPortalAnchor(candidate);
+      const needsSync =
+        Math.abs(existing.widthM - dims.widthM) > 1e-4 ||
+        Math.abs(existing.heightM - dims.heightM) > 1e-4 ||
+        existing.parentAnchor?.regionKey !== anchor.regionKey ||
+        existing.parentAnchor?.xM !== anchor.xM ||
+        existing.parentAnchor?.yM !== anchor.yM;
+      if (needsSync) {
+        await saveWorld({
+          ...existing,
+          widthM: dims.widthM,
+          heightM: dims.heightM,
+          parentAnchor: anchor,
+        });
+      }
+      selectEnvironment(existing.id);
+      return existing;
+    }
+
+    const input = buildPortalEnvironmentInput(parent, candidate);
+    const created = await createWorld(input);
+    toast.success(`Entered ${created.label} (${created.widthM}×${created.heightM} m)`);
+    return created;
+  }, [createWorld, finishStroke, flushAutosave, saveWorld, selectEnvironment]);
+
+  const exitToParentEnvironment = useCallback(() => {
+    const parentId = environmentRef.current?.parentEnvironmentId;
+    if (!parentId) return;
+    const exists = siteRef.current?.environments.some((entry) => entry.id === parentId);
+    if (!exists) return;
+    selectEnvironment(parentId);
+  }, [selectEnvironment]);
+
+  const commitFloorStructurePlan = useCallback(async (
+    nextPlan: PlanState,
+    beforePlan: PlanState,
+    portalSync?: { slug: string; oldBounds: GridBounds; newBounds: GridBounds },
+  ) => {
+    await environmentMutationRef.current?.catch(() => undefined);
+    const current = environmentRef.current;
+    if (ENV_RECORDS_ENABLED && scopeRef.current.kind === 'env' && current) {
+      await commitEnvironment({ ...current, plan: nextPlan });
+      if (portalSync) {
+        await syncPortalChildAfterAnchorEdit(current, portalSync.slug, portalSync.oldBounds, portalSync.newBounds);
+      }
+      return;
+    }
+    replacePlan(nextPlan, { save: true, recordHistory: beforePlan });
+  }, [commitEnvironment, replacePlan, syncPortalChildAfterAnchorEdit]);
+
+  const detachPortalChildAfterAnchorDelete = useCallback(async (
+    parentEnv: Environment,
+    slug: string,
+    oldBounds: GridBounds,
+  ) => {
+    const site = siteRef.current;
+    if (!site) return;
+    const cellM = parentEnv.cellM > 0 ? parentEnv.cellM : 0.25;
+    const oldAnchorCandidate = {
+      regionKey: `${slug}@${oldBounds.minCx},${oldBounds.minCz}`,
+      slug,
+      xM: Math.round(oldBounds.minCx * cellM * 1000) / 1000,
+      yM: Math.round(oldBounds.minCz * cellM * 1000) / 1000,
+      widthM: Math.round((oldBounds.maxCx - oldBounds.minCx + 1) * cellM * 1000) / 1000,
+      heightM: Math.round((oldBounds.maxCz - oldBounds.minCz + 1) * cellM * 1000) / 1000,
+    };
+    const linked = findLinkedPortalEnvironment(parentEnv.id, oldAnchorCandidate, site.environments);
+    if (!linked) return;
+    const detached: Environment = { ...linked };
+    delete detached.parentEnvironmentId;
+    delete detached.parentAnchor;
+    try {
+      const saved = await apiFetch.saveEnvironment(detached);
+      const currentSite = siteRef.current;
+      if (currentSite) {
+        updateSiteCache({
+          ...currentSite,
+          environments: currentSite.environments.map((e) => (e.id === saved.id ? saved : e)),
+        });
+      }
+    } catch {
+      // Non-fatal: child environment remains preserved on the site.
+    }
+  }, [updateSiteCache]);
+
+  const moveStructureRegion = useCallback(async (
+    cells: readonly string[],
+    dxCells: number,
+    dyCells: number,
+  ) => {
+    await environmentMutationRef.current?.catch(() => undefined);
+    const basePlan = canonicalPlanRef.current ?? planRef.current;
+    if (!basePlan || cells.length === 0) return null;
+    const firstSlug = basePlan.ground[cells[0]!];
+    const before = clonePlan(basePlan);
+    const result = moveGroundRegionInPlan(basePlan, cells, dxCells, dyCells);
+    if (!result.changed) return result;
+    const oldBounds: GridBounds = {
+      minCx: result.bounds.minCx - result.appliedDx,
+      minCz: result.bounds.minCz - result.appliedDy,
+      maxCx: result.bounds.maxCx - result.appliedDx,
+      maxCz: result.bounds.maxCz - result.appliedDy,
+    };
+    await commitFloorStructurePlan(
+      result.plan,
+      before,
+      firstSlug ? { slug: firstSlug, oldBounds, newBounds: result.bounds } : undefined,
+    );
+    return result;
+  }, [commitFloorStructurePlan]);
+
+  const resizeStructureRegion = useCallback(async (
+    slug: string,
+    oldBounds: GridBounds,
+    newBounds: GridBounds,
+  ) => {
+    await environmentMutationRef.current?.catch(() => undefined);
+    const basePlan = canonicalPlanRef.current ?? planRef.current;
+    if (!basePlan) return null;
+    const before = clonePlan(basePlan);
+    const result = resizeGroundRegionInPlan(basePlan, slug, oldBounds, newBounds);
+    if (result.blockedCells > 0) {
+      toast.warning(`Resize blocked: ${result.blockedCells} cell${result.blockedCells === 1 ? '' : 's'} occupied by another structure.`);
+      return result;
+    }
+    if (!result.changed) return result;
+    await commitFloorStructurePlan(
+      result.plan,
+      before,
+      { slug, oldBounds, newBounds: result.bounds },
+    );
+    return result;
+  }, [commitFloorStructurePlan]);
+
+  const rotateStructureRegion = useCallback(async (cells: readonly string[]) => {
+    await environmentMutationRef.current?.catch(() => undefined);
+    const basePlan = canonicalPlanRef.current ?? planRef.current;
+    if (!basePlan || cells.length === 0) return null;
+    const firstSlug = basePlan.ground[cells[0]!];
+    let minCx = Infinity, maxCx = -Infinity, minCz = Infinity, maxCz = -Infinity;
+    for (const k of cells) {
+      const [cx, cz] = parseKey(k);
+      if (cx < minCx) minCx = cx;
+      if (cx > maxCx) maxCx = cx;
+      if (cz < minCz) minCz = cz;
+      if (cz > maxCz) maxCz = cz;
+    }
+    const oldBounds: GridBounds = { minCx, minCz, maxCx, maxCz };
+    const before = clonePlan(basePlan);
+    const result = rotateGroundRegionInPlan(basePlan, cells);
+    if (!result.changed) return result;
+    await commitFloorStructurePlan(
+      result.plan,
+      before,
+      firstSlug ? { slug: firstSlug, oldBounds, newBounds: result.bounds } : undefined,
+    );
+    return result;
+  }, [commitFloorStructurePlan]);
+
+  const deleteStructureRegion = useCallback(async (cells: readonly string[]) => {
+    await environmentMutationRef.current?.catch(() => undefined);
+    const basePlan = canonicalPlanRef.current ?? planRef.current;
+    if (!basePlan || cells.length === 0) return;
+    const firstSlug = basePlan.ground[cells[0]!];
+    let minCx = Infinity, maxCx = -Infinity, minCz = Infinity, maxCz = -Infinity;
+    for (const k of cells) {
+      const [cx, cz] = parseKey(k);
+      if (cx < minCx) minCx = cx;
+      if (cx > maxCx) maxCx = cx;
+      if (cz < minCz) minCz = cz;
+      if (cz > maxCz) maxCz = cz;
+    }
+    const oldBounds: GridBounds = { minCx, minCz, maxCx, maxCz };
+    const currentEnv = environmentRef.current;
+    const before = clonePlan(basePlan);
+    const next = deleteGroundRegionInPlan(basePlan, cells);
+    await commitFloorStructurePlan(next, before);
+    if (currentEnv && firstSlug) {
+      await detachPortalChildAfterAnchorDelete(currentEnv, firstSlug, oldBounds);
+    }
+    setSelectedKey(null);
+  }, [commitFloorStructurePlan, detachPortalChildAfterAnchorDelete]);
+
+  const moveEquipmentInstance = useCallback(async (
+    instanceId: string,
+    nextRect: { x: number; y: number; widthM: number; depthM: number },
+  ) => {
+    await environmentMutationRef.current?.catch(() => undefined);
+    const current = environmentRef.current;
+    if (!ENV_RECORDS_ENABLED || !current) return null;
+    const result = moveOrResizeEquipmentInstance(current, instanceId, nextRect);
+    if (!result.changed) return result;
+    await commitEnvironment(result.environment);
+    return result;
+  }, [commitEnvironment]);
+
+  // --- Non-Destructive Brainstorming Layer (Phase 3 / Slice 03) ---
+  const [legacyBrainstorm, setLegacyBrainstorm] = useState(emptyBrainstorm);
+  const brainstorm = useMemo(
+    () => (ENV_RECORDS_ENABLED && environment ? (environment.brainstorm ?? emptyBrainstorm()) : legacyBrainstorm),
+    [environment, legacyBrainstorm],
+  );
+
+  const updateBrainstorm = useCallback(async (
+    updater: (prev: ReturnType<typeof emptyBrainstorm>) => ReturnType<typeof emptyBrainstorm>,
+  ) => {
+    await environmentMutationRef.current?.catch(() => undefined);
+    const current = environmentRef.current;
+    if (ENV_RECORDS_ENABLED && scopeRef.current.kind === 'env' && current) {
+      const nextB = updater(structuredClone(current.brainstorm ?? emptyBrainstorm()));
+      const nextEnv: Environment = {
+        ...current,
+        ...(hasBrainstormContent(nextB) ? { brainstorm: nextB } : { brainstorm: undefined }),
+      };
+      if (!hasBrainstormContent(nextB)) delete nextEnv.brainstorm;
+      await commitEnvironment(nextEnv);
+      return;
+    }
+    setLegacyBrainstorm((prev) => updater(structuredClone(prev)));
+  }, [commitEnvironment]);
+
+  const addBrainstormPin = useCallback(async (input: {
+    xM: number;
+    yM: number;
+    elevationM?: number;
+    text: string;
+    color?: 'amber' | 'sky' | 'emerald' | 'rose';
+  }) => {
+    const id = nextBrainstormId('pin', `${Math.round(input.xM * 100)}_${Math.round(input.yM * 100)}`);
+    await updateBrainstorm((prev) => ({
+      ...prev,
+      pins: [
+        ...prev.pins,
+        {
+          id,
+          xM: Math.round(input.xM * 100) / 100,
+          yM: Math.round(input.yM * 100) / 100,
+          ...(input.elevationM !== undefined ? { elevationM: input.elevationM } : {}),
+          text: input.text.trim() || 'Note',
+          color: input.color ?? 'amber',
+          createdAt: new Date().toISOString(),
+        },
+      ],
+    }));
+  }, [updateBrainstorm]);
+
+  const removeBrainstormPin = useCallback(async (pinId: string) => {
+    await updateBrainstorm((prev) => ({
+      ...prev,
+      pins: prev.pins.filter((p) => p.id !== pinId),
+    }));
+  }, [updateBrainstorm]);
+
+  const clearBrainstormPins = useCallback(async () => {
+    await updateBrainstorm((prev) => ({ ...prev, pins: [] }));
+  }, [updateBrainstorm]);
+
+  const addBrainstormStroke = useCallback(async (
+    points: Array<{ xM: number; yM: number }>,
+    opts?: { label?: string; color?: 'amber' | 'sky' | 'emerald' | 'rose'; elevationM?: number },
+  ) => {
+    if (points.length < 2) return;
+    const id = nextBrainstormId('stroke', String(points.length));
+    await updateBrainstorm((prev) => ({
+      ...prev,
+      strokes: [
+        ...prev.strokes,
+        {
+          id,
+          label: opts?.label,
+          color: opts?.color ?? 'sky',
+          ...(opts?.elevationM !== undefined && opts.elevationM > 0 ? { elevationM: opts.elevationM } : {}),
+          points: points.map((p) => ({
+            xM: Math.round(p.xM * 100) / 100,
+            yM: Math.round(p.yM * 100) / 100,
+          })),
+        },
+      ],
+    }));
+  }, [updateBrainstorm]);
+
+  const clearBrainstormStrokes = useCallback(async () => {
+    await updateBrainstorm((prev) => ({ ...prev, strokes: [] }));
+  }, [updateBrainstorm]);
+
+  const saveBrainstormVariant = useCallback(async (label: string, planOverride?: PlanState) => {
+    const source = planOverride ?? canonicalPlanRef.current ?? planRef.current;
+    if (!source) return null;
+    const id = nextBrainstormId('var', String(brainstorm.variants.length + 1));
+    const trimmed = label.trim() || `Variant ${brainstorm.variants.length + 1}`;
+    await updateBrainstorm((prev) => ({
+      ...prev,
+      variants: [
+        ...prev.variants.slice(-4),
+        { id, label: trimmed, plan: clonePlan(source), createdAt: new Date().toISOString() },
+      ],
+      activeVariantId: id,
+    }));
+    toast.success(`Saved design variant "${trimmed}"`);
+    return id;
+  }, [brainstorm.variants.length, updateBrainstorm]);
+
+  const deleteBrainstormVariant = useCallback(async (variantId: string) => {
+    await updateBrainstorm((prev) => ({
+      ...prev,
+      variants: prev.variants.filter((v) => v.id !== variantId),
+      activeVariantId: prev.activeVariantId === variantId ? null : prev.activeVariantId,
+    }));
+  }, [updateBrainstorm]);
+
+  const reconcileOrphanedPortalChildren = useCallback(async (parentEnv: Environment, nextPlan: PlanState) => {
+    const site = siteRef.current;
+    if (!site) return;
+    const nextPortals = extractStructurePortals(nextPlan, parentEnv.id, site.environments);
+    const children = site.environments.filter(
+      (e) => e.parentEnvironmentId === parentEnv.id && Boolean(e.parentAnchor),
+    );
+    for (const child of children) {
+      const anchor = child.parentAnchor!;
+      const stillExists = nextPortals.some(
+        (p) => p.regionKey === anchor.regionKey || (
+          p.slug === anchor.slug &&
+          Math.abs(p.xM - anchor.xM) <= parentEnv.cellM &&
+          Math.abs(p.yM - anchor.yM) <= parentEnv.cellM
+        ),
+      );
+      if (!stillExists) {
+        const detached: Environment = { ...child };
+        delete detached.parentEnvironmentId;
+        delete detached.parentAnchor;
+        try {
+          const saved = await apiFetch.saveEnvironment(detached);
+          const currentSite = siteRef.current;
+          if (currentSite) {
+            updateSiteCache({
+              ...currentSite,
+              environments: currentSite.environments.map((e) => (e.id === saved.id ? saved : e)),
+            });
+          }
+        } catch {
+          // non-fatal; child environment remains accessible from Site Overview
+        }
+      }
+    }
+  }, [updateSiteCache]);
+
+  const commitBrainstormVariant = useCallback(async (variantId: string) => {
+    const variant = brainstorm.variants.find((v) => v.id === variantId);
+    const basePlan = canonicalPlanRef.current ?? planRef.current;
+    if (!variant || !basePlan) return;
+    const nextPlan = clonePlan(variant.plan);
+    await commitFloorStructurePlan(nextPlan, clonePlan(basePlan));
+    const current = environmentRef.current;
+    if (ENV_RECORDS_ENABLED && current) {
+      await reconcileOrphanedPortalChildren(current, nextPlan);
+    }
+    toast.success(`Applied "${variant.label}" to active plan (Undo restores prior layout)`);
+  }, [brainstorm.variants, commitFloorStructurePlan, reconcileOrphanedPortalChildren]);
+
+  const applyGhostProposal = useCallback(async (proposal: GhostArchitectProposal) => {
+    const basePlan = canonicalPlanRef.current ?? planRef.current;
+    if (!basePlan) return;
+    const nextPlan = clonePlan(proposal.nextPlan);
+    await commitFloorStructurePlan(nextPlan, clonePlan(basePlan));
+    const current = environmentRef.current;
+    if (ENV_RECORDS_ENABLED && current) {
+      await reconcileOrphanedPortalChildren(current, nextPlan);
+    }
+    toast.success(`Applied proposal: ${proposal.summary}`);
+  }, [commitFloorStructurePlan, reconcileOrphanedPortalChildren]);
+
   return {
     // data
     farm,
@@ -3132,6 +3640,11 @@ export function usePlanEditor(farmId: number) {
     zoomPct,
     antagonists,
     companions,
+    environmentAncestry,
+    structurePortals,
+    movableStructures,
+    environmentIssues,
+    brainstorm,
 
     // operations
     mutateCell,
@@ -3163,6 +3676,22 @@ export function usePlanEditor(farmId: number) {
     showSite,
     selectEnvironment,
     selectTarget,
+    enterStructurePortal,
+    exitToParentEnvironment,
+    moveStructureRegion,
+    resizeStructureRegion,
+    rotateStructureRegion,
+    deleteStructureRegion,
+    moveEquipmentInstance,
+    addBrainstormPin,
+    removeBrainstormPin,
+    clearBrainstormPins,
+    addBrainstormStroke,
+    clearBrainstormStrokes,
+    saveBrainstormVariant,
+    deleteBrainstormVariant,
+    commitBrainstormVariant,
+    applyGhostProposal,
     growingSpaceRemovalPreview,
     removeGrowingSpace,
     removeEquipmentInstance,

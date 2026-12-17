@@ -7,13 +7,16 @@ import {
   Compass,
   Footprints,
   History,
+  Layers,
   Maximize2,
   Moon,
   Pause,
+  PenTool,
   Plane,
   Play,
   RotateCcw,
   SlidersHorizontal,
+  Sparkles,
   Sun,
   Sunrise,
   Sunset,
@@ -43,7 +46,7 @@ import { archetypes, ARCHETYPE_FOR_SURFACE, LEGACY_SURFACE_FOR_ARCHETYPE } from 
 import type { DailyEnvironment } from '@/lib/sim/types';
 import type { CellState } from '@/lib/sim/types';
 import { BEES_PER_FLOWERING_CELL, BUTTERFLIES_PER_FLOWERING_CELL, isInsectPollinated } from '@/lib/sim/ecosystem';
-import type { ArchetypeId, Environment, GrowingTargetRef, PlanState, PlanSurface, ScenarioType, WeatherCurrent, Crop } from '@/types';
+import type { ArchetypeId, BrainstormAccent, Environment, GrowingSpace, GrowingTargetRef, PlanState, PlanSurface, ScenarioType, Weather, WeatherCurrent, Crop } from '@/types';
 import { compareRuns as compareRunSummaries, inspectRunModelSupport } from '@/lib/sim';
 import type { RunRecord, SimEvent, SimState } from '@/lib/sim';
 import {
@@ -81,8 +84,27 @@ import { buildGround, disposeGround, releaseGroundCache, updateGround, type Grou
 import { optimizeVoxelGeometry } from '@/three/voxelOptimize';
 import { buildShell, disposeShell, releaseShellCache, updateShellCutaway, type ShellGroup } from '@/three/shell';
 import { World3DErrorBoundary } from './World3DErrorBoundary';
-import { createSky } from '@/three/sky';
-import { buildEnvironmentAssets, buildStructures, disposeStructures, type StructureGroup } from '@/three/structures';
+import { createSky, type Sky } from '@/three/sky';
+import { buildStructures, buildEnvironmentAssets, disposeStructures, type StructureGroup } from '@/three/structures';
+import { outdoorGradeY } from '@/three/pbrAssets';
+import {
+  createPortalDiveController,
+  createPortalHighlightCage,
+  createXRayPortalOutlines,
+} from '@/three/portalTransition';
+import { createStudioNavigator } from '@/three/studioNav';
+import { createStudioGizmo } from '@/three/studioGizmo';
+import type { SpatialPickResult } from '@/three/spatialEditor';
+import type { StructurePortalCandidate } from '@/lib/structurePortals';
+import type { MovableStructure } from '@/lib/spatialMutations';
+import type { EnvironmentIssue } from '@/lib/environmentPhysics';
+import { StudioEditOverlay } from './StudioEditOverlay';
+import { BrainstormPanel, type BrainstormSketchTool } from './BrainstormPanel';
+import type { GhostArchitectProposal } from '@/lib/brainstorm';
+import { computeCrossWorldCoupling, type SolsticePreset } from '@/lib/crossWorldPhysics';
+import { createBrainstormOverlay3D } from '@/three/brainstormOverlay3d';
+import { createExteriorContext } from '@/three/exteriorContext';
+import { computeRackInspectorFrame, createRackInspectorOverlay } from '@/three/rackInspector';
 import { createTour, generateTourWaypoints, type Tour } from '@/three/tour';
 import { use3DEditor } from '@/three/use3DEditor';
 import { buildWaterPlanes, disposeWaterPlanes, updateWaterPlanes, type WaterPlane } from '@/three/water';
@@ -514,7 +536,9 @@ function resolveWorldFraming(
   shell: ShellGroup | null,
   interiorHeightM: number,
   aspect: number,
+  environmentId?: string | null,
 ): WorldFraming {
+  const envPrefix = environmentId ? `${environmentId}|` : '';
   const surface = shell?.surface ?? plan.surface ?? 'outdoor';
   const bounds = worldFrameBounds(plan.widthM, plan.heightM, shell?.root ?? null);
   const interiorEligible = isEnclosedSurface(surface)
@@ -536,14 +560,14 @@ function resolveWorldFraming(
       frame,
       limits: cameraLimits(surface, frame.distance, exterior.distance),
       interior: true,
-      key: `interior|${surface}|${plan.widthM}x${plan.heightM}x${interiorHeightM}`,
+      key: `${envPrefix}interior|${surface}|${plan.widthM}x${plan.heightM}x${interiorHeightM}`,
     };
   }
   return {
     frame: exterior,
     limits: cameraLimits(surface, exterior.distance, compactTent ? Math.max(exterior.distance * 1.45, 5) : exterior.distance),
     interior: false,
-    key: `exterior|${surface}|${plan.widthM}x${plan.heightM}`,
+    key: `${envPrefix}exterior|${surface}|${plan.widthM}x${plan.heightM}`,
   };
 }
 
@@ -597,6 +621,10 @@ interface World3DProps {
   cinema?: boolean;
   /** Parent handler for the in-world Cinema button (PlotDesigner owns state). */
   onToggleCinema?: () => void;
+  /** Full-bleed 3D Studio Edit Mode (free-maneuver WASD + live 3D gizmos + floating palette). */
+  studioMode?: boolean;
+  /** Parent handler for toggling 3D Studio Edit Mode. */
+  onToggleStudioMode?: () => void;
   /** Active sim run (SPEC-SIM-ECOSYSTEM Phase 1/2). When a run is active the
    * plant reconcile reads SimState biomass instead of the closed-form scrub
    * path; the legacy path stays fully intact as the no-run fallback. */
@@ -704,10 +732,10 @@ function publishFramingProbe(info: {
 /** DEV-only: while a nav camera owns the view the probe's pose becomes the live
  * camera pose (and reports which nav mode owns it), so a headless walk check
  * can follow the camera as it moves through the environment. */
-function publishNavPose(mode: FlightMode | null, position: THREE.Vector3): void {
+function publishNavPose(mode: FlightMode | null, position: THREE.Vector3, studioActive = false): void {
   if (!import.meta.env.DEV || !framingProbeEl) return;
-  framingProbeEl.setAttribute('data-nav', mode ?? 'none');
-  if (!mode) return;
+  framingProbeEl.setAttribute('data-nav', mode ?? (studioActive ? 'studio' : 'none'));
+  if (!mode && !studioActive) return;
   framingProbeEl.setAttribute('data-pos', position.toArray().map((n) => n.toFixed(2)).join(','));
 }
 
@@ -840,15 +868,17 @@ function readLaunchParams(): URLSearchParams {
   return merged;
 }
 
-type PointerHandler2 = (camera: THREE.Camera, scene: THREE.Scene, ndcX: number, ndcY: number) => void;
+type PointerHandler2 = (camera: THREE.Camera, scene: THREE.Scene, ndcX: number, ndcY: number, clientX?: number, clientY?: number) => void;
 interface PointerHandlers {
   down: PointerHandler2;
-  move: PointerHandler2;
-  up: (camera: THREE.Camera, scene: THREE.Scene, ndcX?: number, ndcY?: number) => void;
+  move: (camera: THREE.Camera, scene: THREE.Scene, ndcX: number, ndcY: number) => void;
+  up: (camera: THREE.Camera, scene: THREE.Scene, ndcX?: number, ndcY?: number, clientX?: number, clientY?: number) => void;
+  cancel: () => void;
+  dblclick: (camera: THREE.Camera, scene: THREE.Scene, ndcX: number, ndcY: number) => void;
   leave: () => void;
 }
 
-export default function World3D({ editor, cinema = false, onToggleCinema, simRun = null, compareRuns, onSaveFork, forkSaving, runEnsemble, onCalculateEnsemble, onCancelEnsemble, runEventsRef }: World3DProps) {
+export default function World3D({ editor, cinema = false, onToggleCinema, studioMode = false, onToggleStudioMode, simRun = null, compareRuns, onSaveFork, forkSaving, runEnsemble, onCalculateEnsemble, onCancelEnsemble, runEventsRef }: World3DProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<Engine | null>(null);
   const groundBatchesRef = useRef<GroundBatch[]>([]);
@@ -870,6 +900,53 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
   const atmosphereRef = useRef<WorldAtmosphere | null>(null);
   const tourRef = useRef<Tour | null>(null);
   const flightRef = useRef<FlightCamera | null>(null);
+  const portalHighlightRef = useRef<ReturnType<typeof createPortalHighlightCage> | null>(null);
+  const xrayOutlinesRef = useRef<ReturnType<typeof createXRayPortalOutlines> | null>(null);
+  const portalDiveRef = useRef<ReturnType<typeof createPortalDiveController> | null>(null);
+  const studioNavRef = useRef<ReturnType<typeof createStudioNavigator> | null>(null);
+  const studioGizmoRef = useRef<ReturnType<typeof createStudioGizmo> | null>(null);
+  const brainstormOverlayRef = useRef<ReturnType<typeof createBrainstormOverlay3D> | null>(null);
+  const exteriorContextRef = useRef<ReturnType<typeof createExteriorContext> | null>(null);
+  const rackInspectorRef = useRef<ReturnType<typeof createRackInspectorOverlay> | null>(null);
+  const orbitPausedRef = useRef(false);
+  const studioModeRef = useRef(studioMode);
+  studioModeRef.current = studioMode;
+  const prevStudioModeRef = useRef(studioMode);
+  const [xrayMode, setXrayMode] = useState(false);
+  const xrayModeRef = useRef(false);
+  xrayModeRef.current = xrayMode;
+  const [hoveredPortal, setHoveredPortal] = useState<StructurePortalCandidate | null>(null);
+  const hoveredPortalRef = useRef<StructurePortalCandidate | null>(null);
+  hoveredPortalRef.current = hoveredPortal;
+  const portalHoverClearTimerRef = useRef<number | null>(null);
+  const portalCardHoveredRef = useRef(false);
+  const hoveredPickRef = useRef<SpatialPickResult | null>(null);
+  const [selectedStructureId, setSelectedStructureId] = useState<string | null>(null);
+  const [dragDimensionsLabel, setDragDimensionsLabel] = useState<string | null>(null);
+  const [dragAuditIssues, setDragAuditIssues] = useState<EnvironmentIssue[] | null>(null);
+  const [brainstormOpen, setBrainstormOpen] = useState(false);
+  const [sketchTool, setSketchTool] = useState<BrainstormSketchTool>('none');
+  const sketchToolRef = useRef<BrainstormSketchTool>('none');
+  sketchToolRef.current = sketchTool;
+  const [pinDraftText, setPinDraftText] = useState('');
+  const pinDraftTextRef = useRef('');
+  pinDraftTextRef.current = pinDraftText;
+  const [pinColor, setPinColor] = useState<BrainstormAccent>('amber');
+  const pinColorRef = useRef<BrainstormAccent>('amber');
+  pinColorRef.current = pinColor;
+  const [chalkPoints, setChalkPoints] = useState<Array<{ xM: number; yM: number }>>([]);
+  const [chalkElevationM, setChalkElevationM] = useState(0);
+  const [showCompanionAuras, setShowCompanionAuras] = useState(false);
+  const [solstice, setSolstice] = useState<SolsticePreset>('equinox');
+  const [solsticeOverride, setSolsticeOverride] = useState(false);
+  const solsticeDateRef = useRef<string | null>(null);
+  solsticeDateRef.current = solsticeOverride
+    ? (solstice === 'winter' ? '2026-12-21' : solstice === 'summer' ? '2026-06-21' : '2026-03-21')
+    : null;
+  const [compareVariantId, setCompareVariantId] = useState<string | null>(null);
+  const [wipeSplit01, setWipeSplit01] = useState(0.5);
+  const [ghostProposal, setGhostProposal] = useState<GhostArchitectProposal | null>(null);
+  const [inspectedSpaceId, setInspectedSpaceId] = useState<string | null>(null);
   // Framing identity of the current view; a change (surface switch, canvas
   // resize) re-applies the interior/exterior load-in frame and its limits.
   const framingKeyRef = useRef<string | null>(null);
@@ -1320,6 +1397,185 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
   hoverTargetLabelRef.current = editor.activeTargetLabel;
   hoverEnvironmentRef.current = editor.environment;
 
+  const activeBaseY = useCallback((): number => {
+    const plan = editor.planRef.current;
+    return surfaceRef.current === 'outdoor' ? outdoorGradeY(plan?.cellM ?? 0.25) : 0;
+  }, [editor.planRef]);
+
+  const selectedStructure: MovableStructure | null = useMemo(() => {
+    if (!selectedStructureId) return null;
+    return editor.movableStructures.find((s) => s.id === selectedStructureId) ?? null;
+  }, [editor.movableStructures, selectedStructureId]);
+
+  const selectedPortal: StructurePortalCandidate | null = useMemo(() => {
+    if (!selectedStructure || !selectedStructure.regionKey) return null;
+    return editor.structurePortals.find((p) => p.regionKey === selectedStructure.regionKey) ?? null;
+  }, [editor.structurePortals, selectedStructure]);
+
+  const inspectedSpace: GrowingSpace | null = useMemo(() => {
+    if (!inspectedSpaceId) return null;
+    return editor.environment?.layout?.growingSpaces.find((s) => s.id === inspectedSpaceId) ?? null;
+  }, [editor.environment?.layout?.growingSpaces, inspectedSpaceId]);
+
+  const multiTierSpaces = useMemo(
+    () => (editor.environment?.layout?.growingSpaces ?? []).filter((s) => s.levels.length > 1),
+    [editor.environment?.layout?.growingSpaces],
+  );
+
+  const parentEnvironment: Environment | null = useMemo(() => {
+    const pid = editor.environment?.parentEnvironmentId;
+    if (!pid) return null;
+    return editor.environments.find((e) => e.id === pid) ?? null;
+  }, [editor.environment?.parentEnvironmentId, editor.environments]);
+
+  const crossWorldCoupling = useMemo(
+    () => computeCrossWorldCoupling(editor.environment, editor.environments, {
+      timeOfDay01: timeOfDay,
+      solstice,
+      cropById: editor.cropById,
+    }),
+    [editor.cropById, editor.environment, editor.environments, solstice, timeOfDay],
+  );
+
+  const handleInspectSpace = useCallback((space: GrowingSpace | null) => {
+    setInspectedSpaceId(space?.id ?? null);
+    if (!space) return;
+    setSelectedStructureId(null);
+    const alreadyOnSpace = editor.activeTarget.kind === 'growing-level' && editor.activeTarget.growingSpaceId === space.id;
+    if (!alreadyOnSpace && space.levels[0]) {
+      editor.selectTarget(growingTargetKey({
+        kind: 'growing-level',
+        growingSpaceId: space.id,
+        levelId: space.levels[0].id,
+      }));
+    }
+    const engine = engineRef.current;
+    const plan = editor.canonicalPlanRef.current ?? editor.planRef.current;
+    if (engine && plan) {
+      const frame = computeRackInspectorFrame(space, plan);
+      engine.controls.setLookAt(
+        frame.position.x, frame.position.y, frame.position.z,
+        frame.target.x, frame.target.y, frame.target.z,
+        true,
+      );
+    }
+  }, [editor.activeTarget, editor.canonicalPlanRef, editor.planRef, editor.selectTarget]);
+
+  const handleSketchToolChange = useCallback((next: BrainstormSketchTool) => {
+    setSketchTool(next);
+    if (next !== 'chalk') {
+      setChalkPoints([]);
+      setChalkElevationM(0);
+    }
+    if (next !== 'none') editor.setTool('select');
+  }, [editor.setTool]);
+
+  const handleFinishChalk = useCallback(() => {
+    if (chalkPoints.length < 2) return;
+    const pts = chalkPoints.length >= 3 ? [...chalkPoints, chalkPoints[0]!] : chalkPoints;
+    const elev = chalkElevationM;
+    setChalkPoints([]);
+    setChalkElevationM(0);
+    setSketchTool('none');
+    void editor.addBrainstormStroke(pts, {
+      color: pinColorRef.current,
+      ...(elev > 0 ? { elevationM: elev } : {}),
+    });
+  }, [chalkElevationM, chalkPoints, editor.addBrainstormStroke]);
+
+  const handleSketchClick = useCallback((xM: number, yM: number, elevationM: number): boolean => {
+    const mode = sketchToolRef.current;
+    if (mode === 'pin') {
+      const label = pinDraftTextRef.current.trim() || `Idea ${editor.brainstorm.pins.length + 1}`;
+      setPinDraftText('');
+      void editor.addBrainstormPin({
+        xM,
+        yM,
+        ...(elevationM > 0 ? { elevationM } : {}),
+        text: label,
+        color: pinColorRef.current,
+      });
+      return true;
+    }
+    if (mode === 'chalk') {
+      setChalkPoints((prev) => {
+        if (prev.length === 0) setChalkElevationM(elevationM);
+        return [...prev, { xM, yM }];
+      });
+      return true;
+    }
+    return false;
+  }, [editor.addBrainstormPin, editor.brainstorm.pins.length]);
+
+  const handleEnterPortal = useCallback((portal: StructurePortalCandidate) => {
+    handlersRef.current.cancel();
+    if (tourRef.current?.active) {
+      tourRef.current.stop();
+      setTourActive(false);
+    }
+    if (flightRef.current?.active) {
+      flightRef.current.deactivate();
+    }
+    setSelectedStructureId(null);
+    setHoveredPortal(null);
+    const dive = portalDiveRef.current;
+    if (dive) {
+      dive.diveToPortal(portal, activeBaseY(), () => {
+        void editor.enterStructurePortal(portal);
+      });
+    } else {
+      void editor.enterStructurePortal(portal);
+    }
+  }, [activeBaseY, editor.enterStructurePortal]);
+
+  const handleRotateSelected = useCallback(() => {
+    if (!selectedStructure || selectedStructure.kind !== 'ground-region') return;
+    void editor.rotateStructureRegion(selectedStructure.cells).then((res) => {
+      if (res?.changed) {
+        setSelectedStructureId(`ground:${selectedStructure.slug}@${res.bounds.minCx},${res.bounds.minCz}`);
+      }
+    });
+  }, [editor.rotateStructureRegion, selectedStructure]);
+
+  const handleNudgeSizeSelected = useCallback((deltaWM: number, deltaHM: number) => {
+    if (!selectedStructure || !selectedStructure.resizable) return;
+    const plan = editor.canonicalPlanRef.current ?? editor.planRef.current;
+    if (!plan) return;
+    const cellM = plan.cellM > 0 ? plan.cellM : 0.25;
+    if (selectedStructure.kind === 'equipment-instance' && selectedStructure.instanceId) {
+      void editor.moveEquipmentInstance(selectedStructure.instanceId, {
+        x: selectedStructure.xM,
+        y: selectedStructure.yM,
+        widthM: Math.max(cellM, selectedStructure.widthM + deltaWM),
+        depthM: Math.max(cellM, selectedStructure.heightM + deltaHM),
+      });
+      return;
+    }
+    const deltaCols = Math.round(deltaWM / cellM);
+    const deltaRows = Math.round(deltaHM / cellM);
+    const nextBounds = {
+      minCx: selectedStructure.bounds.minCx,
+      minCz: selectedStructure.bounds.minCz,
+      maxCx: Math.max(selectedStructure.bounds.minCx, selectedStructure.bounds.maxCx + deltaCols),
+      maxCz: Math.max(selectedStructure.bounds.minCz, selectedStructure.bounds.maxCz + deltaRows),
+    };
+    void editor.resizeStructureRegion(selectedStructure.slug, selectedStructure.bounds, nextBounds).then((res) => {
+      if (res?.changed) {
+        setSelectedStructureId(`ground:${res.regionKey}`);
+      }
+    });
+  }, [editor.canonicalPlanRef, editor.moveEquipmentInstance, editor.planRef, editor.resizeStructureRegion, selectedStructure]);
+
+  const handleDeleteSelected = useCallback(() => {
+    if (!selectedStructure) return;
+    if (selectedStructure.kind === 'equipment-instance' && selectedStructure.instanceId) {
+      void editor.removeEquipmentInstance(selectedStructure.instanceId);
+    } else if (selectedStructure.kind === 'ground-region') {
+      void editor.deleteStructureRegion(selectedStructure.cells);
+    }
+    setSelectedStructureId(null);
+  }, [editor.deleteStructureRegion, editor.removeEquipmentInstance, selectedStructure]);
+
   // Hover readout builder (use3DEditor dedupes to one call per cell change):
   // positions the ONE hover-highlight mesh (created in the init effect) and
   // computes the chip text from the same growth math as the cropProgress HUD
@@ -1339,15 +1595,30 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
       setHoverInfo(null);
       return;
     }
+    const pick = hoveredPickRef.current;
     if (mesh) {
       const target = hoverTargetRef.current;
-      const elevationM = target.kind === 'growing-level'
+      const fallbackElev = target.kind === 'growing-level'
         ? hoverEnvironmentRef.current?.layout?.growingSpaces.find((space) => space.id === target.growingSpaceId)
           ?.levels.find((level) => level.id === target.levelId)?.elevationM ?? 0
         : 0;
-      mesh.position.set(cell.x * plan.cellM + plan.cellM / 2 - plan.widthM / 2, elevationM + 0.035, cell.y * plan.cellM + plan.cellM / 2 - plan.heightM / 2);
+      const elevationM = pick ? pick.elevationM : fallbackElev;
+      const baseY = surfaceRef.current === 'outdoor' ? outdoorGradeY(plan.cellM) : 0;
+      mesh.position.set(
+        cell.x * plan.cellM + plan.cellM / 2 - plan.widthM / 2,
+        baseY + elevationM + 0.035,
+        cell.y * plan.cellM + plan.cellM / 2 - plan.heightM / 2,
+      );
       mesh.scale.set(plan.cellM * 0.98, 1, plan.cellM * 0.98);
       mesh.visible = true;
+    }
+    if (pick?.kind === 'growing-level') {
+      setHoverInfo({
+        key: `${cell.key}@${pick.target.levelId}`,
+        title: `${pick.spaceLabel} · ${pick.levelLabel}`,
+        sub: `Elevation ${pick.elevationM.toFixed(2)} m · Click to target this shelf`,
+      });
+      return;
     }
     const cropId = plan.planting[cell.key];
     if (cropId === undefined) {
@@ -1357,7 +1628,11 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
         title: slug
           ? slug.split('-').map((part) => part.charAt(0).toUpperCase() + part.slice(1)).join(' ')
           : 'Soil',
-        sub: '',
+        sub: pick?.kind === 'structure' && pick.structure.enterable
+          ? 'Double-click or press E to enter'
+          : pick?.kind === 'structure'
+            ? (studioModeRef.current ? 'Click to select & move/resize' : 'Click to inspect')
+            : '',
       });
       return;
     }
@@ -1384,13 +1659,84 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
     });
   }, []);
 
-  const { handlePointerDown, handlePointerMove, handlePointerUp, handlePointerLeave } = use3DEditor(editor, onHoverCell);
+  const {
+    handlePointerDown,
+    handlePointerMove,
+    handlePointerUp,
+    handlePointerCancel,
+    handleDoubleClick,
+    handlePointerLeave,
+  } = use3DEditor(editor, onHoverCell, {
+    getBaseY: activeBaseY,
+    onHoverPick: (pick) => {
+      hoveredPickRef.current = pick;
+    },
+    onHoverPortal: (portal) => {
+      if (navModeRef.current !== null || tourRef.current?.active) {
+        if (portalHoverClearTimerRef.current !== null) {
+          window.clearTimeout(portalHoverClearTimerRef.current);
+          portalHoverClearTimerRef.current = null;
+        }
+        setHoveredPortal(null);
+        return;
+      }
+      if (portal) {
+        if (portalHoverClearTimerRef.current !== null) {
+          window.clearTimeout(portalHoverClearTimerRef.current);
+          portalHoverClearTimerRef.current = null;
+        }
+        setHoveredPortal(portal);
+      } else {
+        // Brief grace window so users moving cursor from the 3D building toward the
+        // Enter button on the hover card don't lose the card mid-reach.
+        if (portalHoverClearTimerRef.current !== null) {
+          window.clearTimeout(portalHoverClearTimerRef.current);
+        }
+        portalHoverClearTimerRef.current = window.setTimeout(() => {
+          portalHoverClearTimerRef.current = null;
+          if (!portalCardHoveredRef.current) setHoveredPortal(null);
+        }, 750);
+      }
+    },
+    selectedStructure,
+    allowStructureEdit: studioMode,
+    onSelectStructure: (structure) => {
+      setSelectedStructureId(structure?.id ?? null);
+    },
+    onEnterPortal: handleEnterPortal,
+    onDragStructurePreview: (preview) => {
+      studioGizmoRef.current?.setDragPreview(preview?.rect ?? null, activeBaseY(), preview?.valid ?? true);
+      setDragDimensionsLabel(preview?.label ?? null);
+      setDragAuditIssues(preview?.issues ?? null);
+    },
+    onSetOrbitPaused: (paused) => {
+      orbitPausedRef.current = paused;
+      if (engineRef.current) {
+        setEngineOrbitEnabled(engineRef.current, !paused && toolRef.current === 'select');
+      }
+    },
+    onSketchClick: handleSketchClick,
+  });
 
   // Handler identity changes whenever the picked tool/crop changes (they are
   // useCallback-wrapped over editor state). The canvas listeners are created
   // once and read the latest handlers through this ref.
-  const handlersRef = useRef<PointerHandlers>({ down: handlePointerDown, move: handlePointerMove, up: handlePointerUp, leave: handlePointerLeave });
-  handlersRef.current = { down: handlePointerDown, move: handlePointerMove, up: handlePointerUp, leave: handlePointerLeave };
+  const handlersRef = useRef<PointerHandlers>({
+    down: handlePointerDown,
+    move: handlePointerMove,
+    up: handlePointerUp,
+    cancel: handlePointerCancel,
+    dblclick: handleDoubleClick,
+    leave: handlePointerLeave,
+  });
+  handlersRef.current = {
+    down: handlePointerDown,
+    move: handlePointerMove,
+    up: handlePointerUp,
+    cancel: handlePointerCancel,
+    dblclick: handleDoubleClick,
+    leave: handlePointerLeave,
+  };
 
   // Flight/tour starting mid-hover must drop the readout immediately, not at
   // the next pointermove (which may never come — pointer lock swallows moves).
@@ -1398,16 +1744,257 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
     if (navMode !== null || tourActive) {
       if (hoverMeshRef.current) hoverMeshRef.current.visible = false;
       setHoverInfo(null);
+      setHoveredPortal(null);
     }
   }, [navMode, tourActive]);
 
+  // Clear stale 3D selection, hover, brainstorm draft, and any in-flight gizmo drag whenever switching environments.
+  useEffect(() => {
+    handlersRef.current.cancel();
+    if (portalHoverClearTimerRef.current !== null) {
+      window.clearTimeout(portalHoverClearTimerRef.current);
+      portalHoverClearTimerRef.current = null;
+    }
+    portalCardHoveredRef.current = false;
+    setSelectedStructureId(null);
+    setHoveredPortal(null);
+    setDragDimensionsLabel(null);
+    setDragAuditIssues(null);
+    setSketchTool('none');
+    setChalkPoints([]);
+    setChalkElevationM(0);
+    setPinDraftText('');
+    setCompareVariantId(null);
+    setGhostProposal(null);
+    setInspectedSpaceId(null);
+  }, [editor.environment?.id]);
+
+  // Clear any pending portal hover grace timer on unmount.
+  useEffect(() => () => {
+    if (portalHoverClearTimerRef.current !== null) {
+      window.clearTimeout(portalHoverClearTimerRef.current);
+      portalHoverClearTimerRef.current = null;
+    }
+  }, []);
+
+  // Derived mount readiness flag (used by the init effect and spatial overlays below).
+  const sceneReady = Boolean(editor.planRef.current && editor.cropById.size > 0);
+
+  // Sync Studio free-maneuver WASD navigator whenever Studio Edit Mode toggles.
+  // Exiting Studio Edit Mode always resets tool/sketch state back to read-only 3D orbit.
+  useEffect(() => {
+    studioNavRef.current?.setEnabled(studioMode);
+    if (prevStudioModeRef.current && !studioMode) {
+      handlersRef.current.cancel();
+      if (editor.tool !== 'select') editor.setTool('select');
+      setSketchTool('none');
+      setChalkPoints([]);
+      setChalkElevationM(0);
+    }
+    prevStudioModeRef.current = studioMode;
+    if (import.meta.env.DEV && framingProbeEl) {
+      framingProbeEl.setAttribute('data-studio', studioMode ? '1' : '0');
+    }
+  }, [editor.setTool, editor.tool, studioMode, sceneReady]);
+
+  // Publish read-only status probe so automated gates confirm default 3D is strictly read-only.
+  useEffect(() => {
+    if (import.meta.env.DEV && framingProbeEl) {
+      const readOnly = !studioMode && editor.tool === 'select' && sketchTool === 'none';
+      framingProbeEl.setAttribute('data-readonly', readOnly ? '1' : '0');
+    }
+  }, [editor.tool, sceneReady, sketchTool, studioMode]);
+
+  // Sync 3D hover portal cage, X-Ray portal outlines, and selected structure gizmo.
+  // Transform gizmo handles ONLY appear when 3D Studio Edit Mode is explicitly active.
+  useEffect(() => {
+    portalHighlightRef.current?.setTarget(hoveredPortal ?? (!studioMode ? selectedPortal : null), activeBaseY());
+  }, [hoveredPortal, selectedPortal, studioMode, activeBaseY, editor.planVersion]);
+
+  useEffect(() => {
+    const showOutdoorXRay = xrayMode && activeSurface === 'outdoor';
+    xrayOutlinesRef.current?.sync(editor.structurePortals, showOutdoorXRay, activeBaseY());
+    if (import.meta.env.DEV && framingProbeEl) {
+      framingProbeEl.setAttribute('data-xray', xrayMode ? '1' : '0');
+    }
+  }, [xrayMode, activeSurface, editor.structurePortals, activeBaseY, sceneReady]);
+
+  useEffect(() => {
+    const issues = dragAuditIssues ?? editor.environmentIssues;
+    const status = issues.some((i) => i.severity === 'error')
+      ? 'error'
+      : issues.some((i) => i.severity === 'warning')
+        ? 'warning'
+        : 'ok';
+    studioGizmoRef.current?.setSelected(studioMode ? selectedStructure : null, activeBaseY(), status);
+  }, [studioMode, selectedStructure, editor.environmentIssues, dragAuditIssues, activeBaseY, sceneReady]);
+
+  // Sync 3D Brainstorm Overlays (pins, chalk loops, companion auras, ghost architect, A/B split wipe)
+  useEffect(() => {
+    const overlay = brainstormOverlayRef.current;
+    const plan = editor.canonicalPlanRef.current ?? editor.planRef.current;
+    if (!overlay || !plan) return;
+    const baseY = activeBaseY();
+    const strokes = chalkPoints.length >= 2
+      ? [...editor.brainstorm.strokes, { id: 'draft', points: chalkPoints, color: pinColor, ...(chalkElevationM > 0 ? { elevationM: chalkElevationM } : {}) }]
+      : editor.brainstorm.strokes;
+    const activeVariant = compareVariantId
+      ? editor.brainstorm.variants.find((v) => v.id === compareVariantId) ?? null
+      : null;
+
+    overlay.syncPins(editor.brainstorm.pins, plan, baseY, brainstormOpen || editor.brainstorm.pins.length > 0);
+    overlay.syncStrokes(strokes, plan, baseY, brainstormOpen || strokes.length > 0);
+    overlay.syncCompanionAuras(plan, editor.cropById, showCompanionAuras, baseY);
+    overlay.syncGhostProposal(ghostProposal, plan, baseY);
+    overlay.syncVariantCompare(activeVariant?.plan ?? null, plan, baseY, wipeSplit01);
+
+    if (import.meta.env.DEV && framingProbeEl) {
+      framingProbeEl.setAttribute('data-brainstorm', brainstormOpen ? '1' : '0');
+      framingProbeEl.setAttribute('data-pins', String(editor.brainstorm.pins.length));
+      framingProbeEl.setAttribute('data-auras', showCompanionAuras ? '1' : '0');
+      framingProbeEl.setAttribute('data-ghost', ghostProposal ? '1' : '0');
+      framingProbeEl.setAttribute('data-wipe', activeVariant ? wipeSplit01.toFixed(2) : '');
+    }
+  }, [
+    activeBaseY,
+    brainstormOpen,
+    chalkElevationM,
+    chalkPoints,
+    compareVariantId,
+    editor.brainstorm.pins,
+    editor.brainstorm.strokes,
+    editor.brainstorm.variants,
+    editor.canonicalPlanRef,
+    editor.cropById,
+    editor.planRef,
+    editor.planVersion,
+    ghostProposal,
+    pinColor,
+    sceneReady,
+    showCompanionAuras,
+    wipeSplit01,
+  ]);
+
+  // Sync Exterior-Through-Glass parent context when inside a glazed portal structure
+  useEffect(() => {
+    exteriorContextRef.current?.sync(editor.environment, parentEnvironment);
+    if (import.meta.env.DEV && framingProbeEl && engineRef.current) {
+      const ctxObj = engineRef.current.scene.getObjectByName('exterior-context');
+      const count = Number(ctxObj?.userData?.neighborCount ?? 0);
+      framingProbeEl.setAttribute('data-exterior-neighbors', String(count));
+    }
+  }, [editor.environment, parentEnvironment, editor.planVersion, sceneReady]);
+
+  // Sync Exploded Rack / Growing-System Tier Inspector 3D overlay
+  useEffect(() => {
+    const inspector = rackInspectorRef.current;
+    const plan = editor.canonicalPlanRef.current ?? editor.planRef.current;
+    if (!inspector || !plan) return;
+    const activeLevelId = editor.activeTarget.kind === 'growing-level' && inspectedSpace && editor.activeTarget.growingSpaceId === inspectedSpace.id
+      ? editor.activeTarget.levelId
+      : (inspectedSpace?.levels[0]?.id ?? null);
+    inspector.sync(inspectedSpace, activeLevelId, plan, activeBaseY());
+    if (import.meta.env.DEV && framingProbeEl) {
+      framingProbeEl.setAttribute('data-rack-inspector', inspectedSpace ? `${inspectedSpace.id}:${activeLevelId ?? ''}` : '');
+    }
+  }, [activeBaseY, editor.activeTarget, editor.canonicalPlanRef, editor.planRef, editor.planVersion, inspectedSpace, sceneReady]);
+
+  // Spatial keyboard shortcuts (capture phase so consumed portal/rotate/studio keys
+  // never fall through to usePlanEditor's bubble-phase tool shortcuts):
+  // X = X-Ray roofs, Backspace = Exit portal to parent, Enter/E = Enter portal,
+  // R = Rotate selected structure, Delete = Remove, 1-8 = Studio tool select.
+  useEffect(() => {
+    const STUDIO_NUM_TOOLS = ['select', 'brush', 'asset', 'rect', 'line', 'fill', 'pick', 'erase'] as const;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) {
+        return;
+      }
+      if (navModeRef.current !== null || tourRef.current?.active) return;
+
+      const lower = e.key.toLowerCase();
+      if (studioModeRef.current && e.key >= '1' && e.key <= '8') {
+        const nextTool = STUDIO_NUM_TOOLS[Number(e.key) - 1];
+        if (nextTool) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          editor.setTool(nextTool);
+          return;
+        }
+      }
+      if (lower === 'x') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        setXrayMode((v) => !v);
+        return;
+      }
+      if (e.key === 'Backspace' && editor.environmentAncestry.length > 1) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        editor.exitToParentEnvironment();
+        return;
+      }
+      if (e.key === 'Escape' && selectedStructureId) {
+        e.stopImmediatePropagation();
+        setSelectedStructureId(null);
+        return;
+      }
+      if (editor.tool === 'select') {
+        const portalTarget = hoveredPortalRef.current ?? selectedPortal;
+        if ((e.key === 'Enter' || (!studioModeRef.current && lower === 'e')) && portalTarget) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          handleEnterPortal(portalTarget);
+          return;
+        }
+        if (studioModeRef.current && lower === 'r' && selectedStructure?.kind === 'ground-region') {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          handleRotateSelected();
+          return;
+        }
+        if (
+          studioModeRef.current &&
+          e.key === 'Delete' &&
+          selectedStructure &&
+          !(selectedStructure.kind === 'equipment-instance' && selectedStructure.slug === 'plant-rack')
+        ) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          handleDeleteSelected();
+          return;
+        }
+        // Default 3D mode is strictly read-only unless an edit mode/tool is explicitly selected:
+        // swallow stray bare-letter blueprint tool shortcuts so bumping B/E/A/R/L/G/I while
+        // orbiting never silently switches into click-to-draw or erase mode.
+        if (!studioModeRef.current && (lower === 'b' || lower === 'r' || lower === 'l' || lower === 'g' || lower === 'i' || lower === 'a' || lower === 'e')) {
+          e.stopImmediatePropagation();
+          return;
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [
+    editor.environmentAncestry.length,
+    editor.exitToParentEnvironment,
+    editor.setTool,
+    editor.tool,
+    handleDeleteSelected,
+    handleEnterPortal,
+    handleRotateSelected,
+    selectedPortal,
+    selectedStructure,
+    selectedStructureId,
+  ]);
+
   // Painting tools claim left-drag/one-finger for strokes; orbit stays enabled
-  // only while the select tool is active. Synced render-phase like handlersRef
-  // (CameraControls reads its action map when its own listeners fire).
+  // only while the select tool is active and not dragging a 3D gizmo handle.
   const toolRef = useRef(editor.tool);
   toolRef.current = editor.tool;
   if (engineRef.current) {
-    setEngineOrbitEnabled(engineRef.current, editor.tool === 'select');
+    setEngineOrbitEnabled(engineRef.current, editor.tool === 'select' && !orbitPausedRef.current);
   }
 
   useEffect(() => {
@@ -1469,7 +2056,6 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
    * plan WITHOUT remounting this component under wouter) rebuilds the world
    * exactly once per farm — it cannot flip from brush strokes or scrubs.
    */
-  const sceneReady = Boolean(editor.planRef.current && editor.cropById.size > 0);
   const { data: siteBias } = useQuery({
     queryKey: ['site-weather-bias', farmId],
     queryFn: () => apiFetch.getSiteWeatherBias(farmId!),
@@ -1640,7 +2226,7 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
     // framing's limits own clip planes + zoom range, so CameraControls' wheel,
     // drag and Reset interactions stay aligned with it.
     const interiorHeightM = shellInteriorHeightM(plan, shellRef.current, editor.archetype, editor.environment);
-    const framing = resolveWorldFraming(plan, shellRef.current, interiorHeightM, engine.camera.aspect);
+    const framing = resolveWorldFraming(plan, shellRef.current, interiorHeightM, engine.camera.aspect, editor.environment?.id);
     framingKeyRef.current = framing.key;
     const nav = worldNavBounds(plan, shellRef.current, interiorHeightM);
     engine.setTargetBounds(launchCamera ? null : nav.target);
@@ -1676,7 +2262,38 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
       engine.controls.setLookAt(px, py, pz, tx, ty, tz, false);
     }
     engine.controls.update(0);
-    updateShellCutaway(shellRef.current, engine.camera.position);
+    updateShellCutaway(shellRef.current, engine.camera.position, { forceRoofOpen: xrayModeRef.current });
+
+    // Spatial portal highlight cage, X-Ray portal outlines, doorway dive controller,
+    // non-pointer-lock Studio WASD navigator, 3D transform gizmo, Brainstorm 3D overlays,
+    // exterior-through-glass parent context, and rack tier inspector overlay.
+    portalHighlightRef.current = createPortalHighlightCage(engine.scene);
+    xrayOutlinesRef.current = createXRayPortalOutlines(engine.scene);
+    portalDiveRef.current = createPortalDiveController(engine);
+    studioGizmoRef.current = createStudioGizmo(engine.scene);
+    brainstormOverlayRef.current = createBrainstormOverlay3D(engine.scene);
+    exteriorContextRef.current = createExteriorContext(engine.scene);
+    rackInspectorRef.current = createRackInspectorOverlay(engine.scene);
+    studioNavRef.current = createStudioNavigator(engine, {
+      getBounds: () => {
+        const p = editor.planRef.current;
+        if (!p) return { minX: -50, maxX: 50, minZ: -50, maxZ: 50 };
+        const liveH = shellInteriorHeightM(p, shellRef.current, archetypeRef.current, hoverEnvironmentRef.current);
+        return worldNavBounds(p, shellRef.current, liveH).flight;
+      },
+      getCeilingM: () => {
+        const p = editor.planRef.current;
+        if (!p) return null;
+        const liveH = shellInteriorHeightM(p, shellRef.current, archetypeRef.current, hoverEnvironmentRef.current);
+        return worldNavBounds(p, shellRef.current, liveH).ceilingM;
+      },
+      getFloorY: () => {
+        const p = editor.planRef.current;
+        return surfaceRef.current === 'outdoor' ? outdoorGradeY(p?.cellM ?? 0.25) + 0.35 : 0.35;
+      },
+      isSuppressed: () => Boolean(flightRef.current?.active || tourRef.current?.active || portalDiveRef.current?.active),
+    });
+    studioNavRef.current.setEnabled(studioModeRef.current);
 
     // Tour waypoints
     const waypoints = generateTourWaypoints(plan, cropById);
@@ -1759,8 +2376,9 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
       const surface = shellRef.current?.surface ?? surfaceRef.current;
       const sealedInterior = SEALED_INTERIOR_SURFACES.has(surface);
 
-      // View-aware 4-wall dynamic shell cutaway (inside = sealed 4 walls+roof; outside = open near walls)
-      updateShellCutaway(shellRef.current, engine.camera.position);
+      // View-aware 4-wall dynamic shell cutaway (inside = sealed 4 walls+roof; outside = open near walls;
+      // X-Ray toggle forces roof open for architectural dollhouse editing inside shells)
+      updateShellCutaway(shellRef.current, engine.camera.position, { forceRoofOpen: xrayModeRef.current });
 
       // Resolve CanonicalWeatherState (cached by key — zero per-frame SunCalc allocations)
       const runWeather = runWeatherRef.current;
@@ -1770,7 +2388,9 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
       const timeBucket = Math.round(timeRef.current * 240);
       const simRec = simRunRef.current?.record ?? null;
       const simDayIdx = simRunRef.current?.dayIndex ?? 0;
-      const dateIso = simRec ? (simRec.envSeries[simDayIdx]?.date ?? scrubDateRef.current) : scrubDateRef.current;
+      const dateIso = simRec
+        ? (simRec.envSeries[simDayIdx]?.date ?? scrubDateRef.current)
+        : (solsticeDateRef.current ?? scrubDateRef.current);
       const preview = forecastActiveRef.current && activePreset === 'live' && !simRec ? forecastFrameRef.current : null;
       const canonKey = preview ? 'forecast' : activePreset !== 'live'
         ? `preset:${activePreset}`
@@ -2009,6 +2629,10 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
         }
       }
 
+      // Portal dive transition & non-pointer-lock Studio free-maneuver glide
+      portalDiveRef.current?.update(dt);
+      studioNavRef.current?.update(dt);
+
       // Navigation camera (fly or walk)
       if (flightRef.current?.active) {
         flightRef.current.update(dt);
@@ -2022,7 +2646,7 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
         navModeRef.current = navNow;
         setNavMode(navNow);
       }
-      publishNavPose(navNow, engine.camera.position);
+      publishNavPose(navNow, engine.camera.position, studioModeRef.current);
 
       // Perf HUD
       perfHUDRef.current?.update(engine.renderer, dt);
@@ -2053,7 +2677,7 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
     engine.addUpdate(update);
 
     // Pointer events
-    const getNDC = (e: PointerEvent) => {
+    const getNDC = (e: MouseEvent) => {
       const rect = canvas.getBoundingClientRect();
       return {
         x: ((e.clientX - rect.left) / rect.width) * 2 - 1,
@@ -2064,7 +2688,7 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
     const onPointerDown = (e: PointerEvent) => {
       if (e.button !== 0) return;
       const ndc = getNDC(e);
-      handlersRef.current.down(engine.camera, engine.scene, ndc.x, ndc.y);
+      handlersRef.current.down(engine.camera, engine.scene, ndc.x, ndc.y, e.clientX, e.clientY);
       canvas.setPointerCapture(e.pointerId);
     };
     const onPointerMove = (e: PointerEvent) => {
@@ -2073,8 +2697,23 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
     };
     const onPointerUp = (e: PointerEvent) => {
       const ndc = getNDC(e);
-      handlersRef.current.up(engine.camera, engine.scene, ndc.x, ndc.y);
-      canvas.releasePointerCapture(e.pointerId);
+      handlersRef.current.up(engine.camera, engine.scene, ndc.x, ndc.y, e.clientX, e.clientY);
+      if (canvas.hasPointerCapture(e.pointerId)) {
+        canvas.releasePointerCapture(e.pointerId);
+      }
+    };
+    const onPointerCancel = (e: PointerEvent) => {
+      handlersRef.current.cancel();
+      if (canvas.hasPointerCapture(e.pointerId)) {
+        canvas.releasePointerCapture(e.pointerId);
+      }
+    };
+    const onWindowBlur = () => {
+      handlersRef.current.cancel();
+    };
+    const onDoubleClick = (e: MouseEvent) => {
+      const ndc = getNDC(e);
+      handlersRef.current.dblclick(engine.camera, engine.scene, ndc.x, ndc.y);
     };
     const onPointerLeave = () => {
       handlersRef.current.leave();
@@ -2083,7 +2722,10 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
     canvas.addEventListener('pointerdown', onPointerDown);
     canvas.addEventListener('pointermove', onPointerMove);
     canvas.addEventListener('pointerup', onPointerUp);
+    canvas.addEventListener('pointercancel', onPointerCancel);
+    canvas.addEventListener('dblclick', onDoubleClick);
     canvas.addEventListener('pointerleave', onPointerLeave);
+    window.addEventListener('blur', onWindowBlur);
 
     // Resize
     const resize = () => {
@@ -2103,8 +2745,28 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
       canvas.removeEventListener('pointerdown', onPointerDown);
       canvas.removeEventListener('pointermove', onPointerMove);
       canvas.removeEventListener('pointerup', onPointerUp);
+      canvas.removeEventListener('pointercancel', onPointerCancel);
+      canvas.removeEventListener('dblclick', onDoubleClick);
       canvas.removeEventListener('pointerleave', onPointerLeave);
+      window.removeEventListener('blur', onWindowBlur);
+      orbitPausedRef.current = false;
       setInputMode('default'); // defensive reset: flight capture must never outlive the world
+      portalHighlightRef.current?.dispose();
+      portalHighlightRef.current = null;
+      xrayOutlinesRef.current?.dispose();
+      xrayOutlinesRef.current = null;
+      portalDiveRef.current?.dispose();
+      portalDiveRef.current = null;
+      studioNavRef.current?.dispose();
+      studioNavRef.current = null;
+      studioGizmoRef.current?.dispose();
+      studioGizmoRef.current = null;
+      brainstormOverlayRef.current?.dispose();
+      brainstormOverlayRef.current = null;
+      exteriorContextRef.current?.dispose();
+      exteriorContextRef.current = null;
+      rackInspectorRef.current?.dispose();
+      rackInspectorRef.current = null;
       // rectPreview is shared editor state that outlives this view — a stale
       // 3D drag must never bleed into the 2D blueprint as a phantom rectangle.
       editor.setRectPreview(null);
@@ -2304,7 +2966,7 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
     const currentSurface = shellRef.current?.surface ?? surfaceRef.current;
     weatherFXRef.current?.setPlanContext(plan, isEnclosedSurface(currentSurface));
     engine.setFov(isEnclosedSurface(currentSurface) ? 56 : 45);
-    const framing = resolveWorldFraming(plan, shellRef.current, interiorHeightM, engine.camera.aspect);
+    const framing = resolveWorldFraming(plan, shellRef.current, interiorHeightM, engine.camera.aspect, editor.environment?.id);
     if (framingKeyRef.current !== null && framingKeyRef.current !== framing.key) {
       framingKeyRef.current = framing.key;
       publishFramingProbe({
@@ -2333,7 +2995,7 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
       );
       engine.controls.update(0);
     }
-    updateShellCutaway(shellRef.current, engine.camera.position);
+    updateShellCutaway(shellRef.current, engine.camera.position, { forceRoofOpen: xrayModeRef.current });
 
     // Structures & plants
     disposeStructures(structureBatchesRef.current);
@@ -3030,7 +3692,7 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
     const plan = editor.planRef.current;
     if (!engine || !plan) return;
     const interiorHeightM = shellInteriorHeightM(plan, shellRef.current, editor.archetype, editor.environment);
-    const framing = resolveWorldFraming(plan, shellRef.current, interiorHeightM, engine.camera.aspect);
+    const framing = resolveWorldFraming(plan, shellRef.current, interiorHeightM, engine.camera.aspect, editor.environment?.id);
     framingKeyRef.current = framing.key;
     const nav = worldNavBounds(plan, shellRef.current, interiorHeightM);
     publishFramingProbe({
@@ -3061,7 +3723,7 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
       false,
     );
     engine.controls.update(0);
-    updateShellCutaway(shellRef.current, engine.camera.position);
+    updateShellCutaway(shellRef.current, engine.camera.position, { forceRoofOpen: xrayModeRef.current });
   };
 
   // Quick time-of-day mood cycler so users can experience real-time dynamic sun
@@ -3118,17 +3780,63 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
         </div>
       )}
 
-      {/* Top-left frosted-glass utility pill — top-right belongs to Perf HUD */}
-      <div ref={utilityRef} className={`pointer-events-none absolute left-3 top-3 flex max-w-[calc(100%-1.5rem)] flex-wrap items-center gap-1 rounded-lg border border-border/60 bg-background/80 p-1 shadow-md backdrop-blur-md transition-opacity duration-300 ${dimCls}`}>
+      {/* Top-left frosted-glass utility pill — stays single-line when wide, wraps cleanly with utilityRef keeping Perf HUD clear */}
+      <div ref={utilityRef} className={`pointer-events-none absolute left-3 top-3 flex max-w-[calc(100%-1.5rem)] flex-wrap items-center gap-0.5 whitespace-nowrap rounded-lg border border-border/60 bg-background/90 p-1 shadow-md backdrop-blur-md transition-opacity duration-300 ${dimCls}`}>
+        {onToggleStudioMode && (
+          <button
+            type="button"
+            onClick={onToggleStudioMode}
+            aria-pressed={studioMode}
+            title="3D Studio Edit Mode — free WASD glide + floating 3D tools & move/resize gizmos (Tab)"
+            className={`pointer-events-auto flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs font-medium whitespace-nowrap transition-colors ${studioMode ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground'}`}
+          >
+            <PenTool className="h-3.5 w-3.5 shrink-0" />
+            <span className="hidden sm:inline">3D Edit</span>
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={() => setXrayMode((v) => !v)}
+          aria-pressed={xrayMode}
+          title="X-Ray Roof Cutaway — lift enclosed roofs or reveal enterable building footprints (X)"
+          className={`pointer-events-auto flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs font-medium whitespace-nowrap transition-colors ${xrayMode ? 'bg-sky-600 text-white' : 'text-muted-foreground hover:bg-accent hover:text-foreground'}`}
+        >
+          <Layers className="h-3.5 w-3.5 shrink-0" />
+          <span className="hidden md:inline">X-Ray</span>
+        </button>
+        <button
+          type="button"
+          data-testid="world-brainstorm-toggle"
+          onClick={() => setBrainstormOpen((v) => !v)}
+          aria-pressed={brainstormOpen}
+          title="3D Brainstorm Overlay — spatial pins, chalk loops, companion auras, solstice sweep, A/B split wipe & Ghost Architect"
+          className={`pointer-events-auto flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs font-medium whitespace-nowrap transition-colors ${brainstormOpen ? 'bg-amber-600 text-white' : 'text-muted-foreground hover:bg-accent hover:text-foreground'}`}
+        >
+          <Sparkles className="h-3.5 w-3.5 shrink-0" />
+          <span className="hidden md:inline">Brainstorm</span>
+        </button>
+        {multiTierSpaces.length > 0 && (
+          <button
+            type="button"
+            data-testid="world-tiers-toggle"
+            onClick={() => handleInspectSpace(inspectedSpace ? null : (multiTierSpaces[0] ?? null))}
+            aria-pressed={inspectedSpace !== null}
+            title="Exploded Rack Tier Inspector — focus multi-level growing systems and switch tiers directly in 3D"
+            className={`pointer-events-auto flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs font-medium whitespace-nowrap transition-colors ${inspectedSpace ? 'bg-sky-600 text-white' : 'text-muted-foreground hover:bg-accent hover:text-foreground'}`}
+          >
+            <Layers className="h-3.5 w-3.5 shrink-0" />
+            <span className="hidden md:inline">Tiers</span>
+          </button>
+        )}
         <button
           type="button"
           onClick={onToggleCinema}
           aria-pressed={cinema}
           title="Cinema mode — dim controls and hide editor chrome (H to exit)"
-          className={`pointer-events-auto flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors ${cinema ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground'}`}
+          className={`pointer-events-auto flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs font-medium whitespace-nowrap transition-colors ${cinema ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground'}`}
         >
-          <Maximize2 className="h-3.5 w-3.5" />
-          <span className="hidden sm:inline">Cinema</span>
+          <Maximize2 className="h-3.5 w-3.5 shrink-0" />
+          <span className="hidden 2xl:inline">Cinema</span>
         </button>
         <button
           type="button"
@@ -3136,14 +3844,14 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
           onClick={cycleSunPreset}
           title={`Cycle lighting (${formatTimeOfDay(timeOfDay)} — Morning · Noon · Golden Hour · Dusk · Night)`}
           aria-label="Cycle time of day lighting"
-          className="pointer-events-auto flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+          className="pointer-events-auto flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs font-medium whitespace-nowrap text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
         >
-          <SunMoodIcon className="h-3.5 w-3.5 text-amber-500" />
+          <SunMoodIcon className="h-3.5 w-3.5 shrink-0 text-amber-500" />
           <span className="hidden sm:inline tabular-nums">{formatTimeOfDay(frame?.timeOfDay01 ?? timeOfDay)}</span>
         </button>
         <label
           title="Weather condition (Live Open-Meteo / Sim or photoreal sandbox preset)"
-          className="pointer-events-auto flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+          className="pointer-events-auto flex shrink-0 items-center gap-1 rounded-md px-1.5 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
         >
           <CloudRain className="h-3.5 w-3.5 shrink-0 text-sky-500" />
           <select
@@ -3157,7 +3865,7 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
               weatherPresetRef.current = next;
               canonicalCacheRef.current = null;
             }}
-            className="max-w-[116px] cursor-pointer bg-transparent text-xs font-medium text-foreground outline-none"
+            className="max-w-[96px] cursor-pointer bg-transparent text-xs font-medium text-foreground outline-none"
           >
             {WEATHER_SANDBOX_OPTIONS.map((opt) => (
               <option key={opt.id} value={opt.id} className="bg-background text-foreground">
@@ -3199,10 +3907,10 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
           onClick={() => setShowHistory((s) => !s)}
           aria-pressed={showHistory}
           title="Ghost overlays of the last undo/redo step"
-          className={`pointer-events-auto flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors ${showHistory ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground'}`}
+          className={`pointer-events-auto flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs font-medium whitespace-nowrap transition-colors ${showHistory ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground'}`}
         >
-          <History className="h-3.5 w-3.5" />
-          <span className="hidden md:inline">{showHistory ? 'Hide History' : 'Show History'}</span>
+          <History className="h-3.5 w-3.5 shrink-0" />
+          <span className="hidden 2xl:inline">{showHistory ? 'Hide History' : 'History'}</span>
         </button>
         <button
           type="button"
@@ -3217,7 +3925,7 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
           aria-pressed={audioOn}
           aria-label={audioOn ? 'Mute ambience' : 'Unmute ambience'}
           title="Ambience sound"
-          className={`pointer-events-auto flex items-center justify-center rounded-md p-1.5 text-xs font-medium transition-colors ${audioOn ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground'}`}
+          className={`pointer-events-auto flex shrink-0 items-center justify-center rounded-md p-1.5 text-xs font-medium transition-colors ${audioOn ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground'}`}
         >
           {audioOn ? <Volume2 className="h-3.5 w-3.5" /> : <VolumeX className="h-3.5 w-3.5" />}
         </button>
@@ -3231,10 +3939,10 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
             aria-pressed={showDebug}
             title="Performance HUD"
             aria-label="Debug"
-            className={`pointer-events-auto flex items-center gap-1 rounded-md px-2 py-1.5 text-xs font-medium transition-colors ${showDebug ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground'}`}
+            className={`pointer-events-auto flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs font-medium whitespace-nowrap transition-colors ${showDebug ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground'}`}
           >
-            <Activity className="h-3.5 w-3.5" />
-            <span className="hidden lg:inline">Debug</span>
+            <Activity className="h-3.5 w-3.5 shrink-0" />
+            <span className="hidden 2xl:inline">Debug</span>
           </button>
         )}
       </div>
@@ -3511,6 +4219,84 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
         onClearGhost={() => simRunRef.current?.clearGhost()}
       />
 
+      {/* Spatial Portals, X-Ray Breadcrumbs, Rack Tier Inspector, & Full-Bleed 3D Studio Edit Overlay */}
+      <StudioEditOverlay
+        editor={editor}
+        studioMode={studioMode}
+        xrayMode={xrayMode}
+        dimmed={dimmed}
+        ancestry={editor.environmentAncestry}
+        hoveredPortal={hoveredPortal}
+        selectedStructure={selectedStructure}
+        selectedPortal={selectedPortal}
+        inspectedSpace={inspectedSpace}
+        dragDimensionsLabel={dragDimensionsLabel}
+        liveAuditIssues={dragAuditIssues ?? editor.environmentIssues}
+        onEnterPortal={handleEnterPortal}
+        onSelectAncestor={editor.selectEnvironment}
+        onExitToParent={editor.exitToParentEnvironment}
+        onClearSelection={() => setSelectedStructureId(null)}
+        onRotateSelected={handleRotateSelected}
+        onNudgeSizeSelected={handleNudgeSizeSelected}
+        onDeleteSelected={handleDeleteSelected}
+        onInspectSpace={handleInspectSpace}
+        onEnterStudio={onToggleStudioMode}
+        onPortalCardHoverChange={(over) => {
+          portalCardHoveredRef.current = over;
+          if (!over && portalHoverClearTimerRef.current === null) {
+            portalHoverClearTimerRef.current = window.setTimeout(() => {
+              portalHoverClearTimerRef.current = null;
+              if (!portalCardHoveredRef.current) setHoveredPortal(null);
+            }, 350);
+          }
+        }}
+        onExitStudio={() => onToggleStudioMode?.()}
+      />
+
+      {/* Non-Destructive 3D Brainstorm Overlay (Pins, Chalk, Auras, Solstice, A/B Wipe, Ghost Architect, Coupled Physics) */}
+      <BrainstormPanel
+        editor={editor}
+        open={brainstormOpen && !dimmed}
+        onClose={() => {
+          setBrainstormOpen(false);
+          setSketchTool('none');
+          setChalkPoints([]);
+          setSolsticeOverride(false);
+        }}
+        sketchTool={sketchTool}
+        onSketchToolChange={handleSketchToolChange}
+        pinDraftText={pinDraftText}
+        onPinDraftTextChange={setPinDraftText}
+        pinColor={pinColor}
+        onPinColorChange={setPinColor}
+        chalkPointCount={chalkPoints.length}
+        onFinishChalk={handleFinishChalk}
+        onCancelChalk={() => {
+          setChalkPoints([]);
+          setSketchTool('none');
+        }}
+        showCompanionAuras={showCompanionAuras}
+        onToggleCompanionAuras={() => setShowCompanionAuras((v) => !v)}
+        solstice={solstice}
+        onSolsticeChange={(next) => {
+          setSolstice(next);
+          setSolsticeOverride(true);
+          canonicalCacheRef.current = null;
+        }}
+        timeOfDay={timeOfDay}
+        onTimeOfDayChange={(next) => {
+          setAutoTime(false);
+          setTimeOfDay(next);
+        }}
+        compareVariantId={compareVariantId}
+        onCompareVariantChange={setCompareVariantId}
+        wipeSplit01={wipeSplit01}
+        onWipeSplitChange={setWipeSplit01}
+        ghostProposal={ghostProposal}
+        onGhostProposalChange={setGhostProposal}
+        coupling={crossWorldCoupling}
+      />
+
       {/* Tour progress bar */}
       {tourActive && (
         <div className="pointer-events-none absolute top-3 left-3 right-3">
@@ -3523,10 +4309,13 @@ export default function World3D({ editor, cinema = false, onToggleCinema, simRun
         </div>
       )}
 
-      {/* Achievement toast — below the top bar, clear of the top-left HUD pill */}
+      {/* Achievement toast — left-aligned below breadcrumbs & utility pill, clear of Studio Dock, Perf HUD, and Brainstorm Panel */}
       {achievementToast && (
-        <div className="pointer-events-none absolute top-14 right-3">
-          <div className="ff-toast-in rounded-lg bg-background/95 px-4 py-2 text-sm font-medium shadow-lg border border-border">
+        <div
+          data-testid="world-achievement-toast"
+          className={`pointer-events-none absolute top-24 z-30 ${studioMode ? 'left-24' : 'left-3'}`}
+        >
+          <div className="ff-toast-in rounded-lg border border-border bg-background/95 px-3.5 py-2 text-xs font-medium shadow-lg">
             {achievementToast}
           </div>
         </div>

@@ -110,6 +110,14 @@ export function normalizeEnvironment(environment: Environment, alignDimensions =
     ...(layout ? { layout } : {}),
     ...(environment.instances ? { instances: structuredClone(environment.instances) } : {}),
     ...(environment.setpoints ? { setpoints: { ...environment.setpoints } } : {}),
+    ...(environment.parentEnvironmentId ? { parentEnvironmentId: environment.parentEnvironmentId } : {}),
+    ...(environment.parentAnchor ? { parentAnchor: { ...environment.parentAnchor } } : {}),
+    ...(environment.brainstorm &&
+      (environment.brainstorm.pins.length > 0 ||
+        environment.brainstorm.strokes.length > 0 ||
+        environment.brainstorm.variants.length > 0)
+      ? { brainstorm: structuredClone(environment.brainstorm) }
+      : {}),
   };
 }
 
@@ -264,6 +272,8 @@ export function makeEnvironment(
     cellM,
     plan,
     layout,
+    ...(input.parentEnvironmentId ? { parentEnvironmentId: input.parentEnvironmentId } : {}),
+    ...(input.parentAnchor ? { parentAnchor: { ...input.parentAnchor } } : {}),
   });
 }
 

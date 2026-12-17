@@ -79,12 +79,14 @@ function isFiniteNumber(value: unknown): value is number {
 function validClimateEquipment(value: unknown): boolean {
   if (!value || typeof value !== 'object') return false;
   const equipment = value as Record<string, unknown>;
-  const nonnegative = ['ppfdUmol', 'lightingW', 'photoperiodH', 'achBoost', 'heatingKw', 'coolingKw', 'dehumLpd', 'co2KgDay'];
+  const nonnegative = ['ppfdUmol', 'lightingW', 'photoperiodH', 'achBoost', 'heatingKw', 'coolingKw', 'dehumLpd', 'humidifierLpd', 'co2KgDay'];
   if (!nonnegative.every((key) => equipment[key] === undefined
-    ? key === 'co2KgDay'
+    ? (key === 'co2KgDay' || key === 'humidifierLpd')
     : isFiniteNumber(equipment[key]) && equipment[key] >= 0)) return false;
   if (equipment.dehumDerateBelowRh !== undefined
     && (!isFiniteNumber(equipment.dehumDerateBelowRh) || equipment.dehumDerateBelowRh < 0 || equipment.dehumDerateBelowRh > 100)) return false;
+  if (equipment.humidifierTargetRh !== undefined
+    && (!isFiniteNumber(equipment.humidifierTargetRh) || equipment.humidifierTargetRh < 0 || equipment.humidifierTargetRh > 100)) return false;
   return equipment.co2TargetPpm === null
     || (isFiniteNumber(equipment.co2TargetPpm) && equipment.co2TargetPpm >= 350 && equipment.co2TargetPpm <= 1500);
 }

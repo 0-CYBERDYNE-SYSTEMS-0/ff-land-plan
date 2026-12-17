@@ -227,6 +227,7 @@ export function climateEquipment(terms: ReturnType<typeof equipmentTermsFor>): C
     coolingKw: terms.coolingKw,
     dehumLpd: terms.dehumLpd,
     dehumDerateBelowRh: terms.dehumDerateBelowRh,
+    ...(terms.humidifierLpd ? { humidifierLpd: terms.humidifierLpd, humidifierTargetRh: terms.humidifierTargetRh ?? 85 } : {}),
     co2TargetPpm: terms.co2TargetPpm,
     co2KgDay: terms.co2KgDay,
   };

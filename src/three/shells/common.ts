@@ -143,6 +143,7 @@ export function createShellAssembly(
 export function updateShellCutaway(
   shellOrRoot: { root: THREE.Object3D } | THREE.Object3D | null | undefined,
   cameraWorldPos: THREE.Vector3,
+  options?: { forceRoofOpen?: boolean },
 ): void {
   if (!shellOrRoot) return;
   const root = 'root' in shellOrRoot ? shellOrRoot.root : shellOrRoot;
@@ -164,7 +165,7 @@ export function updateShellCutaway(
     cut.wallSouth.visible = true;
     cut.wallEast.visible = true;
     cut.wallWest.visible = true;
-    cut.roof.visible = true;
+    cut.roof.visible = !options?.forceRoofOpen;
     return;
   }
 

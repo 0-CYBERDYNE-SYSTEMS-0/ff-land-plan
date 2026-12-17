@@ -64,12 +64,16 @@ function assetEffectLine(asset: GardenAsset): string | null {
     case 'dehumidifier': return ENV_CLIMATE_ENABLED
       ? `Capacity ${physics.litresPerDay} L/day at high RH · model estimate`
       : 'Climate effect unavailable while environment climate is off';
+    case 'humidifier': return ENV_CLIMATE_ENABLED
+      ? `Fogger ${physics.litresPerDay} L/day up to ${physics.targetRhPct}% RH · model estimate`
+      : 'Climate effect unavailable while environment climate is off';
     case 'co2': return ENV_CLIMATE_ENABLED
       ? `Capacity target ${physics.targetPpm} ppm · ${physics.kgPerDay} kg/day · model estimate`
       : 'Climate effect unavailable while environment climate is off';
     case 'rack': return `${physics.tiers} configured tiers · adjust before placement`;
     case 'soilless': return `Soilless roots · ${physics.reservoirL} L built-in capacity`;
     case 'water-store': return `${physics.litres} L storage · model estimate`;
+    case 'sensor': return `Telemetry channels: ${physics.channels.join(', ')}`;
     case 'nursery': return 'Propagation support · no climate capacity assumed';
   }
 }

@@ -331,4 +331,16 @@ describe('growing-world climate prototype', () => {
     expect(saturated.rhPct).toBe(100);
     expect(afterCondensation.rhPct).toBeLessThan(20);
   });
+
+  it('raises dry-room relative humidity up to humidifierTargetRh and attributes equipment provenance', () => {
+    const room = makeEnvironment(1, { archetype: 'grow-room' }, 'env:1:hum');
+    const dryOutdoor = outdoor({ tMinC: 20, tMaxC: 20, rhPct: 25, precipMm: 0 });
+    const dry = environmentDay(room, dryOutdoor, noGear);
+    const fogged = environmentDay(room, dryOutdoor, { ...noGear, humidifierLpd: 24, humidifierTargetRh: 85 });
+
+    expect(dry.rhPct).toBeLessThan(40);
+    expect(fogged.rhPct).toBeGreaterThan(dry.rhPct);
+    expect(fogged.rhPct).toBeLessThanOrEqual(85.01);
+    expect(fogged.provenance.derivedFrom).toBe('equipment');
+  });
 });

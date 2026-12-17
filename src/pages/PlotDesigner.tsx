@@ -447,6 +447,7 @@ export function PlotDesigner({ farmId }: { farmId: number }) {
   });
 
   const [cinema, setCinema] = useState(false);
+  const [studioMode, setStudioMode] = useState(false);
   const [railTab, setRailTab] = useState<'build' | 'insights' | 'starters'>('build');
   const [buildTab, setBuildTab] = useState<'plants' | 'structures'>('plants');
   const [setupOpen, setSetupOpen] = useState(false);
@@ -476,19 +477,29 @@ export function PlotDesigner({ farmId }: { farmId: number }) {
       if (editor.tool !== 'select') editor.setTool('select');
     } else {
       setCinema(false);
+      setStudioMode(false);
     }
-  }, [viewMode, editor.setTool]);
+  }, [viewMode, farmId, editor.setTool]);
 
-  // `h` toggles cinema in the world view; Escape stays reserved for flight.
+  // `h` toggles cinema and `Tab` toggles full-bleed 3D Studio Edit mode in the world view;
+  // Escape stays reserved for flight/walk.
   useEffect(() => {
     if (viewMode !== 'world') return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
-      if (e.key.toLowerCase() !== 'h') return;
       if (isTypingTarget(e.target)) return;
       if (isInputCaptured()) return; // flight owns the keyboard
-      e.preventDefault();
-      setCinema((c) => !c);
+      if (e.key.toLowerCase() === 'h') {
+        e.preventDefault();
+        setStudioMode(false);
+        setCinema((c) => !c);
+        return;
+      }
+      if (e.key === 'Tab') {
+        e.preventDefault();
+        setCinema(false);
+        setStudioMode((s) => !s);
+      }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
@@ -583,6 +594,11 @@ export function PlotDesigner({ farmId }: { farmId: number }) {
   }
   if (!currentPlan) return <div className="p-6">Plan not found.</div>;
   const cinemaOn = cinema && viewMode === 'world';
+  const studioOn = studioMode && viewMode === 'world';
+  // Keep 3D world views cleanly full-bleed so default 3D stays strictly read-only
+  // (no 2D draw toolbar or click-to-paint crop/structure palettes leaking beside 3D);
+  // clicking "3D Edit" (Tab) opens the dedicated floating 3D Studio dock & palettes.
+  const fullBleedWorld = viewMode === 'world' || cinemaOn || studioOn;
   const openSimulation = () => {
     if (viewMode === 'world') {
       // The world owns its Simulation drawer; open it through its trigger so
@@ -612,6 +628,7 @@ export function PlotDesigner({ farmId }: { farmId: number }) {
             {editor.environment && !editor.environment.layout?.growingSpaces.length &&
               (editor.archetype === 'warehouse-vertical' || editor.archetype === 'container-farm') && ' · Tier planning unavailable'}
             {cinemaOn && ' · Cinema (H to exit)'}
+            {studioOn && ' · 3D Edit Mode (Tab to exit)'}
           </p>
         </div>
         {editor.featureEnabled && editor.scope.kind === 'env' && editor.environment && (
@@ -663,7 +680,7 @@ export function PlotDesigner({ farmId }: { farmId: number }) {
         </div>
       </div>
 
-      {captureOpen && !cinemaOn && (
+      {captureOpen && !fullBleedWorld && (
         <QuickCapturePanel
           farmId={farmId}
           environmentId={editor.environment?.id}
@@ -691,9 +708,9 @@ export function PlotDesigner({ farmId }: { farmId: number }) {
         />
       )}
 
-      <div className={`grid gap-4 xl:flex-1 xl:min-h-0${cinemaOn ? '' : ' xl:grid-cols-[minmax(0,1fr)_360px]'}`}>
+      <div className={`grid gap-4 xl:flex-1 xl:min-h-0${fullBleedWorld ? '' : ' xl:grid-cols-[minmax(0,1fr)_360px]'}`}>
         <div className="flex min-h-0 flex-col overflow-hidden rounded-lg border border-border bg-card">
-          {!cinemaOn && (
+          {!fullBleedWorld && (
             <DesignerToolbar
               editor={editor}
               viewMode={viewMode}
@@ -715,7 +732,15 @@ export function PlotDesigner({ farmId }: { farmId: number }) {
               <World3D
                 editor={editor}
                 cinema={cinema}
-                onToggleCinema={() => setCinema((c) => !c)}
+                onToggleCinema={() => {
+                  setStudioMode(false);
+                  setCinema((c) => !c);
+                }}
+                studioMode={studioMode}
+                onToggleStudioMode={() => {
+                  setCinema(false);
+                  setStudioMode((s) => !s);
+                }}
                 simRun={simRun}
                 compareRuns={allRuns}
                 onSaveFork={saveFork}
@@ -729,7 +754,7 @@ export function PlotDesigner({ farmId }: { farmId: number }) {
           )}
         </div>
 
-        {!cinemaOn && (
+        {!fullBleedWorld && (
           <div className="flex min-h-0 flex-col gap-3">
             {/* Compact 3-tab inspector rail: keeps Crops + Assets immediately visible
                 above the fold without burying them beneath starter templates or

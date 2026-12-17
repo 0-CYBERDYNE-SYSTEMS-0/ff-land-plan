@@ -81,6 +81,7 @@ export const REAL_STRUCTURE_SLUGS: ReadonlySet<string> = new Set([
   'signpost',
   'scarecrow',
   'grow-tent',
+  'container-farm',
 ]);
 
 export const REAL_LINEAR_SLUGS: ReadonlySet<string> = new Set([
@@ -2539,6 +2540,63 @@ function buildGrowTent(widthM: number, depthM: number): RealStructurePart[] {
   return b.finalize();
 }
 
+function buildContainerFarm(widthM: number, depthM: number): RealStructurePart[] {
+  const b = new ArchBuilder();
+  const w = clamp(widthM - 0.06, 2.4, 14.0);
+  const d = clamp(depthM - 0.06, 2.0, 4.0);
+  const h = 2.65;
+  const hullColor = 0x3b6778;
+  const ribColor = 0x4b7c8f;
+  const trimColor = 0x26343d;
+
+  // Concrete pier skids + corrugated marine-steel container body (-0.04 .. 2.65 m)
+  for (const sx of [-w * 0.44, 0, w * 0.44]) {
+    b.box('stone', 0.36, 0.12, d + 0.08, sx, 0.02, 0, COL.galvMid);
+  }
+  b.box('metal', w, h - 0.08, d, 0, 0.08 + (h - 0.08) * 0.5, 0, hullColor);
+  // Corner ISO structural posts & top/bottom longitudinal rail beams
+  for (const sx of [-1, 1]) {
+    for (const sz of [-1, 1]) {
+      b.box('metal', 0.15, h, 0.15, sx * (w * 0.5 - 0.04), h * 0.5 + 0.04, sz * (d * 0.5 - 0.04), trimColor);
+    }
+  }
+  for (const sz of [-1, 1]) {
+    b.box('metal', w + 0.02, 0.12, 0.12, 0, h + 0.02, sz * (d * 0.5 - 0.03), trimColor);
+    b.box('metal', w + 0.02, 0.12, 0.12, 0, 0.12, sz * (d * 0.5 - 0.03), trimColor);
+  }
+  // Corrugated steel side ribs along the long axis
+  const longX = w >= d;
+  const span = longX ? w : d;
+  const ribCount = Math.max(4, Math.min(28, Math.floor(span / 0.42)));
+  for (let i = 1; i < ribCount; i++) {
+    const t = -0.46 + (i / ribCount) * 0.92;
+    if (longX) {
+      b.box('metal', 0.12, h - 0.36, d + 0.045, t * w, h * 0.5 + 0.04, 0, ribColor);
+    } else {
+      b.box('metal', w + 0.045, h - 0.36, 0.12, 0, h * 0.5 + 0.04, t * d, ribColor);
+    }
+  }
+  // Roof corrugation sheet + double end cargo doors with galvanized locking bars
+  b.box('roof', w - 0.14, 0.05, d - 0.14, 0, h + 0.06, 0, COL.galvMid);
+  if (longX) {
+    b.box('metal', 0.04, h - 0.28, d - 0.26, -w * 0.5 - 0.015, h * 0.5 + 0.04, 0, trimColor);
+    for (const dz of [-d * 0.22, -d * 0.06, d * 0.06, d * 0.22]) {
+      b.cyl('metal', 0.022, 0.022, h - 0.34, 6, -w * 0.5 - 0.055, h * 0.5 + 0.04, dz, COL.galvBright);
+    }
+    // Nose-mounted HVAC chiller louver unit on opposite end (+X)
+    b.box('metal', 0.34, 1.35, d * 0.68, w * 0.5 + 0.16, h * 0.58, 0, COL.galvMid);
+    b.box('metal', 0.06, 0.95, d * 0.54, w * 0.5 + 0.34, h * 0.58, 0, trimColor);
+  } else {
+    b.box('metal', w - 0.26, h - 0.28, 0.04, 0, h * 0.5 + 0.04, d * 0.5 + 0.015, trimColor);
+    for (const dx of [-w * 0.22, -w * 0.06, w * 0.06, w * 0.22]) {
+      b.cyl('metal', 0.022, 0.022, h - 0.34, 6, dx, h * 0.5 + 0.04, d * 0.5 + 0.055, COL.galvBright);
+    }
+    b.box('metal', w * 0.68, 1.35, 0.34, 0, h * 0.58, -d * 0.5 - 0.16, COL.galvMid);
+    b.box('metal', w * 0.54, 0.95, 0.06, 0, h * 0.58, -d * 0.5 - 0.34, trimColor);
+  }
+  return b.finalize();
+}
+
 // ---------------------------------------------------------------------------
 // Linear Connected Kits (Trellis, Split-Rail Fence, Picket Fence, Irrigation)
 // ---------------------------------------------------------------------------
@@ -2677,6 +2735,7 @@ export function getRealStructureParts(
     case 'cold-frame':
     case 'hay-bale':
     case 'grow-tent':
+    case 'container-farm':
       cacheKey = `${slug}|${qw}x${qd}`;
       break;
     case 'gate':
@@ -2754,6 +2813,9 @@ export function getRealStructureParts(
       break;
     case 'grow-tent':
       parts = buildGrowTent(widthM, depthM);
+      break;
+    case 'container-farm':
+      parts = buildContainerFarm(widthM, depthM);
       break;
     default:
       return null;
