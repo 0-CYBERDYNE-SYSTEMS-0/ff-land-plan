@@ -430,3 +430,48 @@ OSU Extension EM 9305 Table 6 is pinned for the tomato thermal row and transplan
 The registered focused test passed (1 passed / 39 skipped). It verifies the matching-label control is replayable and the one-label mismatch is unsupported with `canReplay: false` and exact membership of `Crop 1: establishment state does not match its frozen transplanting start event.` The full reasons array and sole-unsupported-cause claim are not asserted; `preserveStoredSummary` is a policy flag only.
 
 Local verification passed: full suite (48 files / 270 tests), typecheck, standard/demo/Pages builds, private-file guard (560 tracked files), duplicate-safe JSON validation, `git diff --check`, and production Pages Playwright (3/3 in 3.8m). S2 input-binding and S3 reducer reviews passed. Test-only candidate commit `ff57192a93038384ce693d2320a1ad496879a96a` (test file SHA-256 `e999fe84c38144b5672fbd940bf028bf8390b3bce621f32ae318da9a6a01b596`) passed exact-head PR #82 run [40804981716](https://github.com/0-CYBERDYNE-SYSTEMS-0/ff-land-plan/actions/runs/40804981716), all four named checks. The Pages smoke passed 3/3 in 6m23s; its general journeys do not test summary retention for this A-04 fixture. Result: `quality/beta/evidence/a04-v3-establishment-event-label-mismatch-fail-closed-synthetic-result.json`. PASS is limited to this synthetic software invariant; it establishes no transplant biology, cultivar behavior, maturity, crop accuracy, source agreement, or prediction. A-04 and overall 02A remain UNVERIFIED.
+
+## 2026-12-17 BETA-02A qualification checkpoint
+
+**Overall 02A remains UNVERIFIED for empirical accuracy.** The independent audit of
+`9e6012e` and `f5f7050` found the reviewed v1 thermal, mortality and weather changes
+isolated from frozen v2–v4 production. Ordinary creation stays v1. The
+[output inventory](02A-OUTPUT-INVENTORY.md) traces units and limits.
+`node tools/beta-02a-report.mjs --check` reconciles the manifest and result records.
+`beta-02a-parity.test.ts` passed 30/30 synthetic checks, including three differences
+that remain part of frozen v2 behavior. Severe cold can be nonterminal, manual harvest
+is permitted at 0.8 biomass instead of maturity, and nitrogen stress is recorded
+without reducing PAR dry-matter production. V3/v4 differ on all three.
+
+The [Yuma candidate](evidence/fao56-v2-yuma-lettuce-root-drydown-production-synthetic-result.json)
+passed locally after independent preregistration review. The original setup digest
+and tolerances are unchanged. The test compares all 28 registered lettuce fields
+and verifies the catalogue wrapper flag separately. With adjusted depletion fraction
+0.68, dry/wet day-one Ks was 0.78125/1. Final dry matter was 31.31457949/84 g/m².
+All 42 cell-days closed with zero maximum absolute residual. Both arms replayed
+exactly. Independent candidate review passed (`prime-agent` `glm-5.3-flash:max`,
+2026-12-17); exact-head PR CI remains pending.
+
+[The cultivar registry](../../src/data/cultivars.ts) distinguishes species defaults,
+ten sourced references across five crops and unknown selections. It changes no
+production parameters. Team roles for this checkpoint were `gpt-6.3-astra` (worker)
+and `prime-agent` (`glm-5.3-flash:max`, independent validator), replacing the
+historical `GPT-6 Luna max` assignment.
+
+| Row | Software evidence | Domain and empirical status |
+|---|---|---|
+| A-01 | PASS for version dispatch and tested frozen replay seams | UNVERIFIED beyond tested seams, including native persistence and mounted UI |
+| A-02 | PASS for fixed thermal targets and synthetic rate checks | UNVERIFIED across crops and locations |
+| A-03 | PASS for tested zero, unknown and supplied light cases | UNVERIFIED for crop response and separate fungal lifecycle |
+| A-04 | PASS for tested event clocks and local cultivar lookup | UNVERIFIED for cultivar-specific production and maturity |
+| A-05 | PASS for bounded synthetic water, uptake and stress tests including local Yuma execution | UNVERIFIED for measured water and nutrient response, with v2 nitrogen limitation |
+| A-06 | UNVERIFIED, no independent comparison executed | UNVERIFIED for holdout error and reference agreement |
+| A-07 | PASS for tested replay, spacing and harvest cases within version limits | UNVERIFIED for general mortality and management equivalence |
+| A-08 | PASS for tested fail-closed cases including missing catalogue profiles | UNVERIFIED for remaining unsupported traits |
+
+For A-06, the [CC BY 4.0 weekly tomato observations](https://doi.org/10.5281/zenodo.16745911)
+lack continuous daily forcing for a matched holdout. The [lettuce light-use efficiency
+synthesis](https://doi.org/10.5281/zenodo.14640245) relates electricity to marketable
+biomass. It supplies context only. Neither source establishes independent daily
+dry-matter accuracy or reference-model agreement. Measured validation and agreement
+claims remain zero.

@@ -8,6 +8,7 @@ import fao56V2PositiveDrainageFixture from '../../../quality/beta/evidence/fao56
 import fao56V2RootDrydownFixture from '../../../quality/beta/evidence/fao56-v2-root-drydown-integration-synthetic.json';
 import fao56V2SameDayDrainageEtRerunFixture from '../../../quality/beta/evidence/fao56-v2-same-day-drainage-et-synthetic-rerun-01.json';
 import fao56V2TomatoRootDepthFixture from '../../../quality/beta/evidence/fao56-v2-tomato-root-depth-drydown-synthetic.json';
+import yumaFixture from '../../../quality/beta/evidence/fao56-v2-yuma-lettuce-root-drydown-production-synthetic.json';
 import a04CucumberEventClockFixture from '../../../quality/beta/evidence/a04-v3-cucumber-direct-sow-transplant-event-clock-synthetic.json';
 import a04EstablishmentEventLabelMismatchFixture from '../../../quality/beta/evidence/a04-v3-establishment-event-label-mismatch-fail-closed-synthetic.json';
 import a08AllCatalogMissingProfileFixture from '../../../quality/beta/evidence/a08-all-catalog-v2-missing-profile-fail-closed-synthetic.json';
@@ -4853,4 +4854,118 @@ describe('crop-model-v3 frozen-input harvest payout', () => {
     expect(replay.finalState).toEqual(original.finalState);
     expect(replay.summary).toEqual(record.summary);
   });
+});
+
+it('integrates the Yuma direct-sown lettuce root profile with dry-down-limited production', () => {
+  const setup = yumaFixture.syntheticSetup;
+  const tolerance = yumaFixture.toleranceReview.numericTolerances;
+  const clockTolerance = tolerance.dailyAndCumulativeSourceRootThermalCdays.maximumAbsoluteDeviation;
+  const waterTolerance = tolerance.rootGrowthStorageMm.maximumAbsoluteDeviation;
+  const capacity = setup.derivedRootCapacity;
+  const lettuce = cropLibrary.find(crop => crop.id === 2)!;
+  const { isCustom, ...catalogEntry } = lettuce;
+  expect(isCustom).toBe(false);
+  expect(Object.keys(catalogEntry)).toHaveLength(28);
+  expect(catalogEntry).toStrictEqual(setup.cropSnapshot.catalogEntry);
+  expect(catalogEntry).toStrictEqual(setup.modelInputs.cropSnapshot);
+  expect(config().cropModelVersion ?? 'crop-model-v1').toBe('crop-model-v1');
+  const base = config({
+    cropModelVersion: 'crop-model-v2', dayCount: 21, autoHarvest: false,
+    cropStartEvents: { '0,0': 'direct-sowing' },
+    basePlan: { ...config().basePlan, widthM: 0.25, heightM: 0.25, planting: { '0,0': 2 }, plantedAt: { '0,0': '2026-10-01' } },
+  });
+  expect(base).toStrictEqual(setup.runConfig);
+  const weather = setup.dailyWeather.map(({ classification: _label, ...day }, i) => {
+    expect(day).toStrictEqual({
+      date: '2026-10-' + String(i + 1).padStart(2, '0'), tMinC: 14, tMaxC: 16, etoMm: 0.5,
+      precipMm: 0, dliNaturalMol: 18, gddBase10C: 5,
+      provenance: { tMinC: 'default', tMaxC: 'default', etoMm: 'default', precipMm: 'default', dliNaturalMol: 'default' },
+    });
+    return day as import('./types').DailyEnvironment;
+  });
+  expect(weather).toHaveLength(21);
+  expect(setup.rootThermalAndDepthTable).toHaveLength(21);
+  expect(setup.arms.map(a => [a.arm, a.initialStorageFraction])).toEqual([['dry', 0.25], ['wet-control', 1]]);
+  const normalized = structuredClone(setup.arms[0]!.frozenModelInputs);
+  normalized.cropParameters[0]!.rootZone.initialStorageFraction = 1;
+  expect(normalized).toStrictEqual(setup.arms[1]!.frozenModelInputs);
+
+  const results = setup.arms.map(arm => {
+    const dry = arm.arm === 'dry';
+    const common = setup.modelInputs.sharedCropParametersExceptWaterTreatment;
+    const parameters = { ...common, rootZone: { ...common.rootZone, initialStorageFraction: arm.initialStorageFraction } };
+    // The registration pins the 28 seed fields. isCustom is a catalog wrapper flag only.
+    const modelInputs = freezeRunModelInputsV2(base, {
+      crops: [catalogEntry as Crop], soil: setup.modelInputs.freezeRunModelInputsV2SourceSoil,
+      cropParametersV2: [parameters as unknown as FrozenCropModelParametersV2],
+    });
+    const { model, parameterSetVersion, soil, crops, cropParameters } = modelInputs;
+    expect(model).toBe('run-inputs-v2');
+    expect(parameterSetVersion).toBe('crop-parameters-v3');
+    expect({ model, parameterSetVersion, soil, crops, cropParameters }).toStrictEqual(arm.frozenModelInputs);
+    const run = { ...base, modelInputs };
+    const growth = dry ? capacity.rootGrowthStorageMm.dry : capacity.rootGrowthStorageMm.wetControl;
+    const spy = vi.spyOn(cropModelV2, 'stepFao56RootZone');
+    let state = createRun(run);
+    const inflows: number[] = [];
+    let maxResidual = 0;
+    let day1Ks = 0;
+    try {
+      expect(state.cells['0,0']!.rootZoneWaterMm).toBe(arm.initialAvailableWaterMm);
+      for (const [i, row] of setup.rootThermalAndDepthTable.entries()) {
+        const previous = state.cells['0,0']!;
+        const day = weather[i]!;
+        expect(day.date).toBe(row.date);
+        state = stepDay(state, day, run).state;
+        const cell = state.cells['0,0']!;
+        expect(cell.dead).toBeFalsy();
+        expect(cell.harvested).toBeFalsy();
+        const clock = cell.rootThermalCdays!;
+        expect(Math.abs(clock - (previous.rootThermalCdays ?? 0) - row.sourceRootThermalCdays)).toBeLessThanOrEqual(clockTolerance);
+        expect(Math.abs(clock - row.cumulativeSourceRootThermalCdays)).toBeLessThanOrEqual(clockTolerance);
+        expect(Math.abs(cell.rootZoneDepthCm! - row.expectedRootDepthCm)).toBeLessThanOrEqual(tolerance.rootDepthCm.maximumAbsoluteDeviation);
+        expect(spy).toHaveBeenCalledTimes(i + 1);
+        const [start, params, flux] = spy.mock.calls[i]!;
+        const result = spy.mock.results[i]!.value;
+        expect(start.waterMm).toBe(previous.rootZoneWaterMm);
+        expect(params.depletionFraction).toBeCloseTo(0.68, 12);
+        const taw = i < 19 ? capacity.tawMmDays1To19 : i === 19 ? capacity.tawMmDay20 : capacity.tawMmDay21;
+        expect(Math.abs(result.totalAvailableWaterMm - taw)).toBeLessThanOrEqual(waterTolerance);
+        expect(Math.abs(result.rootGrowthStorageMm - (i < 19 ? 0 : i === 19 ? growth.day20 : growth.day21))).toBeLessThanOrEqual(waterTolerance);
+        inflows.push(result.rootGrowthStorageMm);
+        expect(cell.rootZoneWaterMm).toBe(result.state.waterMm);
+        expect(cell.rootZoneWaterMm).toBeGreaterThanOrEqual(0);
+        expect(cell.rootZoneWaterMm).toBeLessThanOrEqual(capacity.awcMmPerCm * cell.rootZoneDepthCm!);
+        expect(result.actualTranspirationMm).toBeGreaterThanOrEqual(0);
+        expect(result.actualTranspirationMm).toBeLessThanOrEqual(flux.potentialTranspirationMm);
+        expect(result.actualTranspirationMm).toBeLessThanOrEqual(start.waterMm + result.rootGrowthStorageMm);
+        maxResidual = Math.max(maxResidual, Math.abs(result.residualMm));
+        expect(maxResidual).toBeLessThanOrEqual(tolerance.dailyWaterBalanceResidualMm.maximumAbsoluteDeviation);
+        if (i === 0) day1Ks = result.stressCoefficient;
+        if (dry && i === 0) {
+          expect(day1Ks).toBeLessThan(1);
+          expect(cell.stress.water).toBeGreaterThan(0);
+        }
+        if (!dry) {
+          expect(result.stressCoefficient).toBe(1);
+          expect(cell.stress.water).toBe(0);
+        }
+      }
+    } finally {
+      spy.mockRestore();
+    }
+    const first = simulateRun(run, weather);
+    const replay = simulateRun(run, weather);
+    expect(replay.events).toEqual(first.events);
+    expect(replay.finalState).toEqual(first.finalState);
+    expect(replay.summary).toEqual(first.summary);
+    expect(first.finalState.cells).toEqual(state.cells);
+    const expansion = first.summary.rootZoneExpansionInflowMm!;
+    expect(Math.abs(expansion - growth.day20 - growth.day21)).toBeLessThanOrEqual(waterTolerance);
+    const dm = first.finalState.cells['0,0']!.dryMatterGPerM2!;
+    console.info(arm.arm, { dm, day1Ks, maxResidual, inflows: inflows.slice(19), expansion });
+    return dm;
+  });
+  expect(results[1]).toBeGreaterThan(0);
+  expect(results[0]).toBeLessThan(results[1]!);
 });
