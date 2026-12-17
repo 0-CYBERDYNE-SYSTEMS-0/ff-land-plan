@@ -177,3 +177,34 @@ export function compareRuns(a: RunRecord, b: RunRecord): RunComparison {
     outbreakDays: metric(aSummary?.outbreakDays, bSummary?.outbreakDays),
   };
 }
+
+/** Keep the legacy metrics intact and expose mismatches before interpreting deltas. */
+export function compareRunsWithContext(a: RunRecord, b: RunRecord) {
+  const comparison = compareRuns(a, b);
+  const differs = (select: (run: RunRecord) => unknown) => JSON.stringify(select(a)) !== JSON.stringify(select(b));
+  const events = (run: RunRecord) => 'experimentEvents' in run && Array.isArray(run.experimentEvents) ? run.experimentEvents : [];
+  const contextDiffs = {
+    weatherDiffers: differs(r => [r.envSeries, r.config.siteWeatherBias]),
+    cropDiffers: differs(({ config: c }) => [c.basePlan.planting, c.basePlan.targets, c.basePlan.plantedAt, c.modelInputs?.crops]),
+    areaDiffers: differs(({ config: { basePlan: p } }) => [p.widthM, p.heightM, p.cellM]),
+    modelVersionDiffers: differs(({ config: c }) => [c.cropModelVersion ?? 'crop-model-v1', c.climateModel,
+      c.modelInputs?.model, c.modelInputs && 'parameterSetVersion' in c.modelInputs ? c.modelInputs.parameterSetVersion : undefined, c.assetPhysics?.model]),
+    environmentDiffers: differs(({ config: c }) => [c.environment, c.basePlan.surface, c.basePlan.ground,
+      c.assetPhysics, c.climateEquipment, c.climateTargetEquipment, c.environmentModelInputs]),
+    horizonDiffers: differs(r => [r.config.startDate, r.config.dayCount, r.envSeries.length, r.summary.daysSimulated]),
+  };
+  const warnings = Object.entries(contextDiffs).filter(([, changed]) => changed)
+    .map(([key]) => key.replace('Differs', '') + ' differs');
+  if (comparison.yieldBasis === 'incompatible') warnings.push('Fresh and dry harvest mass cannot be compared.');
+  if (!runSummaryHasAvailableEstimates(a.summary) || !runSummaryHasAvailableEstimates(b.summary)) warnings.push('Unavailable estimates.');
+  if (differs(r => [r.config.seed, r.config.soilOverride, r.config.soilCarryByTarget, r.config.calibration,
+    r.config.modelInputs, r.observations ?? [], events(r)])) warnings.push('Other frozen inputs differ.');
+  const aActions = a.config.interventions.map(iv => JSON.stringify(iv));
+  const bActions = b.config.interventions.map(iv => JSON.stringify(iv));
+  const changes = Math.max(aActions.length, bActions.length);
+  let differences = 0;
+  for (let i = 0; i < changes; i++) if (aActions[i] !== bActions[i]) differences++;
+  if (differences > 1) warnings.push('Multiple management actions differ.');
+  if (warnings.length) warnings.push('Treat raw differences as benchmarks. A single cause cannot be inferred.');
+  return { ...comparison, contextDiffs, isMatchedCounterfactual: !warnings.length, warnings };
+}
