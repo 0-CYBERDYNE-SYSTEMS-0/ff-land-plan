@@ -34,6 +34,7 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Progress } from '@/components/ui/progress';
 import { Skeleton } from '@/components/ui/skeleton';
+import { BetaWelcomeCard } from '@/components/shared/BetaWelcomeCard';
 import { WeatherIcon } from '@/components/weather/WeatherIcon';
 import {
   AlertDialog,
@@ -274,52 +275,54 @@ function FarmCard({
         </div>
 
         <div className="mt-auto flex flex-wrap gap-1.5 pt-1">
-          <Link href={`/farms/${farm.id}/map`} className="flex-1 min-w-20">
-            <Button variant="default" size="sm" className="w-full text-xs gap-1.5 h-8">
+          <Button asChild variant="default" size="sm" className="flex-1 min-w-20 text-xs gap-1.5 h-8">
+            <Link href={`/farms/${farm.id}/map`}>
               <MapIcon className="w-3.5 h-3.5" /> Design
-            </Button>
-          </Link>
-          <a href={worldUrl} className="flex-1 min-w-20">
-            <Button variant="secondary" size="sm" className="w-full text-xs gap-1.5 h-8">
+            </Link>
+          </Button>
+          <Button asChild variant="secondary" size="sm" className="flex-1 min-w-20 text-xs gap-1.5 h-8">
+            <a href={worldUrl}>
               <Box className="w-3.5 h-3.5" /> 3D World
-            </Button>
-          </a>
-          <Link href={`/farms/${farm.id}/simulations`} className="flex-1 min-w-20">
-            <Button variant="outline" size="sm" className="w-full text-xs gap-1.5 h-8">
+            </a>
+          </Button>
+          <Button asChild variant="outline" size="sm" className="flex-1 min-w-20 text-xs gap-1.5 h-8">
+            <Link href={`/farms/${farm.id}/simulations`}>
               <FlaskConical className="w-3.5 h-3.5" /> Simulate
-            </Button>
-          </Link>
+            </Link>
+          </Button>
         </div>
 
         <div className="flex flex-wrap gap-1.5">
-          <Link href={`/farms/${farm.id}/calendar`}>
-            <Button
-              variant="ghost"
-              size="sm"
-              className="h-8 w-8 p-0"
-              aria-label={`Calendar for ${farm.name}`}
-              title="Calendar"
-            >
+          <Button
+            asChild
+            variant="ghost"
+            size="sm"
+            className="h-8 w-8 p-0"
+          >
+            <Link href={`/farms/${farm.id}/calendar`} aria-label={`Calendar for ${farm.name}`} title="Calendar">
               <CalendarDays className="w-3.5 h-3.5" />
-            </Button>
-          </Link>
-          <Link href={`/farms/${farm.id}/weather`}>
-            <Button
-              variant="ghost"
-              size="sm"
-              className="h-8 w-8 p-0"
+            </Link>
+          </Button>
+          <Button
+            asChild
+            variant="ghost"
+            size="sm"
+            className="h-8 w-8 p-0"
+          >
+            <Link
+              href={`/farms/${farm.id}/weather`}
               aria-label={`Weather for ${farm.name}`}
               title="Weather"
               data-testid={`btn-weather-${farm.id}`}
             >
               <CloudSun className="w-3.5 h-3.5" />
-            </Button>
-          </Link>
-          <Link href={`/farms/${farm.id}/edit`}>
-            <Button variant="ghost" size="sm" className="h-8 w-8 p-0" aria-label={`Edit ${farm.name}`} title="Edit farm">
+            </Link>
+          </Button>
+          <Button asChild variant="ghost" size="sm" className="h-8 w-8 p-0">
+            <Link href={`/farms/${farm.id}/edit`} aria-label={`Edit ${farm.name}`} title="Edit farm">
               <Pencil className="w-3.5 h-3.5" />
-            </Button>
-          </Link>
+            </Link>
+          </Button>
           <AlertDialog>
             <AlertDialogTrigger asChild>
               <Button
@@ -468,12 +471,14 @@ export function Dashboard() {
               : `${userFarms.length} garden${userFarms.length !== 1 ? 's' : ''} · ${demoFarms.length} demo worlds · ${totalHa.toFixed(2)} ha total`}
           </p>
         </div>
-        <Link href="/farms/new">
-          <Button size="sm" className="gap-1.5" data-testid="btn-add-farm">
+        <Button asChild size="sm" className="gap-1.5" data-testid="btn-add-farm">
+          <Link href="/farms/new">
             <Plus className="w-4 h-4" /> Add Garden
-          </Button>
-        </Link>
+          </Link>
+        </Button>
       </div>
+
+      <BetaWelcomeCard firstFarmId={firstFarmId} />
 
       {farms.length > 0 && <ActiveAlertsBanner farms={farms} />}
 
@@ -496,11 +501,11 @@ export function Dashboard() {
                 </Badge>
               ))}
             </div>
-            <Link href="/farms/new">
-              <Button className="gap-2" data-testid="btn-get-started">
+            <Button asChild className="gap-2" data-testid="btn-get-started">
+              <Link href="/farms/new">
                 <Plus className="w-4 h-4" /> Add Your First Farm
-              </Button>
-            </Link>
+              </Link>
+            </Button>
           </CardContent>
         </Card>
       ) : (
@@ -514,11 +519,11 @@ export function Dashboard() {
                     Pick your space (backyard, greenhouse, or grow tent), size it, and start planting.
                   </p>
                 </div>
-                <Link href="/farms/new">
-                  <Button className="gap-2">
+                <Button asChild className="gap-2">
+                  <Link href="/farms/new">
                     <Plus className="w-4 h-4" /> Create your garden
-                  </Button>
-                </Link>
+                  </Link>
+                </Button>
               </CardContent>
             </Card>
           ) : (

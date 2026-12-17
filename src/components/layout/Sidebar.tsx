@@ -92,11 +92,11 @@ export function Sidebar() {
           <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
             {hasUserGardens ? 'My Gardens' : 'Gardens & Examples'}
           </span>
-          <Link href="/farms/new">
-            <Button variant="ghost" size="icon" className="h-6 w-6" data-testid="btn-new-farm">
+          <Button asChild variant="ghost" size="icon" className="h-6 w-6">
+            <Link href="/farms/new" aria-label="Create new farm" data-testid="btn-new-farm">
               <Plus className="w-3.5 h-3.5" />
-            </Button>
-          </Link>
+            </Link>
+          </Button>
         </div>
 
         {farms.length === 0 && (
@@ -130,6 +130,7 @@ export function Sidebar() {
           className="h-7 w-7 ml-auto"
           onClick={toggle}
           data-testid="btn-theme-toggle"
+          aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
         >
           {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
         </Button>
