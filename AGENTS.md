@@ -1,18 +1,21 @@
 # AGENTS.md
 
 This file provides guidance to AI coding agents (Codex / Claude Code / ZCode)
-when working with code in this repository. Last refreshed 2026-12-15 against
-`646a7d0` on `feat/photoreal-world3d` (complete 9-world photoreal architectural
-World3D overhaul over the preserved `src/creative/**` voxel library).
+when working with code in this repository. Last refreshed 2026-12-16 against
+`f608736` on `main` (PR #97 photoreal 9-world `World3D` + spatial studio +
+weather Phase 1, PR #98 dependency bumps, and PR #99 Digital-Twin Weather
+Phase 2 + geolocation + optional Node backend, over the preserved
+`src/creative/**` voxel library).
 
 ## Project
 
-FarmFriend — a React 19 + TypeScript + Vite 8 SPA for farm
-planning (2D crop blueprint, weather, sensors, simulations, zero-friction
-farmer context capture) with a photoreal architectural Three.js 3D digital-twin
-world (`src/three/`) plus a deterministic voxel creative showcase library
-(`src/creative/`). The directory is `ff-land-plan` and the package name is
-`ff-voxel-twin`; both refer to this project.
+FarmFriend — a React 19 + TypeScript + Vite 8 SPA (`AGPL-3.0-only`) for farm
+planning (2D crop blueprint, coupled weather & forecasting, sensors,
+simulations, zero-friction farmer context capture) with a photoreal
+architectural Three.js 3D digital-twin world (`src/three/`), an optional
+zero-dependency Node 20+ backend (`src/server/`), and a deterministic voxel
+creative showcase library (`src/creative/`). The directory is `ff-land-plan`
+and the package name is `ff-voxel-twin`; both refer to this project.
 
 ## Commands
 
@@ -21,6 +24,8 @@ npm run dev        # Vite dev server on http://localhost:5173
 npm test           # Vitest unit tests
 npm run test:e2e   # Playwright production smoke at /ff-land-plan/
 npm run build      # tsc -b && vite build → dist/
+npm run build:server  # vite SSR bundle of src/server/cli.ts → dist-server/cli.js
+npm run start:server  # run the optional Node 20+ backend (default 127.0.0.1:8787)
 npm run build:pages   # static build with /ff-land-plan/ base path
 npm run preview:pages # serve the Pages-path build locally
 npm run preview    # serve the production build on port 4173
@@ -49,6 +54,8 @@ Chrome via `FF_CHROME_BIN`, then macOS paths, then Linux paths; it passes
 and `FF_CHROME_FLAGS`. Branch protection is plan-gated, so `guard-main.yml`
 is the enforcement: any non-merge commit landing on `main` without an
 associated PR turns that run red — land ALL changes via green PRs.
+GitHub `deleteBranchOnMerge` is enabled so merged PR head branches are removed
+automatically.
 
 Caveats:
 
@@ -98,12 +105,19 @@ planting:{'x,y':cropId}}` sparse maps) plus two seams serve every view:
 - **Data seam:** `src/lib/api.ts` exports `apiFetch: Api`. Default is the
   local-first client (`src/lib/localApi.ts`: persistent localStorage store via
   `src/lib/store.ts` with lossless compaction and quota recovery via
-  `src/lib/storageCaches.ts` + real Open-Meteo weather in `src/lib/weather.ts`).
-  Keep seed/template dates in compact `YYYY-MM-DD` format and never inflate the
-  `ff-pro:v1` localStorage blob. Set `VITE_API_BASE_URL` (see `.env.example`)
-  to swap in the typed fetch client `src/lib/restApi.ts` — no page changes. The
-  `Api` interface (in `localApi.ts`) mirrors the README endpoint contract; keep
-  all three in sync.
+  `src/lib/storageCaches.ts` + real Open-Meteo/NOAA NWS weather in
+  `src/lib/weather.ts` and `src/lib/weather/`). Persisted `SiteWeatherBiasRecord`
+  calibrations are omitted when empty, cleaned on farm delete, and rolled back
+  on failed writes; browser geolocation lookup and sanitized `Farm.locationLabel`
+  helpers live in `src/lib/geolocation.ts`. Keep seed/template dates in compact
+  `YYYY-MM-DD` format and never inflate the `ff-pro:v1` localStorage blob. Set
+  `VITE_API_BASE_URL` (see `.env.example`) to swap in the typed fetch client
+  `src/lib/restApi.ts` — no page changes — optionally backed by the built-in
+  Node 20+ server under `src/server/` (atomic disk persistence, token-guarded
+  Tempest/Ecowitt/MQTT webhooks, Sentinel-2 STAC NDVI ingest seam, and server-
+  side Open-Meteo/NWS proxy). The `Api` interface (in `localApi.ts`),
+  `restApi.ts`, `src/server/api.ts`, and the README endpoint contract mirror
+  each other; keep all of them in sync.
 - **Mutation seam:** `src/components/designer/usePlanEditor.ts` (~1,300 lines)
   owns ALL plan editing state/mutations (undo/redo snapshots, 600 ms autosave,
   pointer/pinch/wheel, zoom API, tools). Never fork mutation logic or write
@@ -128,8 +142,9 @@ Frontends consuming those seams:
    farmId]`; everything else flows through refs or the incremental-update
    effect keyed on `planVersion`). Live weather reaches the rAF loop through a
    ref (graceful offline fallback + "cached" chip). `src/three/sky.ts` owns THE
-   directional sun + moon fill (engine adds ambient + hemisphere bounce only —
-   never add a second sun). Time-of-day/date-scrub test hooks:
+   directional sun + moon fill with camera-anchored texel-stabilized shadows
+   (`sky.syncShadowToCamera()` — do not call the removed `fitShadowToPlot()`;
+   engine adds ambient + hemisphere bounce only — never add a second sun). Time-of-day/date-scrub test hooks:
    `?ffview=world&fftime=<0..1>&ffdebug=1` placed BEFORE the hash
    (`/?params#/farms/1/map`) — params inside the hash fragment break wouter
    matching. Seed ships farms 1–9 (`src/data/seed.ts`; 1–4 outdoor, 5 tent,
@@ -164,15 +179,18 @@ Frontends consuming those seams:
        Venlo concrete pavers, epoxy warehouse slabs, diamond Mylar spill trays,
        and hoophouse furrowed loam + woven polypropylene weed-barrier aisles.
      - `realStructures.ts` + `realEquipment.ts` (wired via `structures.ts`):
-       22 smooth outdoor structures + pipe-model orchard apple tree + neighbor-
-       connected linear trellises/fences (`seedPlans[4]` stays `<= 25` draw
-       calls), plus all 11 commercial CEA fixtures (`plant-rack`, `grow-bench`,
-       `hydro-channel`, `hydro-raft`, `grow-light`, `clip-fan`, `hvac-unit`,
-       `dehumidifier`, `co2-tank`, `fish-tank`, `seedling-tray`) authored in
-       `10 cm = 1 unit` scale and GPU-instanced in `buildEnvironmentAssets`
-       (preserving every `structures.test.ts` deck-band, post-run, clearance,
-       and footprint contract). Never pass `userData.photoreal === true`
-       materials through `upgradeVoxelMaterial` or `optimizeVoxelGeometry`.
+       smooth outdoor structures (including `container-farm`, plus standing-seam
+       roof ribs on shed & chicken coop) + pipe-model orchard apple tree +
+       neighbor-connected linear trellises/fences (`seedPlans[4]` stays `<= 25`
+       draw calls), plus all 16 commercial CEA fixtures (`plant-rack`,
+       `grow-bench`, `hydro-channel`, `hydro-raft`, `grow-light`, `clip-fan`,
+       `hvac-unit`, `dehumidifier`, `humidifier`, `heater-unit`, `exhaust-fan`,
+       `nutrient-reservoir`, `sensor-node`, `co2-tank`, `fish-tank`,
+       `seedling-tray`) authored in `10 cm = 1 unit` scale and GPU-instanced in
+       `buildEnvironmentAssets` (preserving every `structures.test.ts`
+       deck-band, post-run, clearance, and footprint contract). Never pass
+       `userData.photoreal === true` materials through `upgradeVoxelMaterial`
+       or `optimizeVoxelGeometry`.
      - `realPlants.ts` (wired via `plants.ts`): sculpted single-draw-call
        botanical crops for all 50 catalog crops (stages 0–5 + lifecycle states +
        silhouette `lodGeometry` for `:hero` LOD promotion), UV-encoded multi-
@@ -186,10 +204,30 @@ Frontends consuming those seams:
        roof cutaway (`shells.test.ts`). Multi-bay `greenhouse.ts` and
        `hoophouse.ts` orient odd bay counts along the long axis so central
        walkways stay unobstructed at eye height.
-     - `clouds.ts` + `atmosphere.ts` + `water.ts`: deterministic domed
+     - `clouds.ts` + `atmosphere.ts` + `water.ts`: deterministic 3-layer domed
        volumetric FBM sky clouds (zero `Math.random`), rolling pastoral valley
        hills & woodland groves (`avgNy > 0.8`), high-CRI indoor CEA lighting,
        and Schlick-Fresnel pond optics.
+     - `weatherSurface.ts` + `weather-fx.ts` + `agronomicLens.ts` (spec
+       `quality/SPEC-WEATHER-SYSTEM.md`, harness `tools/weather-gauntlet.mjs`):
+       coupled PBR puddles/ripples, snow displacement & roof caps, frost,
+       glaze, drought, rain-on-glass, GPU precipitation with strict enclosure
+       exclusion, live Venlo ridge-vent/shade/misting actuation in
+       `shells/greenhouse.ts`, opt-in forecast time-lapse playback
+       (`src/lib/weather/forecastPlayback.ts`), and 1-draw-call draped
+       agronomic lenses (`moisture`, `vpd`, `frost`, `snowpack`; default `'off'`).
+   - **Spatial worlds, 3D Studio & Site Campus** (RFC
+     `quality/RFC-SPATIAL-WORLDS-AND-3D-STUDIO.md`, harness
+     `tools/spatial-gauntlet.mjs`): default 3D view is full-bleed read-only
+     until `3D Edit` Studio mode (`Tab`) is active (`StudioEditOverlay.tsx`,
+     `studioNav.ts`, `spatialEditor.ts`, `studioGizmo.ts`). Includes 1:1
+     proportionate structure portals + `portalTransition.ts` +
+     `exteriorContext.ts`, X-Ray roof cutaway (`X`), non-destructive 3D
+     Brainstorm overlay (`BrainstormPanel.tsx`, `brainstormOverlay3d.ts` with
+     floating pin sprites, solstice sweep, A/B wipe variants, Ghost
+     Architect), `crossWorldPhysics.ts`, `rackInspector.ts`, and the lazy
+     `SiteCampus3D` chunk (`src/components/designer/SiteCampus3D.tsx`,
+     `siteWorld.ts`).
    - **Renderer & Safari/WebKit guardrails (`src/three/engine.ts`):**
      Uses `THREE.AgXToneMapping`, async `HDRLoader` + `PMREMGenerator` daylight
      IBL (`RoomEnvironment` fallback), half-res `SceneSafeGTAOPass` (skipping
@@ -247,13 +285,18 @@ Any retuning must update `__snapshots__/` as a deliberate, reviewed diff
 (`npx vitest run -u`). Yield is `yieldKgPerPlant × plantsForArea` spread over
 occupied cells and rounded only in aggregate. Newer versioned crop models use
 frozen, source-backed thermal parameters; the legacy model retains its original
-GDD approximation. Observation assimilation and scorecards exist with model-
-specific limits. Consult `model-inputs.ts` and tests for supported combinations.
+GDD approximation. Observation assimilation (including `ndvi`, excluding
+`quality === 'suspect'`) and `summary.twinScorecards` exist with model-specific
+limits; deterministic `v1` weather-coupled biology lives in
+`src/lib/sim/weatherBiology.ts` while preserving `v2/v3/v4` dry-matter closure
+and golden snapshots. Consult `model-inputs.ts` and tests for supported combinations.
 Never change existing versioned replay behavior in place: introduce a new
 version and regression-test old persisted runs before changing climate physics.
 The dehumidifier exchange calculation remains a known limitation that still
-needs a versioned replacement. Generic CSV observations are supported; vendor
-polling and a Growlink adapter are not implemented.
+needs a versioned replacement. Generic CSV observations plus optional
+server-side Tempest/Ecowitt/MQTT webhook ingestion and a Sentinel-2 STAC NDVI
+seam are supported; active vendor polling and a Growlink adapter are not
+implemented.
 
 Layout invariants of PlotDesigner (don't regress): page root `xl:h-full` flex
 column; canvas card `flex min-h-0 flex-col` absorbing toolbar wrap; below xl
@@ -311,10 +354,11 @@ redesign within them, never edit tests; orchestrator commits, builders don't.
 - `HANDOFF.md` — current status, code map, traps, verification gates.
 - `README.md` — REST endpoint contract + backend swap instructions.
 - `SPEC.md` — product spec/scope (Amendments section binding for the designer).
-- `quality/SPEC-*.md` + `quality/MISSION-*.md` — specs, mission contracts
-  and verification logs (e.g. `MISSION-ENVIRONMENTS.md`,
+- `quality/SPEC-*.md` + `quality/MISSION-*.md` + `quality/RFC-*.md` — specs,
+  RFCs, mission contracts and verification logs (e.g. `MISSION-ENVIRONMENTS.md`,
   `MISSION-ENVIRONMENTS-CRAFT.md`, `SPEC-SIM-ECOSYSTEM.md`,
-  `SPEC-GROWTH-VISUAL.md`).
+  `SPEC-GROWTH-VISUAL.md`, `SPEC-WEATHER-SYSTEM.md`,
+  `RFC-SPATIAL-WORLDS-AND-3D-STUDIO.md`).
 - `quality/ASSETS.md` + `quality/QUALITY_BAR.md` — asset inventory and the
   builder↔critic quality bar ("best Minecraft farm build" standard).
 - `implementation-notes.md` — incremental decisions ledger; keep appending.
