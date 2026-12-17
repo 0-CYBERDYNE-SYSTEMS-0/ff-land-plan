@@ -40,7 +40,7 @@ export async function createRun(store: FarmStore, input: CreateSimRunInput, fetc
       climateEquipment: climateEquipment(assetPhysics.room),
       climateTargetEquipment: Object.fromEntries(Object.entries(assetPhysics.targets).map(([k, t]) => [k, climateEquipment(t!)])),
     } : {}),
-    dayCount: Math.min(365, Math.max(1, Math.round(input.dayCount ?? 90))),
+    dayCount: Math.min(3650, Math.max(1, Math.round(input.dayCount ?? 90))),
     scenario, seed: input.seed ?? 1, interventions: input.interventions ?? [],
     tempDeltaC: input.tempDeltaC ?? preset.tempDeltaC,
     precipMultiplier: input.precipMultiplier ?? preset.precipMultiplier,

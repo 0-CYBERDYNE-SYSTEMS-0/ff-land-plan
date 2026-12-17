@@ -663,7 +663,7 @@ export interface CreateSimRunInput {
   label?: string;
   /** "YYYY-MM-DD"; default = today (UTC). */
   startDate?: string;
-  /** Default 90, clamped 1..365. */
+  /** Default 90, clamped 1..3650 (10-year documented multi-year horizon). */
   dayCount?: number;
   /** Default 'baseline'; sets tempDeltaC/precipMultiplier from its preset. */
   scenario?: ScenarioType;

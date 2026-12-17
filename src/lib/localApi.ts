@@ -987,7 +987,7 @@ export const localApi: Api = {
           : {},
       } : {}),
       startDate: input.startDate ?? new Date().toISOString().slice(0, 10),
-      dayCount: Math.min(365, Math.max(1, Math.round(input.dayCount ?? 90))),
+      dayCount: Math.min(3650, Math.max(1, Math.round(input.dayCount ?? 90))),
       seed: input.seed ?? 1,
       scenario,
       tempDeltaC: input.tempDeltaC ?? preset.tempDeltaC,

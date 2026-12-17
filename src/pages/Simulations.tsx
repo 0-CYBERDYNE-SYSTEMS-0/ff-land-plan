@@ -880,18 +880,18 @@ export function Simulations({ farmId }: { farmId: number }) {
                 </div>
               </div>
               <div className="space-y-1.5">
-                <Label className="text-xs">Days (60–365)</Label>
+                <Label className="text-xs">Days (60–3650)</Label>
                 <div className="flex items-center gap-1">
                   <Input
                     type="number"
                     min={60}
-                    max={365}
+                    max={3650}
                     value={dayCount}
-                    onChange={(e) => setDayCount(Math.min(365, Math.max(60, Number(e.target.value) || 60)))}
-                    className="h-8 w-16 shrink-0 text-sm"
+                    onChange={(e) => setDayCount(Math.min(3650, Math.max(60, Number(e.target.value) || 60)))}
+                    className="h-8 w-20 shrink-0 text-sm"
                     data-testid="input-duration"
                   />
-                  {[90, 120, 180].map((d) => (
+                  {[90, 180, 365, 730].map((d) => (
                     <Button
                       key={d}
                       type="button"
