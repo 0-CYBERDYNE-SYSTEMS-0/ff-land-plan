@@ -68,7 +68,11 @@ export default function SiteCampus3D({
     campus.setSelected(selectedIdRef.current);
 
     const span = Math.max(12, campus.campusWidthM, campus.campusDepthM);
-    sky.fitShadowToPlot(span + 8, span + 8);
+    const shadowTarget = new THREE.Vector3();
+    const syncShadow = () => {
+      engine.controls.getTarget(shadowTarget);
+      sky.syncShadowToCamera(engine.camera.position, shadowTarget, span + 8, span + 8, false);
+    };
     sky.update(0.42, 0.2);
 
     const fitCamera = () => {
@@ -90,8 +94,10 @@ export default function SiteCampus3D({
         false,
       );
       engine.controls.update(0);
+      syncShadow();
     };
     fitCamera();
+    engine.controls.addEventListener('update', syncShadow);
     resetViewRef.current = fitCamera;
 
     let pointerDownX = 0;
@@ -156,6 +162,7 @@ export default function SiteCampus3D({
 
     return () => {
       resetViewRef.current = null;
+      engine.controls.removeEventListener('update', syncShadow);
       ro.disconnect();
       canvas.removeEventListener('pointerdown', onPointerDown);
       canvas.removeEventListener('pointermove', onPointerMove);

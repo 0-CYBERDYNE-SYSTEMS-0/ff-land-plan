@@ -46,7 +46,7 @@ import { archetypes, ARCHETYPE_FOR_SURFACE, LEGACY_SURFACE_FOR_ARCHETYPE } from 
 import type { DailyEnvironment } from '@/lib/sim/types';
 import type { CellState } from '@/lib/sim/types';
 import { BEES_PER_FLOWERING_CELL, BUTTERFLIES_PER_FLOWERING_CELL, isInsectPollinated } from '@/lib/sim/ecosystem';
-import type { ArchetypeId, BrainstormAccent, Environment, GrowingSpace, GrowingTargetRef, PlanState, PlanSurface, ScenarioType, Weather, WeatherCurrent, Crop } from '@/types';
+import type { ArchetypeId, BrainstormAccent, Environment, GrowingSpace, GrowingTargetRef, PlanState, PlanSurface, ScenarioType, WeatherCurrent, Crop } from '@/types';
 import { compareRuns as compareRunSummaries, inspectRunModelSupport } from '@/lib/sim';
 import type { RunRecord, SimEvent, SimState } from '@/lib/sim';
 import {
@@ -84,7 +84,7 @@ import { buildGround, disposeGround, releaseGroundCache, updateGround, type Grou
 import { optimizeVoxelGeometry } from '@/three/voxelOptimize';
 import { buildShell, disposeShell, releaseShellCache, updateShellCutaway, type ShellGroup } from '@/three/shell';
 import { World3DErrorBoundary } from './World3DErrorBoundary';
-import { createSky, type Sky } from '@/three/sky';
+import { createSky } from '@/three/sky';
 import { buildStructures, buildEnvironmentAssets, disposeStructures, type StructureGroup } from '@/three/structures';
 import { outdoorGradeY } from '@/three/pbrAssets';
 import {
