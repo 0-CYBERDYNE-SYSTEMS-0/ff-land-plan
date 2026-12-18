@@ -1,5 +1,7 @@
 # Roadmap — from simulator to digital twin
 
+> **Historical snapshot (2026-09-30):** Many items listed as "not built" below — including observation ingestion (`#56`), twin assimilation (`#57`), the optional Node backend (`#58`), photoreal 9-world `World3D`, and the `BETA-02A`–`BETA-05` qualification package — have since been implemented. For current repository status, see [HANDOFF.md](HANDOFF.md) and [quality/beta/05-DELIVERY-PACKET.md](quality/beta/05-DELIVERY-PACKET.md).
+
 Status as of 2026-09-30 (`main` @ `7a7640d`). Written for incoming developer
 teams: what the system honestly is today, and the gaps to close next, in
 priority order. File references are clickable entry points, not the whole

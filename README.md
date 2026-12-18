@@ -4,7 +4,9 @@
 
 # FarmFriend Land Plan
 
-FarmFriend is a farm planner and simulator for gardens and small farms. Draw the beds the way they sit on the ground. The plan stays on your computer.
+FarmFriend is a browser-based farm planner and growing-world simulator for gardens and small farms. Draw beds to scale in 2D Blueprint, inspect and edit them in 3D World, and run deterministic seasonal or multi-year simulations. Your workspace stays in your browser by default; optional weather, soil, and location lookups query named public providers (see [Data sources & attribution](#data-sources--attribution)).
+
+**New to FarmFriend?** Start with the step-by-step **[User Guide](docs/USER-GUIDE.md)** (setup, drawing tools, photo trace underlay, local photo log, 3D World, simulations, backups, and troubleshooting).
 
 ![Plot Designer, with North Meadow open. The header says 18 m by 12 m, 25 cm cells.](docs/readme/plot-designer.png)
 
@@ -20,7 +22,8 @@ You paint a bed, a path, and the crop. One cell is 25 cm on the ground, not a st
 ## What it will not do
 
 - It will not water, dose, or switch a pump.
-- It does not need an account. Your plan is not sent to us.
+- It does not need an account. Plans, runs, and observations are not automatically uploaded in the default/beta browser mode (optional external lookups send coordinates, place search text, or US ZIP codes directly to the named public providers below).
+- Simulation results are planning estimates, not guarantees; zero measured-trial validation claims are made today (see [quality/beta/05-DELIVERY-PACKET.md](quality/beta/05-DELIVERY-PACKET.md)).
 
 ## Run it
 
@@ -35,9 +38,11 @@ npm run dev
 
 Open the address it prints. North Meadow is the farm in the picture.
 
-To run or build the full demo with all six core-loop feature flags enabled, use
-`npm run dev:demo` or `npm run build:demo`. The standard `dev` and `build`
-commands keep those opt-in features disabled.
+By default, all six core-loop feature flags (`VITE_FF_ENV_RECORDS`, `VITE_FF_ENV_CLIMATE`, `VITE_FF_ASSET_PHYSICS`, `VITE_FF_TIMELINE`, `VITE_FF_CAMPAIGN`, `VITE_FF_TWIN`) are enabled unless explicitly set to `'false'`.
+
+Additional run/build profiles:
+- `npm run dev:demo` / `npm run build:demo` — explicitly sets all six core-loop flags to `true` (Vite `--mode demo`).
+- `npm run dev:beta` / `npm run build:beta` — local-only simulator beta profile (`VITE_FF_SIMULATOR_BETA=true`, all six core-loop flags required `true`, `VITE_API_BASE_URL` required empty). Vite fails closed on conflicting flags, and `build:beta` generates `dist/beta-manifest.json` with SHA-256 artifact digests (via `tools/generate-beta-manifest.mjs`).
 
 ## License
 
@@ -49,7 +54,7 @@ Weather, soil, and climate readings come from [Open-Meteo](https://open-meteo.co
 
 Setup and community rules: [CONTRIBUTING.md](CONTRIBUTING.md), [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md), [SECURITY.md](SECURITY.md).
 
-The notes below are the developer contract. They are not the farmer guide.
+The notes below are the developer contract. For day-to-day usage, read the [User Guide](docs/USER-GUIDE.md).
 
 ## Stack
 
@@ -85,13 +90,13 @@ The notes below are the developer contract. They are not the farmer guide.
 The app runs without a server. `src/lib/api.ts` exports the single API seam used
 by pages; it currently points at `src/lib/localApi.ts`, backed by:
 
-- `src/lib/store.ts` — persistent localStorage state under `ff-pro:v1`; its
-  payload is versioned and contains site plans with independent growing worlds.
-- `src/data/crops.ts` — real crop library with spacing, frost, yield, companion,
-  and rotation metadata.
-- `src/data/assets.ts` — placeable garden assets with real-world footprints.
-- `src/lib/weather.ts` — live Open-Meteo weather/forecast/history with local
-  last-good fallback.
+- `src/lib/store.ts` — persistent `localStorage` state under `ff-pro:v1` (schema v1; payload version 2 contains site plans with independent growing worlds, custom crops, deleted-sample markers, and compact per-farm `SiteWeatherBiasRecord` calibrations).
+- `src/lib/db.ts` — IndexedDB database `ff-pro-data` (schema v4) holding five authoritative object stores (`runs`, `seasons`, `ensembles`, `observations`, `calibrations`) plus the transient `restoreJournal` store used for single-transaction atomic restore recovery.
+- `src/lib/workspaceBackup.ts` — portable workspace backup format v2 (`farmfriend-workspace`) with manifest, explicit object-store keys, pending unsaved plan/sim snapshots, legacy v1 and raw `ff-pro:v1` import compatibility, legacy-vs-IDB conflict detection (`farmfriend-raw-recovery`), and deterministic journaled restore (`staging` → `idb-committed` → `local-committed`).
+- `src/lib/underlayStore.ts` — separate IndexedDB database `ff-pro-media` (schema v1, with explicit session-only memory fallback reporting) storing local binary media: per-farm 2D trace photo underlays, voice notes/audio, and saved field photos (viewable, traceable, downloadable, and deletable in `QuickCapturePanel`; cleaned up on farm deletion; **excluded from JSON workspace backups**).
+- `src/data/crops.ts` & `src/data/cultivars.ts` — 50 built-in crops (custom crops start at ID 1000) plus 10 cited **reference-only** cultivar entries across 5 crops (metadata only; no production-parameter overrides).
+- `src/data/assets.ts` — 45 placeable garden, ground, structure, and commercial CEA equipment assets with real-world footprints.
+- `src/lib/weather.ts` & `src/lib/weather/` — live Open-Meteo weather/forecast/history and NOAA NWS US alerts with local last-good fallback.
 
 Legacy cell, sensor, and NDVI APIs remain for Monitoring and Dashboard. The
 Simulations page is a run manager over the deterministic engine (`src/lib/sim/`):
@@ -203,8 +208,15 @@ complete frozen record to persist a management fork or its small cached
 ensemble result without recomposing weather or reading the current plan.
 The returned and persisted `RunRecord.config` must round-trip `cropModelVersion`
 and `modelInputs` without dropping or rewriting them. `cropModelVersion` names
-the crop equations (`crop-model-v1` or `crop-model-v2`; it is absent on older
-records). `modelInputs.model` is a separate schema tag: `run-inputs-v1` freezes
+the crop equations (`crop-model-v1`, `crop-model-v2`, `crop-model-v3`, or
+`crop-model-v4`; absent on older records). Additional versioned additive
+contracts cover `environment-v1`/`environment-v2` (enclosure climate),
+`assets-v1`/`assets-v2` (photon-conserving lighting in `src/lib/sim/resources.ts`),
+`resources-v1` (daily demand & conservation ledger), and `lifecycle-v1`
+(`src/lib/sim/lifecycle.ts`, with single-run `dayCount` up to `3650`).
+Observations carry a durable `evidenceOrigin` (`synthetic | measured |
+reference-model | unknown`) separate from acquisition `source`; legacy records
+without `evidenceOrigin` stay `unknown` and are never promoted to `measured`. `modelInputs.model` is a separate schema tag: `run-inputs-v1` freezes
 the crop records and soil fields used by v1, while `run-inputs-v2` also carries
 `parameterSetVersion`, per-crop parameters and explicit qualification status.
 Current v2 replay requires `parameterSetVersion: 'crop-parameters-v3'`, which
@@ -257,7 +269,7 @@ npm run build
 npm run preview
 ```
 
-Build artifacts land in `dist/`. The legacy build drop is preserved at `../ff-voxel-twin-legacy/` for reference.
+Build artifacts land in `dist/` (and `dist-server/cli.js` for `npm run build:server`).
 
 ### GitHub Pages
 
@@ -268,8 +280,9 @@ npm run build:pages
 npm run preview:pages
 ```
 
-`npm run test:e2e` builds that production variant, serves it under the project path,
-and runs the Playwright smoke check. The Pages workflow is manual-only; its
+`npm run test:e2e` builds that production variant, serves it under the project path
+(honoring `PORT`, default `4173`), and runs the Playwright acceptance suites
+(`tests/pages-smoke.spec.ts` and `tests/beta-qualification.spec.ts`). The Pages workflow is manual-only; its
 `deploy_to_pages` input defaults to false. Pages must be enabled separately in
 repository settings, and deployment requires an explicit approved workflow run.
 
@@ -278,7 +291,7 @@ repository settings, and deployment requires an explicit approved workflow run.
 With the dev server running, screenshot any route and gate on runtime errors:
 
 ```bash
-node tools/appshot.mjs "http://localhost:5173/#/farms/1/map" out.png 1440x900 --gate --expect "Plot Designer"
+node tools/appshot.mjs "http://localhost:5173/#/farms/1/map" out.png 1440x900 --gate --expect "25 cm cells"
 ```
 
 `--gate` fails on console errors / unhandled rejections; `--expect` asserts page
@@ -290,37 +303,40 @@ content. Dev-only URL hooks on the map page: `?ffview=world`, `?fftime=<0..1>`,
 ```
 ff-voxel-twin/
 ├── index.html              # Vite entry; showcase.html = voxel asset browser
-├── public/                 # Static assets (favicon, etc.)
+├── docs/
+│   ├── USER-GUIDE.md       # Step-by-step farmer & beta-participant guide
+│   └── readme/             # README screenshots
+├── public/                 # Static assets & CC0 PBR textures / daylight HDRI
 ├── src/
 │   ├── main.tsx            # App bootstrap (+ DEV-only boot-probe wiring)
 │   ├── App.tsx             # Theme + QueryClient + router
 │   ├── index.css           # Tailwind + design tokens
-│   ├── lib/                # api seam (localApi ⇄ restApi), store, weather,
-│   │                       #   calendar, plan helpers, renderPlan (2D canvas),
-│   │                       #   queryClient, achievements, geocode, frost
-│   ├── data/               # crop catalog (47), asset library (27 slugs),
-│   │                       #   seed farms, starter templates
-│   ├── creative/           # procedural voxel asset library: voxel kit,
-│   │                       #   terrain/ crops/ structures/ creatures/
-│   │                       #   studio/ registries + showcase entry
-│   ├── three/              # World3D systems & adapters: engine, sky (single
-│   │                       #   sun), plants/ground/structures/animals/dressing,
-│   │                       #   clouds/weather-fx/water/flight/tour/audio/perf,
-│   │                       #   use3DEditor, historyViz
+│   ├── lib/                # api seam (localApi ⇄ restApi), store, db (IDB v4),
+│   │                       #   workspaceBackup (v2), underlayStore (ff-pro-media),
+│   │                       #   betaProfile, betaDiagnostics, sim/, weather/,
+│   │                       #   observationCsv, calendar, plan helpers, renderPlan
+│   ├── server/             # Optional zero-dep Node 20+ backend (build:server)
+│   ├── data/               # 50 crops, 10 reference-only cultivars, 45 assets,
+│   │                       #   9 seed farms, 12 starter templates
+│   ├── creative/           # 170+ deterministic voxel builders (showcase/gallery)
+│   ├── three/              # Photoreal World3D systems: engine, sky (single sun),
+│   │                       #   real*, shells/, weatherSurface, agronomicLens, studio
 │   ├── components/
 │   │   ├── ui/             # shadcn-style primitives
 │   │   ├── layout/         # AppShell, Sidebar, Logo
+│   │   ├── context/        # QuickCapturePanel (photo/EXIF log, voice, CSV)
 │   │   ├── designer/       # usePlanEditor seam + BlueprintCanvas, toolbar,
 │   │   │                   #   palettes, panels, TemplatesCard, ViewToggle
-│   │   ├── world/          # World3D lazy island
-│   │   └── …               # weather/, crops/, shared/, dev probe in src/dev/
+│   │   ├── world/          # World3D lazy island + StudioEditOverlay
+│   │   └── shared/         # BetaHelpDialog, BetaWelcomeCard, WorkspaceRestoreDialog
 │   ├── pages/              # One file per route
-│   ├── hooks/              # useTheme, useFarms, useNavigation
+│   ├── hooks/              # useTheme, useFarms, useNavigation, useSimRun
 │   └── types/              # Shared TypeScript types
-├── quality/                # Mission contracts & verification logs (MISSION-*.md),
-│                           #   asset gauntlet docs + screenshot evidence
-└── tools/                  # appshot.mjs headless smoke gate · shot.mjs
-                            #   (showcase) · update-progress.mjs (dashboard)
+├── tests/                  # Playwright production suites (pages-smoke, beta-qualification)
+├── quality/                # Specs, RFCs, and beta/ qualification package (02A–05)
+└── tools/                  # appshot.mjs, preview-pages.mjs, check-private-files.mjs,
+                            #   beta-02a-report.mjs, generate-observation-fixtures.mjs,
+                            #   generate-beta-manifest.mjs, *-gauntlet.mjs
 ```
 
 ## Contributing
@@ -329,16 +345,14 @@ FarmFriend welcomes contributions! See [ROADMAP.md](ROADMAP.md) for priorities a
 
 ## Data sources & attribution
 
-FarmFriend integrates several free, public data sources:
+FarmFriend queries the following public providers directly from the browser when optional lookups run (sending coordinates, place search text, or a 5-digit US ZIP code):
 
-- **Weather, forecast, soil moisture, UV, and climate data**: [Open-Meteo](https://open-meteo.com) (CC BY 4.0)
-  - The Open-Meteo free API is for non-commercial use only. Commercial deployments require an [Open-Meteo API plan](https://open-meteo.com/en/pricing).
-- **Soil properties**: [ISRIC SoilGrids](https://soilgrids.org) (CC BY 4.0)
-- **NASA meteorological data**: [NASA POWER](https://power.larc.nasa.gov) (public domain)
-- **Soil data lookups**: [USDA NRCS Soil Data Access](https://sdmdataaccess.nrcs.usda.gov)
+- **Weather, forecast, archive, geocoding, ensemble, flood, air quality, and climate data**: [Open-Meteo](https://open-meteo.com) (CC BY 4.0)
+  - The Open-Meteo free API is for non-commercial use only. Commercial deployments require an [Open-Meteo API plan](https://open-meteo.com/en/pricing) or self-hosted Open-Meteo.
+- **US active weather alerts**: [NOAA National Weather Service](https://www.weather.gov/documentation/services-web-api) (public domain; coordinates rounded to 4 decimals)
+- **Historical meteorological ensemble fallback**: [NASA POWER](https://power.larc.nasa.gov) (public domain)
+- **Soil properties**: [ISRIC SoilGrids](https://soilgrids.org) (CC BY 4.0) and [USDA NRCS Soil Data Access](https://sdmdataaccess.nrcs.usda.gov)
+- **Reverse geocoding & US hardiness zone**: BigDataCloud client reverse-geocode (`api.bigdatacloud.net`) and PHZM API (`phzmapi.org`, 5-digit US ZIP)
+- **Optional bring-your-own AI provider** (Quick Capture): off by default; only contacted if you explicitly enter your own API key (or local Ollama URL) and trigger an AI scan.
 
-All APIs are keyless and accessible from the browser. Data is fetched directly in the client; no data is sent to our servers.
-
-## License
-
-MIT — see `LICENSE`.
+In local/beta browser mode, no data is sent to FarmFriend servers, and plans, runs, and observations are never uploaded automatically. See [LICENSE](LICENSE) (`AGPL-3.0-only`) at the top of this file for licensing terms.
