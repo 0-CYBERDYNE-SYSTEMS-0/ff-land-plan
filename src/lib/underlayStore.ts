@@ -145,6 +145,7 @@ async function mediaPut<T>(storeName: MediaStoreName, key: string, value: T): Pr
       tx.onerror = () => reject(tx.error ?? new Error(`Failed writing ${storeName}`));
       tx.onabort = () => reject(tx.error ?? new Error(`Aborted writing ${storeName}`));
     });
+    memoryStores[storeName].delete(key);
     return { persisted: true, storage: 'indexeddb' };
   } catch {
     memoryStores[storeName].set(key, value);
@@ -153,9 +154,12 @@ async function mediaPut<T>(storeName: MediaStoreName, key: string, value: T): Pr
 }
 
 async function mediaGet<T>(storeName: MediaStoreName, key: string): Promise<T | null> {
+  if (memoryStores[storeName].has(key)) {
+    return memoryStores[storeName].get(key) as T;
+  }
   const db = await openMediaDb();
   if (!db) {
-    return (memoryStores[storeName].get(key) as T | undefined) ?? null;
+    return null;
   }
   try {
     return await new Promise<T | null>((resolve, reject) => {
@@ -175,16 +179,36 @@ async function mediaGetAll<T>(storeName: MediaStoreName): Promise<T[]> {
   if (!db) {
     return [...memoryStores[storeName].values()] as T[];
   }
+  const mem = memoryStores[storeName];
   try {
-    return await new Promise<T[]>((resolve, reject) => {
+    if (mem.size === 0) {
+      return await new Promise<T[]>((resolve, reject) => {
+        const tx = db.transaction(storeName, 'readonly');
+        const req = tx.objectStore(storeName).getAll();
+        req.onsuccess = () => resolve((req.result as T[]) ?? []);
+        tx.onerror = () => reject(tx.error ?? req.error ?? new Error(`Failed reading ${storeName}`));
+        tx.onabort = () => reject(tx.error ?? req.error ?? new Error(`Aborted reading ${storeName}`));
+      });
+    }
+    const merged = new Map<string, T>();
+    await new Promise<void>((resolve, reject) => {
       const tx = db.transaction(storeName, 'readonly');
-      const req = tx.objectStore(storeName).getAll();
-      req.onsuccess = () => resolve((req.result as T[]) ?? []);
-      tx.onerror = () => reject(tx.error ?? req.error ?? new Error(`Failed reading ${storeName}`));
-      tx.onabort = () => reject(tx.error ?? req.error ?? new Error(`Aborted reading ${storeName}`));
+      const os = tx.objectStore(storeName);
+      const keysReq = os.getAllKeys();
+      const valsReq = os.getAll();
+      tx.oncomplete = () => {
+        const keys = keysReq.result ?? [];
+        const vals = (valsReq.result as T[]) ?? [];
+        for (let i = 0; i < keys.length; i++) merged.set(String(keys[i]), vals[i]!);
+        resolve();
+      };
+      tx.onerror = () => reject(tx.error ?? keysReq.error ?? valsReq.error ?? new Error(`Failed reading ${storeName}`));
+      tx.onabort = () => reject(tx.error ?? keysReq.error ?? valsReq.error ?? new Error(`Aborted reading ${storeName}`));
     });
+    for (const [k, v] of mem.entries()) merged.set(k, v as T);
+    return [...merged.values()];
   } catch {
-    return [...memoryStores[storeName].values()] as T[];
+    return [...mem.values()] as T[];
   }
 }
 

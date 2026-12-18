@@ -844,7 +844,7 @@ export function SimDrawer({
                     <span className="text-xs font-medium text-foreground/80">Interventions</span>
                     {runUnsaved && (
                       <span
-                        title="Session-only what-if: the stored run record is untouched (save-as-new run is a follow-up)"
+                        title="Session-only what-if: changes stay in this session until you click Save as fork"
                         className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] uppercase tracking-wide text-amber-600"
                       >
                         unsaved
