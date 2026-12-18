@@ -182,6 +182,8 @@ export function QuickCapturePanel({
   const [draggingOver, setDraggingOver] = useState(false);
 
   // --- Photo / EXIF state ---
+  const activeFarmIdRef = useRef(farmId);
+  activeFarmIdRef.current = farmId;
   const photoInputRef = useRef<HTMLInputElement>(null);
   const [photoFile, setPhotoFile] = useState<File | null>(null);
   const [photoPreviewUrl, setPhotoPreviewUrl] = useState<string | null>(null);
@@ -378,24 +380,28 @@ export function QuickCapturePanel({
 
   const savePhotoToLog = async () => {
     if (!farmId || !photoFile) return;
+    const targetFarmId = farmId;
+    const filename = photoFile.name;
     setSavingPhotoAction(true);
     try {
       const id = `photo:${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
-      const saved = await saveCapturedPhoto(farmId, {
+      const saved = await saveCapturedPhoto(targetFarmId, {
         id,
         createdAt: photoContext?.capturedAt ?? new Date().toISOString(),
-        filename: photoFile.name,
+        filename,
         blob: photoFile,
         ...(photoContext?.latitude !== null && photoContext?.latitude !== undefined ? { latitude: photoContext.latitude } : {}),
         ...(photoContext?.longitude !== null && photoContext?.longitude !== undefined ? { longitude: photoContext.longitude } : {}),
       });
       const { persisted, storage: _storage, ...record } = saved;
       void _storage;
-      setSavedPhotos((prev) => [record, ...prev.filter((item) => item.id !== record.id)]);
+      if (activeFarmIdRef.current === targetFarmId) {
+        setSavedPhotos((prev) => [record, ...prev.filter((item) => item.id !== record.id)]);
+      }
       if (persisted) {
-        toast.success(`Saved “${photoFile.name}” to local farm photo log (this browser only; excluded from JSON backups).`);
+        toast.success(`Saved “${filename}” to local farm photo log (this browser only; excluded from JSON backups).`);
       } else {
-        toast.warning(`Saved “${photoFile.name}” for this session only — browser media storage is full or unavailable. Download it to keep a copy.`);
+        toast.warning(`Saved “${filename}” for this session only — browser media storage is full or unavailable. Download it to keep a copy.`);
       }
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Could not save photo locally.');
@@ -676,7 +682,14 @@ export function QuickCapturePanel({
       let failed = 0;
       const rows = mappedCsvResult.observations;
       for (let i = 0; i < rows.length; i += 25) {
-        const batch = await Promise.allSettled(rows.slice(i, i + 25).map((obs) => apiFetch.addObservation(obs)));
+        const batch = await Promise.allSettled(rows.slice(i, i + 25).map((obs) =>
+          apiFetch.addObservation({
+            ...obs,
+            evidenceOrigin: obs.evidenceOrigin === 'synthetic' || obs.evidenceOrigin === 'reference-model'
+              ? obs.evidenceOrigin
+              : 'unknown',
+          }),
+        ));
         saved += batch.filter((r) => r.status === 'fulfilled').length;
         failed += batch.filter((r) => r.status === 'rejected').length;
       }

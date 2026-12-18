@@ -43,6 +43,7 @@ import { isoDayNumber, isoFromDayNumber } from '@/lib/sim/environment';
 import { projectPlant, stageCountFor, type PlantViewParams } from '@/lib/sim/view';
 import { envToWeatherCurrent } from '@/lib/sim/runWeather';
 import { archetypes, ARCHETYPE_FOR_SURFACE, LEGACY_SURFACE_FOR_ARCHETYPE } from '@/creative/archetypes';
+import { registerPendingSimWorkProvider, simWorkerGeneration } from '@/lib/sim/pendingWork';
 import { resolvePlaybackScene } from '@/lib/sim/frozenScene';
 import type { DailyEnvironment } from '@/lib/sim/types';
 import type { CellState } from '@/lib/sim/types';
@@ -1204,6 +1205,24 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
   const runGhostVersion = simRun?.ghostVersion ?? 0;
   const simRunRef = useRef(simRun);
   simRunRef.current = simRun;
+  const runUnsaved = simRun?.unsavedChanges ?? false;
+  useEffect(() => {
+    if (!runRecord) return;
+    const { config, id } = runRecord;
+    return registerPendingSimWorkProvider(() => ({
+      revision: config.interventions.length,
+      durableRevision: runUnsaved ? 0 : config.interventions.length,
+      containsUnsavedChanges: runUnsaved,
+      pendingForks: runUnsaved ? [{ parentId: id, interventions: config.interventions }] : [],
+      pendingEvents: [], pendingDrafts: [],
+      targetIdentities: [...new Set(['floor', ...Object.keys(config.basePlan.targets ?? {})])]
+        .map(key => [config.farmId, config.environment?.id ?? 'legacy', key].join('/')),
+      modelVersions: [config.cropModelVersion ?? 'crop-model-v1', config.climateModel, config.modelInputs?.model,
+        config.assetPhysics?.model].filter((version): version is NonNullable<typeof version> => !!version),
+      activeWorkerGeneration: simWorkerGeneration.activeGeneration,
+      hasIncompleteAsyncRun: runRecord.status === 'running' || simWorkerGeneration.activeGeneration > 0,
+    }));
+  }, [runRecord, runUnsaved]);
   const runActiveRef = useRef(runActive);
   runActiveRef.current = runActive;
 
@@ -4204,7 +4223,7 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
         onSelectRow={setSelectedRowKey}
         showMoisture={showMoisture}
         onToggleMoisture={runActive ? setShowMoisture : undefined}
-        runUnsaved={simRun?.unsavedChanges ?? false}
+        runUnsaved={runUnsaved}
         onSaveFork={onSaveFork}
         forkSaving={forkSaving}
         runComparison={simRun?.record && simRun.ghostRecord ? compareRunSummaries(simRun.record, simRun.ghostRecord) : undefined}

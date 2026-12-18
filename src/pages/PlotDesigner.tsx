@@ -417,8 +417,12 @@ export function PlotDesigner({ farmId }: { farmId: number }) {
         setRunEnsemble({ status: 'ready', completed: result.years.length, total: result.years.length, result: saved.ensembleCache?.result ?? result, persisted: true });
       }
     } catch (error) {
-      if (isCurrentRequest() && isCurrentRun() && (error as Error).name !== 'AbortError') {
-        setRunEnsemble({ status: 'error', completed: 0, total: 0, message: (error as Error).message });
+      if (isCurrentRequest() && isCurrentRun()) {
+        if ((error as Error).name === 'AbortError') {
+          setRunEnsemble({ status: 'idle', completed: 0, total: 0 });
+        } else {
+          setRunEnsemble({ status: 'error', completed: 0, total: 0, message: (error as Error).message });
+        }
       }
     } finally {
       if (ensembleAbortRef.current === abortController) ensembleAbortRef.current = null;
