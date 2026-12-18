@@ -430,3 +430,144 @@ export function rotationHint(
     message: `${family} was grown here in ${years}${warning ? '; rotation is under 3 years' : ''}`,
   };
 }
+
+export interface SeasonHarvestCorrection {
+  id: string;
+  seasonId: string;
+  date: string;
+  cropId: number;
+  environmentId?: string;
+  target: GrowingTargetRef;
+  cell: string;
+  /** Original modeled prediction preserved intact for provenance (kg). */
+  originalPredictedKg: number;
+  /** Explicitly supplied observed harvest mass (kg). */
+  correctedObservedKg: number;
+  evidenceOrigin: 'measured' | 'synthetic' | 'reference-model' | 'unknown';
+  note?: string;
+  recordedAt: string;
+}
+
+function stableHarvestKey(seasonId: string, harvest: SeasonHarvest): string {
+  return [
+    seasonId,
+    harvest.date,
+    harvest.environmentId ?? '',
+    growingTargetKey(harvest.target ?? { kind: 'floor' }),
+    harvest.cell,
+    harvest.cropId,
+  ].join('|');
+}
+
+/**
+ * Close a season idempotently: if an existing record already matches the same
+ * season id, runIds, harvests, and soil carryover, return it unchanged (without
+ * bumping updatedAt or duplicating records).
+ */
+export function closeSeasonIdempotent(
+  existing: SeasonRecord | null | undefined,
+  meta: SeasonMeta,
+  preview: SeasonPreview,
+): { record: SeasonRecord; changed: boolean } {
+  const candidate = makeSeasonRecord(meta, preview);
+  if (existing) {
+    const normalized = normalizeSeasonRecord(existing);
+    const sameId = normalized.id === candidate.id;
+    const sameRuns = JSON.stringify(normalized.runIds) === JSON.stringify(candidate.runIds);
+    const sameHarvests = JSON.stringify(normalized.harvests) === JSON.stringify(candidate.harvests);
+    const sameSoil = JSON.stringify(normalized.soil) === JSON.stringify(candidate.soil);
+    const sameEnvs = JSON.stringify(normalized.environmentIds) === JSON.stringify(candidate.environmentIds);
+    if (sameId && sameRuns && sameHarvests && sameSoil && sameEnvs) {
+      return { record: normalized, changed: false };
+    }
+  }
+  return { record: candidate, changed: true };
+}
+
+/**
+ * Never silently reassign carryover when a rack/tier/world is removed.
+ * Returns retained carryover plus an explicit disposition record (or blocks).
+ */
+export function applyTopologyDisposition(
+  soilCarry: readonly SeasonSoilCarry[],
+  validScopes: ReadonlySet<string>,
+  policy: 'block' | 'discard-with-record',
+): { ok: boolean; retained: SeasonSoilCarry[]; orphaned: SeasonSoilCarry[]; reason?: string } {
+  const retained: SeasonSoilCarry[] = [];
+  const orphaned: SeasonSoilCarry[] = [];
+  for (const entry of soilCarry) {
+    const scopeKey = `${entry.environmentId}|${growingTargetKey(entry.target)}`;
+    if (validScopes.has(scopeKey)) retained.push(structuredClone(entry));
+    else orphaned.push(structuredClone(entry));
+  }
+  if (orphaned.length > 0 && policy === 'block') {
+    return {
+      ok: false,
+      retained: soilCarry.map((e) => structuredClone(e)),
+      orphaned,
+      reason: `${orphaned.length} carryover scope(s) reference a removed world or target; choose an explicit disposition instead of silently reassigning.`,
+    };
+  }
+  return { ok: true, retained, orphaned };
+}
+
+/**
+ * Sum each harvest exactly once across seasons, worlds, tiers, and years.
+ * Preserves predicted totals separately from observed harvest corrections.
+ */
+export function reconcileSiteSeasonTotals(
+  seasons: readonly SeasonRecord[],
+  corrections: readonly SeasonHarvestCorrection[] = [],
+): {
+  predictedTotalKg: number;
+  correctedTotalKg: number;
+  uniqueHarvestCount: number;
+  duplicateHarvestsSkipped: number;
+  correctionsApplied: number;
+} {
+  const correctionByKey = new Map<string, SeasonHarvestCorrection>();
+  for (const corr of corrections) {
+    const key = [
+      corr.seasonId,
+      corr.date,
+      corr.environmentId ?? '',
+      growingTargetKey(corr.target),
+      corr.cell,
+      corr.cropId,
+    ].join('|');
+    correctionByKey.set(key, corr);
+  }
+  const seen = new Set<string>();
+  let predictedTotalKg = 0;
+  let correctedTotalKg = 0;
+  let duplicateHarvestsSkipped = 0;
+  let correctionsApplied = 0;
+
+  for (const raw of seasons) {
+    const season = normalizeSeasonRecord(raw);
+    for (const harvest of season.harvests) {
+      const key = stableHarvestKey(season.id, harvest);
+      if (seen.has(key)) {
+        duplicateHarvestsSkipped += 1;
+        continue;
+      }
+      seen.add(key);
+      const predicted = Number.isFinite(harvest.kg) ? harvest.kg : 0;
+      predictedTotalKg += predicted;
+      const corr = correctionByKey.get(key);
+      if (corr && Number.isFinite(corr.correctedObservedKg)) {
+        correctedTotalKg += corr.correctedObservedKg;
+        correctionsApplied += 1;
+      } else {
+        correctedTotalKg += predicted;
+      }
+    }
+  }
+  return {
+    predictedTotalKg: round4(predictedTotalKg),
+    correctedTotalKg: round4(correctedTotalKg),
+    uniqueHarvestCount: seen.size,
+    duplicateHarvestsSkipped,
+    correctionsApplied,
+  };
+}

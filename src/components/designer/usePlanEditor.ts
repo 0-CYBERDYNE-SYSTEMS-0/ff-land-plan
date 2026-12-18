@@ -63,7 +63,7 @@ import { drawPlanInteractive, drawPlanStatic, renderPlanToPng, type RenderOption
 import {
   deleteUnderlayBlob,
   loadUnderlayBlob,
-  saveUnderlayBlob,
+  saveUnderlayBlobWithStatus,
   updateUnderlayMeta as persistUnderlayMeta,
   type UnderlayMeta,
 } from '@/lib/underlayStore';
@@ -2937,14 +2937,18 @@ export function usePlanEditor(farmId: number) {
         naturalWidth,
         naturalHeight,
       };
-      await saveUnderlayBlob(farmId, file, meta);
+      const writeStatus = await saveUnderlayBlobWithStatus(farmId, file, meta);
       if (underlayObjectUrlRef.current) URL.revokeObjectURL(underlayObjectUrlRef.current);
       underlayObjectUrlRef.current = url;
       setUnderlayMetaState(meta);
       setUnderlayImage(img);
       setUnderlayVisible(true);
       setCalibratingUnderlay(null);
-      toast.success(`Loaded trace photo “${file.name}”`);
+      if (writeStatus.persisted) {
+        toast.success(`Loaded trace photo “${file.name}” (saved in this browser only; excluded from JSON backups).`);
+      } else {
+        toast.warning(`Loaded trace photo “${file.name}” for this session only — browser media storage is full or unavailable.`);
+      }
     } catch (error) {
       URL.revokeObjectURL(url);
       toast.error(error instanceof Error ? error.message : 'Could not load trace photo.');

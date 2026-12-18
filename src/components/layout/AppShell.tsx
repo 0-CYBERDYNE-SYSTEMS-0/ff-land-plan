@@ -1,13 +1,28 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Download, Menu, Moon, Sun, Upload } from 'lucide-react';
+import { Download, HelpCircle, Menu, Moon, Sun, Upload } from 'lucide-react';
 import { toast } from 'sonner';
 
 import { useTheme } from '@/hooks/useTheme';
 import { useUnits } from '@/hooks/useUnits';
 import { getLastStorageFailure, type StorageFailureDetail, type StorageSavedDetail } from '@/lib/db';
+import { countLocalMedia, type LocalMediaCounts } from '@/lib/underlayStore';
+import { queryClient } from '@/lib/queryClient';
 import { clearApiCaches, getStoreConflict, retryStorageWrite, storeRecovery } from '@/lib/store';
-import { exportWorkspaceBackup, importWorkspaceBackup } from '@/lib/underlayStore';
+import {
+  exportRawRecoveryBundle,
+  exportWorkspaceBundle,
+  hasPendingRestoreJournalSync,
+  inspectPendingRestoreJournal,
+  previewWorkspaceBackup,
+  recoverInterruptedRestore,
+  restoreWorkspaceBackup,
+  WorkspaceConflictError,
+  type BackupPreviewResult,
+  type RestoreJournalRecord,
+} from '@/lib/workspaceBackup';
 import { Button } from '@/components/ui/button';
+import { BetaHelpDialog } from '@/components/shared/BetaHelpDialog';
+import { WorkspaceRestoreDialog } from '@/components/shared/WorkspaceRestoreDialog';
 import { Logo } from './Logo';
 import { Sidebar } from './Sidebar';
 
@@ -22,6 +37,17 @@ export function AppShell({ children }: AppShellProps) {
   const [failureDetailsOpen, setFailureDetailsOpen] = useState(false);
   const [retrying, setRetrying] = useState(false);
   const [backupBusy, setBackupBusy] = useState(false);
+  const [restoreDraft, setRestoreDraft] = useState<{
+    filename: string;
+    text: string;
+    preview: BackupPreviewResult;
+    localMediaCounts: LocalMediaCounts | null;
+  } | null>(null);
+  const [pendingRestoreBlocked, setPendingRestoreBlocked] = useState<boolean>(() => hasPendingRestoreJournalSync());
+  const [pendingJournal, setPendingJournal] = useState<RestoreJournalRecord | null>(null);
+  const [restoreRecoveryError, setRestoreRecoveryError] = useState<string | null>(null);
+  const [helpOpen, setHelpOpen] = useState(false);
+  const [helpTab, setHelpTab] = useState<'help' | 'feedback'>('help');
   const restoreInputRef = useRef<HTMLInputElement>(null);
   const { theme, toggle } = useTheme();
   const { units, toggleUnits } = useUnits();
@@ -39,13 +65,39 @@ export function AppShell({ children }: AppShellProps) {
     const onStorageConflict = (event: Event) => {
       setStorageConflict((event as CustomEvent<{ message: string }>).detail.message);
     };
+    const onOpenHelp = (event: Event) => {
+      const requested = (event as CustomEvent<{ tab?: 'help' | 'feedback' }>).detail?.tab;
+      setHelpTab(requested === 'feedback' ? 'feedback' : 'help');
+      setHelpOpen(true);
+    };
+    let cancelled = false;
+    void inspectPendingRestoreJournal()
+      .then((journal) => {
+        if (cancelled) return;
+        if (journal) {
+          setPendingJournal(journal);
+          setPendingRestoreBlocked(true);
+        } else if (hasPendingRestoreJournalSync()) {
+          setPendingRestoreBlocked(true);
+        }
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        if (hasPendingRestoreJournalSync()) {
+          setRestoreRecoveryError(err instanceof Error ? err.message : String(err));
+          setPendingRestoreBlocked(true);
+        }
+      });
     window.addEventListener('storage-failed', onStorageFailure);
     window.addEventListener('storage-saved', onStorageSaved);
     window.addEventListener('storage-conflict', onStorageConflict);
+    window.addEventListener('ff-open-help', onOpenHelp);
     return () => {
+      cancelled = true;
       window.removeEventListener('storage-failed', onStorageFailure);
       window.removeEventListener('storage-saved', onStorageSaved);
       window.removeEventListener('storage-conflict', onStorageConflict);
+      window.removeEventListener('ff-open-help', onOpenHelp);
     };
   }, []);
 
@@ -79,38 +131,100 @@ export function AppShell({ children }: AppShellProps) {
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
+  const triggerJsonDownload = (json: string, filename: string) => {
+    const url = URL.createObjectURL(new Blob([json], { type: 'application/json;charset=utf-8' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
+  const handleDownloadRawRecovery = async (reason = 'manual-recovery') => {
+    setBackupBusy(true);
+    try {
+      const { json, filename } = await exportRawRecoveryBundle(reason);
+      triggerJsonDownload(json, filename);
+      toast.info(`Raw recovery download started (${filename}). Keep this file safe; it is not a verified complete backup.`);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Could not download raw recovery bundle.');
+    } finally {
+      setBackupBusy(false);
+    }
+  };
+
   const handleExportFullBackup = async () => {
     setBackupBusy(true);
     try {
-      const json = await exportWorkspaceBackup();
-      const stamp = new Date().toISOString().slice(0, 10);
-      const url = URL.createObjectURL(new Blob([json], { type: 'application/json;charset=utf-8' }));
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = `farmfriend-backup-${stamp}.json`;
-      document.body.append(link);
-      link.click();
-      link.remove();
-      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-      toast.success(`Exported workspace backup (farmfriend-backup-${stamp}.json)`);
+      const [{ json, filename }, mediaCounts] = await Promise.all([
+        exportWorkspaceBundle(),
+        countLocalMedia().catch(() => null),
+      ]);
+      triggerJsonDownload(json, filename);
+      const mediaNote = mediaCounts && mediaCounts.total > 0
+        ? ` Excluded local media: ${mediaCounts.photos} photo(s), ${mediaCounts.underlays} trace underlay(s), ${mediaCounts.voiceNotes} voice note(s) in ff-pro-media.`
+        : ' Excludes ff-pro-media blobs.';
+      toast.success(`Download started: ${filename} (verify the saved file; may contain coordinates/observations).${mediaNote}`);
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Could not export workspace backup.');
+      if (error instanceof WorkspaceConflictError) {
+        toast.error(`${error.message} Use "Download raw recovery" to preserve both copies.`);
+      } else {
+        toast.error(error instanceof Error ? error.message : 'Could not export workspace backup.');
+      }
     } finally {
       setBackupBusy(false);
     }
   };
 
   const handleRestoreFullBackup = async (file: File) => {
-    if (!window.confirm('Restore this workspace backup? This replaces your current local gardens, sim runs, and observations and reloads the app.')) {
-      return;
-    }
     setBackupBusy(true);
     try {
-      const summary = await importWorkspaceBackup(await file.text());
-      toast.success(`Restored ${summary.farms} farm(s), ${summary.runs} run(s), ${summary.observations} observation(s). Reloading…`);
-      window.setTimeout(() => window.location.reload(), 300);
+      const [text, localMediaCounts] = await Promise.all([
+        file.text(),
+        countLocalMedia().catch(() => null),
+      ]);
+      const preview = previewWorkspaceBackup(text);
+      setRestoreDraft({ filename: file.name, text, preview, localMediaCounts });
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Could not read backup file.');
+    } finally {
+      setBackupBusy(false);
+    }
+  };
+
+  const handleConfirmRestore = async () => {
+    if (!restoreDraft || !restoreDraft.preview.ok) return;
+    setBackupBusy(true);
+    try {
+      const result = await restoreWorkspaceBackup(restoreDraft.text);
+      setRestoreDraft(null);
+      queryClient.clear();
+      toast.success(`Restored ${result.farms} farm(s), ${result.runs} run(s), ${result.observations} observation(s). Reloading…`);
+      window.setTimeout(() => window.location.reload(), 200);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Could not restore backup file.');
+      setBackupBusy(false);
+    }
+  };
+
+  const handleRecoverInterruptedRestore = async () => {
+    setBackupBusy(true);
+    setRestoreRecoveryError(null);
+    try {
+      const outcome = await recoverInterruptedRestore();
+      setPendingJournal(null);
+      setPendingRestoreBlocked(false);
+      queryClient.clear();
+      toast.success(
+        outcome.action === 'rolled-forward' || outcome.action === 'verified'
+          ? 'Interrupted restore completed and verified. Reloading…'
+          : 'Interrupted restore safely rolled back to your previous workspace. Reloading…',
+      );
+      window.setTimeout(() => window.location.reload(), 200);
+    } catch (error) {
+      setRestoreRecoveryError(error instanceof Error ? error.message : String(error));
       setBackupBusy(false);
     }
   };
@@ -138,26 +252,41 @@ export function AppShell({ children }: AppShellProps) {
             <div className="lg:hidden flex-1 overflow-y-auto">
               <SidebarMobile onNavigate={() => setMobileOpen(false)} />
             </div>
-            <div className="border-t border-border p-3 flex items-center gap-2">
+            <div className="border-t border-border p-3 space-y-2">
+              <div className="flex items-center gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-7 flex-1 gap-1 text-xs"
+                  disabled={backupBusy}
+                  onClick={() => void handleExportFullBackup()}
+                >
+                  <Download className="h-3 w-3" /> Backup
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-7 flex-1 gap-1 text-xs"
+                  disabled={backupBusy}
+                  onClick={() => restoreInputRef.current?.click()}
+                >
+                  <Upload className="h-3 w-3" /> Restore
+                </Button>
+              </div>
               <Button
                 type="button"
-                variant="outline"
+                variant="ghost"
                 size="sm"
-                className="h-7 flex-1 gap-1 text-xs"
-                disabled={backupBusy}
-                onClick={() => void handleExportFullBackup()}
+                className="h-7 w-full justify-start gap-1.5 text-xs"
+                onClick={() => {
+                  setMobileOpen(false);
+                  setHelpTab('help');
+                  setHelpOpen(true);
+                }}
               >
-                <Download className="h-3 w-3" /> Backup
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="h-7 flex-1 gap-1 text-xs"
-                disabled={backupBusy}
-                onClick={() => restoreInputRef.current?.click()}
-              >
-                <Upload className="h-3 w-3" /> Restore
+                <HelpCircle className="h-3.5 w-3.5" /> Help &amp; beta feedback
               </Button>
             </div>
           </aside>
@@ -166,7 +295,7 @@ export function AppShell({ children }: AppShellProps) {
 
       <div className="flex-1 flex flex-col overflow-hidden">
         <header className="lg:hidden flex items-center gap-3 px-4 py-3 border-b border-border bg-card">
-          <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => setMobileOpen(true)}>
+          <Button variant="ghost" size="icon" className="h-8 w-8" aria-label="Open navigation menu" onClick={() => setMobileOpen(true)}>
             <Menu className="w-4 h-4" />
           </Button>
           <div className="text-primary">
@@ -183,7 +312,25 @@ export function AppShell({ children }: AppShellProps) {
             >
               {units === 'imperial' ? 'ft · °F' : 'm · °C'}
             </Button>
-            <Button variant="ghost" size="icon" className="h-7 w-7" onClick={toggle}>
+            <Button
+              variant="ghost"
+              size="icon"
+              className="h-7 w-7"
+              aria-label="Open help and beta feedback"
+              onClick={() => {
+                setHelpTab('help');
+                setHelpOpen(true);
+              }}
+            >
+              <HelpCircle className="w-4 h-4" />
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon"
+              className="h-7 w-7"
+              aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+              onClick={toggle}
+            >
               {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
             </Button>
           </div>
@@ -235,7 +382,32 @@ export function AppShell({ children }: AppShellProps) {
           </div>
         )}
         <main id="main-content" tabIndex={-1} className="flex-1 overflow-y-auto focus:outline-none">
-          {storeRecovery ? (
+          {pendingRestoreBlocked ? (
+            <section className="mx-auto my-10 max-w-2xl space-y-4 rounded-lg border border-amber-500/40 bg-card p-6" role="alert" data-testid="interrupted-restore-screen">
+              <h1 className="text-xl font-semibold">An interrupted workspace restore needs recovery</h1>
+              <p className="text-sm text-muted-foreground">
+                Normal editing and autosave are paused so partial old and new records cannot be mixed or overwritten by sample data.
+                {pendingJournal ? ` Recorded journal phase: ${pendingJournal.state}.` : ''}
+              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button type="button" disabled={backupBusy} onClick={() => void handleRecoverInterruptedRestore()}>
+                  {backupBusy ? 'Recovering…' : 'Complete safe recovery'}
+                </Button>
+                <Button type="button" variant="outline" disabled={backupBusy} onClick={() => void handleDownloadRawRecovery('interrupted-restore')}>
+                  <Download className="h-4 w-4 mr-1.5" /> Download raw recovery
+                </Button>
+                <Button type="button" variant="ghost" onClick={() => { setHelpTab('help'); setHelpOpen(true); }}>
+                  <HelpCircle className="h-4 w-4 mr-1.5" /> Help &amp; recovery guide
+                </Button>
+              </div>
+              {restoreRecoveryError && (
+                <p className="text-xs text-destructive">{restoreRecoveryError}</p>
+              )}
+              <p className="text-xs text-muted-foreground">
+                Do not clear browser site data. If recovery cannot verify automatically, download the raw recovery bundle and contact your launch owner.
+              </p>
+            </section>
+          ) : storeRecovery ? (
             <section className="mx-auto my-10 max-w-2xl space-y-4 rounded-lg border border-destructive/30 bg-card p-6" role="alert">
               <h1 className="text-xl font-semibold">Your saved FarmFriend data could not be opened</h1>
               <p className="text-sm text-muted-foreground">FarmFriend is in recovery mode. It has not replaced the original data with a fresh sample profile, and editing is paused until you restore a backup.</p>
@@ -245,6 +417,17 @@ export function AppShell({ children }: AppShellProps) {
                 )}
                 <Button type="button" variant="outline" className="gap-1.5" disabled={backupBusy} onClick={() => restoreInputRef.current?.click()}>
                   <Upload className="h-4 w-4" /> Restore Backup JSON
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  className="gap-1.5"
+                  onClick={() => {
+                    setHelpTab('help');
+                    setHelpOpen(true);
+                  }}
+                >
+                  <HelpCircle className="h-4 w-4" /> Help &amp; recovery guide
                 </Button>
               </div>
               <p className="text-xs text-muted-foreground">
@@ -262,10 +445,22 @@ export function AppShell({ children }: AppShellProps) {
           ) : children}
         </main>
         <footer className="hidden lg:flex items-center justify-between gap-2 border-t border-border bg-card/60 px-4 py-1 text-[11px] text-muted-foreground">
-          <span>Local-first storage · all gardens, plans &amp; observations stay in your browser</span>
+          <span>Browser-local workspace · no cloud sync · optional weather/location lookups query named public providers</span>
           <div className="flex items-center gap-1.5">
             <button
               type="button"
+              data-testid="btn-open-help-footer"
+              onClick={() => {
+                setHelpTab('help');
+                setHelpOpen(true);
+              }}
+              className="inline-flex items-center gap-1 rounded px-2 py-0.5 hover:bg-muted hover:text-foreground"
+            >
+              <HelpCircle className="h-3 w-3" /> Help &amp; feedback
+            </button>
+            <button
+              type="button"
+              data-testid="btn-export-backup-footer"
               disabled={backupBusy}
               onClick={() => void handleExportFullBackup()}
               className="inline-flex items-center gap-1 rounded px-2 py-0.5 hover:bg-muted hover:text-foreground disabled:opacity-50"
@@ -274,6 +469,7 @@ export function AppShell({ children }: AppShellProps) {
             </button>
             <button
               type="button"
+              data-testid="btn-restore-backup-footer"
               disabled={backupBusy}
               onClick={() => restoreInputRef.current?.click()}
               className="inline-flex items-center gap-1 rounded px-2 py-0.5 hover:bg-muted hover:text-foreground disabled:opacity-50"
@@ -286,6 +482,7 @@ export function AppShell({ children }: AppShellProps) {
           ref={restoreInputRef}
           type="file"
           accept=".json,application/json"
+          data-testid="input-restore-backup-file"
           className="sr-only"
           tabIndex={-1}
           aria-label="Choose a FarmFriend workspace backup JSON file"
@@ -294,6 +491,30 @@ export function AppShell({ children }: AppShellProps) {
             event.currentTarget.value = '';
             if (file) void handleRestoreFullBackup(file);
           }}
+        />
+        <WorkspaceRestoreDialog
+          open={restoreDraft !== null}
+          filename={restoreDraft?.filename ?? ''}
+          preview={restoreDraft?.preview ?? null}
+          localMediaCounts={restoreDraft?.localMediaCounts ?? null}
+          busy={backupBusy}
+          onCancel={() => setRestoreDraft(null)}
+          onDownloadCurrent={() => void handleExportFullBackup()}
+          onConfirmRestore={() => void handleConfirmRestore()}
+        />
+        <BetaHelpDialog
+          open={helpOpen}
+          initialTab={helpTab}
+          initialError={
+            storeRecovery
+              ? { category: 'stored data recovery', message: storeRecovery.message }
+              : storageFailure
+                ? { category: storageFailure.operation, message: storageFailure.message }
+                : storageConflict
+                  ? { category: 'storage conflict', message: storageConflict }
+                  : null
+          }
+          onClose={() => setHelpOpen(false)}
         />
       </div>
     </div>

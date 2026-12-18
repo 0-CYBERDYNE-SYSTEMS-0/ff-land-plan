@@ -264,7 +264,7 @@ export function FarmForm({ farmId }: { farmId?: number }) {
         updatedSources.push(soil.source === 'usda-sda' ? 'USDA soil' : 'SoilGrids');
       }
       if (updatedSources.length > 0) {
-        setLocalDataBadge(`Updated from local ${updatedSources.join(' & ')} data`);
+        setLocalDataBadge(`Updated from external ${updatedSources.join(' & ')} estimates`);
       }
     }).finally(() => {
       if (hydrateSeqRef.current === seq) setHydratingLocal(false);
@@ -332,7 +332,7 @@ export function FarmForm({ farmId }: { farmId?: number }) {
       }
       const badgeParts = [
         loc?.hardinessZone ? `Zone ${loc.hardinessZone.toUpperCase()}` : null,
-        updatedSources.length > 0 ? `Updated from local ${updatedSources.join(' & ')} data` : null,
+        updatedSources.length > 0 ? `Updated from external ${updatedSources.join(' & ')} estimates` : null,
       ].filter(Boolean);
       if (badgeParts.length > 0) setLocalDataBadge(badgeParts.join(' · '));
       toast.success(label ? `Location set to ${label}` : `Location set to ${fix.lat.toFixed(4)}, ${fix.lng.toFixed(4)}`);
@@ -385,7 +385,12 @@ export function FarmForm({ farmId }: { farmId?: number }) {
         loc?.daylight.daylightHours ? `${loc.daylight.daylightHours}h daylight` : null,
       ].filter(Boolean);
       setQuickPhotoBadge(badgeParts.join(' · '));
-      setLocalDataBadge('Updated from photo EXIF, local ERA5 & USDA soil data');
+      const photoSources: string[] = ['photo EXIF'];
+      if (loc?.climateNormals) photoSources.push('external ERA5');
+      if (loc?.soilProfile?.soilType) {
+        photoSources.push(loc.soilProfile.source === 'usda-sda' ? 'external USDA soil' : 'external SoilGrids');
+      }
+      setLocalDataBadge(`Updated from ${photoSources.join(', ')} estimates`);
       toast.success('Auto-filled location, frost window & soil from photo!');
     } finally {
       setQuickPhotoBusy(false);
@@ -565,7 +570,7 @@ export function FarmForm({ farmId }: { farmId?: number }) {
   return (
     <div className="p-6 max-w-3xl mx-auto space-y-5">
       <div className="flex items-center gap-3">
-        <Button variant="ghost" size="icon" onClick={() => navigate('/')}>
+        <Button variant="ghost" size="icon" aria-label="Back to dashboard" onClick={() => navigate('/')}>
           <ArrowLeft className="w-4 h-4" />
         </Button>
         <div>
@@ -820,7 +825,7 @@ export function FarmForm({ farmId }: { farmId?: number }) {
                 })}
               </div>
               <p className="text-xs text-muted-foreground">
-                Plot area: {formatArea(watchWidthM * watchHeightM, units)} · 25 cm grid cells
+                Editable garden footprint: {formatArea(watchWidthM * watchHeightM, units)} · stored in metres · 25 cm grid cells (dashboard site hectares are metadata derived from this footprint)
               </p>
             </CardContent>
           </Card>
@@ -835,11 +840,12 @@ export function FarmForm({ farmId }: { farmId?: number }) {
           </CardHeader>
           <CardContent className="space-y-3">
             <div className="space-y-2">
-              <Label className="text-xs">Place search</Label>
+              <Label htmlFor="place-search" className="text-xs">Place search</Label>
               <div className="flex flex-wrap gap-2">
                 <div className="relative flex-1 min-w-[180px]">
                   <Search className="absolute left-2 top-2.5 h-3.5 w-3.5 text-muted-foreground" />
                   <Input
+                    id="place-search"
                     value={placeQuery}
                     onChange={(e) => setPlaceQuery(e.target.value)}
                     onKeyDown={(e) => {
@@ -965,7 +971,7 @@ export function FarmForm({ farmId }: { farmId?: number }) {
                   value={form.watch('soilType') ?? 'loam'}
                   onValueChange={(v) => form.setValue('soilType', v as SoilType)}
                 >
-                  <SelectTrigger className="h-8 text-sm">
+                  <SelectTrigger className="h-8 text-sm" aria-label="Soil type">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -1000,7 +1006,7 @@ export function FarmForm({ farmId }: { farmId?: number }) {
             </div>
             <div className="flex items-center justify-between gap-3">
               <p className="text-xs text-muted-foreground">
-                Leave frost dates blank for frost-free climates; the calendar uses them.
+                Estimated from latitude or external climate normals, not measured site frost dates; edit or leave blank for frost-free climates.
               </p>
               <Button type="button" variant="outline" size="sm" className="h-8 whitespace-nowrap" onClick={() => applyFrostEstimate()}>
                 Estimate from latitude

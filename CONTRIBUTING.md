@@ -25,9 +25,10 @@ Thank you for your interest in contributing! FarmFriend is a collaborative proje
 Before submitting a pull request, ensure:
 
 ```bash
-npm test             # Vitest unit tests — must pass
-npm run typecheck   # TypeScript strict mode — must pass
-npm run build       # Production build — must pass
+npm test               # Vitest unit tests — must pass (use --maxWorkers=4 on busy hosts)
+npm run typecheck      # TypeScript strict mode — must pass
+npm run build          # Standard production build — must pass
+npm run build:beta     # Beta profile build + dist/beta-manifest.json
 npm run check:private  # Checks for accidental secrets/exports
 ```
 
@@ -49,9 +50,9 @@ diff in the PR; an unexplained snapshot change is a bug.
 ## Code contributions
 
 All changes land via pull requests to `main`. CI runs:
-- Vitest unit tests, TypeScript typecheck, and build
-- Gitleaks (secrets scan)
-- Private-file guard (`npm run check:private`)
+- TypeScript typecheck, `beta-02a-report.mjs --check`, `generate-observation-fixtures.mjs --check`, Vitest unit tests, and standard / `demo` / `server` / `beta` builds (uploading `dist` + `dist/beta-manifest.json`)
+- Playwright production Pages-path acceptance suites (`npm run test:e2e`)
+- Gitleaks (full-history secrets scan) and private-file guard (`npm run check:private`)
 
 ### Architecture seams
 
@@ -68,13 +69,14 @@ Two "seams" (pluggable interfaces) serve every page:
 
 ### React version
 
-React 18 only (not 19). This is a hard requirement for compatibility.
+React 19 (`^19.3.1`, matching `package.json`). Keep `react`, `react-dom`, and `@types/react*` aligned as one unit.
 
 ## Documentation
 
-- `README.md` — overview, stack, endpoints, backend swap guide
-- `CLAUDE.md` / `AGENTS.md` — detailed architecture, traps, and verification notes
-- `quality/` — mission contracts and specification documents
+- `docs/USER-GUIDE.md` — step-by-step farmer & beta-participant guide
+- `README.md` — overview, stack, scripts, endpoints, backend swap guide, attribution
+- `AGENTS.md` / `HANDOFF.md` — current architecture, traps, checkpoints, and verification notes
+- `quality/beta/` — beta qualification contracts, decision records, fixtures, and `05-DELIVERY-PACKET.md`
 
 For deep architectural notes, see `CLAUDE.md`.
 

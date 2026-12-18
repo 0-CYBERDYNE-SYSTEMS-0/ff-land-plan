@@ -4,13 +4,9 @@
 // all `ff-pro-data` IndexedDB stores (`runs`, `seasons`, `observations`,
 // `calibrations`).
 
-import { clearRecords, getAllRecords, putRecord } from '@/lib/db';
-import { clearApiCaches } from '@/lib/storageCaches';
 
 const MEDIA_DB_NAME = 'ff-pro-media';
 const MEDIA_DB_VERSION = 1;
-const STORAGE_KEY = 'ff-pro:v1';
-const RUN_MIGRATION_KEY = 'ff-pro:idb-runs-authoritative:v1';
 
 type MediaStoreName = 'underlays' | 'voiceNotes' | 'photos';
 const MEDIA_STORES: MediaStoreName[] = ['underlays', 'voiceNotes', 'photos'];
@@ -120,11 +116,26 @@ function openMediaDb(): Promise<IDBDatabase | null> {
   return mediaDbPromise.catch(() => null);
 }
 
-async function mediaPut<T>(storeName: MediaStoreName, key: string, value: T): Promise<void> {
+export interface MediaWriteResult {
+  persisted: boolean;
+  storage: 'indexeddb' | 'memory';
+}
+
+export interface LocalMediaCounts {
+  underlays: number;
+  voiceNotes: number;
+  photos: number;
+  total: number;
+}
+
+export type SavedVoiceNoteRecord = VoiceNoteRecord & MediaWriteResult;
+export type SavedCapturedPhotoRecord = CapturedPhotoRecord & MediaWriteResult;
+
+async function mediaPut<T>(storeName: MediaStoreName, key: string, value: T): Promise<MediaWriteResult> {
   const db = await openMediaDb();
   if (!db) {
     memoryStores[storeName].set(key, value);
-    return;
+    return { persisted: false, storage: 'memory' };
   }
   try {
     await new Promise<void>((resolve, reject) => {
@@ -134,8 +145,10 @@ async function mediaPut<T>(storeName: MediaStoreName, key: string, value: T): Pr
       tx.onerror = () => reject(tx.error ?? new Error(`Failed writing ${storeName}`));
       tx.onabort = () => reject(tx.error ?? new Error(`Aborted writing ${storeName}`));
     });
+    return { persisted: true, storage: 'indexeddb' };
   } catch {
     memoryStores[storeName].set(key, value);
+    return { persisted: false, storage: 'memory' };
   }
 }
 
@@ -196,14 +209,22 @@ async function mediaDelete(storeName: MediaStoreName, key: string): Promise<void
 
 const underlayKey = (farmId: number) => `farm:${farmId}`;
 
-export async function saveUnderlayBlob(farmId: number, blob: Blob, meta: UnderlayMeta): Promise<void> {
+export async function saveUnderlayBlobWithStatus(
+  farmId: number,
+  blob: Blob,
+  meta: UnderlayMeta,
+): Promise<MediaWriteResult> {
   const record: StoredUnderlay = {
     farmId,
     blob,
     meta: { ...meta },
     updatedAt: new Date().toISOString(),
   };
-  await mediaPut('underlays', underlayKey(farmId), record);
+  return mediaPut('underlays', underlayKey(farmId), record);
+}
+
+export async function saveUnderlayBlob(farmId: number, blob: Blob, meta: UnderlayMeta): Promise<void> {
+  await saveUnderlayBlobWithStatus(farmId, blob, meta);
 }
 
 export async function loadUnderlayBlob(farmId: number): Promise<StoredUnderlay | null> {
@@ -227,13 +248,13 @@ export async function deleteUnderlayBlob(farmId: number): Promise<void> {
 
 // --- Voice Notes & Field Photos Store ----------------------------------------
 
-export async function saveVoiceNote(farmId: number, note: VoiceNoteInput): Promise<VoiceNoteRecord> {
+export async function saveVoiceNote(farmId: number, note: VoiceNoteInput): Promise<SavedVoiceNoteRecord> {
   const record: VoiceNoteRecord = {
     ...note,
     farmId,
   };
-  await mediaPut('voiceNotes', record.id, record);
-  return record;
+  const status = await mediaPut('voiceNotes', record.id, record);
+  return { ...record, ...status };
 }
 
 export async function listVoiceNotes(farmId: number): Promise<VoiceNoteRecord[]> {
@@ -250,13 +271,13 @@ export async function deleteVoiceNote(id: string): Promise<void> {
 export async function saveCapturedPhoto(
   farmId: number,
   photo: CapturedPhotoInput,
-): Promise<CapturedPhotoRecord> {
+): Promise<SavedCapturedPhotoRecord> {
   const record: CapturedPhotoRecord = {
     ...photo,
     farmId,
   };
-  await mediaPut('photos', record.id, record);
-  return record;
+  const status = await mediaPut('photos', record.id, record);
+  return { ...record, ...status };
 }
 
 export async function listCapturedPhotos(farmId: number): Promise<CapturedPhotoRecord[]> {
@@ -270,184 +291,74 @@ export async function deleteCapturedPhoto(id: string): Promise<void> {
   await mediaDelete('photos', id);
 }
 
+/** Count binary media items currently held in `ff-pro-media` (or memory fallback). */
+export async function countLocalMedia(): Promise<LocalMediaCounts> {
+  const [underlays, voiceNotes, photos] = await Promise.all([
+    mediaGetAll<unknown>('underlays'),
+    mediaGetAll<unknown>('voiceNotes'),
+    mediaGetAll<unknown>('photos'),
+  ]);
+  return {
+    underlays: underlays.length,
+    voiceNotes: voiceNotes.length,
+    photos: photos.length,
+    total: underlays.length + voiceNotes.length + photos.length,
+  };
+}
+
+/** Remove all local trace underlays, voice notes, and photos belonging to a deleted farm. */
+export async function deleteFarmMedia(farmId: number): Promise<void> {
+  await deleteUnderlayBlob(farmId);
+  const [notes, photos] = await Promise.all([
+    listVoiceNotes(farmId),
+    listCapturedPhotos(farmId),
+  ]);
+  await Promise.all([
+    ...notes.map((note) => deleteVoiceNote(note.id)),
+    ...photos.map((photo) => deleteCapturedPhoto(photo.id)),
+  ]);
+}
+
 // --- Full Workspace Backup & Restore -----------------------------------------
-
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-async function safeGetAllDataRecords(store: 'runs' | 'seasons' | 'observations' | 'calibrations'): Promise<unknown[]> {
-  if (typeof indexedDB === 'undefined') return [];
-  try {
-    return await getAllRecords<unknown>(store);
-  } catch {
-    return [];
-  }
-}
 
 /**
  * Bundle `localStorage['ff-pro:v1']` and all `ff-pro-data` IndexedDB stores
- * (`runs`, `seasons`, `observations`, `calibrations`) into one portable JSON
- * workspace backup string.
+ * (`runs`, `seasons`, `ensembles`, `observations`, `calibrations`) into one
+ * portable v2 JSON workspace backup string via `workspaceBackup.ts`.
  */
 export async function exportWorkspaceBackup(): Promise<string> {
-  let appState: Record<string, unknown> = {};
-  let idbRunsAuthoritative = false;
-
-  if (typeof localStorage !== 'undefined') {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw) {
-      const parsed: unknown = JSON.parse(raw);
-      if (!isPlainRecord(parsed)) {
-        throw new Error('Current localStorage workspace snapshot is corrupted; use "Download original data" instead.');
-      }
-      appState = parsed;
-    }
-    idbRunsAuthoritative = localStorage.getItem(RUN_MIGRATION_KEY) === '1';
-  }
-
-  const [runs, seasons, observations, calibrations] = await Promise.all([
-    safeGetAllDataRecords('runs'),
-    safeGetAllDataRecords('seasons'),
-    safeGetAllDataRecords('observations'),
-    safeGetAllDataRecords('calibrations'),
-  ]);
-
-  const payload: WorkspaceBackupPayload = {
-    format: 'farmfriend-workspace-backup',
-    version: 1,
-    exportedAt: new Date().toISOString(),
-    idbRunsAuthoritative,
-    appState,
-    stores: {
-      runs,
-      seasons,
-      observations,
-      calibrations,
-    },
-  };
-
-  return JSON.stringify(payload, null, 2);
-}
-
-function validateAppStateShape(value: unknown): asserts value is Record<string, unknown> {
-  if (!isPlainRecord(value)) throw new Error('Backup appState must be a JSON object.');
-  const arrayKeys = ['farms', 'customCrops', 'cells', 'sensors', 'simulations', 'simRuns', 'deletedSampleFarmIds'] as const;
-  for (const key of arrayKeys) {
-    if (value[key] !== undefined && !Array.isArray(value[key])) {
-      throw new Error(`Backup field "${key}" must be an array.`);
-    }
-  }
-  const recordKeys = ['readings', 'ndvi', 'plans', 'sites', 'selectedEnvironmentIds', 'alertReads', 'counters'] as const;
-  for (const key of recordKeys) {
-    if (value[key] !== undefined && !isPlainRecord(value[key])) {
-      throw new Error(`Backup field "${key}" must be an object.`);
-    }
-  }
-}
-
-function recordKeyFor(store: 'runs' | 'seasons' | 'observations' | 'calibrations', record: unknown, index: number): string {
-  if (isPlainRecord(record)) {
-    if (store === 'calibrations' && typeof record.environmentId === 'string' && record.environmentId.trim()) {
-      return record.environmentId;
-    }
-    if (typeof record.id === 'string' && record.id.trim()) {
-      return record.id;
-    }
-  }
-  return `${store}:${index}`;
+  const { exportWorkspaceBundle } = await import('@/lib/workspaceBackup');
+  const { json } = await exportWorkspaceBundle();
+  return json;
 }
 
 /**
- * Validate and restore a full FarmFriend workspace backup (or a raw `ff-pro:v1`
- * recovery snapshot) into `localStorage` and `ff-pro-data` IndexedDB stores.
+ * Validate and restore a full FarmFriend workspace backup (v2, legacy v1, or
+ * raw `ff-pro:v1` recovery snapshot) via the journaled atomic restore protocol.
  */
 export async function importWorkspaceBackup(
   jsonText: string,
 ): Promise<{ farms: number; runs: number; observations: number }> {
+  // Reject malformed/unrecognized JSON before lazily loading the app store
+  // so legacy callers cannot trigger store initialization writes on bad files.
   let parsed: unknown;
   try {
     parsed = JSON.parse(jsonText);
   } catch {
     throw new Error('Backup file is not valid JSON.');
   }
-  if (!isPlainRecord(parsed)) {
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
     throw new Error('Backup file must contain a JSON object.');
   }
-
-  let appState: Record<string, unknown>;
-  let idbRunsAuthoritative = false;
-  let stores: WorkspaceBackupPayload['stores'] = {
-    runs: [],
-    seasons: [],
-    observations: [],
-    calibrations: [],
-  };
-
-  if (parsed.format === 'farmfriend-workspace-backup') {
-    if (parsed.version !== 1) {
-      throw new Error(`Unsupported workspace backup version: ${String(parsed.version)}.`);
-    }
-    validateAppStateShape(parsed.appState);
-    if (!isPlainRecord(parsed.stores)) {
-      throw new Error('Workspace backup is missing IndexedDB store collections.');
-    }
-    const storeNames = ['runs', 'seasons', 'observations', 'calibrations'] as const;
-    for (const name of storeNames) {
-      if (!Array.isArray(parsed.stores[name])) {
-        throw new Error(`Workspace backup store "${name}" must be an array.`);
-      }
-    }
-    appState = parsed.appState;
-    idbRunsAuthoritative = Boolean(parsed.idbRunsAuthoritative);
-    stores = {
-      runs: parsed.stores.runs as unknown[],
-      seasons: parsed.stores.seasons as unknown[],
-      observations: parsed.stores.observations as unknown[],
-      calibrations: parsed.stores.calibrations as unknown[],
-    };
-  } else if (Array.isArray(parsed.farms) && isPlainRecord(parsed.plans)) {
-    // Allow direct restore of a raw `ff-pro:v1` recovery download as well.
-    validateAppStateShape(parsed);
-    appState = parsed;
-  } else {
+  const rec = parsed as Record<string, unknown>;
+  const recognized =
+    rec.format === 'farmfriend-workspace' ||
+    rec.format === 'farmfriend-workspace-backup' ||
+    (rec.format === undefined && Array.isArray(rec.farms) && typeof rec.plans === 'object' && rec.plans !== null && !Array.isArray(rec.plans));
+  if (!recognized) {
     throw new Error('Unrecognized backup file format. Choose a FarmFriend workspace backup JSON.');
   }
-
-  if (typeof localStorage !== 'undefined') {
-    const serialized = JSON.stringify(appState);
-    try {
-      localStorage.setItem(STORAGE_KEY, serialized);
-    } catch (firstErr) {
-      if (clearApiCaches() > 0) {
-        localStorage.setItem(STORAGE_KEY, serialized);
-      } else {
-        throw firstErr;
-      }
-    }
-    if (idbRunsAuthoritative || stores.runs.length > 0) {
-      localStorage.setItem(RUN_MIGRATION_KEY, '1');
-    } else {
-      localStorage.removeItem(RUN_MIGRATION_KEY);
-    }
-  }
-
-  if (typeof indexedDB !== 'undefined') {
-    const storeOrder = ['runs', 'seasons', 'observations', 'calibrations'] as const;
-    for (const name of storeOrder) {
-      await clearRecords(name);
-      const records = stores[name];
-      for (let i = 0; i < records.length; i += 1) {
-        const record = records[i];
-        await putRecord(name, recordKeyFor(name, record, i), record);
-      }
-    }
-  }
-
-  const farms = Array.isArray(appState.farms) ? appState.farms.length : 0;
-  const legacyRuns = Array.isArray(appState.simRuns) ? appState.simRuns.length : 0;
-  const runs = stores.runs.length > 0 ? stores.runs.length : legacyRuns;
-  const observations = stores.observations.length;
-
-  return { farms, runs, observations };
+  const { restoreWorkspaceBackup } = await import('@/lib/workspaceBackup');
+  const result = await restoreWorkspaceBackup(jsonText);
+  return { farms: result.farms, runs: result.runs, observations: result.observations };
 }

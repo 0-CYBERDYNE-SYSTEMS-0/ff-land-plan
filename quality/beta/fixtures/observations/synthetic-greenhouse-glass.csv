@@ -1,0 +1,22 @@
+date,id,evidenceOrigin,environmentId,target,growingSpaceId,levelId,quality,split,Air temperature (°C),Relative humidity (%),DLI (mol/m²/day),Soil moisture (%),baselineC,outdoorMol
+2025-12-18,synthetic-greenhouse-glass:0:2025-12-18,synthetic,synthetic-greenhouse-glass,floor,,,ok,train,19.17,57,8.4,42,17.0,12
+2025-12-19,synthetic-greenhouse-glass:0:2025-12-19,synthetic,synthetic-greenhouse-glass,floor,,,ok,train,19.33,60,9.1,40,17.5,13
+2025-12-20,synthetic-greenhouse-glass:0:2025-12-20,synthetic,synthetic-greenhouse-glass,floor,,,ok,train,19.96,63,9.8,38,18.0,14
+2025-12-21,synthetic-greenhouse-glass:0:2025-12-21,synthetic,synthetic-greenhouse-glass,floor,,,ok,train,20.54,66,10.5,36,18.5,15
+2025-12-22,synthetic-greenhouse-glass:0:2025-12-22,synthetic,synthetic-greenhouse-glass,floor,,,ok,train,21.11,69,11.2,34,19.0,16
+2025-12-23,synthetic-greenhouse-glass:0:2025-12-23,synthetic,synthetic-greenhouse-glass,floor,,,ok,train,21.39,57,11.9,42,19.5,17
+2025-12-24,synthetic-greenhouse-glass:0:2025-12-24,synthetic,synthetic-greenhouse-glass,floor,,,ok,train,22.18,60,12.6,40,20.0,18
+2025-12-25,synthetic-greenhouse-glass:0:2025-12-25,synthetic,synthetic-greenhouse-glass,floor,,,ok,train,18.82,63,8.4,38,17.0,12
+2025-12-26,synthetic-greenhouse-glass:0:2025-12-26,synthetic,synthetic-greenhouse-glass,floor,,,ok,train,19.32,66,9.1,36,17.5,13
+2025-12-27,synthetic-greenhouse-glass:0:2025-12-27,synthetic,synthetic-greenhouse-glass,floor,,,ok,train,20.18,69,9.8,34,18.0,14
+2025-12-28,synthetic-greenhouse-glass:0:2025-12-28,synthetic,synthetic-greenhouse-glass,floor,,,ok,train,20.54,57,10.5,42,18.5,15
+2025-12-29,synthetic-greenhouse-glass:0:2025-12-29,synthetic,synthetic-greenhouse-glass,floor,,,ok,train,20.96,60,11.2,40,19.0,16
+2025-12-30,synthetic-greenhouse-glass:0:2025-12-30,synthetic,synthetic-greenhouse-glass,floor,,,ok,train,21.62,63,11.9,38,19.5,17
+2025-12-31,synthetic-greenhouse-glass:0:2025-12-31,synthetic,synthetic-greenhouse-glass,floor,,,ok,train,21.88,66,12.6,36,20.0,18
+2026-01-01,synthetic-greenhouse-glass:0:2026-01-01,synthetic,synthetic-greenhouse-glass,floor,,,ok,holdout,18.94,69,8.4,34,17.0,12
+2026-01-02,synthetic-greenhouse-glass:0:2026-01-02,synthetic,synthetic-greenhouse-glass,floor,,,ok,holdout,19.56,57,9.1,42,17.5,13
+2026-01-03,synthetic-greenhouse-glass:0:2026-01-03,synthetic,synthetic-greenhouse-glass,floor,,,ok,holdout,20.17,60,9.8,40,18.0,14
+2026-01-04,synthetic-greenhouse-glass:0:2026-01-04,synthetic,synthetic-greenhouse-glass,floor,,,ok,holdout,20.33,63,10.5,38,18.5,15
+2026-01-05,synthetic-greenhouse-glass:0:2026-01-05,synthetic,synthetic-greenhouse-glass,floor,,,ok,holdout,20.95,66,11.2,36,19.0,16
+2026-01-06,synthetic-greenhouse-glass:0:2026-01-06,synthetic,synthetic-greenhouse-glass,floor,,,ok,holdout,21.55,69,11.9,34,19.5,17
+2026-01-07,synthetic-greenhouse-glass:0:2026-01-07,synthetic,synthetic-greenhouse-glass,floor,,,ok,holdout,22.00,57,12.6,42,20.0,18

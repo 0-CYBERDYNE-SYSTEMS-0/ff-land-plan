@@ -1,0 +1,18 @@
+date,Air temperature (°C),Relative humidity (%),Soil temperature (°C),sampleCount,quality,treatment,evidenceOrigin
+2023-11-09,27.17,45.07,37.70,3,ok,T4_N0P1K0,measured
+2023-11-16,31.07,41.13,30.33,3,ok,T4_N0P1K0,measured
+2023-11-23,28.40,46.03,30.83,6,ok,T4_N0P1K0,measured
+2023-11-30,25.92,52.40,25.42,5,ok,T4_N0P1K0,measured
+2023-12-06,24.24,57.60,22.66,5,ok,T4_N0P1K0,measured
+2023-12-20,26.50,54.40,24.60,1,ok,T4_N0P1K0,measured
+2024-01-11,22.90,64.30,20.80,1,ok,T4_N0P1K0,measured
+2024-01-18,28.40,44.30,24.60,1,ok,T4_N0P1K0,measured
+2024-01-25,26.40,53.80,25.00,2,ok,T4_N0P1K0,measured
+2024-02-01,25.20,62.40,21.80,1,ok,T4_N0P1K0,measured
+2024-02-09,23.70,63.10,21.10,1,ok,T4_N0P1K0,measured
+2024-02-23,27.70,43.10,22.00,1,ok,T4_N0P1K0,measured
+2024-03-01,24.20,54.10,22.40,1,ok,T4_N0P1K0,measured
+2024-03-08,30.40,42.50,23.80,1,ok,T4_N0P1K0,measured
+2024-03-15,42.70,1.00,26.90,1,suspect,T4_N0P1K0,measured
+2024-03-22,27.70,57.80,23.60,1,ok,T4_N0P1K0,measured
+2024-04-01,29.30,48.60,27.50,1,ok,T4_N0P1K0,measured

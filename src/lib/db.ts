@@ -1,4 +1,15 @@
-export type DbStore = 'runs' | 'seasons' | 'ensembles' | 'observations' | 'calibrations';
+export const AUTHORITATIVE_DB_STORES = ['runs', 'seasons', 'ensembles', 'observations', 'calibrations'] as const;
+export type DbStore = (typeof AUTHORITATIVE_DB_STORES)[number];
+export const RESTORE_JOURNAL_STORE = 'restoreJournal' as const;
+const RESTORE_JOURNAL_KEY = 'active';
+export const DB_SCHEMA_VERSION = 4;
+
+export interface AuthoritativeStoreEntry {
+  key: IDBValidKey;
+  value: unknown;
+}
+
+export type AuthoritativeStoresSnapshot = Record<DbStore, AuthoritativeStoreEntry[]>;
 
 export interface StorageFailureDetail {
   operation: string;
@@ -15,8 +26,8 @@ export interface StorageConflictDetail {
 }
 
 const DB_NAME = 'ff-pro-data';
-const DB_VERSION = 3;
-const STORE_NAMES: DbStore[] = ['runs', 'seasons', 'ensembles', 'observations', 'calibrations'];
+const DB_VERSION = DB_SCHEMA_VERSION;
+const STORE_NAMES: DbStore[] = [...AUTHORITATIVE_DB_STORES];
 
 let databasePromise: Promise<IDBDatabase> | null = null;
 let lastStorageFailure: StorageFailureDetail | null = null;
@@ -60,6 +71,9 @@ function database(): Promise<IDBDatabase> {
       const db = request.result;
       for (const name of STORE_NAMES) {
         if (!db.objectStoreNames.contains(name)) db.createObjectStore(name);
+      }
+      if (!db.objectStoreNames.contains(RESTORE_JOURNAL_STORE)) {
+        db.createObjectStore(RESTORE_JOURNAL_STORE);
       }
     };
     request.onsuccess = () => {
@@ -160,6 +174,125 @@ export function deleteRecord(name: DbStore, key: IDBValidKey): Promise<void> {
 
 export function clearRecords(name: DbStore): Promise<void> {
   return withStore(name, 'readwrite', 'clear', (store) => store.clear()).then(() => undefined);
+}
+
+/**
+ * Read every authoritative IndexedDB store in one coherent readonly transaction,
+ * preserving exact object-store keys and surfacing any unknown object stores.
+ */
+export async function readAllAuthoritativeStores(): Promise<{
+  dbVersion: number;
+  stores: AuthoritativeStoresSnapshot;
+  extraStoreNames: string[];
+}> {
+  const db = await database();
+  const known = new Set<string>([...AUTHORITATIVE_DB_STORES, RESTORE_JOURNAL_STORE]);
+  const extraStoreNames = Array.from(db.objectStoreNames).filter((name) => !known.has(name)).sort();
+  const stores: AuthoritativeStoresSnapshot = {
+    runs: [],
+    seasons: [],
+    ensembles: [],
+    observations: [],
+    calibrations: [],
+  };
+  await new Promise<void>((resolve, reject) => {
+    const transaction = db.transaction(STORE_NAMES, 'readonly');
+    for (const name of AUTHORITATIVE_DB_STORES) {
+      const request = transaction.objectStore(name).openCursor();
+      request.onsuccess = () => {
+        const cursor = request.result;
+        if (!cursor) return;
+        stores[name].push({ key: cursor.key, value: cursor.value });
+        cursor.continue();
+      };
+    }
+    transaction.oncomplete = () => resolve();
+    transaction.onerror = () => reject(transaction.error ?? new Error('IndexedDB authoritative read failed.'));
+    transaction.onabort = () => reject(transaction.error ?? new Error('IndexedDB authoritative read was aborted.'));
+  });
+  return { dbVersion: db.version, stores, extraStoreNames };
+}
+
+export async function getRestoreJournal<T>(): Promise<T | undefined> {
+  if (typeof indexedDB === 'undefined') return undefined;
+  const db = await database();
+  return new Promise<T | undefined>((resolve, reject) => {
+    const transaction = db.transaction(RESTORE_JOURNAL_STORE, 'readonly');
+    const request = transaction.objectStore(RESTORE_JOURNAL_STORE).get(RESTORE_JOURNAL_KEY);
+    let result: T | undefined;
+    request.onsuccess = () => { result = request.result as T | undefined; };
+    transaction.oncomplete = () => resolve(result);
+    transaction.onerror = () => reject(transaction.error ?? request.error ?? new Error('Failed to read restore journal.'));
+    transaction.onabort = () => reject(transaction.error ?? request.error ?? new Error('Restore journal read aborted.'));
+  });
+}
+
+export async function putRestoreJournal<T>(record: T): Promise<void> {
+  const db = await database();
+  await new Promise<void>((resolve, reject) => {
+    const transaction = db.transaction(RESTORE_JOURNAL_STORE, 'readwrite');
+    const request = transaction.objectStore(RESTORE_JOURNAL_STORE).put(record, RESTORE_JOURNAL_KEY);
+    transaction.oncomplete = () => resolve();
+    transaction.onerror = () => reject(transaction.error ?? request.error ?? new Error('Failed to stage restore journal.'));
+    transaction.onabort = () => reject(transaction.error ?? request.error ?? new Error('Restore journal write aborted.'));
+  });
+}
+
+export async function deleteRestoreJournal(): Promise<void> {
+  if (typeof indexedDB === 'undefined') return;
+  const db = await database();
+  await new Promise<void>((resolve, reject) => {
+    const transaction = db.transaction(RESTORE_JOURNAL_STORE, 'readwrite');
+    const request = transaction.objectStore(RESTORE_JOURNAL_STORE).delete(RESTORE_JOURNAL_KEY);
+    transaction.oncomplete = () => resolve();
+    transaction.onerror = () => reject(transaction.error ?? request.error ?? new Error('Failed to clear restore journal.'));
+    transaction.onabort = () => reject(transaction.error ?? request.error ?? new Error('Restore journal clear aborted.'));
+  });
+}
+
+/**
+ * Replace every authoritative IndexedDB store and update the restore journal in
+ * one single abortable readwrite transaction.
+ */
+export async function replaceAuthoritativeStoresAtomic<TJournal>(
+  stores: AuthoritativeStoresSnapshot,
+  journalRecord: TJournal | null,
+  hooks?: { onBeforeJournalWrite?: (transaction: IDBTransaction) => void },
+): Promise<void> {
+  const db = await database();
+  const scope = [...AUTHORITATIVE_DB_STORES, RESTORE_JOURNAL_STORE];
+  await new Promise<void>((resolve, reject) => {
+    const transaction = db.transaction(scope, 'readwrite');
+    try {
+      for (const name of AUTHORITATIVE_DB_STORES) {
+        const objectStore = transaction.objectStore(name);
+        objectStore.clear();
+        for (const entry of stores[name]) {
+          objectStore.put(entry.value, entry.key);
+        }
+      }
+      const journalStore = transaction.objectStore(RESTORE_JOURNAL_STORE);
+      if (journalRecord !== null) {
+        journalStore.put(journalRecord, RESTORE_JOURNAL_KEY);
+      } else {
+        journalStore.delete(RESTORE_JOURNAL_KEY);
+      }
+      hooks?.onBeforeJournalWrite?.(transaction);
+    } catch (error) {
+      try { transaction.abort(); } catch { /* already aborting */ }
+      reject(error);
+      return;
+    }
+    transaction.oncomplete = () => {
+      dispatchStorageSaved('IndexedDB atomic restore');
+      resolve();
+    };
+    transaction.onerror = (event) => {
+      const reqErr = (event.target as IDBRequest | null)?.error;
+      reject(transaction.error ?? reqErr ?? new Error('IndexedDB atomic restore failed.'));
+    };
+    transaction.onabort = () => reject(transaction.error ?? new Error('IndexedDB atomic restore was aborted.'));
+  });
 }
 
 /** Delete every IndexedDB row owned by a farm in one abortable transaction. */

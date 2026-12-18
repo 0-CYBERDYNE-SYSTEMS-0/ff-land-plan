@@ -1,0 +1,22 @@
+date,id,evidenceOrigin,environmentId,target,growingSpaceId,levelId,quality,split,Air temperature (°C),Relative humidity (%),DLI (mol/m²/day),Soil moisture (%),baselineC,outdoorMol
+2025-12-18,synthetic-open-field:0:2025-12-18,synthetic,synthetic-open-field,floor,,,ok,train,14.90,55,12.0,42,15.0,12
+2025-12-19,synthetic-open-field:0:2025-12-19,synthetic,synthetic-open-field,floor,,,ok,train,15.60,58,13.0,40,15.5,13
+2025-12-20,synthetic-open-field:0:2025-12-20,synthetic,synthetic-open-field,floor,,,ok,train,16.04,61,14.0,38,16.0,14
+2025-12-21,synthetic-open-field:0:2025-12-21,synthetic,synthetic-open-field,floor,,,ok,train,16.46,64,15.0,36,16.5,15
+2025-12-22,synthetic-open-field:0:2025-12-22,synthetic,synthetic-open-field,floor,,,ok,train,17.13,67,16.0,34,17.0,16
+2025-12-23,synthetic-open-field:0:2025-12-23,synthetic,synthetic-open-field,floor,,,ok,train,17.37,55,17.0,,17.5,17
+2025-12-24,synthetic-open-field:0:2025-12-24,synthetic,synthetic-open-field,floor,,,ok,train,18.19,58,18.0,40,18.0,18
+2025-12-25,synthetic-open-field:0:2025-12-25,synthetic,synthetic-open-field,floor,,,ok,train,14.81,61,12.0,38,15.0,12
+2025-12-26,synthetic-open-field:0:2025-12-26,synthetic,synthetic-open-field,floor,,,ok,train,15.59,64,13.0,36,15.5,13
+2025-12-27,synthetic-open-field:0:2025-12-27,synthetic,synthetic-open-field,floor,,,ok,train,15.91,67,14.0,34,16.0,14
+2025-12-28,synthetic-open-field:0:2025-12-28,synthetic,synthetic-open-field,floor,,,ok,train,16.34,55,15.0,42,16.5,15
+2025-12-29,synthetic-open-field:0:2025-12-29,synthetic,synthetic-open-field,floor,,,ok,train,17.16,58,16.0,40,17.0,16
+2025-12-30,synthetic-open-field:0:2025-12-30,synthetic,synthetic-open-field,floor,,,ok,train,17.45,61,17.0,38,17.5,17
+2025-12-31,synthetic-open-field:0:2025-12-31,synthetic,synthetic-open-field,floor,,,ok,train,18.05,64,18.0,36,18.0,18
+2026-01-01,synthetic-open-field:0:2026-01-01,synthetic,synthetic-open-field,floor,,,ok,holdout,14.94,67,12.0,34,15.0,12
+2026-01-02,synthetic-open-field:0:2026-01-02,synthetic,synthetic-open-field,floor,,,ok,holdout,15.56,55,13.0,42,15.5,13
+2026-01-03,synthetic-open-field:0:2026-01-03,synthetic,synthetic-open-field,floor,,,ok,holdout,15.83,58,14.0,40,16.0,14
+2026-01-04,synthetic-open-field:0:2026-01-04,synthetic,synthetic-open-field,floor,,,ok,holdout,16.67,61,15.0,38,16.5,15
+2026-01-05,synthetic-open-field:0:2026-01-05,synthetic,synthetic-open-field,floor,,,ok,holdout,16.90,64,16.0,36,17.0,16
+2026-01-06,synthetic-open-field:0:2026-01-06,synthetic,synthetic-open-field,floor,,,ok,holdout,17.60,67,17.0,34,17.5,17
+2026-01-07,synthetic-open-field:0:2026-01-07,synthetic,synthetic-open-field,floor,,,ok,holdout,18.00,55,18.0,42,18.0,18

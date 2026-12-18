@@ -1,6 +1,6 @@
 # HANDOFF — FarmFriend Land Plan
 
-> Current checkout (2026-12-16): FarmFriend (`AGPL-3.0-only`) is a local-first
+> Current checkout (2026-12-18): FarmFriend (`AGPL-3.0-only`) is a local-first
 > farm planner and deterministic digital-twin simulator built with React 19,
 > TypeScript, and Vite 8, with an optional Node 20+ backend (`src/server/`).
 > This document preserves dated implementation logs below; where historical
@@ -8,6 +8,15 @@
 > and `AGENTS.md` as the source of truth.
 > Note: [`ROADMAP.md`](ROADMAP.md) is dated 2026-09-30 (pre-twin and
 > pre-photoreal); beta qualification specs live under `quality/beta/`.
+
+## Current checkpoint — 2026-12-18
+
+- **Git & branch state:** `main` is at `7945fda` (PR #101 `docs/readme-3d-showcase`, live `main`-accurate `README.md` + 20 `docs/readme/` screenshots). Branch `feat/beta-02a-05-qualification` preserves the eight independently validated `BETA-02A`–`BETA-04` commits (`068cf13`..`42936c5`), adds `BETA-05` Playwright suite (`61c0636`), local photo/media persistence hardening (`f9288a8`), illustrated `docs/USER-GUIDE.md` + `README.md` 3D showcase (`645e43a`, `05fb3e6`), and merges `origin/main` (`cb91473`). Pre-existing untracked `marketing/farmfriend-demo/` (121 files) remains untouched and excluded.
+- **Workflow split:** The `.github/workflows/ci.yml` beta-gate expansion (`+9/-3`) is saved separately on local branch `ci/beta-05-workflow` (`68b18a3`) so `feat/beta-02a-05-qualification` pushes and opens a draft PR under `repo` scope without requiring `workflow` OAuth scope. `tests/beta-qualification.spec.ts` already runs automatically on `main`'s existing `npm run test:e2e` job; apply `ci/beta-05-workflow` via the GitHub web editor or after `gh auth refresh -h github.com -s workflow` if you want the 6 extra build-job checks in CI.
+- **Latest clean `build:beta` manifest:** built on `cb91473b1866cfe3672c5448a8807f86b4188199` (`53` files, `8,111,258` bytes, `treeDigestSha256 = 1fff76f06d93a147e46557c643b8b0c5803dd47d9a95da8e7629ec5473aee094`, `cleanTrackedCheckout: true`, `marketingDirExcludedFromArtifact: true`).
+- **Latest local verification:** `npm run typecheck` (0 errors), `npx vitest run --maxWorkers=4` (`103/103` files, `665/665` tests in `16.44 s`, all 4 golden snapshots unchanged), `build` / `build:demo` / `build:server` / `build:beta` / `build:pages`, Playwright `pages-smoke.spec.ts` (`3/3`, `21.1 s`) and `beta-qualification.spec.ts` (`4/4`, `9.0 s`), WebGL gauntlets (`spatial-gauntlet.mjs` `8/8`, `weather-gauntlet.mjs` `12/12`), `tools/beta-02a-report.mjs --check`, `tools/generate-observation-fixtures.mjs --check` (14 files), `npm run check:private` (1002 tracked files), and `git diff --check main...HEAD`.
+- **Release status:** **`NOT READY`** per `quality/beta/05-DELIVERY-PACKET.md` pending `O-06` (PM-verified feedback destination & triage owners), `O-07`/`R-12` (5 observed first-time human sessions), continuous-daily measured-trial holdouts (`A-06`/`E-07`/`L-07`), extended interactive browser envelopes, and human sign-offs.
+- **User & developer docs:** illustrated 10-step grower guide at [`docs/USER-GUIDE.md`](docs/USER-GUIDE.md) (11 live screenshots); `README.md` upgraded with photoreal 3D showcase (23 `docs/readme/` assets incl. `1280×640` `social-preview.png`), Mermaid diagram, `AGPL-3.0-only` license fix, collapsible 60-route API contract, `dev:beta`/`build:beta`, 50 crops / 45 assets, `ff-pro-data` IDB v4, `ff-pro-media`, and backup v2; `CONTRIBUTING.md` updated to React 19 + current CI checks; `ROADMAP.md` and legacy `marketing/` folders marked as historical snapshots.
 
 ## Current checkpoint — 2026-12-16
 

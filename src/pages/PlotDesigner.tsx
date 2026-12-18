@@ -613,10 +613,10 @@ export function PlotDesigner({ farmId }: { farmId: number }) {
   return (
     <div className="flex flex-col p-4 lg:p-6 space-y-4 xl:h-full xl:min-h-0">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <Button variant="ghost" size="icon" onClick={() => navigate('/')}>
+        <Button variant="ghost" size="icon" aria-label="Back to dashboard" onClick={() => navigate('/')}>
           <ArrowLeft className="w-4 h-4" />
         </Button>
-        <div className="min-w-0 flex-1 overflow-hidden">
+        <div className="min-w-[180px] flex-1 basis-[calc(100%-3rem)] sm:basis-auto overflow-hidden">
           <h1 className="flex items-center gap-2 text-xl font-bold">
             <MapIcon className="w-5 h-5 shrink-0 text-primary" />
             <span className="truncate">{editor.environment?.label ?? 'Plot Designer'}</span>
@@ -635,7 +635,7 @@ export function PlotDesigner({ farmId }: { farmId: number }) {
           <>
             <Button size="sm" variant="outline" onClick={editor.showSite}>Site</Button>
             <Select value={editor.environment.id} onValueChange={editor.selectEnvironment}>
-              <SelectTrigger className="h-9 w-[190px] text-xs" aria-label="Selected growing world">
+              <SelectTrigger className="h-9 w-full sm:w-[190px] text-xs" aria-label="Selected growing world">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -645,7 +645,7 @@ export function PlotDesigner({ farmId }: { farmId: number }) {
               </SelectContent>
             </Select>
             <Select value={editor.activeTargetKey} onValueChange={editor.selectTarget}>
-              <SelectTrigger className="h-9 w-[190px] text-xs" aria-label="Selected growing level">
+              <SelectTrigger className="h-9 w-full sm:w-[190px] text-xs" aria-label="Selected growing level">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -668,7 +668,11 @@ export function PlotDesigner({ farmId }: { farmId: number }) {
         </Button>
         <ViewToggle mode={viewMode} onChange={setViewMode} />
         <div className="flex items-center gap-2">
-          <Badge variant={saveState === 'error' ? 'destructive' : 'secondary'} className="gap-1">
+          <Badge
+            variant={saveState === 'error' ? 'destructive' : 'secondary'}
+            role={saveState === 'error' ? 'alert' : undefined}
+            className="gap-1"
+          >
             {saveState === 'saving' ? 'Saving…' : saveState === 'saved' ? `Saved ${savedAt ?? ''}` : saveState === 'dirty' ? 'Unsaved' : saveState === 'error' ? 'Save failed' : 'Ready'}
             {saveState === 'saved' && <Check className="w-3 h-3" />}
           </Badge>

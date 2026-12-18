@@ -1,0 +1,22 @@
+date,id,evidenceOrigin,environmentId,target,growingSpaceId,levelId,quality,split,Air temperature (°C),Relative humidity (%),DLI (mol/m²/day),Soil moisture (%),baselineC,outdoorMol
+2025-12-18,synthetic-garden-beds:0:2025-12-18,synthetic,synthetic-garden-beds,floor,,,ok,train,15.88,56,12.0,42,16.0,12
+2025-12-19,synthetic-garden-beds:0:2025-12-19,synthetic,synthetic-garden-beds,floor,,,ok,train,16.62,59,13.0,40,16.5,13
+2025-12-20,synthetic-garden-beds:0:2025-12-20,synthetic,synthetic-garden-beds,floor,,,ok,train,17.14,62,14.0,38,17.0,14
+2025-12-21,synthetic-garden-beds:0:2025-12-21,synthetic,synthetic-garden-beds,floor,,,suspect,train,29.36,65,15.0,36,17.5,15
+2025-12-22,synthetic-garden-beds:0:2025-12-22,synthetic,synthetic-garden-beds,floor,,,ok,train,17.80,68,16.0,34,18.0,16
+2025-12-23,synthetic-garden-beds:0:2025-12-23,synthetic,synthetic-garden-beds,floor,,,ok,train,18.70,56,17.0,42,18.5,17
+2025-12-24,synthetic-garden-beds:0:2025-12-24,synthetic,synthetic-garden-beds,floor,,,ok,train,18.91,59,18.0,40,19.0,18
+2025-12-25,synthetic-garden-beds:0:2025-12-25,synthetic,synthetic-garden-beds,floor,,,ok,train,16.09,62,12.0,38,16.0,12
+2025-12-26,synthetic-garden-beds:0:2025-12-26,synthetic,synthetic-garden-beds,floor,,,ok,train,16.62,65,13.0,36,16.5,13
+2025-12-27,synthetic-garden-beds:0:2025-12-27,synthetic,synthetic-garden-beds,floor,,,ok,train,16.88,68,14.0,34,17.0,14
+2025-12-28,synthetic-garden-beds:0:2025-12-28,synthetic,synthetic-garden-beds,floor,,,ok,train,17.34,56,15.0,42,17.5,15
+2025-12-29,synthetic-garden-beds:0:2025-12-29,synthetic,synthetic-garden-beds,floor,,,ok,train,18.16,59,16.0,40,18.0,16
+2025-12-30,synthetic-garden-beds:0:2025-12-30,synthetic,synthetic-garden-beds,floor,,,ok,train,18.44,62,17.0,38,18.5,17
+2025-12-31,synthetic-garden-beds:0:2025-12-31,synthetic,synthetic-garden-beds,floor,,,ok,train,19.06,65,18.0,36,19.0,18
+2026-01-01,synthetic-garden-beds:0:2026-01-01,synthetic,synthetic-garden-beds,floor,,,ok,holdout,15.93,68,12.0,34,16.0,12
+2026-01-02,synthetic-garden-beds:0:2026-01-02,synthetic,synthetic-garden-beds,floor,,,ok,holdout,16.57,56,13.0,42,16.5,13
+2026-01-03,synthetic-garden-beds:0:2026-01-03,synthetic,synthetic-garden-beds,floor,,,ok,holdout,17.15,59,14.0,40,17.0,14
+2026-01-04,synthetic-garden-beds:0:2026-01-04,synthetic,synthetic-garden-beds,floor,,,ok,holdout,17.35,62,15.0,38,17.5,15
+2026-01-05,synthetic-garden-beds:0:2026-01-05,synthetic,synthetic-garden-beds,floor,,,ok,holdout,17.87,65,16.0,36,18.0,16
+2026-01-06,synthetic-garden-beds:0:2026-01-06,synthetic,synthetic-garden-beds,floor,,,ok,holdout,18.63,68,17.0,34,18.5,17
+2026-01-07,synthetic-garden-beds:0:2026-01-07,synthetic,synthetic-garden-beds,floor,,,ok,holdout,19.00,56,18.0,42,19.0,18

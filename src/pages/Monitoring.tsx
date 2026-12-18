@@ -515,7 +515,7 @@ export function Monitoring({ farmId }: { farmId: number }) {
   return (
     <div className="p-6 max-w-6xl mx-auto space-y-5">
       <div className="flex flex-wrap items-center gap-3">
-        <Button variant="ghost" size="icon" onClick={() => navigate('/')}>
+        <Button variant="ghost" size="icon" aria-label="Back to dashboard" onClick={() => navigate('/')}>
           <ArrowLeft className="w-4 h-4" />
         </Button>
         <div className="flex-1 min-w-[180px]">
@@ -553,9 +553,9 @@ export function Monitoring({ farmId }: { farmId: number }) {
 
       {estimatesOnly && !isLoading && (
         <div className="rounded-md border border-border bg-muted/50 p-3 text-sm text-muted-foreground">
-          <span className="font-medium text-foreground">Optional Sensors &amp; Telemetry</span> — Connect FarmBot,
-          soil probes, or LoRa sensors if you track hardware readings. Numbers below are rough estimates from your
-          plan, not live measurements.
+          <span className="font-medium text-foreground">Optional Sensors &amp; Telemetry</span> — Log readings manually
+          or import a sensor/soil CSV (optional webhook ingest is available when running the self-hosted Node backend).
+          Numbers below are rough estimates from your plan, not live measurements.
         </div>
       )}
 

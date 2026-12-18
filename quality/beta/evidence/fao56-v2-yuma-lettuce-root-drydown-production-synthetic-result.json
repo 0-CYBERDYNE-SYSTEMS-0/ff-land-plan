@@ -1,0 +1,71 @@
+{
+  "schemaVersion": 1,
+  "id": "FAO56-V2-YUMA-LETTUCE-ROOT-DRYDOWN-PRODUCTION-SYNTHETIC-01-CANDIDATE-RESULT",
+  "status": "Local synthetic candidate PASS; independent candidate review PASS. Exact-head PR CI pending. A-05 empirical and overall 02A remain UNVERIFIED.",
+  "classification": "synthetic crop-model-v2 reducer/software result only; not lettuce validation or prediction",
+  "setupDigest": "e19501fa67e5cb8346da44475799fdaf7308d7a364eaadc9c2c8fd03f289c68c",
+  "preregistrationCommit": "f2ffe201aea50e27ab2be285a8312b61d39629a4",
+  "preregistration": {
+    "fixture": "quality/beta/evidence/fao56-v2-yuma-lettuce-root-drydown-production-synthetic.json",
+    "commit": "f2ffe201aea50e27ab2be285a8312b61d39629a4",
+    "frozenInputsAndTolerancesChanged": false
+  },
+  "implementation": {
+    "testFile": "src/lib/sim/model-inputs.test.ts",
+    "testName": "integrates the Yuma direct-sown lettuce root profile with dry-down-limited production",
+    "command": "npx vitest run src/lib/sim/model-inputs.test.ts -t \"integrates the Yuma direct-sown lettuce root profile with dry-down-limited production\"",
+    "result": "1 passed; 40 skipped; 1 test file passed",
+    "durationMs": 282,
+    "localDate": "2026-12-17"
+  },
+  "verification": {
+    "independentPreregistrationReview": {
+      "status": "PASS",
+      "reviewer": "prime-agent (glm-5.3-flash:max) t11g",
+      "date": "2026-12-17",
+      "note": "Frozen p = 0.5. ETc adjustment at 0.5 mm/day yields p = 0.68. Both readings satisfy the registered stress inequalities."
+    },
+    "independentCandidateReview": {
+      "status": "PASS",
+      "reviewer": "prime-agent (glm-5.3-flash:max) t11g",
+      "date": "2026-12-17",
+      "note": "Verified unmodified preregistration fixture, all 7 acceptanceChecks in model-inputs.test.ts, exact match to independent Batch-1 Python prediction (dry DM 31.314579492755858, wet 84, max|residual| 0), and honest claim boundary."
+    },
+    "exactHeadCodeEvidenceCI": "pending PR CI on feat/beta-02a-05-qualification"
+  },
+  "observed": {
+    "daysPerArm": 21,
+    "cellDays": 42,
+    "registeredCropFields": 28,
+    "catalogWrapper": "isCustom=false checked separately and excluded from both registered snapshots.",
+    "dry": {
+      "finalDryMatterGPerM2": 31.314579492755858,
+      "day1Ks": 0.7812499999999998,
+      "maxAbsResidualMm": 0,
+      "day20ExpansionMm": 0.44999999999999973,
+      "day21ExpansionMm": 0.4725000000000006,
+      "rootZoneExpansionInflowMm": 0.9225000000000003
+    },
+    "wetControl": {
+      "finalDryMatterGPerM2": 84,
+      "day1Ks": 1,
+      "maxAbsResidualMm": 0,
+      "day20ExpansionMm": 1.799999999999999,
+      "day21ExpansionMm": 1.8900000000000023,
+      "rootZoneExpansionInflowMm": 3.6900000000000013,
+      "waterStressDays": 0
+    },
+    "bothAliveAndUnharvested": true,
+    "exactReplayBothArms": {
+      "events": true,
+      "finalState": true,
+      "summary": true
+    }
+  },
+  "candidateExecution": true,
+  "candidateComparison": false,
+  "measuredOutputComparison": false,
+  "independentReferenceModelComparison": false,
+  "measuredHoldoutValidation": false,
+  "claimBoundary": "Synthetic software behavior only; A-05 empirical/overall and 02A remain UNVERIFIED for measured accuracy"
+}

@@ -1,0 +1,879 @@
+{
+  "generatorVersion": "1.0.0",
+  "seed": 20260101,
+  "prng": "Mulberry32 v1, unsigned 32-bit seed, world then target order",
+  "evidenceOrigin": "synthetic",
+  "source": "csv",
+  "timezone": "UTC",
+  "siteId": "synthetic-example",
+  "identity": "Dataset file + row id + metric. Reject conflicting identities. Collapse identical repeats before scoring.",
+  "sampling": "One daily sample per target on each inclusive date for each world. No interpolation. Edge and invalid files are literal probes.",
+  "truth": {
+    "indices": "w = worldIndex, t = zero-based target index, d = days since 2025-12-18 UTC",
+    "airTempC": "baselineC = 15 + w + t + (d mod 7)/2",
+    "rhPct": "55 + ((3*d + w) mod 15) - 2*t",
+    "dliMol": "outdoorMol = 12 + (d mod 7). Interior DLI = 0.70*outdoorMol for greenhouse-glass, otherwise outdoorMol + t.",
+    "soilMoistureFrac": "(42 - 2*(d mod 5) + t)/100",
+    "measurement": "Air = baselineC + biasC + noise + listed outlier. Other values exact unless blank.",
+    "noise": "Ten successive pairs (+e,-e) then zero per target, e = (floor(41*U)-20)/100 °C. Each split has zero mean before exclusions."
+  },
+  "scoring": "Per target, exclude suspect and missing. Fit mean air minus baselineC on train. Subtract fitted offset on holdout. Bias = mean residual, MAE = mean absolute residual, °C rounded to 8 decimals. Never import baselineC or outdoorMol as observations.",
+  "fixtures": [
+    {
+      "file": "synthetic-open-field.csv",
+      "sha256": "8e0f32d85ef90c58daf5ce2ffb3bca0d1f6050e1560887a62de56c0e64fc8b56",
+      "evidenceOrigin": "synthetic",
+      "source": "csv",
+      "valid": true,
+      "world": "open-field",
+      "worldIndex": 0,
+      "environmentId": "synthetic-open-field",
+      "targets": [
+        {
+          "target": "floor",
+          "growingSpaceId": "",
+          "levelId": ""
+        }
+      ],
+      "dateRange": [
+        "2025-12-18",
+        "2026-01-07"
+      ],
+      "split": {
+        "train": [
+          "2025-12-18",
+          "2025-12-31"
+        ],
+        "holdout": [
+          "2026-01-01",
+          "2026-01-07"
+        ]
+      },
+      "metrics": {
+        "Air temperature (°C)": [
+          "airTempC",
+          "°C"
+        ],
+        "Relative humidity (%)": [
+          "rhPct",
+          "%"
+        ],
+        "DLI (mol/m²/day)": [
+          "dliMol",
+          "mol/m²/day"
+        ],
+        "Soil moisture (%)": [
+          "soilMoistureFrac",
+          "%"
+        ]
+      },
+      "rows": 21,
+      "biasC": 0,
+      "missingness": "d=5 soil moisture blank",
+      "outliers": "none",
+      "expectedImport": {
+        "observations": 83,
+        "suspectObservations": 0
+      },
+      "expectedAirScores": [
+        {
+          "targetIndex": 0,
+          "trainingPairs": 14,
+          "holdoutPairs": 7,
+          "trainBiasC": 0,
+          "correctedHoldoutBiasC": 0,
+          "correctedHoldoutMaeC": 0.09428571
+        }
+      ]
+    },
+    {
+      "file": "synthetic-garden-beds.csv",
+      "sha256": "d44a574fdda2f7f032877ca43c1b175017e241bf350fe2054bae895ef8c8233d",
+      "evidenceOrigin": "synthetic",
+      "source": "csv",
+      "valid": true,
+      "world": "garden-beds",
+      "worldIndex": 1,
+      "environmentId": "synthetic-garden-beds",
+      "targets": [
+        {
+          "target": "floor",
+          "growingSpaceId": "",
+          "levelId": ""
+        }
+      ],
+      "dateRange": [
+        "2025-12-18",
+        "2026-01-07"
+      ],
+      "split": {
+        "train": [
+          "2025-12-18",
+          "2025-12-31"
+        ],
+        "holdout": [
+          "2026-01-01",
+          "2026-01-07"
+        ]
+      },
+      "metrics": {
+        "Air temperature (°C)": [
+          "airTempC",
+          "°C"
+        ],
+        "Relative humidity (%)": [
+          "rhPct",
+          "%"
+        ],
+        "DLI (mol/m²/day)": [
+          "dliMol",
+          "mol/m²/day"
+        ],
+        "Soil moisture (%)": [
+          "soilMoistureFrac",
+          "%"
+        ]
+      },
+      "rows": 21,
+      "biasC": 0,
+      "missingness": "none",
+      "outliers": "d=3 air +12 °C, mark entire row suspect and omit from fitting and scores",
+      "expectedImport": {
+        "observations": 84,
+        "suspectObservations": 4
+      },
+      "expectedAirScores": [
+        {
+          "targetIndex": 0,
+          "trainingPairs": 13,
+          "holdoutPairs": 7,
+          "trainBiasC": 0.01076923,
+          "correctedHoldoutBiasC": -0.01076923,
+          "correctedHoldoutMaeC": 0.10153846
+        }
+      ]
+    },
+    {
+      "file": "synthetic-greenhouse-glass.csv",
+      "sha256": "f5c71d8c4d5dc2b769ead3fc0539c9a901ae384463ee0bafdfb24c8ce66fcb3e",
+      "evidenceOrigin": "synthetic",
+      "source": "csv",
+      "valid": true,
+      "world": "greenhouse-glass",
+      "worldIndex": 2,
+      "environmentId": "synthetic-greenhouse-glass",
+      "targets": [
+        {
+          "target": "floor",
+          "growingSpaceId": "",
+          "levelId": ""
+        }
+      ],
+      "dateRange": [
+        "2025-12-18",
+        "2026-01-07"
+      ],
+      "split": {
+        "train": [
+          "2025-12-18",
+          "2025-12-31"
+        ],
+        "holdout": [
+          "2026-01-01",
+          "2026-01-07"
+        ]
+      },
+      "metrics": {
+        "Air temperature (°C)": [
+          "airTempC",
+          "°C"
+        ],
+        "Relative humidity (%)": [
+          "rhPct",
+          "%"
+        ],
+        "DLI (mol/m²/day)": [
+          "dliMol",
+          "mol/m²/day"
+        ],
+        "Soil moisture (%)": [
+          "soilMoistureFrac",
+          "%"
+        ]
+      },
+      "rows": 21,
+      "biasC": 2,
+      "missingness": "none",
+      "outliers": "none",
+      "expectedImport": {
+        "observations": 84,
+        "suspectObservations": 0
+      },
+      "expectedAirScores": [
+        {
+          "targetIndex": 0,
+          "trainingPairs": 14,
+          "holdoutPairs": 7,
+          "trainBiasC": 2,
+          "correctedHoldoutBiasC": 0,
+          "correctedHoldoutMaeC": 0.08
+        }
+      ],
+      "calibration": {
+        "coverTransmission": 0.7,
+        "trainingDliPairs": 14,
+        "holdoutDliPairs": 7,
+        "forcing": "Use outdoorMol as natural DLI with zero supplemental PPFD and no clipping. Score against measured DLI.",
+        "controls": "First 13 days are insufficient. With DLI only and all outdoorMol zero, transmission is unidentifiable."
+      }
+    },
+    {
+      "file": "synthetic-hoophouse.csv",
+      "sha256": "6c0e1fc4c702271288698ba56443ec21acc925edcd20a9a90ce7c9f2540de153",
+      "evidenceOrigin": "synthetic",
+      "source": "csv",
+      "valid": true,
+      "world": "hoophouse",
+      "worldIndex": 3,
+      "environmentId": "synthetic-hoophouse",
+      "targets": [
+        {
+          "target": "floor",
+          "growingSpaceId": "",
+          "levelId": ""
+        }
+      ],
+      "dateRange": [
+        "2025-12-18",
+        "2026-01-07"
+      ],
+      "split": {
+        "train": [
+          "2025-12-18",
+          "2025-12-31"
+        ],
+        "holdout": [
+          "2026-01-01",
+          "2026-01-07"
+        ]
+      },
+      "metrics": {
+        "Air temperature (°C)": [
+          "airTempC",
+          "°C"
+        ],
+        "Relative humidity (%)": [
+          "rhPct",
+          "%"
+        ],
+        "DLI (mol/m²/day)": [
+          "dliMol",
+          "mol/m²/day"
+        ],
+        "Soil moisture (%)": [
+          "soilMoistureFrac",
+          "%"
+        ]
+      },
+      "rows": 21,
+      "biasC": 0,
+      "missingness": "none",
+      "outliers": "none",
+      "expectedImport": {
+        "observations": 84,
+        "suspectObservations": 0
+      },
+      "expectedAirScores": [
+        {
+          "targetIndex": 0,
+          "trainingPairs": 14,
+          "holdoutPairs": 7,
+          "trainBiasC": 0,
+          "correctedHoldoutBiasC": 0,
+          "correctedHoldoutMaeC": 0.10571429
+        }
+      ]
+    },
+    {
+      "file": "synthetic-cold-frame.csv",
+      "sha256": "c581361c16da87e42adbec49b00e47c484cc026046c4d249375296227ce3bcf1",
+      "evidenceOrigin": "synthetic",
+      "source": "csv",
+      "valid": true,
+      "world": "cold-frame",
+      "worldIndex": 4,
+      "environmentId": "synthetic-cold-frame",
+      "targets": [
+        {
+          "target": "floor",
+          "growingSpaceId": "",
+          "levelId": ""
+        }
+      ],
+      "dateRange": [
+        "2025-12-18",
+        "2026-01-07"
+      ],
+      "split": {
+        "train": [
+          "2025-12-18",
+          "2025-12-31"
+        ],
+        "holdout": [
+          "2026-01-01",
+          "2026-01-07"
+        ]
+      },
+      "metrics": {
+        "Air temperature (°C)": [
+          "airTempC",
+          "°C"
+        ],
+        "Relative humidity (%)": [
+          "rhPct",
+          "%"
+        ],
+        "DLI (mol/m²/day)": [
+          "dliMol",
+          "mol/m²/day"
+        ],
+        "Soil moisture (%)": [
+          "soilMoistureFrac",
+          "%"
+        ]
+      },
+      "rows": 21,
+      "biasC": 0,
+      "missingness": "none",
+      "outliers": "none",
+      "expectedImport": {
+        "observations": 84,
+        "suspectObservations": 0
+      },
+      "expectedAirScores": [
+        {
+          "targetIndex": 0,
+          "trainingPairs": 14,
+          "holdoutPairs": 7,
+          "trainBiasC": 0,
+          "correctedHoldoutBiasC": 0,
+          "correctedHoldoutMaeC": 0.10285714
+        }
+      ]
+    },
+    {
+      "file": "synthetic-grow-tent.csv",
+      "sha256": "a62d5836b7698628c707022cd9be6b99617b9dff87b4252bd5b88a86bd951c6f",
+      "evidenceOrigin": "synthetic",
+      "source": "csv",
+      "valid": true,
+      "world": "grow-tent",
+      "worldIndex": 5,
+      "environmentId": "synthetic-grow-tent",
+      "targets": [
+        {
+          "target": "floor",
+          "growingSpaceId": "",
+          "levelId": ""
+        }
+      ],
+      "dateRange": [
+        "2025-12-18",
+        "2026-01-07"
+      ],
+      "split": {
+        "train": [
+          "2025-12-18",
+          "2025-12-31"
+        ],
+        "holdout": [
+          "2026-01-01",
+          "2026-01-07"
+        ]
+      },
+      "metrics": {
+        "Air temperature (°C)": [
+          "airTempC",
+          "°C"
+        ],
+        "Relative humidity (%)": [
+          "rhPct",
+          "%"
+        ],
+        "DLI (mol/m²/day)": [
+          "dliMol",
+          "mol/m²/day"
+        ],
+        "Soil moisture (%)": [
+          "soilMoistureFrac",
+          "%"
+        ]
+      },
+      "rows": 21,
+      "biasC": 0,
+      "missingness": "none",
+      "outliers": "none",
+      "expectedImport": {
+        "observations": 84,
+        "suspectObservations": 0
+      },
+      "expectedAirScores": [
+        {
+          "targetIndex": 0,
+          "trainingPairs": 14,
+          "holdoutPairs": 7,
+          "trainBiasC": 0,
+          "correctedHoldoutBiasC": 0,
+          "correctedHoldoutMaeC": 0.12
+        }
+      ]
+    },
+    {
+      "file": "synthetic-grow-room.csv",
+      "sha256": "9db38039ba7766590b7636f7955c3aa2d5935e7c979f6580b3cb5c7fc0103672",
+      "evidenceOrigin": "synthetic",
+      "source": "csv",
+      "valid": true,
+      "world": "grow-room",
+      "worldIndex": 6,
+      "environmentId": "synthetic-grow-room",
+      "targets": [
+        {
+          "target": "floor",
+          "growingSpaceId": "",
+          "levelId": ""
+        },
+        {
+          "target": "growing-level",
+          "growingSpaceId": "synthetic-grow-room-rack",
+          "levelId": "lower"
+        },
+        {
+          "target": "growing-level",
+          "growingSpaceId": "synthetic-grow-room-rack",
+          "levelId": "upper"
+        }
+      ],
+      "dateRange": [
+        "2025-12-18",
+        "2026-01-07"
+      ],
+      "split": {
+        "train": [
+          "2025-12-18",
+          "2025-12-31"
+        ],
+        "holdout": [
+          "2026-01-01",
+          "2026-01-07"
+        ]
+      },
+      "metrics": {
+        "Air temperature (°C)": [
+          "airTempC",
+          "°C"
+        ],
+        "Relative humidity (%)": [
+          "rhPct",
+          "%"
+        ],
+        "DLI (mol/m²/day)": [
+          "dliMol",
+          "mol/m²/day"
+        ],
+        "Soil moisture (%)": [
+          "soilMoistureFrac",
+          "%"
+        ]
+      },
+      "rows": 63,
+      "biasC": 0,
+      "missingness": "none",
+      "outliers": "none",
+      "expectedImport": {
+        "observations": 252,
+        "suspectObservations": 0
+      },
+      "expectedAirScores": [
+        {
+          "targetIndex": 0,
+          "trainingPairs": 14,
+          "holdoutPairs": 7,
+          "trainBiasC": 0,
+          "correctedHoldoutBiasC": 0,
+          "correctedHoldoutMaeC": 0.10285714
+        },
+        {
+          "targetIndex": 1,
+          "trainingPairs": 14,
+          "holdoutPairs": 7,
+          "trainBiasC": 0,
+          "correctedHoldoutBiasC": 0,
+          "correctedHoldoutMaeC": 0.14571429
+        },
+        {
+          "targetIndex": 2,
+          "trainingPairs": 14,
+          "holdoutPairs": 7,
+          "trainBiasC": 0,
+          "correctedHoldoutBiasC": 0,
+          "correctedHoldoutMaeC": 0.11428571
+        }
+      ]
+    },
+    {
+      "file": "synthetic-warehouse-vertical.csv",
+      "sha256": "dcdfa24389bba0c831b0af3f35dedae4c5b696500ace1a1c16342cc40b120caa",
+      "evidenceOrigin": "synthetic",
+      "source": "csv",
+      "valid": true,
+      "world": "warehouse-vertical",
+      "worldIndex": 7,
+      "environmentId": "synthetic-warehouse-vertical",
+      "targets": [
+        {
+          "target": "floor",
+          "growingSpaceId": "",
+          "levelId": ""
+        },
+        {
+          "target": "growing-level",
+          "growingSpaceId": "synthetic-warehouse-vertical-rack",
+          "levelId": "lower"
+        },
+        {
+          "target": "growing-level",
+          "growingSpaceId": "synthetic-warehouse-vertical-rack",
+          "levelId": "upper"
+        }
+      ],
+      "dateRange": [
+        "2025-12-18",
+        "2026-01-07"
+      ],
+      "split": {
+        "train": [
+          "2025-12-18",
+          "2025-12-31"
+        ],
+        "holdout": [
+          "2026-01-01",
+          "2026-01-07"
+        ]
+      },
+      "metrics": {
+        "Air temperature (°C)": [
+          "airTempC",
+          "°C"
+        ],
+        "Relative humidity (%)": [
+          "rhPct",
+          "%"
+        ],
+        "DLI (mol/m²/day)": [
+          "dliMol",
+          "mol/m²/day"
+        ],
+        "Soil moisture (%)": [
+          "soilMoistureFrac",
+          "%"
+        ]
+      },
+      "rows": 63,
+      "biasC": 0,
+      "missingness": "none",
+      "outliers": "none",
+      "expectedImport": {
+        "observations": 252,
+        "suspectObservations": 0
+      },
+      "expectedAirScores": [
+        {
+          "targetIndex": 0,
+          "trainingPairs": 14,
+          "holdoutPairs": 7,
+          "trainBiasC": 0,
+          "correctedHoldoutBiasC": 0,
+          "correctedHoldoutMaeC": 0.05714286
+        },
+        {
+          "targetIndex": 1,
+          "trainingPairs": 14,
+          "holdoutPairs": 7,
+          "trainBiasC": 0,
+          "correctedHoldoutBiasC": 0,
+          "correctedHoldoutMaeC": 0.07142857
+        },
+        {
+          "targetIndex": 2,
+          "trainingPairs": 14,
+          "holdoutPairs": 7,
+          "trainBiasC": 0,
+          "correctedHoldoutBiasC": 0,
+          "correctedHoldoutMaeC": 0.08285714
+        }
+      ]
+    },
+    {
+      "file": "synthetic-container-farm.csv",
+      "sha256": "243485db584d3784a26faf4eb4f013131144c77eea0febbf2155d218094454f7",
+      "evidenceOrigin": "synthetic",
+      "source": "csv",
+      "valid": true,
+      "world": "container-farm",
+      "worldIndex": 8,
+      "environmentId": "synthetic-container-farm",
+      "targets": [
+        {
+          "target": "floor",
+          "growingSpaceId": "",
+          "levelId": ""
+        },
+        {
+          "target": "growing-level",
+          "growingSpaceId": "synthetic-container-farm-rack",
+          "levelId": "lower"
+        },
+        {
+          "target": "growing-level",
+          "growingSpaceId": "synthetic-container-farm-rack",
+          "levelId": "upper"
+        }
+      ],
+      "dateRange": [
+        "2025-12-18",
+        "2026-01-07"
+      ],
+      "split": {
+        "train": [
+          "2025-12-18",
+          "2025-12-31"
+        ],
+        "holdout": [
+          "2026-01-01",
+          "2026-01-07"
+        ]
+      },
+      "metrics": {
+        "Air temperature (°C)": [
+          "airTempC",
+          "°C"
+        ],
+        "Relative humidity (%)": [
+          "rhPct",
+          "%"
+        ],
+        "DLI (mol/m²/day)": [
+          "dliMol",
+          "mol/m²/day"
+        ],
+        "Soil moisture (%)": [
+          "soilMoistureFrac",
+          "%"
+        ]
+      },
+      "rows": 63,
+      "biasC": 0,
+      "missingness": "none",
+      "outliers": "none",
+      "expectedImport": {
+        "observations": 252,
+        "suspectObservations": 0
+      },
+      "expectedAirScores": [
+        {
+          "targetIndex": 0,
+          "trainingPairs": 14,
+          "holdoutPairs": 7,
+          "trainBiasC": 0,
+          "correctedHoldoutBiasC": 0,
+          "correctedHoldoutMaeC": 0.12285714
+        },
+        {
+          "targetIndex": 1,
+          "trainingPairs": 14,
+          "holdoutPairs": 7,
+          "trainBiasC": 0,
+          "correctedHoldoutBiasC": 0,
+          "correctedHoldoutMaeC": 0.08285714
+        },
+        {
+          "targetIndex": 2,
+          "trainingPairs": 14,
+          "holdoutPairs": 7,
+          "trainBiasC": 0,
+          "correctedHoldoutBiasC": 0,
+          "correctedHoldoutMaeC": 0.09428571
+        }
+      ]
+    },
+    {
+      "file": "synthetic-edge-valid.csv",
+      "sha256": "f04ba37fb00e4a3a0018f687723d619c4ee73bf144e45046b846889a0ba6a7be",
+      "evidenceOrigin": "synthetic",
+      "source": "csv",
+      "valid": true,
+      "world": "open-field",
+      "environmentId": "synthetic-open-field",
+      "targets": [
+        {
+          "target": "floor",
+          "growingSpaceId": "",
+          "levelId": ""
+        }
+      ],
+      "dateRange": [
+        "2024-02-28",
+        "2024-03-01"
+      ],
+      "split": null,
+      "metrics": {
+        "Air temperature (°F)": [
+          "airTempC",
+          "°F"
+        ],
+        "Yield (g)": [
+          "yieldKg",
+          "g"
+        ],
+        "Soil moisture (%)": [
+          "soilMoistureFrac",
+          "%"
+        ],
+        "DLI (mol/m²/day)": [
+          "dliMol",
+          "mol/m²/day"
+        ]
+      },
+      "rows": 4,
+      "construction": "Literal conversion examples, no bias, noise or outliers. DLI absent on Feb 28.",
+      "expectedImport": {
+        "beforeDedup": 15,
+        "observations": 11,
+        "identicalRows": [
+          2,
+          4
+        ],
+        "reimportAdded": 0,
+        "leapDay": {
+          "airTempC": 20,
+          "yieldKg": 1.25,
+          "soilMoistureFrac": 0.4,
+          "dliMol": 0
+        }
+      },
+      "expectedScore": "Sort by date. Two unique known DLI values including zero. No fit from three dates."
+    },
+    {
+      "file": "invalid/invalid-dates.csv",
+      "sha256": "3c70f37b6ca40cf4674b42a8ba8631afa3715479de9c936ee89475fe7edd57ed",
+      "evidenceOrigin": "synthetic",
+      "source": "csv",
+      "valid": false,
+      "world": "open-field",
+      "environmentId": "synthetic-open-field",
+      "targets": [
+        {
+          "target": "floor",
+          "growingSpaceId": "",
+          "levelId": ""
+        }
+      ],
+      "split": null,
+      "dateRange": null,
+      "construction": "Literal rejection probes without stochastic noise or bias.",
+      "metrics": {
+        "Air temperature (°C)": [
+          "airTempC",
+          "°C"
+        ]
+      },
+      "expectedImport": {
+        "observations": 0,
+        "errors": {
+          "2": "Impossible calendar date",
+          "3": "Ambiguous day/month in auto mode"
+        }
+      },
+      "expectedScore": "No pairs. Reject entire file."
+    },
+    {
+      "file": "invalid/invalid-values.csv",
+      "sha256": "2c8f359096574815c7220abb6f91295e5c7178555d676a72febe6c6164be6af2",
+      "evidenceOrigin": "synthetic",
+      "source": "csv",
+      "valid": false,
+      "world": "open-field",
+      "environmentId": "synthetic-open-field",
+      "targets": [
+        {
+          "target": "floor",
+          "growingSpaceId": "",
+          "levelId": ""
+        }
+      ],
+      "split": null,
+      "dateRange": null,
+      "construction": "Literal rejection probes without stochastic noise or bias.",
+      "metrics": {
+        "Air temperature (°C)": [
+          "airTempC",
+          "°C"
+        ],
+        "Relative humidity (%)": [
+          "rhPct",
+          "%"
+        ],
+        "DLI (mol/m²/day)": [
+          "dliMol",
+          "mol/m²/day"
+        ]
+      },
+      "expectedImport": {
+        "observations": 0,
+        "errors": {
+          "2": "NaN",
+          "3": "Infinity",
+          "4": "Negative DLI",
+          "5": "RH above 100%",
+          "6": "Nonnumeric air temperature"
+        }
+      },
+      "expectedScore": "No pairs. Reject entire file."
+    },
+    {
+      "file": "invalid/invalid-structure.csv",
+      "sha256": "684ed2f3a7b2464c1db80ad195e9330f06e0a6d134a5f0a32a8ee4be85241c22",
+      "evidenceOrigin": "synthetic",
+      "source": "csv",
+      "valid": false,
+      "world": "open-field",
+      "environmentId": "synthetic-open-field",
+      "targets": [
+        {
+          "target": "floor",
+          "growingSpaceId": "",
+          "levelId": ""
+        }
+      ],
+      "split": null,
+      "dateRange": null,
+      "construction": "Literal rejection probes without stochastic noise or bias.",
+      "metrics": {
+        "Air temperature (°C)": [
+          "airTempC",
+          "°C"
+        ]
+      },
+      "expectedImport": {
+        "observations": 0,
+        "errors": {
+          "3": "Conflicts with row 2",
+          "4": "Unknown target",
+          "5": "Unclosed quote blocks parsing. Preview rows 2–4 separately for semantic checks."
+        }
+      },
+      "expectedScore": "No pairs. Reject entire file."
+    }
+  ]
+}

@@ -1,0 +1,40 @@
+{
+  "datasetId": "zenodo-16745911-tomato-T4-excerpt",
+  "evidenceOrigin": "measured",
+  "source": "csv",
+  "creator": "Universidad de Antioquia",
+  "published": "2025-08-05",
+  "title": "Mobile and Manual Dataset for Greenhouse Tomato Crop",
+  "publisher": "Zenodo",
+  "doi": "10.5281/zenodo.16745911",
+  "url": "https://doi.org/10.5281/zenodo.16745911",
+  "license": "CC BY 4.0",
+  "licenseUrl": "https://creativecommons.org/licenses/by/4.0/",
+  "retrieved": "2026-12-17",
+  "upstreamFile": "DB_Mobile_Manual_Tomato.csv",
+  "upstreamSha256": "2d74042081c01d6da828b033c7dacbc6574cea4f441b0f2a343a992961679423",
+  "file": "zenodo-16745911-tomato-T4-excerpt.csv",
+  "sha256": "b45653208fdce0d3fc0d00d0240a347d3bc4c725399f20ecef0f910631c6dd41",
+  "treatment": "T4_N0P1K0",
+  "world": "greenhouse-glass",
+  "sourceColumns": {
+    "airTempC": "Air_sensor_Temperature[C]",
+    "rhPct": "Air_sensor_Humidity[%RH]",
+    "soilTempC": "7in1_S_Temperature[C]"
+  },
+  "units": [
+    "°C",
+    "%",
+    "°C"
+  ],
+  "sourceRows": 35,
+  "samplingDates": 17,
+  "dateRange": [
+    "2023-11-09",
+    "2024-04-01"
+  ],
+  "timezone": "Unspecified. Source calendar dates retained without UTC conversion.",
+  "changes": "Read semicolon-separated records. Filter to T4_N0P1K0 with both air readings present. Interpret D/MM/YYYY as day first (30/11/2023 and 14/12/2023). Group by ISO date and average each nonempty metric over retained records, including repeated values. Round half up to two decimals. Omit coordinates and plant identifiers. Add sample counts, quality and origin.",
+  "quality": "2024-03-15 is flagged suspect in this excerpt because the lone record pairs 42.7 °C with 1% RH. Preserve for review and exclude from scoring. This flag is editorial, not from the source.",
+  "limits": "Weekly sampling dates with gaps. Means reflect sampled greenhouse observations only, not continuous daily forcing, a daily climate average or a crop-model holdout. No imputation or validation claim."
+}

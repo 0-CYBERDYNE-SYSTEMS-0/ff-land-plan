@@ -85,6 +85,12 @@ export class PlanSaveLedger {
     return this.pending.size > 0;
   }
 
+  clear(): void {
+    this.pending.clear();
+    this.nextRevision.clear();
+    this.durableRevision.clear();
+  }
+
   private updateStatus(target: PlanSaveTarget, revision: number, status: PlanSaveStatus): void {
     const key = planSaveTargetKey(target);
     const entry = this.pending.get(key);

@@ -1,0 +1,6 @@
+date,evidenceOrigin,Air temperature (°C),Relative humidity (%),DLI (mol/m²/day)
+2026-01-01,synthetic,NaN,,
+2026-01-02,synthetic,Infinity,,
+2026-01-03,synthetic,,,-1
+2026-01-04,synthetic,,150%,
+2026-01-05,synthetic,hot,,

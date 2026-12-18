@@ -43,6 +43,7 @@ import { isoDayNumber, isoFromDayNumber } from '@/lib/sim/environment';
 import { projectPlant, stageCountFor, type PlantViewParams } from '@/lib/sim/view';
 import { envToWeatherCurrent } from '@/lib/sim/runWeather';
 import { archetypes, ARCHETYPE_FOR_SURFACE, LEGACY_SURFACE_FOR_ARCHETYPE } from '@/creative/archetypes';
+import { resolvePlaybackScene } from '@/lib/sim/frozenScene';
 import type { DailyEnvironment } from '@/lib/sim/types';
 import type { CellState } from '@/lib/sim/types';
 import { BEES_PER_FLOWERING_CELL, BUTTERFLIES_PER_FLOWERING_CELL, isInsectPollinated } from '@/lib/sim/ecosystem';
@@ -980,6 +981,22 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
   // below by the ref-based plant builders; refs never appear in dep arrays.
   const monthlyDliRef = useRef<number[] | null>(null);
 
+  const runRecord = simRun?.record ?? null;
+  const playback = useMemo(() => resolvePlaybackScene(runRecord, {
+    plan: editor.planRef.current, environment: editor.environment, archetype: editor.archetype, surface: editor.surface,
+  }), [runRecord, editor.planVersion, editor.environment, editor.archetype, editor.surface]);
+  const activeSurface = playback.surface;
+  const sceneArchetype = playback.archetype;
+  const scenePlan = playback.isFrozenHistorical && playback.plan ? planWithSurface(playback.plan, activeSurface)
+    : editor.featureEnabled ? editor.canonicalPlanRef.current ?? editor.planRef.current : editor.planRef.current;
+  const scenePlanRef = useRef(scenePlan);
+  scenePlanRef.current = scenePlan;
+  const sceneEnvironment = useMemo(() => playback.isFrozenHistorical
+    ? playback.environment && playback.plan ? { ...playback.environment, plan: playback.plan } : null
+    : editor.environment, [playback, editor.environment]);
+  const sceneCrops = useMemo(() => runRecord?.config.modelInputs
+    ? new Map(runRecord.config.modelInputs.crops.map(c => [c.id, c])) : editor.cropById, [runRecord, editor.cropById]);
+
   const reconcileAllPlantTargets = (
     sourcePlan: PlanState,
     currentDate: Date | undefined,
@@ -989,23 +1006,21 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
   ) => {
     const engine = engineRef.current;
     if (!engine) return;
-    const canonicalPlan = editor.featureEnabled
+    const canonicalPlan = !runRecord && editor.featureEnabled
       ? editor.canonicalPlanRef.current ?? sourcePlan
       : sourcePlan;
-    const specs = plantTargetSpecs(canonicalPlan, editor.environment);
+    const specs = plantTargetSpecs(canonicalPlan, sceneEnvironment);
     const floor = specs[0]!;
-    const surface = editor.environment
-      ? LEGACY_SURFACE_FOR_ARCHETYPE[editor.environment.archetype]
-      : editor.surface;
+    const surface = activeSurface;
     plantBatchesRef.current = updatePlants(
       plantBatchesRef.current,
       planWithSurface(floor.plan, surface),
-      editor.cropById,
+      sceneCrops,
       engine.scene,
       currentDate,
       targetScenario,
       growthContext,
-      { ...floorOptions, plantScale: archetypePlantScale(editor.archetype), elevationM: 0 },
+      { ...floorOptions, plantScale: archetypePlantScale(sceneArchetype), elevationM: 0 },
     );
 
     const liveKeys = new Set<string>();
@@ -1020,12 +1035,12 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
       const batches = updatePlants(
         existing?.batches ?? [],
         planWithSurface(spec.plan, surface),
-        editor.cropById,
+        sceneCrops,
         engine.scene,
         currentDate,
         targetScenario,
         growthContext,
-        { plantScale: archetypePlantScale(editor.archetype), elevationM: spec.elevationM, skipPadReconcile: true },
+        { plantScale: archetypePlantScale(sceneArchetype), elevationM: spec.elevationM, skipPadReconcile: true },
       );
       if (batches.length > 0) levelPlantBatchesRef.current.set(spec.key, { batches, elevationM: spec.elevationM });
       else levelPlantBatchesRef.current.delete(spec.key);
@@ -1135,8 +1150,8 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
     lat: editor.farm?.lat ?? 45.52,
     lng: editor.farm?.lng ?? -122.68,
   };
-  const archetypeRef = useRef<ArchetypeId | undefined>(editor.archetype);
-  archetypeRef.current = editor.archetype;
+  const archetypeRef = useRef<ArchetypeId | undefined>(sceneArchetype);
+  archetypeRef.current = sceneArchetype;
   const canonicalCacheRef = useRef<{ key: string; state: CanonicalWeatherState } | null>(null);
   // The Perf HUD is a developer tool: the Debug button only renders when the
   // HUD was requested (?ffdebug=1) or already opened — default UI hides it.
@@ -1163,11 +1178,8 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
 
   // Latest-value refs: the mount-once init effect and its listeners read these
   // instead of capturing render-time values.
-  const cropByIdRef = useRef(editor.cropById);
-  cropByIdRef.current = editor.cropById;
-  const activeSurface: PlanSurface = editor.environment
-    ? LEGACY_SURFACE_FOR_ARCHETYPE[editor.environment.archetype]
-    : editor.surface;
+  const cropByIdRef = useRef(sceneCrops);
+  cropByIdRef.current = sceneCrops;
   const surfaceRef = useRef(activeSurface);
   surfaceRef.current = activeSurface;
   const scrubDateRef = useRef(scrubDate);
@@ -1183,7 +1195,6 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
 
   // --- Run mode mirrors (SPEC-SIM-ECOSYSTEM Phase 1/2) ---
   const runActive = simRun?.record != null;
-  const runRecord = simRun?.record ?? null;
   const runReplayUnavailable = runActive && simRun?.modelSupport?.canReplay === false;
   const runTickVersion = simRun?.tickVersion ?? 0;
   const runDayIndex = simRun?.dayIndex ?? 0;
@@ -1217,8 +1228,7 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
    */
   const applyRunGrowth = () => {
     const engine = engineRef.current;
-    const selectedPlan = editor.planRef.current;
-    const plan = editor.featureEnabled ? editor.canonicalPlanRef.current ?? selectedPlan : selectedPlan;
+    const plan = scenePlan;
     const run = simRunRef.current;
     const record = run?.record ?? null;
     const st = run?.simStateRef.current ?? null;
@@ -1226,14 +1236,14 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
     // View projection (SPEC-GROWTH-VISUAL §2.1): per-cell growth, stage, wilt
     // and stress tint all derive from the pure seam — the aggregation (MAX of
     // the four stress terms + pest × 0.8) lives in view.ts effectiveStress.
-    const specs = plantTargetSpecs(plan, editor.environment);
+    const specs = plantTargetSpecs(plan, sceneEnvironment);
     const viewsByTarget = new Map<string, Map<string, PlantViewParams>>();
     for (const spec of specs) {
       const viewByCell = new Map<string, PlantViewParams>();
       for (const [stateKey, cell] of Object.entries(st.cells)) {
         const { target, localCellKey } = parseTargetCellKey(stateKey);
         if (growingTargetKey(target) !== spec.key || spec.plan.planting[localCellKey] === undefined) continue;
-        const crop = editor.cropById.get(cell.cropId);
+        const crop = sceneCrops.get(cell.cropId);
         if (!crop) continue;
         viewByCell.set(
           localCellKey,
@@ -1255,7 +1265,7 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
     plantBatchesRef.current = updatePlants(
       plantBatchesRef.current,
       shimFor(floor),
-      editor.cropById,
+      sceneCrops,
       engine.scene,
       runDate,
       undefined,
@@ -1276,7 +1286,7 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
       const batches = updatePlants(
         existing?.batches ?? [],
         shimFor(spec),
-        editor.cropById,
+        sceneCrops,
         engine.scene,
         runDate,
         undefined,
@@ -1304,11 +1314,11 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
   if (runEventsRef) {
     runEventsRef.current = (events) => {
       const fx = growthFXRef.current;
-      const plan = editor.planRef.current;
+      const plan = scenePlanRef.current;
       if (!fx || !plan) return;
       const record = simRunRef.current?.record ?? null;
       const runPlan = record?.config.basePlan ?? plan;
-      const environment = record?.config.environment ?? editor.environment;
+      const environment = record ? record.config.environment : editor.environment;
       const ready = events.filter((e) => e.kind === 'harvest-ready' && typeof e.cell === 'string');
       if (ready.length === 0) return;
       const positions: THREE.Vector3[] = [];
@@ -1392,10 +1402,10 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
   const flightTime = useRef(0);
   const hoverTargetRef = useRef(editor.activeTarget);
   const hoverTargetLabelRef = useRef(editor.activeTargetLabel);
-  const hoverEnvironmentRef = useRef(editor.environment);
+  const hoverEnvironmentRef = useRef(sceneEnvironment);
   hoverTargetRef.current = editor.activeTarget;
   hoverTargetLabelRef.current = editor.activeTargetLabel;
-  hoverEnvironmentRef.current = editor.environment;
+  hoverEnvironmentRef.current = sceneEnvironment;
 
   const activeBaseY = useCallback((): number => {
     const plan = editor.planRef.current;
@@ -1778,7 +1788,7 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
   }, []);
 
   // Derived mount readiness flag (used by the init effect and spatial overlays below).
-  const sceneReady = Boolean(editor.planRef.current && editor.cropById.size > 0);
+  const sceneReady = Boolean(scenePlan && (sceneCrops.size > 0 || runRecord?.config.modelInputs));
 
   // Sync Studio free-maneuver WASD navigator whenever Studio Edit Mode toggles.
   // Exiting Studio Edit Mode always resets tool/sketch state back to read-only 3D orbit.
@@ -1877,13 +1887,13 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
 
   // Sync Exterior-Through-Glass parent context when inside a glazed portal structure
   useEffect(() => {
-    exteriorContextRef.current?.sync(editor.environment, parentEnvironment);
+    exteriorContextRef.current?.sync(sceneEnvironment ?? null, runRecord ? null : parentEnvironment);
     if (import.meta.env.DEV && framingProbeEl && engineRef.current) {
       const ctxObj = engineRef.current.scene.getObjectByName('exterior-context');
       const count = Number(ctxObj?.userData?.neighborCount ?? 0);
       framingProbeEl.setAttribute('data-exterior-neighbors', String(count));
     }
-  }, [editor.environment, parentEnvironment, editor.planVersion, sceneReady]);
+  }, [runRecord?.id, editor.environment, parentEnvironment, editor.planVersion, sceneReady]);
 
   // Sync Exploded Rack / Growing-System Tier Inspector 3D overlay
   useEffect(() => {
@@ -2103,8 +2113,7 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
     if (!container || !sceneReady) return;
     if (engineRef.current) return; // StrictMode double-mount safety
 
-    const selectedPlan = editor.planRef.current;
-    const plan = editor.featureEnabled ? editor.canonicalPlanRef.current ?? selectedPlan : selectedPlan;
+    const plan = scenePlan;
     if (!plan) return;
     const cropById = cropByIdRef.current;
 
@@ -2168,15 +2177,15 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
     weatherFXRef.current = weatherFX;
 
     // 3D voxel ground blocks (replaces flat texture plane)
-    groundBatchesRef.current = buildGround(plan, engine.scene, editor.archetype);
+    groundBatchesRef.current = buildGround(plan, engine.scene, sceneArchetype);
 
     // Enclosure shell for non-outdoor surfaces (tent / warehouse / greenhouse).
     // A shell failure must not take the whole view down — log + go shell-less.
     // The saved usable height drives the shell's interior height so the 3D
     // read matches the planning/climate record.
     try {
-      shellRef.current = buildShell(plan, engine.scene, editor.archetype, {
-        usableHeightM: editor.environment?.layout?.usableHeightM,
+      shellRef.current = buildShell(plan, engine.scene, sceneArchetype, {
+        usableHeightM: sceneEnvironment?.layout?.usableHeightM,
       });
     } catch (err) {
       console.error('shell build failed', err);
@@ -2186,7 +2195,7 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
     // Structures, plants, water
     structureBatchesRef.current = [
       ...buildStructures(plan, engine.scene),
-      ...(editor.environment ? buildEnvironmentAssets(editor.environment, plan, engine.scene) : []),
+      ...(sceneEnvironment ? buildEnvironmentAssets(sceneEnvironment, plan, engine.scene) : []),
     ];
     reconcileAllPlantTargets(plan, new Date(scrubDateRef.current), scenarioRef.current, growthCtxForBuilders());
     waterPlanesRef.current = buildWaterPlanes(plan, engine.scene);
@@ -2201,7 +2210,7 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
     // full-spectrum PBR point lights (sealed interiors), dusk lanterns, particles
     const initSurface = shellRef.current?.surface ?? surfaceRef.current;
     const initSealed = SEALED_INTERIOR_SURFACES.has(initSurface);
-    const initCeilingM = shellInteriorHeightM(plan, shellRef.current, editor.archetype, editor.environment) ?? 3.2;
+    const initCeilingM = shellInteriorHeightM(plan, shellRef.current, sceneArchetype, sceneEnvironment) ?? 3.2;
     atmosphereRef.current = buildAtmosphere(plan, engine.scene, initCeilingM, initSurface);
     // Ensure sealed interiors hide outdoor sky/clouds/fog before frame 0 renders
     sky.mesh.visible = !initSealed;
@@ -2225,8 +2234,8 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
     // the canvas; everything else keeps the exterior dollhouse fit. The chosen
     // framing's limits own clip planes + zoom range, so CameraControls' wheel,
     // drag and Reset interactions stay aligned with it.
-    const interiorHeightM = shellInteriorHeightM(plan, shellRef.current, editor.archetype, editor.environment);
-    const framing = resolveWorldFraming(plan, shellRef.current, interiorHeightM, engine.camera.aspect, editor.environment?.id);
+    const interiorHeightM = shellInteriorHeightM(plan, shellRef.current, sceneArchetype, sceneEnvironment);
+    const framing = resolveWorldFraming(plan, shellRef.current, interiorHeightM, engine.camera.aspect, sceneEnvironment?.id);
     framingKeyRef.current = framing.key;
     const nav = worldNavBounds(plan, shellRef.current, interiorHeightM);
     engine.setTargetBounds(launchCamera ? null : nav.target);
@@ -2276,19 +2285,19 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
     rackInspectorRef.current = createRackInspectorOverlay(engine.scene);
     studioNavRef.current = createStudioNavigator(engine, {
       getBounds: () => {
-        const p = editor.planRef.current;
+        const p = scenePlanRef.current;
         if (!p) return { minX: -50, maxX: 50, minZ: -50, maxZ: 50 };
         const liveH = shellInteriorHeightM(p, shellRef.current, archetypeRef.current, hoverEnvironmentRef.current);
         return worldNavBounds(p, shellRef.current, liveH).flight;
       },
       getCeilingM: () => {
-        const p = editor.planRef.current;
+        const p = scenePlanRef.current;
         if (!p) return null;
         const liveH = shellInteriorHeightM(p, shellRef.current, archetypeRef.current, hoverEnvironmentRef.current);
         return worldNavBounds(p, shellRef.current, liveH).ceilingM;
       },
       getFloorY: () => {
-        const p = editor.planRef.current;
+        const p = scenePlanRef.current;
         return surfaceRef.current === 'outdoor' ? outdoorGradeY(p?.cellM ?? 0.25) + 0.35 : 0.35;
       },
       isSuppressed: () => Boolean(flightRef.current?.active || tourRef.current?.active || portalDiveRef.current?.active),
@@ -2310,17 +2319,17 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
         unlock('flight_time');
       },
       getBounds: () => {
-        const p = editor.planRef.current;
+        const p = scenePlanRef.current;
         if (!p) return { minX: -50, maxX: 50, minZ: -50, maxZ: 50 };
         return worldNavBounds(p, shellRef.current, interiorHeightM).flight;
       },
       getCeilingM: () => {
-        const p = editor.planRef.current;
+        const p = scenePlanRef.current;
         if (!p) return null;
         return worldNavBounds(p, shellRef.current, interiorHeightM).ceilingM;
       },
       getEyeHeightM: () => {
-        const p = editor.planRef.current;
+        const p = scenePlanRef.current;
         if (!p) return 1.65;
         return worldNavBounds(p, shellRef.current, interiorHeightM).eyeM;
       },
@@ -2437,7 +2446,7 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
         greenhouseInput.directSolarWm2 = canonical.directSolarWm2;
         actuation = updateGreenhouseActuators(shellRef.current, greenhouseInput, dt, weatherOverrides.freezeClock);
       }
-      const livePlan = editor.planRef.current;
+      const livePlan = scenePlanRef.current;
       let activeExcl: { minX: number; minZ: number; maxX: number; maxZ: number } | null = null;
       if (livePlan && !partitioned.interior.precipAllowed) {
         exclRect.minX = -(livePlan.widthM / 2);
@@ -2857,6 +2866,10 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
 
   useEffect(() => {
     const ring = selectionRingRef.current;
+    if (ring && runActive) {
+      ring.visible = false;
+      return;
+    }
     const plan = editor.planRef.current;
     if (!ring || !plan) return;
     if (editor.selectedKey) {
@@ -2872,7 +2885,7 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
     } else {
       ring.visible = false;
     }
-  }, [sceneReady, editor.selectedKey, editor.activeTarget, editor.environment, editor.planVersion]);
+  }, [runActive, sceneReady, editor.selectedKey, editor.activeTarget, editor.environment, editor.planVersion]);
 
   // Drag-preview overlay (rect/line tools): ONE InstancedMesh rebuilt only
   // when the string signature changes, so per-pointermove setRectPreview calls
@@ -2936,18 +2949,17 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
   // React to plan changes
   useEffect(() => {
     const engine = engineRef.current;
-    const selectedPlan = editor.planRef.current;
-    const plan = editor.featureEnabled ? editor.canonicalPlanRef.current ?? selectedPlan : selectedPlan;
-    const cropById = editor.cropById;
+    const plan = scenePlan;
+    const cropById = sceneCrops;
     if (!engine || !plan) return;
 
     // Rebuild 3D ground blocks + enclosure shell (surface / dims may have
     // changed). buildShell is idempotent on a cache hit — no pre-dispose, so
     // brush dabs don't detach/reattach the cached shell.
-    groundBatchesRef.current = updateGround(groundBatchesRef.current, plan, engine.scene, editor.archetype);
+    groundBatchesRef.current = updateGround(groundBatchesRef.current, plan, engine.scene, sceneArchetype);
     try {
-      shellRef.current = buildShell(plan, engine.scene, editor.archetype, {
-        usableHeightM: editor.environment?.layout?.usableHeightM,
+      shellRef.current = buildShell(plan, engine.scene, sceneArchetype, {
+        usableHeightM: sceneEnvironment?.layout?.usableHeightM,
       });
     } catch (err) {
       console.error('shell build failed', err);
@@ -2956,7 +2968,7 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
 
     // Keep the target clamp and navigation volume in sync with the built shell
     // (interior for enclosed worlds, plan-plus-margin outside).
-    const interiorHeightM = shellInteriorHeightM(plan, shellRef.current, editor.archetype, editor.environment);
+    const interiorHeightM = shellInteriorHeightM(plan, shellRef.current, sceneArchetype, sceneEnvironment);
     const nav = worldNavBounds(plan, shellRef.current, interiorHeightM);
     engine.setTargetBounds(launchCamera ? null : nav.target);
 
@@ -2966,7 +2978,7 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
     const currentSurface = shellRef.current?.surface ?? surfaceRef.current;
     weatherFXRef.current?.setPlanContext(plan, isEnclosedSurface(currentSurface));
     engine.setFov(isEnclosedSurface(currentSurface) ? 56 : 45);
-    const framing = resolveWorldFraming(plan, shellRef.current, interiorHeightM, engine.camera.aspect, editor.environment?.id);
+    const framing = resolveWorldFraming(plan, shellRef.current, interiorHeightM, engine.camera.aspect, sceneEnvironment?.id);
     if (framingKeyRef.current !== null && framingKeyRef.current !== framing.key) {
       framingKeyRef.current = framing.key;
       publishFramingProbe({
@@ -3001,7 +3013,7 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
     disposeStructures(structureBatchesRef.current);
     structureBatchesRef.current = [
       ...buildStructures(plan, engine.scene),
-      ...(editor.environment ? buildEnvironmentAssets(editor.environment, plan, engine.scene) : []),
+      ...(sceneEnvironment ? buildEnvironmentAssets(sceneEnvironment, plan, engine.scene) : []),
     ];
     if (runActiveRef.current) {
       // Run mode owns the plant reconcile — keep run targets while the rest
@@ -3032,7 +3044,7 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
     disposeGhostPlants(redoGhostsRef.current);
     undoGhostsRef.current = [];
     redoGhostsRef.current = [];
-    if (showHistory) {
+    if (!runRecord && showHistory) {
       const undoStack = editor.undoRef.current;
       const redoStack = editor.redoRef.current;
       if (undoStack.length > 0) {
@@ -3072,7 +3084,7 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
     if (hasUserActedRef.current) {
       checkPlanAchievements();
     }
-  }, [editor.planVersion, editor.cropById, showHistory, checkPlanAchievements]);
+  }, [runRecord?.id, editor.planVersion, editor.cropById, showHistory, checkPlanAchievements]);
 
   // Scrub month 1..12 — memo-friendly integer derived where scrubDate is
   // already a dep; feeds the DLI lookup at every growth-ctx construction.
@@ -3154,7 +3166,7 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
     runWeatherRef.current = bridged;
     setRunWeatherPreview(bridged);
     applyRunGrowth();
-  }, [runActive, runTickVersion, sceneReady, editor.cropById, editor.planVersion]);
+  }, [runRecord?.id, runActive, runTickVersion, sceneReady, editor.cropById, editor.planVersion]);
 
   // Update outside the render loop, after the run projection has populated floor readings.
   useEffect(() => {
@@ -3163,7 +3175,7 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
       return;
     }
     const engine = engineRef.current;
-    const plan = editor.featureEnabled ? editor.canonicalPlanRef.current ?? editor.planRef.current : editor.planRef.current;
+    const plan = scenePlan;
     if (!engine || !plan) return;
     const coords = farmCoordsRef.current;
     const canonical = weatherPreset !== 'live' ? GAUNTLET_WEATHER_PRESETS[weatherPreset]
@@ -3172,7 +3184,7 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
         : resolveCanonicalWeatherFromLive(calibratedWeather ?? DEFAULT_WEATHER, { ...coords, dateISO: scrubDate, timeOfDay01: timeOfDay }));
     const climate = runActive ? simRunRef.current?.simStateRef.current?.climate : undefined;
     const surface = shellRef.current?.surface ?? activeSurface;
-    const { interior } = partitionEnclosureWeather(canonical, surface, editor.archetype, climate
+    const { interior } = partitionEnclosureWeather(canonical, surface, sceneArchetype, climate
       ? { tempC: (climate.tMinC + climate.tMaxC) / 2, rhPct: climate.rhPct } : undefined);
     lensOverlayRef.current ??= createAgronomicLensOverlay(engine.scene);
     lensOverlayRef.current.update(lens, planWithSurface(plan, surface), {
@@ -3335,8 +3347,7 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
   // draw calls), historyViz dispose discipline (own geometry+material each).
   useEffect(() => {
     const engine = engineRef.current;
-    const selectedPlan = editor.planRef.current;
-    const plan = editor.featureEnabled ? editor.canonicalPlanRef.current ?? selectedPlan : selectedPlan;
+    const plan = scenePlan;
     if (!engine || !plan) return;
     const disposeOverlay = () => {
       for (const mesh of moistureRef.current) {
@@ -3365,7 +3376,7 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
     byBand.forEach((keys, band) => {
       if (keys.length === 0) return;
       const positions = keys
-        .map((key) => growingCellWorldPosition(key, plan, editor.environment, 0.02))
+        .map((key) => growingCellWorldPosition(key, plan, sceneEnvironment, 0.02))
         .filter((position): position is NonNullable<typeof position> => position !== null);
       if (positions.length === 0) return;
       const geometry = new THREE.BoxGeometry(plan.cellM * 0.96, 0.02, plan.cellM * 0.96);
@@ -3395,7 +3406,7 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
     return disposeOverlay;
     // Keyed on the sim DAY, not tickVersion: moisture evolves per sim-day, so
     // rebuilding on every throttled commit (~5/s) would just churn GPU buffers.
-  }, [runActive, showMoisture, runDayIndex, sceneReady, editor.planVersion, editor.environment]);
+  }, [runRecord?.id, runActive, showMoisture, runDayIndex, sceneReady, editor.planVersion, editor.environment]);
 
   // Run-mode fauna presence (spec §3.4 "live ecosystem dressing"): pollinator
   // flock fractions come from SimState.creatures ÷ this day's flowering
@@ -3640,16 +3651,16 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
     const rec = run?.record ?? null;
     const st = run?.simStateRef.current ?? null;
     if (!rec || !st) return [];
-    return buildRunProgressRows(st, rec.config.startDate, editor.cropById, rec.config.environment?.layout);
-  }, [runTickVersion, runRecord, editor.cropById]);
+    return buildRunProgressRows(st, rec.config.startDate, sceneCrops, rec.config.environment?.layout);
+  }, [runTickVersion, runRecord, sceneCrops]);
 
   const cellDiagnostics = useMemo<CellDiagnosticRow[]>(() => {
     const run = simRunRef.current;
     const rec = run?.record ?? null;
     const st = run?.simStateRef.current ?? null;
     if (!rec || !st) return [];
-    return buildCellDiagnostics(st, rec, editor.cropById, runDayEnv(rec, st.dayIndex), run?.ctx?.soil);
-  }, [runTickVersion, runRecord, editor.cropById]);
+    return buildCellDiagnostics(st, rec, sceneCrops, runDayEnv(rec, st.dayIndex), run?.ctx?.soil);
+  }, [runTickVersion, runRecord, sceneCrops]);
 
   // The last completed sim day produced the current state (dayIndex counts
   // completed steps) — it drives the provenance chips and the date display.
@@ -3689,10 +3700,10 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
 
   const resetToHomeView = () => {
     const engine = engineRef.current;
-    const plan = editor.planRef.current;
+    const plan = scenePlan;
     if (!engine || !plan) return;
-    const interiorHeightM = shellInteriorHeightM(plan, shellRef.current, editor.archetype, editor.environment);
-    const framing = resolveWorldFraming(plan, shellRef.current, interiorHeightM, engine.camera.aspect, editor.environment?.id);
+    const interiorHeightM = shellInteriorHeightM(plan, shellRef.current, sceneArchetype, sceneEnvironment);
+    const framing = resolveWorldFraming(plan, shellRef.current, interiorHeightM, engine.camera.aspect, sceneEnvironment?.id);
     framingKeyRef.current = framing.key;
     const nav = worldNavBounds(plan, shellRef.current, interiorHeightM);
     publishFramingProbe({
@@ -3999,7 +4010,7 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
                 ? GAUNTLET_WEATHER_PRESETS[weatherPreset].tempC
                 : forecastCanonical?.tempC ?? calibratedWeather!.tempC;
               return (
-                <> · {editor.surface !== 'outdoor' ? `Sheltered · ${formatTemp(chipTempC, units, 0)} out` : formatTemp(chipTempC, units, 0)}</>
+                <> · {activeSurface !== 'outdoor' ? `Sheltered · ${formatTemp(chipTempC, units, 0)} out` : formatTemp(chipTempC, units, 0)}</>
               );
             })()}
             {runActive && <> · Day {Math.min(runDayIndex, runRecord?.envSeries.length ?? 0)}</>}

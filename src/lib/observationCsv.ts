@@ -1,4 +1,4 @@
-import type { Observation, ObservationMetric } from '@/types';
+import type { EvidenceOrigin, Observation, ObservationMetric } from '@/types';
 
 export interface ParsedObservationCsv {
   headers: string[];
@@ -410,4 +410,298 @@ export function mapObservationCsv(
     }
   });
   return { observations, errors, skippedValues };
+}
+
+export interface ObservationCsvPreviewOptions extends ObservationCsvMapping {
+  idColumn?: number;
+  qualityColumn?: number;
+  environmentIdColumn?: number;
+  growingSpaceIdColumn?: number;
+  levelIdColumn?: number;
+  evidenceOriginColumn?: number;
+  /** Optional allowlist of valid `environmentId|floor` or `environmentId|space/level` keys. */
+  validTargetKeys?: ReadonlySet<string>;
+  /** Caller-declared evidence origin from the explicit import path (never inferred from filename). */
+  declaredOrigin?: EvidenceOrigin;
+  /** Only true when imported through a verified/attributed measured-dataset workflow (T-08). */
+  verifiedMeasuredPath?: boolean;
+  datasetId?: string;
+  manifestDigest?: string;
+  existing?: readonly Observation[];
+  policy?: 'append-dedup' | 'replace';
+  /** When true (default), any row-level error or conflict blocks applying the batch. */
+  atomic?: boolean;
+}
+
+export interface ObservationCsvPreview {
+  policy: 'append-dedup' | 'replace';
+  atomic: boolean;
+  effectiveOrigin: EvidenceOrigin;
+  canApply: boolean;
+  parsedCount: number;
+  toInsert: Observation[];
+  duplicatesSkipped: number;
+  skippedValues: number;
+  conflicts: string[];
+  errors: string[];
+  warnings: string[];
+}
+
+const VALID_ORIGINS = new Set<EvidenceOrigin>(['synthetic', 'measured', 'reference-model', 'unknown']);
+
+function canonicalTargetScope(envId: string | undefined, spaceId: string | undefined, levelId: string | undefined): string {
+  const target = spaceId && levelId ? `${spaceId}/${levelId}` : 'floor';
+  return `${envId ?? ''}|${target}`;
+}
+
+function samePayload(a: Observation, b: Observation): boolean {
+  return a.farmId === b.farmId
+    && (a.environmentId ?? '') === (b.environmentId ?? '')
+    && (a.growingSpaceId ?? '') === (b.growingSpaceId ?? '')
+    && (a.levelId ?? '') === (b.levelId ?? '')
+    && a.metric === b.metric
+    && Math.abs(a.value - b.value) <= 1e-12
+    && a.unit === b.unit
+    && a.date === b.date
+    && (a.at ?? '') === (b.at ?? '')
+    && (a.quality ?? 'ok') === (b.quality ?? 'ok')
+    && (a.evidenceOrigin ?? 'unknown') === (b.evidenceOrigin ?? 'unknown');
+}
+
+/**
+ * Preview a structured observation CSV import with durable provenance, target
+ * validation, stable IDs, idempotent deduplication, and atomic/conflict checks.
+ * Never infers provenance from filenames; arbitrary CSV rows claiming `measured`
+ * outside a verified measured path stay `unknown` with an explicit warning.
+ */
+export function previewObservationCsvImport(
+  csv: ParsedObservationCsv,
+  farmId: number,
+  options: ObservationCsvPreviewOptions,
+): ObservationCsvPreview {
+  const policy = options.policy ?? 'append-dedup';
+  const atomic = options.atomic !== false;
+  const warnings: string[] = [];
+  let effectiveOrigin: EvidenceOrigin = options.declaredOrigin ?? 'unknown';
+  if (effectiveOrigin === 'measured' && !options.verifiedMeasuredPath) {
+    effectiveOrigin = 'unknown';
+    warnings.push('Unverified CSV import cannot self-certify as measured; origin stored as unknown.');
+  }
+
+  const errors: string[] = [];
+  const conflicts: string[] = [];
+  let skippedValues = 0;
+  let duplicatesSkipped = 0;
+  let parsedCount = 0;
+  const dateOrder = options.dateOrder ?? 'auto';
+  const existingById = new Map<string, Observation>();
+  if (policy === 'append-dedup') {
+    for (const item of options.existing ?? []) existingById.set(item.id, item);
+  }
+  const seenInBatch = new Map<string, Observation>();
+  const toInsert: Observation[] = [];
+  let warnedSelfClaim = false;
+
+  csv.rows.forEach((row, rowIndex) => {
+    const lineNo = rowIndex + 2;
+    const parsedDate = parseDate(row[options.dateColumn] ?? '', dateOrder);
+    const date = parsedDate && options.timeColumn !== undefined
+      ? combineTime(parsedDate, row[options.timeColumn] ?? '')
+      : parsedDate;
+    if (!date) {
+      errors.push(`Row ${lineNo}: date is missing, invalid, or ambiguous; use YYYY-MM-DD.`);
+      return;
+    }
+
+    const rowEnv = options.environmentIdColumn !== undefined
+      ? (row[options.environmentIdColumn] ?? '').trim() || undefined
+      : options.environmentId;
+    const spaceId = options.growingSpaceIdColumn !== undefined
+      ? (row[options.growingSpaceIdColumn] ?? '').trim() || undefined
+      : undefined;
+    const levelId = options.levelIdColumn !== undefined
+      ? (row[options.levelIdColumn] ?? '').trim() || undefined
+      : undefined;
+    if ((spaceId !== undefined) !== (levelId !== undefined)) {
+      errors.push(`Row ${lineNo}: growingSpaceId and levelId must both be set or both empty.`);
+      return;
+    }
+    if (options.validTargetKeys && !options.validTargetKeys.has(canonicalTargetScope(rowEnv, spaceId, levelId))) {
+      errors.push(`Row ${lineNo}: unknown target ${canonicalTargetScope(rowEnv, spaceId, levelId)}.`);
+      return;
+    }
+
+    let quality: 'ok' | 'suspect' | undefined;
+    if (options.qualityColumn !== undefined) {
+      const rawQ = (row[options.qualityColumn] ?? '').trim().toLowerCase();
+      if (rawQ === 'ok' || rawQ === 'suspect') quality = rawQ;
+      else if (rawQ !== '') {
+        errors.push(`Row ${lineNo}: unsupported quality "${rawQ}".`);
+        return;
+      }
+    }
+
+    let rowOrigin: EvidenceOrigin = effectiveOrigin;
+    if (options.evidenceOriginColumn !== undefined) {
+      const rawO = (row[options.evidenceOriginColumn] ?? '').trim().toLowerCase() as EvidenceOrigin;
+      if (rawO) {
+        if (!VALID_ORIGINS.has(rawO)) {
+          errors.push(`Row ${lineNo}: unsupported evidenceOrigin "${rawO}".`);
+          return;
+        }
+        if (rawO === 'measured' && !options.verifiedMeasuredPath) {
+          if (!warnedSelfClaim) {
+            warnings.push('CSV column claimed "measured" outside a verified measured import path; downgraded to "unknown".');
+            warnedSelfClaim = true;
+          }
+          rowOrigin = 'unknown';
+        } else if (options.declaredOrigin && rawO !== options.declaredOrigin) {
+          // Synthetic always wins conservatively over unknown/declared measured.
+          rowOrigin = rawO === 'synthetic' || options.declaredOrigin === 'synthetic' ? 'synthetic' : effectiveOrigin;
+        } else {
+          rowOrigin = rawO;
+        }
+      }
+    }
+
+    const rowIdRaw = options.idColumn !== undefined ? (row[options.idColumn] ?? '').trim() : '';
+
+    for (const column of options.metricColumns) {
+      const raw = row[column.column] ?? '';
+      if (raw.trim() === '') {
+        skippedValues += 1;
+        continue;
+      }
+      const parsed = parseNumber(raw);
+      const normalized = parsed === null ? null : normalizeValue(parsed, column.metric, column.unit);
+      if (!normalized) {
+        errors.push(`Row ${lineNo}, ${csv.headers[column.column]}: invalid value for ${observationMetricLabel(column.metric)} (${column.unit}).`);
+        continue;
+      }
+      parsedCount += 1;
+      const id = rowIdRaw
+        ? `${rowIdRaw}:${column.metric}`
+        : `obs:${farmId}|${canonicalTargetScope(rowEnv, spaceId, levelId)}|${date.date}|${column.metric}`;
+      const record: Observation = {
+        id,
+        farmId,
+        ...(rowEnv ? { environmentId: rowEnv } : {}),
+        ...(spaceId && levelId ? { growingSpaceId: spaceId, levelId } : {}),
+        metric: column.metric,
+        value: normalized.value,
+        unit: normalized.unit,
+        date: date.date,
+        ...(date.at ? { at: date.at } : {}),
+        source: 'csv',
+        evidenceOrigin: rowOrigin,
+        ...(options.datasetId ? { datasetId: options.datasetId } : {}),
+        ...(options.manifestDigest ? { manifestDigest: options.manifestDigest } : {}),
+        ...(quality ? { quality } : {}),
+      };
+
+      const prevBatch = seenInBatch.get(id);
+      if (prevBatch) {
+        if (samePayload(prevBatch, record)) {
+          duplicatesSkipped += 1;
+          continue;
+        }
+        conflicts.push(`Row ${lineNo}: conflicting duplicate id "${id}".`);
+        continue;
+      }
+      const prevExisting = existingById.get(id);
+      if (prevExisting) {
+        if (samePayload(prevExisting, record)) {
+          duplicatesSkipped += 1;
+          seenInBatch.set(id, prevExisting);
+          continue;
+        }
+        conflicts.push(`Row ${lineNo}: conflicts with existing saved observation "${id}".`);
+        continue;
+      }
+      seenInBatch.set(id, record);
+      toInsert.push(record);
+    }
+  });
+
+  const hasFailure = errors.length > 0 || conflicts.length > 0;
+  return {
+    policy,
+    atomic,
+    effectiveOrigin,
+    canApply: !atomic || !hasFailure,
+    parsedCount,
+    toInsert: atomic && hasFailure ? [] : toInsert,
+    duplicatesSkipped,
+    skippedValues,
+    conflicts,
+    errors,
+    warnings,
+  };
+}
+
+export interface SplitBiasResult {
+  status: 'fitted' | 'insufficient-data';
+  evidenceOrigin: EvidenceOrigin;
+  canClaimMeasuredValidation: boolean;
+  minimumPairs: number;
+  trainPairs: number;
+  holdoutPairs: number;
+  fittedBias: number | null;
+  holdoutRawBias: number | null;
+  holdoutRawMae: number | null;
+  holdoutCorrectedBias: number | null;
+  holdoutCorrectedMae: number | null;
+}
+
+/**
+ * Fit an additive scalar bias on qualified `train` pairs (excluding `suspect`),
+ * then evaluate on separate `holdout` pairs. Synthetic datasets can never earn
+ * `canClaimMeasuredValidation: true`.
+ */
+export function fitAndScoreSplitBias(
+  pairs: ReadonlyArray<{ split: 'train' | 'holdout'; observed: number; predicted: number; quality?: 'ok' | 'suspect' }>,
+  evidenceOrigin: EvidenceOrigin,
+  minimumPairs = 14,
+): SplitBiasResult {
+  const clean = pairs.filter((p) => p.quality !== 'suspect' && Number.isFinite(p.observed) && Number.isFinite(p.predicted));
+  const train = clean.filter((p) => p.split === 'train');
+  const holdout = clean.filter((p) => p.split === 'holdout');
+  const canClaimMeasuredValidation = evidenceOrigin === 'measured' && holdout.length > 0;
+  if (train.length < minimumPairs) {
+    return {
+      status: 'insufficient-data',
+      evidenceOrigin,
+      canClaimMeasuredValidation: false,
+      minimumPairs,
+      trainPairs: train.length,
+      holdoutPairs: holdout.length,
+      fittedBias: null,
+      holdoutRawBias: null,
+      holdoutRawMae: null,
+      holdoutCorrectedBias: null,
+      holdoutCorrectedMae: null,
+    };
+  }
+  const fittedBias = train.reduce((s, p) => s + (p.observed - p.predicted), 0) / train.length;
+  const holdoutRawBias = holdout.length ? holdout.reduce((s, p) => s + (p.observed - p.predicted), 0) / holdout.length : null;
+  const holdoutRawMae = holdout.length ? holdout.reduce((s, p) => s + Math.abs(p.observed - p.predicted), 0) / holdout.length : null;
+  const holdoutCorrectedBias = holdout.length
+    ? holdout.reduce((s, p) => s + (p.observed - (p.predicted + fittedBias)), 0) / holdout.length
+    : null;
+  const holdoutCorrectedMae = holdout.length
+    ? holdout.reduce((s, p) => s + Math.abs(p.observed - (p.predicted + fittedBias)), 0) / holdout.length
+    : null;
+  return {
+    status: 'fitted',
+    evidenceOrigin,
+    canClaimMeasuredValidation,
+    minimumPairs,
+    trainPairs: train.length,
+    holdoutPairs: holdout.length,
+    fittedBias,
+    holdoutRawBias,
+    holdoutRawMae,
+    holdoutCorrectedBias,
+    holdoutCorrectedMae,
+  };
 }

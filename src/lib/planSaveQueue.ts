@@ -30,6 +30,7 @@ const errorByFarm = new Map<number, string>();
 let debounceTimer: ReturnType<typeof setTimeout> | null = null;
 let flushPromise: Promise<boolean> | null = null;
 let flushingForPagehide = false;
+let queueGeneration = 0;
 const revisionWaiters = new Map<string, Map<number, Array<(saved: boolean) => void>>>();
 
 function settleRevision(target: PlanSaveTarget, revision: number, saved: boolean): void {
@@ -138,7 +139,9 @@ export function flushPendingPlanSaves(): Promise<boolean> {
   if (flushPromise) return flushPromise;
 
   const flush = async (): Promise<boolean> => {
+    const startGeneration = queueGeneration;
     while (true) {
+      if (startGeneration !== queueGeneration) return false;
       const pending = ledger.nextPending();
       if (!pending) return true;
       ledger.markSaving(pending.target, pending.revision);
@@ -150,6 +153,7 @@ export function flushPendingPlanSaves(): Promise<boolean> {
         // the normal debounced persistence acknowledgement.
         if (flushingForPagehide) persistNow();
         const saved = await saving;
+        if (startGeneration !== queueGeneration) return false;
         const current = ledger.acknowledge(pending.target, pending.revision);
         settleRevision(pending.target, pending.revision, true);
         if (current) {
@@ -175,6 +179,7 @@ export function flushPendingPlanSaves(): Promise<boolean> {
           dispatchStorageSaved('plan save', pending.revision);
         }
       } catch (error) {
+        if (startGeneration !== queueGeneration) return false;
         const message = error instanceof Error ? error.message : String(error);
         ledger.markFailed(pending.target, pending.revision);
         settleRevision(pending.target, pending.revision, false);
@@ -193,6 +198,24 @@ export function flushPendingPlanSaves(): Promise<boolean> {
     if (flushPromise === current) flushPromise = null;
   });
   return current;
+}
+
+/** Discard queued/in-flight plan autosaves so pre-restore edits cannot land afterward. */
+export function cancelPendingPlanSaves(): void {
+  queueGeneration += 1;
+  if (debounceTimer) clearTimeout(debounceTimer);
+  debounceTimer = null;
+  flushPromise = null;
+  ledger.clear();
+  savedAtByFarm.clear();
+  errorByFarm.clear();
+  for (const byRevision of revisionWaiters.values()) {
+    for (const waiters of byRevision.values()) {
+      for (const resolve of waiters) resolve(false);
+    }
+  }
+  revisionWaiters.clear();
+  setEditorPendingWork(false);
 }
 
 /** Flush until this edit revision has a durable acknowledgement. */

@@ -150,6 +150,8 @@ export type ObservationMetric =
   | 'soilMoistureFrac' | 'soilTempC' | 'yieldKg' | 'stage'
   | 'precipMm' | 'windSpeedKmh' | 'windDirDeg' | 'leafWetness01' | 'snowDepthCm' | 'ndvi';
 
+export type EvidenceOrigin = 'synthetic' | 'measured' | 'reference-model' | 'unknown';
+
 export interface Observation {
   id: string;
   farmId: number;
@@ -162,6 +164,13 @@ export interface Observation {
   date: string;
   at?: string;
   source: 'manual' | 'csv' | 'sensor' | 'lab' | 'photo';
+  /** Durable evidence origin kept separate from acquisition `source`.
+   * Legacy records without this field remain `unknown` (never inferred as `measured`). */
+  evidenceOrigin?: EvidenceOrigin;
+  /** Optional dataset identifier when imported from a fixture or published source. */
+  datasetId?: string;
+  /** Optional SHA-256 digest of the source manifest/file. */
+  manifestDigest?: string;
   quality?: 'ok' | 'suspect';
 }
 
