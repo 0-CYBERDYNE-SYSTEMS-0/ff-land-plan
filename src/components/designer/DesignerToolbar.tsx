@@ -449,6 +449,7 @@ export function DesignerToolbar({
                           size="icon"
                           variant="ghost"
                           className="h-6 w-6"
+                          aria-label={underlayVisible ? 'Hide trace photo' : 'Show trace photo'}
                           title={underlayVisible ? 'Hide trace photo' : 'Show trace photo'}
                           onClick={() => setUnderlayVisible((v) => !v)}
                         >
@@ -459,6 +460,7 @@ export function DesignerToolbar({
                           size="icon"
                           variant="ghost"
                           className="h-6 w-6"
+                          aria-label={underlayMeta.locked ? 'Unlock trace photo position' : 'Lock trace photo position'}
                           title={underlayMeta.locked ? 'Unlock position' : 'Lock position'}
                           onClick={() => setUnderlayMeta({ locked: !underlayMeta.locked })}
                         >
@@ -554,10 +556,13 @@ export function DesignerToolbar({
                         <Trash2 className="h-3.5 w-3.5" /> Clear
                       </Button>
                     </div>
+                    <p className="text-[10px] text-muted-foreground leading-snug">
+                      Stored in this browser only (<code>ff-pro-media</code>); excluded from JSON workspace backups.
+                    </p>
                   </>
                 ) : (
                   <p className="text-[11px] text-muted-foreground">
-                    Upload a yard photo, aerial map screenshot, or rough sketch. Scale it with 2 points on a known edge and trace your beds right onto the 25 cm grid.
+                    Upload a yard photo, aerial map screenshot, or rough sketch. Scale it with 2 points on a known edge and trace your beds right onto the 25 cm grid. Stored in this browser only (excluded from JSON backups).
                   </p>
                 )}
               </div>

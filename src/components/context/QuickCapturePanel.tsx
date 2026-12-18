@@ -4,8 +4,11 @@ import {
   Camera,
   Check,
   ChevronDown,
+  Download,
+  Eye,
   FileSpreadsheet,
   KeyRound,
+  Layers,
   Loader2,
   MapPin,
   Mic,
@@ -58,10 +61,13 @@ import {
 } from '@/lib/sensorCsvPresets';
 import { deriveSoilType } from '@/lib/soil';
 import {
+  deleteCapturedPhoto,
   deleteVoiceNote,
+  listCapturedPhotos,
   listVoiceNotes,
   saveCapturedPhoto,
   saveVoiceNote,
+  type CapturedPhotoRecord,
   type VoiceNoteRecord,
 } from '@/lib/underlayStore';
 import { cn } from '@/lib/utils';
@@ -182,6 +188,10 @@ export function QuickCapturePanel({
   const [photoLoading, setPhotoLoading] = useState(false);
   const [photoContext, setPhotoContext] = useState<PhotoContextResult | null>(null);
   const [savingPhotoAction, setSavingPhotoAction] = useState(false);
+  const [savedPhotos, setSavedPhotos] = useState<CapturedPhotoRecord[]>([]);
+  const [savedPhotoUrls, setSavedPhotoUrls] = useState<Record<string, string>>({});
+  const [brokenPhotoIds, setBrokenPhotoIds] = useState<Set<string>>(new Set());
+  const [viewingPhotoId, setViewingPhotoId] = useState<string | null>(null);
 
   // --- Voice / Note state ---
   const [noteText, setNoteText] = useState('');
@@ -234,18 +244,57 @@ export function QuickCapturePanel({
     mediaStreamRef.current?.getTracks().forEach((track) => track.stop());
   }, []);
 
-  // Load saved voice notes for this farm.
+  // Load saved voice notes & photos for this farm.
   useEffect(() => {
     if (!farmId) {
       setVoiceNotes([]);
+      setSavedPhotos([]);
+      setViewingPhotoId(null);
       return;
     }
     let cancelled = false;
     void listVoiceNotes(farmId).then((notes) => {
       if (!cancelled) setVoiceNotes(notes);
     }).catch(() => undefined);
+    void listCapturedPhotos(farmId).then((photos) => {
+      if (!cancelled) {
+        setSavedPhotos(photos);
+        setBrokenPhotoIds(new Set());
+      }
+    }).catch(() => undefined);
     return () => { cancelled = true; };
   }, [farmId]);
+
+  // Maintain and cleanly revoke object URLs for saved photo thumbnails.
+  useEffect(() => {
+    const nextUrls: Record<string, string> = {};
+    for (const photo of savedPhotos) {
+      try {
+        nextUrls[photo.id] = URL.createObjectURL(photo.blob);
+      } catch {
+        // Unreadable blob — fallback icon renders cleanly.
+      }
+    }
+    setSavedPhotoUrls(nextUrls);
+    return () => {
+      for (const url of Object.values(nextUrls)) {
+        URL.revokeObjectURL(url);
+      }
+    };
+  }, [savedPhotos]);
+
+  // Allow Escape to close the saved photo preview modal.
+  useEffect(() => {
+    if (!viewingPhotoId) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setViewingPhotoId(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [viewingPhotoId]);
 
   // --- Photo handlers ---
   const handlePhotoFile = useCallback(async (file: File) => {
@@ -264,7 +313,7 @@ export function QuickCapturePanel({
         toast.success(
           ctx.location?.place?.displayLabel
             ? `Photo GPS matched: ${ctx.location.place.displayLabel}`
-            : 'Photo GPS & local site data loaded',
+            : 'Photo GPS & external site estimates loaded',
         );
       } else {
         toast.info('Photo loaded (no GPS metadata in image — you can still trace it on the 2D Blueprint).');
@@ -331,8 +380,8 @@ export function QuickCapturePanel({
     if (!farmId || !photoFile) return;
     setSavingPhotoAction(true);
     try {
-      const id = `photo:${Date.now().toString(36)}`;
-      await saveCapturedPhoto(farmId, {
+      const id = `photo:${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+      const saved = await saveCapturedPhoto(farmId, {
         id,
         createdAt: photoContext?.capturedAt ?? new Date().toISOString(),
         filename: photoFile.name,
@@ -340,12 +389,47 @@ export function QuickCapturePanel({
         ...(photoContext?.latitude !== null && photoContext?.latitude !== undefined ? { latitude: photoContext.latitude } : {}),
         ...(photoContext?.longitude !== null && photoContext?.longitude !== undefined ? { longitude: photoContext.longitude } : {}),
       });
-      toast.success(`Saved “${photoFile.name}” to local farm photo log`);
+      const { persisted, storage: _storage, ...record } = saved;
+      void _storage;
+      setSavedPhotos((prev) => [record, ...prev.filter((item) => item.id !== record.id)]);
+      if (persisted) {
+        toast.success(`Saved “${photoFile.name}” to local farm photo log (this browser only; excluded from JSON backups).`);
+      } else {
+        toast.warning(`Saved “${photoFile.name}” for this session only — browser media storage is full or unavailable. Download it to keep a copy.`);
+      }
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Could not save photo locally.');
     } finally {
       setSavingPhotoAction(false);
     }
+  };
+
+  const downloadSavedPhoto = (photo: CapturedPhotoRecord) => {
+    const existingUrl = savedPhotoUrls[photo.id];
+    const url = existingUrl ?? URL.createObjectURL(photo.blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = photo.filename || `${photo.id}.jpg`;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    if (!existingUrl) window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
+  const traceSavedPhoto = (photo: CapturedPhotoRecord) => {
+    if (!onTracePhoto) return;
+    const file = new File([photo.blob], photo.filename || 'trace-photo.jpg', {
+      type: photo.blob.type || 'image/jpeg',
+    });
+    setViewingPhotoId(null);
+    onTracePhoto(file);
+  };
+
+  const removeSavedPhoto = async (photo: CapturedPhotoRecord) => {
+    await deleteCapturedPhoto(photo.id);
+    setSavedPhotos((prev) => prev.filter((item) => item.id !== photo.id));
+    setViewingPhotoId((current) => (current === photo.id ? null : current));
+    toast.info(`Deleted “${photo.filename}” from local photo log`);
   };
 
   // --- Voice / Note handlers ---
@@ -492,15 +576,21 @@ export function QuickCapturePanel({
     if (activeParsedContext.interventions.length > 0) summaryParts.push(`${activeParsedContext.interventions.length} action(s)`);
 
     const saved = await saveVoiceNote(farmId, {
-      id: `note:${Date.now().toString(36)}`,
+      id: `note:${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
       createdAt: new Date().toISOString(),
       transcript: noteText.trim(),
       ...(recordedAudioBlob ? { audioBlob: recordedAudioBlob } : {}),
       ...(summaryParts.length > 0 ? { parsedSummary: summaryParts.join(' · ') } : {}),
     });
-    setVoiceNotes((prev) => [saved, ...prev]);
+    const { persisted, storage: _storage, ...noteRecord } = saved;
+    void _storage;
+    setVoiceNotes((prev) => [noteRecord, ...prev]);
     setRecordedAudioBlob(null);
-    toast.success('Voice note saved locally');
+    if (persisted) {
+      toast.success('Voice note saved locally (this browser only; excluded from JSON backups).');
+    } else {
+      toast.warning('Voice note saved for this session only — browser media storage is full or unavailable.');
+    }
   };
 
   // --- CSV handlers ---
@@ -717,7 +807,7 @@ export function QuickCapturePanel({
           <div className="flex items-center gap-2">
             <Sparkles className="h-4 w-4 text-primary" />
             <CardTitle className="text-sm">Quick Context Capture</CardTitle>
-            <Badge variant="secondary" className="text-[10px]">100% Local · 0 keys needed</Badge>
+            <Badge variant="secondary" className="text-[10px]">0 keys needed · optional lookups</Badge>
           </div>
           <div className="flex items-center gap-1.5">
             <span className="hidden text-[11px] text-muted-foreground sm:inline">Drop a photo or CSV anywhere</span>
@@ -776,7 +866,7 @@ export function QuickCapturePanel({
               <div className="space-y-0.5">
                 <div className="font-medium text-foreground">Drop a yard, bed, aerial, or grow-tent photo</div>
                 <p className="text-[11px] text-muted-foreground">
-                  Reads JPEG &amp; iPhone HEIC EXIF GPS locally → auto-fills City, USDA Zone, 10-yr ERA5 frost, SSURGO soil &amp; solar daylight.
+                  Reads JPEG &amp; iPhone HEIC EXIF GPS locally → optional lookup fills City, USDA Zone, 10-yr ERA5 frost, and soil estimates (excluded from JSON backups if saved).
                 </p>
               </div>
               <Button
@@ -792,6 +882,8 @@ export function QuickCapturePanel({
                 ref={photoInputRef}
                 type="file"
                 accept="image/*,.heic,.heif"
+                data-testid="input-quick-capture-photo"
+                aria-label="Choose a photo for EXIF lookup or local photo log"
                 className="sr-only"
                 onChange={(e) => {
                   const file = e.target.files?.[0];
@@ -804,7 +896,7 @@ export function QuickCapturePanel({
             {photoLoading && (
               <div className="flex items-center gap-2 rounded-md border border-border p-3 text-muted-foreground">
                 <Loader2 className="h-4 w-4 animate-spin text-primary" />
-                Reading EXIF metadata and fetching local climate &amp; soil data…
+                Reading EXIF metadata and fetching external climate &amp; soil estimates…
               </div>
             )}
 
@@ -887,7 +979,7 @@ export function QuickCapturePanel({
                       </Button>
                     )}
                     {farmId && (
-                      <Button type="button" size="sm" variant="outline" className="h-7 text-xs" disabled={savingPhotoAction} onClick={() => void savePhotoToLog()}>
+                      <Button type="button" size="sm" variant="outline" className="h-7 text-xs" disabled={savingPhotoAction} data-testid="btn-save-photo-local" onClick={() => void savePhotoToLog()}>
                         Save photo locally
                       </Button>
                     )}
@@ -903,6 +995,102 @@ export function QuickCapturePanel({
                       AI Photo Scan (BYOK)
                     </Button>
                   </div>
+                </div>
+              </div>
+            )}
+
+            {farmId && savedPhotos.length > 0 && (
+              <div className="space-y-2 border-t border-border pt-2.5" data-testid="saved-photos-list">
+                <div className="flex flex-wrap items-baseline justify-between gap-1">
+                  <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                    Saved local photos ({savedPhotos.length})
+                  </span>
+                  <span className="text-[10px] text-muted-foreground">
+                    This browser only (<code>ff-pro-media</code>) · excluded from JSON backups
+                  </span>
+                </div>
+                <div className="grid gap-2 sm:grid-cols-2">
+                  {savedPhotos.map((photo) => {
+                    const url = savedPhotoUrls[photo.id];
+                    const broken = brokenPhotoIds.has(photo.id) || !url;
+                    const sizeKb = Math.max(1, Math.round(photo.blob.size / 1024));
+                    return (
+                      <div key={photo.id} className="flex items-center gap-2 rounded-md border border-border/70 bg-muted/20 p-1.5" data-testid={`saved-photo-${photo.id}`}>
+                        <button
+                          type="button"
+                          onClick={() => setViewingPhotoId(photo.id)}
+                          aria-label={`View saved photo ${photo.filename}`}
+                          className="h-12 w-12 shrink-0 overflow-hidden rounded border border-border bg-muted flex items-center justify-center focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                        >
+                          {broken ? (
+                            <Camera className="h-4 w-4 text-muted-foreground" />
+                          ) : (
+                            <img
+                              src={url}
+                              alt={photo.filename}
+                              className="h-full w-full object-cover"
+                              onError={() => setBrokenPhotoIds((prev) => new Set(prev).add(photo.id))}
+                            />
+                          )}
+                        </button>
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-[11px] font-medium text-foreground" title={photo.filename}>{photo.filename}</p>
+                          <p className="text-[10px] text-muted-foreground">
+                            {photo.createdAt.slice(0, 10)} · {sizeKb >= 1024 ? `${(sizeKb / 1024).toFixed(1)} MB` : `${sizeKb} KB`}
+                            {photo.latitude !== undefined && photo.longitude !== undefined ? ' · GPS' : ''}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-0.5 shrink-0">
+                          <Button
+                            type="button"
+                            size="icon"
+                            variant="ghost"
+                            className="h-6 w-6 text-muted-foreground hover:text-foreground"
+                            aria-label={`Preview ${photo.filename}`}
+                            title="Preview photo"
+                            onClick={() => setViewingPhotoId(photo.id)}
+                          >
+                            <Eye className="h-3 w-3" />
+                          </Button>
+                          {onTracePhoto && (
+                            <Button
+                              type="button"
+                              size="icon"
+                              variant="ghost"
+                              className="h-6 w-6 text-muted-foreground hover:text-foreground"
+                              aria-label={`Trace ${photo.filename} on Blueprint`}
+                              title="Trace on 2D Blueprint"
+                              onClick={() => traceSavedPhoto(photo)}
+                            >
+                              <Layers className="h-3 w-3" />
+                            </Button>
+                          )}
+                          <Button
+                            type="button"
+                            size="icon"
+                            variant="ghost"
+                            className="h-6 w-6 text-muted-foreground hover:text-foreground"
+                            aria-label={`Download ${photo.filename}`}
+                            title="Download original photo"
+                            onClick={() => downloadSavedPhoto(photo)}
+                          >
+                            <Download className="h-3 w-3" />
+                          </Button>
+                          <Button
+                            type="button"
+                            size="icon"
+                            variant="ghost"
+                            className="h-6 w-6 text-muted-foreground hover:text-destructive"
+                            aria-label={`Delete saved photo ${photo.filename}`}
+                            title="Delete saved photo"
+                            onClick={() => void removeSavedPhoto(photo)}
+                          >
+                            <Trash2 className="h-3 w-3" />
+                          </Button>
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             )}
@@ -1112,7 +1300,10 @@ export function QuickCapturePanel({
 
             {voiceNotes.length > 0 && (
               <div className="space-y-1 border-t border-border pt-2">
-                <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Saved local notes ({voiceNotes.length})</div>
+                <div className="flex flex-wrap items-baseline justify-between gap-1">
+                  <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Saved local notes ({voiceNotes.length})</span>
+                  <span className="text-[10px] text-muted-foreground">This browser only (<code>ff-pro-media</code>) · excluded from JSON backups</span>
+                </div>
                 {voiceNotes.slice(0, 4).map((note) => (
                   <div key={note.id} className="flex items-start justify-between gap-2 rounded border border-border/60 px-2 py-1.5">
                     <div className="min-w-0 flex-1">
@@ -1342,6 +1533,72 @@ export function QuickCapturePanel({
           )}
         </div>
       </CardContent>
+
+      {viewingPhotoId && (() => {
+        const photo = savedPhotos.find((item) => item.id === viewingPhotoId);
+        if (!photo) return null;
+        const url = savedPhotoUrls[photo.id];
+        const broken = brokenPhotoIds.has(photo.id) || !url;
+        const sizeKb = Math.max(1, Math.round(photo.blob.size / 1024));
+        return (
+          <div className="fixed inset-0 z-[80] flex items-center justify-center p-4">
+            <div className="absolute inset-0 bg-black/70" aria-hidden="true" onClick={() => setViewingPhotoId(null)} />
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="saved-photo-preview-title"
+              data-testid="saved-photo-preview-dialog"
+              className="relative z-10 flex max-h-[90dvh] w-full max-w-2xl flex-col overflow-hidden rounded-lg border border-border bg-card shadow-xl"
+            >
+              <div className="flex items-center justify-between gap-2 border-b border-border px-4 py-2.5">
+                <div className="min-w-0">
+                  <h3 id="saved-photo-preview-title" className="truncate text-sm font-semibold">{photo.filename}</h3>
+                  <p className="text-[11px] text-muted-foreground">
+                    {photo.createdAt.slice(0, 10)} · {sizeKb >= 1024 ? `${(sizeKb / 1024).toFixed(1)} MB` : `${sizeKb} KB`} · stored in this browser only (excluded from JSON backups)
+                  </p>
+                </div>
+                <Button
+                  type="button"
+                  size="icon"
+                  variant="ghost"
+                  className="h-8 w-8 shrink-0"
+                  aria-label="Close photo preview"
+                  onClick={() => setViewingPhotoId(null)}
+                >
+                  <X className="h-4 w-4" />
+                </Button>
+              </div>
+              <div className="flex flex-1 items-center justify-center overflow-auto bg-muted/30 p-4">
+                {broken ? (
+                  <p className="text-xs text-muted-foreground text-center">
+                    Preview unavailable in this browser (for example HEIC on non-Safari browsers). Use Download to open the original file.
+                  </p>
+                ) : (
+                  <img
+                    src={url}
+                    alt={photo.filename}
+                    className="max-h-[65dvh] max-w-full rounded object-contain"
+                    onError={() => setBrokenPhotoIds((prev) => new Set(prev).add(photo.id))}
+                  />
+                )}
+              </div>
+              <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border px-4 py-2.5">
+                {onTracePhoto && (
+                  <Button type="button" size="sm" variant="outline" className="h-8 gap-1.5 text-xs" onClick={() => traceSavedPhoto(photo)}>
+                    <Layers className="h-3.5 w-3.5" /> Trace on 2D Blueprint
+                  </Button>
+                )}
+                <Button type="button" size="sm" variant="outline" className="h-8 gap-1.5 text-xs" onClick={() => downloadSavedPhoto(photo)}>
+                  <Download className="h-3.5 w-3.5" /> Download
+                </Button>
+                <Button type="button" size="sm" variant="destructive" className="h-8 gap-1.5 text-xs" onClick={() => void removeSavedPhoto(photo)}>
+                  <Trash2 className="h-3.5 w-3.5" /> Delete
+                </Button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </Card>
   );
 }

@@ -511,6 +511,12 @@ export const localApi: Api = {
       }
       throw error;
     }
+    try {
+      const { deleteFarmMedia } = await import('@/lib/underlayStore');
+      await deleteFarmMedia(id);
+    } catch {
+      // Best-effort cleanup of optional local media blobs (ff-pro-media).
+    }
   },
 
   // Weather

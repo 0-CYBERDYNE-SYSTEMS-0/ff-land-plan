@@ -2,12 +2,14 @@ import { useEffect, useRef } from 'react';
 import { AlertTriangle, Download, Upload, X } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
+import type { LocalMediaCounts } from '@/lib/underlayStore';
 import type { BackupPreviewResult } from '@/lib/workspaceBackup';
 
 interface WorkspaceRestoreDialogProps {
   open: boolean;
   filename: string;
   preview: BackupPreviewResult | null;
+  localMediaCounts?: LocalMediaCounts | null;
   busy: boolean;
   onCancel: () => void;
   onDownloadCurrent: () => void;
@@ -21,6 +23,7 @@ export function WorkspaceRestoreDialog({
   open,
   filename,
   preview,
+  localMediaCounts = null,
   busy,
   onCancel,
   onDownloadCurrent,
@@ -158,6 +161,13 @@ export function WorkspaceRestoreDialog({
                   {preview.summary.evidenceReferences > 0 ? ` · ${preview.summary.evidenceReferences} dataset reference(s)` : ''}.
                 </p>
                 <p>{preview.summary.mediaExcludedNote}</p>
+                {localMediaCounts && localMediaCounts.total > 0 && (
+                  <p className="text-foreground">
+                    This browser currently holds <strong>{localMediaCounts.photos}</strong> saved photo(s),{' '}
+                    <strong>{localMediaCounts.underlays}</strong> trace underlay(s), and{' '}
+                    <strong>{localMediaCounts.voiceNotes}</strong> voice note(s) in <code>ff-pro-media</code>. They are stored separately and are not overwritten or carried inside JSON backups.
+                  </p>
+                )}
               </div>
 
               {preview.summary.warnings.length > 0 && (

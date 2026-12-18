@@ -332,7 +332,7 @@ export function FarmForm({ farmId }: { farmId?: number }) {
       }
       const badgeParts = [
         loc?.hardinessZone ? `Zone ${loc.hardinessZone.toUpperCase()}` : null,
-        updatedSources.length > 0 ? `Updated from local ${updatedSources.join(' & ')} data` : null,
+        updatedSources.length > 0 ? `Updated from external ${updatedSources.join(' & ')} estimates` : null,
       ].filter(Boolean);
       if (badgeParts.length > 0) setLocalDataBadge(badgeParts.join(' · '));
       toast.success(label ? `Location set to ${label}` : `Location set to ${fix.lat.toFixed(4)}, ${fix.lng.toFixed(4)}`);
@@ -385,7 +385,12 @@ export function FarmForm({ farmId }: { farmId?: number }) {
         loc?.daylight.daylightHours ? `${loc.daylight.daylightHours}h daylight` : null,
       ].filter(Boolean);
       setQuickPhotoBadge(badgeParts.join(' · '));
-      setLocalDataBadge('Updated from photo EXIF, local ERA5 & USDA soil data');
+      const photoSources: string[] = ['photo EXIF'];
+      if (loc?.climateNormals) photoSources.push('external ERA5');
+      if (loc?.soilProfile?.soilType) {
+        photoSources.push(loc.soilProfile.source === 'usda-sda' ? 'external USDA soil' : 'external SoilGrids');
+      }
+      setLocalDataBadge(`Updated from ${photoSources.join(', ')} estimates`);
       toast.success('Auto-filled location, frost window & soil from photo!');
     } finally {
       setQuickPhotoBusy(false);

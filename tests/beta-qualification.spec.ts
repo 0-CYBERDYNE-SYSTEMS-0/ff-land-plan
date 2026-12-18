@@ -362,3 +362,58 @@ test('O-02/O-05/R-05/R-10/R-11: accessible names, no nested interactives, 390px 
   expect(pageErrors).toEqual([]);
   console.log('[R-11]', JSON.stringify({ blueprintNavMs: blueprintMs }));
 });
+
+test('local photo log: save, preview, reload persistence, backup media-exclusion notice, and delete', async ({ page }) => {
+  const pageErrors: string[] = [];
+  page.on('pageerror', (err) => pageErrors.push(err.message));
+  await blockExternalRequests(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
+
+  await page.goto('/ff-land-plan/#/farms/1/map', { waitUntil: 'domcontentloaded' });
+  await expect(page.getByRole('button', { name: 'Capture', exact: true })).toBeVisible({ timeout: 15_000 });
+  await page.getByRole('button', { name: 'Capture', exact: true }).click();
+
+  // Valid 1x1 PNG (no EXIF GPS -> offline, deterministic).
+  const tinyPng = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=',
+    'base64',
+  );
+  await page.getByTestId('input-quick-capture-photo').setInputFiles({
+    name: 'north-bed.png',
+    mimeType: 'image/png',
+    buffer: tinyPng,
+  });
+  await expect(page.getByTestId('btn-save-photo-local')).toBeVisible();
+  await page.getByTestId('btn-save-photo-local').click();
+
+  const list = page.getByTestId('saved-photos-list');
+  await expect(list).toBeVisible();
+  await expect(list).toContainText('Saved local photos (1)');
+  await expect(list).toContainText('north-bed.png');
+  await expect(list).toContainText('excluded from JSON backups');
+
+  // Open preview lightbox and close with Escape.
+  await page.getByRole('button', { name: 'Preview north-bed.png' }).click();
+  await expect(page.getByTestId('saved-photo-preview-dialog')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('saved-photo-preview-dialog')).toHaveCount(0);
+
+  // Reload and confirm persistence in IndexedDB ff-pro-media.
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await expect(page.getByRole('button', { name: 'Capture', exact: true })).toBeVisible({ timeout: 15_000 });
+  await page.getByRole('button', { name: 'Capture', exact: true }).click();
+  await expect(page.getByTestId('saved-photos-list')).toContainText('north-bed.png');
+
+  // Export backup and verify concrete excluded-media count warning appears in toast.
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    page.getByTestId('btn-export-backup-footer').click(),
+  ]);
+  expect(download.suggestedFilename()).toMatch(/^farmfriend-workspace-.*\.json$/);
+  await expect(page.getByText(/Excluded local media: 1 photo\(s\)/)).toBeVisible();
+
+  // Delete saved photo and confirm the list disappears.
+  await page.getByRole('button', { name: 'Delete saved photo north-bed.png' }).click();
+  await expect(page.getByTestId('saved-photos-list')).toHaveCount(0);
+  expect(pageErrors).toEqual([]);
+});

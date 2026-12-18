@@ -5,6 +5,7 @@ import { toast } from 'sonner';
 import { useTheme } from '@/hooks/useTheme';
 import { useUnits } from '@/hooks/useUnits';
 import { getLastStorageFailure, type StorageFailureDetail, type StorageSavedDetail } from '@/lib/db';
+import { countLocalMedia, type LocalMediaCounts } from '@/lib/underlayStore';
 import { queryClient } from '@/lib/queryClient';
 import { clearApiCaches, getStoreConflict, retryStorageWrite, storeRecovery } from '@/lib/store';
 import {
@@ -36,7 +37,12 @@ export function AppShell({ children }: AppShellProps) {
   const [failureDetailsOpen, setFailureDetailsOpen] = useState(false);
   const [retrying, setRetrying] = useState(false);
   const [backupBusy, setBackupBusy] = useState(false);
-  const [restoreDraft, setRestoreDraft] = useState<{ filename: string; text: string; preview: BackupPreviewResult } | null>(null);
+  const [restoreDraft, setRestoreDraft] = useState<{
+    filename: string;
+    text: string;
+    preview: BackupPreviewResult;
+    localMediaCounts: LocalMediaCounts | null;
+  } | null>(null);
   const [pendingRestoreBlocked, setPendingRestoreBlocked] = useState<boolean>(() => hasPendingRestoreJournalSync());
   const [pendingJournal, setPendingJournal] = useState<RestoreJournalRecord | null>(null);
   const [restoreRecoveryError, setRestoreRecoveryError] = useState<string | null>(null);
@@ -152,9 +158,15 @@ export function AppShell({ children }: AppShellProps) {
   const handleExportFullBackup = async () => {
     setBackupBusy(true);
     try {
-      const { json, filename } = await exportWorkspaceBundle();
+      const [{ json, filename }, mediaCounts] = await Promise.all([
+        exportWorkspaceBundle(),
+        countLocalMedia().catch(() => null),
+      ]);
       triggerJsonDownload(json, filename);
-      toast.success(`Download started: ${filename} (verify the saved file; may contain coordinates/observations; excludes ff-pro-media blobs).`);
+      const mediaNote = mediaCounts && mediaCounts.total > 0
+        ? ` Excluded local media: ${mediaCounts.photos} photo(s), ${mediaCounts.underlays} trace underlay(s), ${mediaCounts.voiceNotes} voice note(s) in ff-pro-media.`
+        : ' Excludes ff-pro-media blobs.';
+      toast.success(`Download started: ${filename} (verify the saved file; may contain coordinates/observations).${mediaNote}`);
     } catch (error) {
       if (error instanceof WorkspaceConflictError) {
         toast.error(`${error.message} Use "Download raw recovery" to preserve both copies.`);
@@ -169,9 +181,12 @@ export function AppShell({ children }: AppShellProps) {
   const handleRestoreFullBackup = async (file: File) => {
     setBackupBusy(true);
     try {
-      const text = await file.text();
+      const [text, localMediaCounts] = await Promise.all([
+        file.text(),
+        countLocalMedia().catch(() => null),
+      ]);
       const preview = previewWorkspaceBackup(text);
-      setRestoreDraft({ filename: file.name, text, preview });
+      setRestoreDraft({ filename: file.name, text, preview, localMediaCounts });
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Could not read backup file.');
     } finally {
@@ -481,6 +496,7 @@ export function AppShell({ children }: AppShellProps) {
           open={restoreDraft !== null}
           filename={restoreDraft?.filename ?? ''}
           preview={restoreDraft?.preview ?? null}
+          localMediaCounts={restoreDraft?.localMediaCounts ?? null}
           busy={backupBusy}
           onCancel={() => setRestoreDraft(null)}
           onDownloadCurrent={() => void handleExportFullBackup()}

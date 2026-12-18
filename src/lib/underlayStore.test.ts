@@ -131,4 +131,86 @@ describe('underlayStore media persistence and workspace backup/restore', () => {
     await expect(store.importWorkspaceBackup('{"foo":"bar"}')).rejects.toThrow(/Unrecognized backup/i);
     expect(storage.getItem('ff-pro:v1')).toBe(JSON.stringify({ farms: [], plans: {} }));
   });
+
+  it('saves, lists, counts, and deletes captured photos and cleans up farm media on delete', async () => {
+    vi.stubGlobal('indexedDB', new IDBFactory());
+    const store = await import('./underlayStore');
+
+    const p1 = await store.saveCapturedPhoto(5, {
+      id: 'photo:1',
+      createdAt: '2026-06-01T08:00:00.000Z',
+      filename: 'bed-a.png',
+      blob: new Blob(['a'], { type: 'image/png' }),
+      latitude: 45.5,
+      longitude: -122.6,
+    });
+    const p2 = await store.saveCapturedPhoto(5, {
+      id: 'photo:2',
+      createdAt: '2026-06-02T08:00:00.000Z',
+      filename: 'bed-b.png',
+      blob: new Blob(['bb'], { type: 'image/png' }),
+    });
+    const other = await store.saveCapturedPhoto(6, {
+      id: 'photo:other',
+      createdAt: '2026-06-02T08:00:00.000Z',
+      filename: 'other.png',
+      blob: new Blob(['c'], { type: 'image/png' }),
+    });
+    expect(p1.persisted).toBe(true);
+    expect(p2.storage).toBe('indexeddb');
+    expect(other.persisted).toBe(true);
+
+    await store.saveVoiceNote(5, { id: 'note:5', createdAt: '2026-06-02T09:00:00.000Z', transcript: 'Checked soil' });
+    await store.saveUnderlayBlob(5, new Blob(['u'], { type: 'image/png' }), {
+      filename: 'map.png',
+      opacity: 0.5,
+      scaleMetersPerPx: 0.01,
+      offsetXM: 0,
+      offsetYM: 0,
+      rotationDeg: 0,
+      locked: false,
+      naturalWidth: 100,
+      naturalHeight: 100,
+    });
+
+    expect((await store.listCapturedPhotos(5)).map((p) => p.id)).toEqual(['photo:2', 'photo:1']);
+    expect(await store.countLocalMedia()).toEqual({ underlays: 1, voiceNotes: 1, photos: 3, total: 5 });
+
+    await store.deleteCapturedPhoto('photo:1');
+    expect((await store.listCapturedPhotos(5)).map((p) => p.id)).toEqual(['photo:2']);
+
+    await store.deleteFarmMedia(5);
+    expect(await store.listCapturedPhotos(5)).toEqual([]);
+    expect(await store.listVoiceNotes(5)).toEqual([]);
+    expect(await store.loadUnderlayBlob(5)).toBeNull();
+    // Other farm's photo stays intact.
+    expect((await store.listCapturedPhotos(6)).map((p) => p.id)).toEqual(['photo:other']);
+  });
+
+  it('reports persisted: false when falling back to in-memory media storage', async () => {
+    vi.stubGlobal('indexedDB', undefined);
+    const store = await import('./underlayStore');
+
+    const saved = await store.saveCapturedPhoto(9, {
+      id: 'photo:mem',
+      createdAt: '2026-06-03T08:00:00.000Z',
+      filename: 'volatile.png',
+      blob: new Blob(['x'], { type: 'image/png' }),
+    });
+    expect(saved.persisted).toBe(false);
+    expect(saved.storage).toBe('memory');
+
+    const underlayStatus = await store.saveUnderlayBlobWithStatus(9, new Blob(['y'], { type: 'image/png' }), {
+      filename: 'volatile-map.png',
+      opacity: 0.5,
+      scaleMetersPerPx: 0.01,
+      offsetXM: 0,
+      offsetYM: 0,
+      rotationDeg: 0,
+      locked: false,
+      naturalWidth: 10,
+      naturalHeight: 10,
+    });
+    expect(underlayStatus).toEqual({ persisted: false, storage: 'memory' });
+  });
 });

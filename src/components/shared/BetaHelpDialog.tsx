@@ -220,9 +220,10 @@ export function BetaHelpDialog({
                 <h3 className="font-semibold">3. Exports vs. workspace backups</h3>
                 <ul className="list-disc pl-5 text-xs text-muted-foreground space-y-1 leading-relaxed">
                   <li><strong>PNG export:</strong> static picture of your plan; cannot be reopened for editing.</li>
-                  <li><strong>Shopping-list CSV export:</strong> plant/supply shopping quantities; not an observation file or backup.</li>
+                  <li><strong>Export CSV schedule:</strong> plant/supply schedule and quantities from Plot Designer&apos;s Export menu; not an observation file or backup.</li>
+                  <li><strong>Export / Import plan JSON:</strong> in Plot Designer&apos;s Export menu; saves or replaces only <em>one</em> farm&apos;s plan (not other farms, runs, seasons, or observations).</li>
                   <li><strong>Observation CSV import:</strong> site measurements imported into a run or world with explicit provenance tags.</li>
-                  <li><strong>Workspace backup JSON:</strong> full editable workspace (plans, sites, environments, custom crops, runs, seasons, ensembles, observations, calibrations, and provenance). Local binary media in <code>ff-pro-media</code> (blueprint underlay images, voice notes, and photos) are excluded from JSON backups.</li>
+                  <li><strong>Workspace backup JSON:</strong> full editable workspace (plans, sites, environments, custom crops, runs, seasons, ensembles, observations, calibrations, and provenance) from the bottom bar or mobile menu. Local binary media in <code>ff-pro-media</code> (blueprint trace underlays, voice notes, and saved photos — manageable under <strong>Capture → Photo / EXIF</strong>) are excluded from JSON backups.</li>
                 </ul>
                 <p className="text-xs text-muted-foreground leading-relaxed">
                   Restoring a workspace backup replaces the entire local workspace in this browser after a preview and confirmation step (it does not merge two workspaces). Download your current backup first whenever in doubt.

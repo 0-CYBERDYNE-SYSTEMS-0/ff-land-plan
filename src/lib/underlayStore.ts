@@ -116,11 +116,26 @@ function openMediaDb(): Promise<IDBDatabase | null> {
   return mediaDbPromise.catch(() => null);
 }
 
-async function mediaPut<T>(storeName: MediaStoreName, key: string, value: T): Promise<void> {
+export interface MediaWriteResult {
+  persisted: boolean;
+  storage: 'indexeddb' | 'memory';
+}
+
+export interface LocalMediaCounts {
+  underlays: number;
+  voiceNotes: number;
+  photos: number;
+  total: number;
+}
+
+export type SavedVoiceNoteRecord = VoiceNoteRecord & MediaWriteResult;
+export type SavedCapturedPhotoRecord = CapturedPhotoRecord & MediaWriteResult;
+
+async function mediaPut<T>(storeName: MediaStoreName, key: string, value: T): Promise<MediaWriteResult> {
   const db = await openMediaDb();
   if (!db) {
     memoryStores[storeName].set(key, value);
-    return;
+    return { persisted: false, storage: 'memory' };
   }
   try {
     await new Promise<void>((resolve, reject) => {
@@ -130,8 +145,10 @@ async function mediaPut<T>(storeName: MediaStoreName, key: string, value: T): Pr
       tx.onerror = () => reject(tx.error ?? new Error(`Failed writing ${storeName}`));
       tx.onabort = () => reject(tx.error ?? new Error(`Aborted writing ${storeName}`));
     });
+    return { persisted: true, storage: 'indexeddb' };
   } catch {
     memoryStores[storeName].set(key, value);
+    return { persisted: false, storage: 'memory' };
   }
 }
 
@@ -192,14 +209,22 @@ async function mediaDelete(storeName: MediaStoreName, key: string): Promise<void
 
 const underlayKey = (farmId: number) => `farm:${farmId}`;
 
-export async function saveUnderlayBlob(farmId: number, blob: Blob, meta: UnderlayMeta): Promise<void> {
+export async function saveUnderlayBlobWithStatus(
+  farmId: number,
+  blob: Blob,
+  meta: UnderlayMeta,
+): Promise<MediaWriteResult> {
   const record: StoredUnderlay = {
     farmId,
     blob,
     meta: { ...meta },
     updatedAt: new Date().toISOString(),
   };
-  await mediaPut('underlays', underlayKey(farmId), record);
+  return mediaPut('underlays', underlayKey(farmId), record);
+}
+
+export async function saveUnderlayBlob(farmId: number, blob: Blob, meta: UnderlayMeta): Promise<void> {
+  await saveUnderlayBlobWithStatus(farmId, blob, meta);
 }
 
 export async function loadUnderlayBlob(farmId: number): Promise<StoredUnderlay | null> {
@@ -223,13 +248,13 @@ export async function deleteUnderlayBlob(farmId: number): Promise<void> {
 
 // --- Voice Notes & Field Photos Store ----------------------------------------
 
-export async function saveVoiceNote(farmId: number, note: VoiceNoteInput): Promise<VoiceNoteRecord> {
+export async function saveVoiceNote(farmId: number, note: VoiceNoteInput): Promise<SavedVoiceNoteRecord> {
   const record: VoiceNoteRecord = {
     ...note,
     farmId,
   };
-  await mediaPut('voiceNotes', record.id, record);
-  return record;
+  const status = await mediaPut('voiceNotes', record.id, record);
+  return { ...record, ...status };
 }
 
 export async function listVoiceNotes(farmId: number): Promise<VoiceNoteRecord[]> {
@@ -246,13 +271,13 @@ export async function deleteVoiceNote(id: string): Promise<void> {
 export async function saveCapturedPhoto(
   farmId: number,
   photo: CapturedPhotoInput,
-): Promise<CapturedPhotoRecord> {
+): Promise<SavedCapturedPhotoRecord> {
   const record: CapturedPhotoRecord = {
     ...photo,
     farmId,
   };
-  await mediaPut('photos', record.id, record);
-  return record;
+  const status = await mediaPut('photos', record.id, record);
+  return { ...record, ...status };
 }
 
 export async function listCapturedPhotos(farmId: number): Promise<CapturedPhotoRecord[]> {
@@ -264,6 +289,34 @@ export async function listCapturedPhotos(farmId: number): Promise<CapturedPhotoR
 
 export async function deleteCapturedPhoto(id: string): Promise<void> {
   await mediaDelete('photos', id);
+}
+
+/** Count binary media items currently held in `ff-pro-media` (or memory fallback). */
+export async function countLocalMedia(): Promise<LocalMediaCounts> {
+  const [underlays, voiceNotes, photos] = await Promise.all([
+    mediaGetAll<unknown>('underlays'),
+    mediaGetAll<unknown>('voiceNotes'),
+    mediaGetAll<unknown>('photos'),
+  ]);
+  return {
+    underlays: underlays.length,
+    voiceNotes: voiceNotes.length,
+    photos: photos.length,
+    total: underlays.length + voiceNotes.length + photos.length,
+  };
+}
+
+/** Remove all local trace underlays, voice notes, and photos belonging to a deleted farm. */
+export async function deleteFarmMedia(farmId: number): Promise<void> {
+  await deleteUnderlayBlob(farmId);
+  const [notes, photos] = await Promise.all([
+    listVoiceNotes(farmId),
+    listCapturedPhotos(farmId),
+  ]);
+  await Promise.all([
+    ...notes.map((note) => deleteVoiceNote(note.id)),
+    ...photos.map((photo) => deleteCapturedPhoto(photo.id)),
+  ]);
 }
 
 // --- Full Workspace Backup & Restore -----------------------------------------
