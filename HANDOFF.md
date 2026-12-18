@@ -1,6 +1,6 @@
 # HANDOFF — FarmFriend Land Plan
 
-> Current checkout (2026-12-16): FarmFriend (`AGPL-3.0-only`) is a local-first
+> Current checkout (2026-12-17): FarmFriend (`AGPL-3.0-only`) is a local-first
 > farm planner and deterministic digital-twin simulator built with React 19,
 > TypeScript, and Vite 8, with an optional Node 20+ backend (`src/server/`).
 > This document preserves dated implementation logs below; where historical
@@ -8,6 +8,15 @@
 > and `AGENTS.md` as the source of truth.
 > Note: [`ROADMAP.md`](ROADMAP.md) is dated 2026-09-30 (pre-twin and
 > pre-photoreal); beta qualification specs live under `quality/beta/`.
+
+## Current checkpoint — 2026-12-17
+
+- **Git & branch state:** `main` is at `69611e7` (PR #100 `docs/refresh-handoff-agents`). Branch `feat/beta-02a-05-qualification` sits ahead of `main` with the full autonomous `BETA-02A`–`BETA-05` package (`068cf13`..`150df38`, independently validated by `prime-agent` `glm-5.3-flash:max` over `herdr-core` `hc`), plus local photo/media persistence hardening (`05afa8e`), `docs/USER-GUIDE.md` + `README.md` / `CONTRIBUTING.md` / `ROADMAP.md` reconciliation (`78cd1cf`), and the refreshed delivery packet. Pre-existing untracked `marketing/farmfriend-demo/` remains untouched and excluded.
+- **Push/PR blocker:** `git push -u origin feat/beta-02a-05-qualification` was rejected because the active `gh` OAuth token (`gist`, `read:org`, `repo`) lacks the `workflow` scope required to update `.github/workflows/ci.yml`. Refresh with `gh auth refresh -h github.com -s workflow` (or split `.github/workflows/ci.yml` out) before pushing and opening the draft PR.
+- **Latest clean `build:beta` manifest:** built on `78cd1cf4da40203a54c727e122e5dfe5c2a708d9` (`53` files, `8,111,258` bytes, `treeDigestSha256 = 73d8cf1db47de7a6db8b116af5181caa7a4a7c06055ac7cc0c53e72613e831ea`, `cleanTrackedCheckout: true`, `marketingDirExcludedFromArtifact: true`).
+- **Latest local verification:** `npm run typecheck` (0 errors), `npx vitest run --maxWorkers=4` (`103/103` files, `665/665` tests in `16.44 s`, all 4 golden snapshots unchanged), `build` / `build:demo` / `build:server` / `build:beta` / `build:pages`, Playwright `pages-smoke.spec.ts` (`3/3`, `21.1 s`) and `beta-qualification.spec.ts` (`4/4`, `9.0 s`), `tools/beta-02a-report.mjs --check`, `tools/generate-observation-fixtures.mjs --check` (14 files), `npm run check:private` (979 tracked files), and `git diff --check main...HEAD`.
+- **Release status:** **`NOT READY`** per `quality/beta/05-DELIVERY-PACKET.md` pending `O-06` (PM-verified feedback destination & triage owners), `O-07`/`R-12` (5 observed first-time human sessions), continuous-daily measured-trial holdouts (`A-06`/`E-07`/`L-07`), extended interactive browser envelopes, and human sign-offs.
+- **User & developer docs:** step-by-step grower guide at [`docs/USER-GUIDE.md`](docs/USER-GUIDE.md); `README.md` reconciled to `AGPL-3.0-only` (removed contradictory bottom `MIT` section), accurate default flag behavior + `dev:beta`/`build:beta`, 50 crops / 45 assets, `ff-pro-data` IDB v4, `ff-pro-media`, and backup v2; `CONTRIBUTING.md` updated to React 19 + current CI checks; `ROADMAP.md` marked as a historical `2026-09-30` snapshot.
 
 ## Current checkpoint — 2026-12-16
 

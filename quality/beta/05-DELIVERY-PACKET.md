@@ -8,16 +8,17 @@
 
 ## 1. Candidate Identity & Artifact Digest
 
-- **Code/CI/test candidate SHA:** `8273ef9472a2aa78b6305dbcbf43509cabbc040b` (`feat(beta-05): add CI beta gates and production Playwright qualification suite`)
+- **Code/CI/test candidate SHA:** `05afa8ec7aff92b2e9f9fc2fd806cdace6fa8950` (`feat(media): tighten local photo log, persistence warnings and farm-delete cleanup`; preceded by `BETA-05` `8273ef9472a2aa78b6305dbcbf43509cabbc040b`)
+- **Manifest build SHA:** `78cd1cf4da40203a54c727e122e5dfe5c2a708d9` (`docs: add step-by-step user guide and reconcile README, CONTRIBUTING and ROADMAP`; zero `src/`/`tests/` changes from `05afa8e`)
 - **Clean tracked checkout:** `true` (pre-existing untracked `marketing/farmfriend-demo/` — 121 files — strictly excluded from git and from `dist/`)
 - **Build command:** `npm run build:beta` (`mode: beta`, `VITE_FF_SIMULATOR_BETA=true`, `VITE_API_BASE_URL=""`)
-- **Build UTC:** `2026-12-17T23:34:36.771Z`
+- **Build UTC:** `2026-12-18T00:13:40.667Z`
 - **App:** `ff-voxel-twin` `1.0.0` (`AGPL-3.0-only`)
 - **Profile / API mode:** `beta` / `local` (no backend URL or secrets)
 - **Interactive 3D role:** `required-blueprint-integrated-threejs-playback-and-comparison`
-- **Artifact file count / size:** `53` files / `8,100,827` bytes (excluding `dist/beta-manifest.json` itself)
-- **Artifact SHA-256 tree digest (`treeDigestSha256`):** `01e93091aed67e7b868265198746d62e46048ddfa8f749767dd82df5890d0296`
-- **Chunk isolation (beta build):** `main-BtVfg1LF.js` (1,502.16 kB), `three-C5LkomqL.js` (845.83 kB, lazy), `World3D-CysLj8l8.js` (665.59 kB, lazy), `recharts-gtDWysUq.js` (436.13 kB, lazy), `SiteCampus3D-DVRI_YbG.js` (9.98 kB, lazy).
+- **Artifact file count / size:** `53` files / `8,111,258` bytes (excluding `dist/beta-manifest.json` itself)
+- **Artifact SHA-256 tree digest (`treeDigestSha256`):** `73d8cf1db47de7a6db8b116af5181caa7a4a7c06055ac7cc0c53e72613e831ea`
+- **Chunk isolation (beta build):** `main-SaYNn_J_.js` (1,512.37 kB), `three-C5LkomqL.js` (845.83 kB, lazy), `World3D-DEbxPqWE.js` (665.59 kB, lazy), `recharts-gtDWysUq.js` (436.13 kB, lazy), `SiteCampus3D-DlvQ-XKh.js` (9.98 kB, lazy).
 - **Schema versions:** `storeSchemaVersion = 1`, `backupFormatVersion = 2`, `idbSchemaVersion = 4`
 - **Simulator contracts:** `crop-model-v1`..`v4` (ordinary new-run default remains `crop-model-v1`), `environment-v1`..`v2`, `assets-v1`..`v2`, `resources-v1`, `lifecycle-v1`
 - **Docs-only packet commit note:** Adding this delivery packet, `quality/beta/README.md` checkpoint, and `implementation-notes.md` entry changes zero bytes under `src/`, `public/`, `index.html`, `package.json`, `vite.config.ts`, `.github/`, or `tests/`. Because `vite.config.ts` injects `__FF_SOURCE_SHA__` from `HEAD`, GitHub Actions CI uploads the exact PR-head `dist` artifact + `dist/beta-manifest.json` (see the draft PR description for exact PR/CI run URLs).
@@ -36,6 +37,8 @@
 | `BETA-03` | `326eff3` | `PASS` (Batch 3 Item 3) |
 | `BETA-04` | `42936c5` | `PASS` (Batch 3 Item 4) |
 | `BETA-05` | `8273ef9` | CI & Playwright gates (`PASS` locally; draft PR CI linked in PR) |
+| `Media/UX` | `05afa8e` | Local photo log (view/trace/download/delete), `persisted` fallback warnings, concrete `ff-pro-media` backup exclusion counts, farm-delete cleanup, Playwright test #4 (`PASS` locally; independent review pending) |
+| `Docs` | `78cd1cf` | `docs/USER-GUIDE.md` + `README.md` / `CONTRIBUTING.md` / `ROADMAP.md` reconciliation |
 
 **Team model note:** Per project honesty rules, this qualification cycle used `gpt-6.3-astra` (worker, `t11f`) and `prime-agent` (`glm-5.3-flash:max`, strictly read-only independent validator, `t11g`) coordinated over `herdr-core` (`hc`), rather than the historical `GPT-6 Luna max` assignment in `NEXT-TEAM-PROMPT.md`.
 
@@ -57,12 +60,12 @@ Negative config check executed locally: `VITE_FF_SIMULATOR_BETA=true VITE_FF_TWI
 
 - **Environment:** macOS `27.0` (`Darwin 27.0.0 arm64`), Node `v26.10.0`, Playwright `1.66.0` (Chromium rev `1259`), headless desktop `1440×900`, mobile `390×844`, 200%-zoom equivalent `720×450`, origin `http://127.0.0.1:4188/ff-land-plan/`.
 - **`npm run typecheck` (`tsc --noEmit`):** PASS (0 errors).
-- **Unit/integration suite (`npx vitest run --maxWorkers=4`):** PASS — **103/103** files, **663/663** tests in `23.21 s` (0 failed, 0 skipped; all 4 `engine.golden.test.ts` snapshots byte-identical). _(Note: unbounded worker concurrency on this host previously caused 5000 ms contention timeouts on 5 `vi.resetModules()` storage tests at baseline; `--maxWorkers=4` clears cleanly without editing `vitest.config.ts`.)_
-- **Production builds:** `npm run build` (`1.98 s`), `npm run build:demo` (`1.56 s`), `npm run build:server` (`41 ms`), `npm run build:beta` (`1.49 s`, clean checkout SHA `8273ef9`), `npm run build:pages` — all PASS.
+- **Unit/integration suite (`npx vitest run --maxWorkers=4`):** PASS — **103/103** files, **665/665** tests in `16.44 s` (0 failed, 0 skipped; all 4 `engine.golden.test.ts` snapshots byte-identical). _(Note: unbounded worker concurrency on this host previously caused 5000 ms contention timeouts on 5 `vi.resetModules()` storage tests at baseline; `--maxWorkers=4` clears cleanly without editing `vitest.config.ts`.)_
+- **Production builds:** `npm run build` (`1.28 s`), `npm run build:demo` (`1.23 s`), `npm run build:server` (`47 ms`), `npm run build:beta` (`1.23 s`, clean checkout SHA `78cd1cf`), `npm run build:pages` — all PASS.
 - **Playwright production-browser suite (`PORT=4188`):**
-  - `tests/pages-smoke.spec.ts`: PASS — **3/3** in `23.8 s` (Pages base-path boot, unsupported `environment-v2` stored-summary retention in World 3D, unsupported `v4` crop lifecycle explanation & stored-summary retention in World 3D).
-  - `tests/beta-qualification.spec.ts`: PASS — **3/3** in `10.2 s` (`O-01`/`O-03`/`O-04`/`R-09` welcome card dismiss + offline bundled Help + allowlisted diagnostics + clipboard-denied fallback; `B-01`/`B-04`/`B-05`/`R-06` real download → byte inspection → invalid reject → preview cancel → fresh isolated context restore → reload → IDB non-`id` key & provenance retention; `O-02`/`O-05`/`R-05`/`R-10`/`R-11` zero unnamed controls, zero nested interactives, non-overlapping `390×844` and `720×450` headers, no dev query strings).
-- **Evidence & hygiene checks:** `node tools/beta-02a-report.mjs --check` PASS (18 synthetic results, 0 measured validation claims, 0 reference agreement claims); `node tools/generate-observation-fixtures.mjs --check` PASS (14 byte-identical files); `npm run check:private` PASS (977 tracked files); `git diff --check main...HEAD` PASS; `src/creative/**` untouched; zero `Math.random` calls under `src/lib/sim/` or `src/creative/`.
+  - `tests/pages-smoke.spec.ts`: PASS — **3/3** in `21.1 s` (Pages base-path boot, unsupported `environment-v2` stored-summary retention in World 3D, unsupported `v4` crop lifecycle explanation & stored-summary retention in World 3D).
+  - `tests/beta-qualification.spec.ts`: PASS — **4/4** in `9.0 s` (`O-01`/`O-03`/`O-04`/`R-09` welcome card dismiss + offline bundled Help + allowlisted diagnostics + clipboard-denied fallback; `B-01`/`B-04`/`B-05`/`R-06` real download → byte inspection → invalid reject → preview cancel → fresh isolated context restore → reload → IDB non-`id` key & provenance retention; `O-02`/`O-05`/`R-05`/`R-10`/`R-11` zero unnamed controls, zero nested interactives, non-overlapping `390×844` and `720×450` headers, no dev query strings; local photo log save/preview/reload/backup-exclusion-count/delete).
+- **Evidence & hygiene checks:** `node tools/beta-02a-report.mjs --check` PASS (18 synthetic results, 0 measured validation claims, 0 reference agreement claims); `node tools/generate-observation-fixtures.mjs --check` PASS (14 byte-identical files); `npm run check:private` PASS (979 tracked files); `git diff --check main...HEAD` PASS; `src/creative/**` untouched; zero `Math.random` calls under `src/lib/sim/` or `src/creative/`.
 
 ---
 
