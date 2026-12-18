@@ -23,8 +23,10 @@ If you want to try FarmFriend right away without changing any settings:
 2. **Open a world.** Click **1. Open Blueprint & 3D** on the welcome card (or click **Design** on any farm card). No sample IDs or special URL parameters are needed.
 3. **Make one change.** Press `B` (**Plant**), pick a crop from the right-hand palette, and click or drag across a bed. Wait a moment until the header badge reads **Saved**.
 4. **Inspect in 3D.** Click **World** in the top header. Drag to orbit and scroll to zoom.
-5. **Run a simulation.** Click **Simulate** in the top header (or switch to **Simulations** in the sidebar), pick a scenario such as **Current Conditions** or **Drought Stress**, choose a duration (for example `90d` or `180d`), and click **Create Run**.
+5. **Run a simulation.** Click **Simulate** in the top header (or switch to **Simulations** in the sidebar), click **+ New Run**, pick a scenario such as **Normal Weather** or **Dry Summer**, choose a duration (default `120` days, or `90d` / `180d`), and click **Create Run**.
 6. **Save a backup.** Click **Export Full Backup** in the bottom desktop footer (or open the mobile menu `☰` and tap **Backup**) to download a timestamped `farmfriend-workspace-*.json` file.
+
+![Farm Dashboard showing active weather alerts, the Create your garden prompt, and the seeded demo world cards with Design, 3D World, and Simulate actions.](./readme/ui-dashboard.png)
 
 ---
 
@@ -72,6 +74,10 @@ To change these details later, click the pencil (**Edit**) icon on a farm card f
 
 ## Step 2: Design Your Layout in 2D Blueprint
 
+Open **Design & 3D** in the sidebar (or click **Design** on a Dashboard farm card) to enter the Plot Designer.
+
+![2D Blueprint view of North Meadow showing drawing tools, Spacing and Companions toggles, Trace Photo, Capture, Export, and the Plan Stats panel under Insights.](./readme/plot-designer.png)
+
 ### Drawing tools
 
 Select tools from the toolbar or press their single-letter shortcut keys:
@@ -90,7 +96,8 @@ Select tools from the toolbar or press their single-letter shortcut keys:
 - **Brush size:** Press `[` or `]` to cycle between `1×1`, `3×3`, and `5×5` cells.
 - **Pan & zoom:** Hold `Space` and drag to pan; use scroll/pinch or the zoom buttons to zoom.
 - **Undo / Redo:** Click **Undo** / **Redo** in the toolbar, or press `Ctrl+Z` / `Ctrl+Shift+Z` (`Cmd+Z` / `Cmd+Shift+Z` on Mac).
-- **Overlays:** Toggle **Spacing violations** (flags overcrowded crops using real catalog math) and **Companions** (highlights helpful and competing neighbor pairings), plus **Plants** / **Ground** visibility layers.
+- **Overlays:** Toggle **Spacing** (flags overcrowded crops using real catalog math) and **Companions** (highlights helpful and competing neighbor pairings), plus **Plants** / **Ground** visibility layers.
+- **Right-hand rail tabs:** Switch between **Build** (**Plants** and **Beds & Structures** palettes), **Insights** (live Plan Stats: planted area, bed area, estimated yield, water use, and crop families), and **Starters**.
 
 ### Using Starter Templates
 
@@ -129,7 +136,9 @@ The top-right badge shows your real save state:
 
 ## Step 3: Photos, Trace Underlays, Voice Notes & Sensor CSVs
 
-FarmFriend gives you two toolbar tools in Plot Designer — **Trace Photo** and **Capture** — plus **Quick Capture** on the Monitoring page.
+FarmFriend gives you two toolbar tools in Plot Designer — **Trace Photo** and **Capture** — plus **Quick Capture** on the **Sensors (Optional)** (Monitoring) page.
+
+![Quick Context Capture panel open above the 2D Blueprint with Photo / EXIF, Voice / Note, and Sensor / Soil CSV tabs plus the backup-exclusion notice.](./readme/ui-quick-capture.png)
 
 ### A. Trace over a real photo (2-Point Scale)
 
@@ -195,35 +204,47 @@ At the bottom of **Quick Capture**, you can optionally expand **AI settings** an
 
 Click **World** in the Plot Designer header (or **3D World** on a Dashboard farm card).
 
-- **Read-only by default:** 3D opens full-bleed without accidental click-to-paint changes. Drag to orbit, right-drag (or two-finger drag) to pan, scroll to zoom.
+![Backyard Homestead rendered in photoreal 3D World showing the top control pill (3D Edit, X-Ray, Brainstorm, Cinema, weather, Forecast, Lens, History) and bottom navigation dock.](./readme/hero-homestead-3d.jpg)
+
+- **Read-only by default:** 3D opens without accidental click-to-paint changes. Drag to orbit, right-drag (or two-finger drag) to pan, scroll to zoom.
 - **Navigation & views:**
-  - `H` — toggle distraction-free **Cinema** mode.
-  - `X` — toggle **X-Ray** roof cutaway to look inside enclosed structures.
-  - `WASD` + `Esc` — **Walk / Fly** first-person navigation (great for walking inside greenhouses, hoophouses, grow rooms, and vertical warehouses).
+  - `H` / **Cinema** — fade the bottom navigation dock for a cleaner 3D view.
+  - `X` / **X-Ray** — toggle **X-Ray** roof cutaway to look inside enclosed structures.
+  - **Tiers** *(on worlds with multi-level racks)* — open the exploded Rack Tier Inspector to isolate and focus individual levels (for example `T1`–`T4`).
+  - `WASD` + `Esc` (or **Walk** / **Fly**) — first-person navigation (great for walking inside greenhouses, hoophouses, grow rooms, and vertical warehouses).
   - **1:1 Structure portals:** Click a greenhouse, hoophouse, shed, or container farm portal to step inside its linked child world (and exit back via the breadcrumb).
-  - **Site Campus:** Open the whole-site view to see your parcel and structures together.
-- **`3D Edit` Studio Mode (`Tab`):** Press `Tab` (or click **Edit** on the 3D badge) to unlock the floating Studio dock (`1` Select & Move, `2` Paint Crop, `3` Place Asset, `4` Rectangle, `5` Line, `6` Fill, `7` Eyedropper, `8` Erase) with transform gizmos, rotate, resize, and remove controls.
-- **Brainstorm pins:** Add non-destructive 3D notes/pins, run a solstice light sweep, or compare A/B layout variants without overwriting your main plan.
-- **Simulation & weather controls:** Open the 3D **Simulation controls** drawer to scrub time of day/date, toggle the opt-in **Forecast Time-Lapse** scrubber, turn on draped 3D **agronomic lenses** (moisture, VPD, frost, snowpack — off by default), or watch automated Venlo greenhouse ridge vents, shade curtains, and misting respond to conditions.
+  - **Site Campus:** Click **Site** in the header and switch to **3D Campus** to see your parcel and structures together.
+- **`3D Edit` Studio Mode (`Tab`):** Press `Tab` (or click **3D Edit** / **Edit**) to unlock the floating Studio dock (`1` Select & Move, `2` Paint Crop, `3` Place Asset, `4` Rectangle, `5` Line, `6` Fill, `7` Eyedropper, `8` Erase) with transform gizmos, rotate, resize, and remove controls.
+- **Brainstorm:** Open the **Brainstorm Overlay** to drop non-destructive 3D spatial pins, sketch ground chalk loops, toggle Companion & Spacing 3D auras, run a **Solstice Shadow Sweep**, or compare **A/B Wipe** layout variants without overwriting your main plan.
+- **Weather, time & lenses:** Use the top pill bar to pick a weather preset, toggle **Forecast** time-lapse playback, view **History**, or turn on draped 3D **agronomic lenses** (moisture, VPD, frost, snowpack — off by default).
+
+![3D Edit Studio mode with the floating left dock and the Brainstorm Overlay panel on the right showing spatial pins, companion auras, and Solstice Shadow Sweep.](./readme/world-studio-brainstorm.jpg)
+
+![Vertical Greens Warehouse with the exploded Rack Tier Inspector highlighting level T3 at 1.1 m.](./readme/world-rack-tiers.jpg)
 
 ---
 
 ## Step 5: Run & Compare Simulations
 
-1. Open **Simulations** from the sidebar, Dashboard card, or the **Simulate** button in Plot Designer.
-2. Select a **growing world** (if the farm has multiple worlds).
-3. Choose a **scenario preset**:
-   - **Current Conditions** (`0 °C`, `100%` precip, `0` fertilizer boost)
-   - **Drought Stress** (`+2 °C`, `50%` precip)
-   - **Heat Stress** (`+3 °C`, `90%` precip)
-   - **Optimal Input** (`0 °C`, `120%` precip, `+2` fertilizer boost)
-   - **Climate +2°C** (`+2 °C`, `80%` precip)
-4. Pick a **start date** (use **Next Spring** or **Today** shortcuts) and **Days (60–3650)** — quick buttons: `90d`, `180d`, `365d`, `730d` (up to a 10-year single-run cap of `3650` days).
+1. Open **Simulations** from the sidebar, Dashboard card, or the **Simulate** button in Plot Designer, then click **+ New Run**.
+2. Select the **Growing world for this run** (if the farm has multiple worlds) and optionally choose a saved season under **Soil input for this run (optional)**.
+3. Choose a **weather scenario** preset:
+   - **Normal Weather** (`baseline` — `0 °C`, `100%` precip, `0` fertilizer boost)
+   - **Dry Summer** (`drought` — `+2 °C`, `50%` precip)
+   - **Heatwave** (`heat_stress` — `+3 °C`, `90%` precip)
+   - **Optimal Care** (`optimal` — `0 °C`, `120%` precip, `+2` fertilizer boost)
+   - **Warmer Climate (+2°C)** (`climate_change` — `+2 °C`, `80%` precip)
+4. Pick a **Watering** mode (**Auto-water when dry** or **Rain / manual only**), a **Start date** (with **Next Spring** and **Today** shortcuts), and **Days (60–3650)** — default `120` days, quick buttons `90d`, `180d`, `365d`, `730d` (up to a 10-year single-run cap of `3650` days).
 5. *(Optional)* Expand **Customize weather & random seed** to dial **Temp delta** (`-10` to `+10 °C`), **Precipitation** (`0%` to `300%`), or a fixed integer **Seed** for reproducible weather/pest variation.
 6. Click **Create Run**.
    - Every run **freezes** its plan snapshot, environment/equipment, crop inputs, soil profile, observations, and daily weather series. Editing your live Blueprint later will **never** rewrite a saved run.
    - Ordinary new runs default to `crop-model-v1` (fresh-weight estimate basis).
-7. **Play back in 3D:** Click **Open in world** on any saved run to launch its frozen scene and use Play/Pause, speed, and the day-seek slider.
+
+   ![Configure Run form on the Simulations page showing world selector, soil input, five weather scenario presets, watering mode, start date, and 60 to 3650 day horizon.](./readme/ui-simulations.png)
+
+7. **Play back in 3D:** Click **Open in world** on any completed run card to launch its frozen scene and use Play/Pause, speed, and the day-seek slider.
+
+   ![Completed Normal Weather simulation run card showing estimated yield, rain, irrigated depth, water loss, stress, mature cell count, Open in world, and Create twin copy.](./readme/ui-simulations-done.png)
    - Load a second run from the same farm as a semi-transparent **Ghost** comparison to scrub two scenarios side by side.
    - Authoring an in-world intervention (watering, fertilizing, or refilling a water store) refolds the active session in memory without overwriting the saved baseline record.
 8. **What if a run says "Replay unavailable"?** Historical or partial records created with missing or unsupported frozen model inputs (for example, incomplete `environment-v2` inputs or an unsupported lifecycle) intentionally **fail closed**: playback controls are disabled so FarmFriend never guesses, while your **saved summary is preserved unchanged**.
@@ -235,7 +256,13 @@ Click **World** in the Plot Designer header (or **3D World** on a Dashboard farm
 - **Calendar:** Auto-generated from your farm's frost dates and planted crops (sow, transplant, and harvest windows).
 - **Weather:** Current conditions, 7-day forecast, and active alerts (NOAA NWS in the US). If you own a personal weather station or imported observations, you can save a per-farm **SiteWeatherBias** calibration (temperature, RH, wind shelter) applied to both live weather and new runs. If the network drops, the last cached reading stays visible.
 - **Crop Library (`/crops`):** Browse all **50** built-in crops with spacing, frost tolerance, sun/water needs, yield, companion, and rotation metadata, or create **custom crops** (custom IDs start at `1000` and are never renumbered).
-- **Monitoring:** Shows plan-based soil moisture, nitrogen, NDVI estimates, alerts, optional manual sensors/readings, and **Quick Capture**. Numbers on Monitoring are **rough estimates from your plan, not live sensor telemetry**, unless you log manual readings or import a CSV.
+- **Sensors (Optional) / Monitoring:** Shows plan-based soil moisture, nitrogen, NDVI estimates, alerts, optional manual sensors/readings, and **Quick Capture**. Numbers on Monitoring are **rough estimates from your plan, not live sensor telemetry**, unless you log manual readings or import a CSV.
+
+![Planting Calendar showing seasonal sow, transplant, and harvest windows relative to last and first frost dates.](./readme/ui-calendar.png)
+
+![Live Weather page showing current conditions, VPD, soil temperature and moisture by depth, and 15-minute precipitation intervals.](./readme/ui-weather.png)
+
+![Crop Library showing the 50 built-in crops with category, family, and frost-tolerance filters.](./readme/ui-crops.png)
 
 ---
 
@@ -354,7 +381,7 @@ Click **Help & feedback** in the bottom footer (or the `?` icon on mobile, or in
 ### 3D World
 | Keys | Action |
 |---|---|
-| `H` | Toggle Cinema mode (hide UI) |
+| `H` | Toggle Cinema mode (fade bottom 3D dock) |
 | `X` | Toggle X-Ray roof cutaway |
 | `Tab` | Toggle `3D Edit` Studio mode |
 | `1`–`8` *(in 3D Edit)* | Select, Paint, Asset, Rectangle, Line, Fill, Eyedropper, Erase |

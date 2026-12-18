@@ -2,8 +2,9 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with
 code in this repository. Last refreshed 2026-11-21 against `4345378` on
-`feat/env-flagship-craft` — kept in sync with `AGENTS.md` (which has the
-fuller version).
+`feat/env-flagship-craft`.
+
+> **Note (2026-12-18):** For current architecture—including the photoreal 9-world `World3D` layer, Digital-Twin Weather Phase 2, the optional Node 20+ backend, the beta build profile, and current test/file counts—use [`AGENTS.md`](AGENTS.md) and [`HANDOFF.md`](HANDOFF.md) as the authoritative reference.
 
 ## Project
 
