@@ -1,26 +1,150 @@
 <p align="center">
-  <img src="docs/readme/north-meadow.png" alt="North Meadow, drawn to scale. The gray strip is the path. The red crop is tomato. One cell is 25 cm." width="100%">
+  <img src="docs/readme/hero-homestead-3d.jpg" alt="FarmFriend Land Plan showing Backyard Homestead in photoreal 3D with a cedar picket fence, glass greenhouse, chicken coop, pond, orchard tree, and floating 3D Edit, X-Ray, Brainstorm, Weather, and Lens controls." width="100%">
 </p>
 
 # FarmFriend Land Plan
 
-FarmFriend is a farm planner and simulator for gardens and small farms. Draw the beds the way they sit on the ground. The plan stays on your computer.
+[![CI](https://github.com/0-CYBERDYNE-SYSTEMS-0/ff-land-plan/actions/workflows/ci.yml/badge.svg)](https://github.com/0-CYBERDYNE-SYSTEMS-0/ff-land-plan/actions/workflows/ci.yml)
+&nbsp;`AGPL-3.0-only` · `Node 20+` · `Local-first` · `No account required`
 
-![Plot Designer, with North Meadow open. The header says 18 m by 12 m, 25 cm cells.](docs/readme/plot-designer.png)
+FarmFriend is a browser-based, local-first farm planner and deterministic growing-world simulator for backyard gardens, greenhouses, high tunnels, grow tents, indoor rooms, vertical farms, container farms, and open fields. Draw beds to exact scale in **2D Blueprint**, walk and edit **9 growing worlds** in **photoreal Three.js 3D**, and run reproducible seasonal simulations. Your workspace stays in your browser by default; optional weather, soil, and location lookups query named public providers (see [Data sources & attribution](#data-sources--attribution)).
 
-You paint a bed, a path, and the crop. One cell is 25 cm on the ground, not a sticker. Open the same farm tomorrow and it is still there.
+Jump to: [2D → 3D](#draw-in-2d-walk-in-3d) · [9 Growing Worlds](#nine-growing-worlds) · [Weather & 3D Studio](#live-3d-weather-lighting--spatial-studio) · [Operations](#planning--operations) · [Run it](#run-it) · [Architecture](#architecture) · [API & Backend](#data)
+
+## Draw in 2D. Walk in 3D.
+
+Every cell is **25 cm × 25 cm** on the ground—not a sticker. The same 18 × 12 m **North Meadow** layout opens simultaneously in the 2D Blueprint editor and the photoreal 3D World viewer:
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/readme/plot-designer.png" alt="North Meadow in 2D Blueprint with Spacing and Companions overlays and Plan Stats (25.9 m² planted, 154 kg estimated yield, 108 L/day water, 10 families)." width="100%">
+      <br><sub><b>2D Blueprint</b> — 25 cm grid, 8 drawing tools, Spacing &amp; Companions overlays, and live Plan Stats.</sub>
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/readme/world-north-meadow.jpg" alt="North Meadow in photoreal 3D World at clear noon with raised beds, polytunnel, glass greenhouse, shed, chicken coop, and apple tree." width="100%">
+      <br><sub><b>3D World</b> — the exact same plan rendered with PBR materials, daylight HDRI, and single-sun shadows.</sub>
+    </td>
+  </tr>
+</table>
 
 ## What you can do
 
-- Start from a salsa bed, a salad garden, or a tunnel of tomatoes. The sample farms are already loaded.
-- See which plants are too close, and which ones grow well side by side.
-- Keep a planting calendar and the frost dates for that place.
-- Check the weather over the farm. It comes from [Open-Meteo](https://open-meteo.com). If the network is down, the last good reading stays.
+- **Plan on a true 25 cm grid:** 8 drawing tools (`V` Select, `B` Plant, `A` Structure, `E` Erase, `R` Rectangle, `L` Line, `G` Fill, `I` Pick), `1×1`/`3×3`/`5×5` brushes, undo/redo, **Spacing** and **Companions** overlays, **12** starter templates, **50** built-in crops (plus custom crops from ID 1000), **45** placeable structures and CEA equipment assets, and a **Layout readiness** geometry audit.
+- **Trace real photos & capture field context:** Calibrate a drone, yard, or floor-plan photo beneath the grid with **2-Point Scale** (`Trace Photo`). Use **Quick Capture** to read JPEG/HEIC EXIF GPS locally, dictate/parse voice or text notes, and import Sensor or Soil Lab CSVs (optional BYOK AI scan is off by default).
+- **Explore and edit in photoreal 3D:** Orbit, pan, zoom, or **Walk / Fly** at eye height through enclosed interiors. Step through 1:1 structure portals, inspect the whole **Site Campus 3D**, press `X` for **X-Ray** roof cutaway, press `Tab` for the **`3D Edit` Studio** dock, use **Brainstorm** for non-destructive 3D spatial pins, **Solstice Shadow Sweep**, and **A/B Split Wipe** layout comparisons, or explode multi-level vertical racks with **Tiers**.
+- **Preview live 3D weather & agronomic lenses:** Switch weather presets or connect live forecasts with coupled rain streaks, puddles/ripples, snowfall accumulation and roof caps (with strict enclosure exclusion), dawn frost, fog, full-moon night lighting, rain on greenhouse glass, an opt-in **Forecast** time-lapse, and draped **moisture / VPD / frost / snowpack** lenses.
+- **Run deterministic simulations (`60–365` days):** Choose from 5 presets (**Normal Weather**, **Dry Summer**, **Heatwave**, **Optimal Care**, **Warmer Climate (+2°C)**) or custom weather deltas and fixed seeds. Every run freezes its plan snapshot, inputs, and daily weather series for reproducible 3D playback and side-by-side **Ghost** comparison.
+- **Track operations & export workspace backups:** Frost-aware **Planting Calendar**, live **Weather** (Open-Meteo + NOAA NWS US alerts + per-farm `SiteWeatherBias` calibration with cached offline fallback), 50-crop **Crop Library**, optional manual/CSV monitoring, and `Export Full Backup` / `Restore Backup` JSON (`farmfriend-workspace-backup`, excluding binary local media in `ff-pro-media`).
 
 ## What it will not do
 
 - It will not water, dose, or switch a pump.
-- It does not need an account. Your plan is not sent to us.
+- It does not need an account. Plans, runs, and observations are not automatically uploaded in the default local-first browser mode (optional external lookups send coordinates, place search text, or US ZIP codes directly to the named public providers below).
+- Simulation results are planning estimates, not guarantees; see [quality/beta/README.md](quality/beta/README.md) and [HANDOFF.md](HANDOFF.md) for current scope and qualification status.
+- Active vendor polling is not built into the browser app; observations enter manually or via CSV import (the optional self-hosted Node backend adds token-guarded Tempest, Ecowitt, and MQTT webhook endpoints).
+
+## Nine growing worlds
+
+FarmFriend ships **9 ready-made demo farms** (IDs 1–9) and supports **9 growing-world archetypes** (**Open Field**, **Garden Beds**, **Glass Greenhouse**, **Hoophouse / Tunnel**, **Cold Frame**, **Grow Tent**, **Indoor Grow Room**, **Vertical Farm Warehouse**, and **Container Farm**), each with independent plans and multi-level rack support:
+
+<table>
+  <tr>
+    <td width="33%" valign="top">
+      <img src="docs/readme/world-greenhouse.jpg" alt="Venlo glass greenhouse interior with multi-bay roof framing, central floor drain, NFT channels, and grow benches." width="100%">
+      <br><sub><b>Glass Greenhouse</b> — Venlo multi-bay shell, actuated vents, benches &amp; NFT runs.</sub>
+    </td>
+    <td width="33%" valign="top">
+      <img src="docs/readme/world-hoophouse.jpg" alt="High tunnel hoophouse interior with arched polycarbonate roof, cedar tomato trellises, furrowed loam beds, and weed-barrier aisle." width="100%">
+      <br><sub><b>Hoophouse / Tunnel</b> — arched ribs, trellised rows, and furrowed loam beds.</sub>
+    </td>
+    <td width="33%" valign="top">
+      <img src="docs/readme/world-warehouse.jpg" alt="36 by 20 meter vertical greens warehouse with tiered LED racks, overhead trusses, HVAC ducting, and CO2 tanks." width="100%">
+      <br><sub><b>Vertical Warehouse</b> — 36 × 20 m multi-tier LED rack facility.</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="33%" valign="top">
+      <img src="docs/readme/world-mushroom.jpg" alt="Indoor mushroom grow room with epoxy floor, yellow aisle striping, trench drain, and tiered steel fruiting racks." width="100%">
+      <br><sub><b>Indoor Grow Room</b> — mushroom fruiting racks, trench drain, and HVAC.</sub>
+    </td>
+    <td width="33%" valign="top">
+      <img src="docs/readme/world-tent.jpg" alt="Cutaway residential grow tent showing inline ducting, carbon filter, clip fans, LED bar light, digital controller, and diamond Mylar floor." width="100%">
+      <br><sub><b>Grow Tent</b> — cutaway shell with carbon filter, ducting, LEDs &amp; controller.</sub>
+    </td>
+    <td width="33%" valign="top">
+      <img src="docs/readme/world-rack-tiers.jpg" alt="Vertical Greens Warehouse showing the exploded Rack Tier Inspector selecting T3 at 1.1 m." width="100%">
+      <br><sub><b>Rack Tier Inspector</b> — isolate and paint individual rack levels (T1–T4).</sub>
+    </td>
+  </tr>
+</table>
+
+## Live 3D weather, lighting & spatial studio
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/readme/world-weather-snow.jpg" alt="North Meadow covered in snowfall accumulation with snow-capped roofs and dry ground sheltered under the chicken coop run." width="100%">
+      <br><sub><b>Snowfall &amp; shelter</b> — snow accumulation, roof caps, and sheltered ground exclusion.</sub>
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/readme/world-weather-rain.jpg" alt="North Meadow during a heavy rainstorm with falling rain streaks, reflective puddles, and surface ripple rings." width="100%">
+      <br><sub><b>Heavy rainstorm</b> — rain streaks, reflective puddles, and surface ripple normals.</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/readme/world-weather-night.jpg" alt="North Meadow under a starry full-moon night sky with warm interior lighting glowing inside the polytunnel and glass greenhouse." width="100%">
+      <br><sub><b>Full-moon night</b> — starry sky, fireflies, and warm interior structure lighting.</sub>
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/readme/world-studio-brainstorm.jpg" alt="North Meadow in 3D Edit Studio mode with the floating tool dock and Brainstorm Overlay showing 3D spatial pins, companion auras, and Solstice Shadow Sweep." width="100%">
+      <br><sub><b>3D Edit &amp; Brainstorm</b> — floating 3D dock, spatial pins, auras, and Solstice Shadow Sweep.</sub>
+    </td>
+  </tr>
+</table>
+
+<details>
+<summary><b>More visuals:</b> Greenhouse storm interior &amp; 170+ deterministic voxel showcase (<code>showcase.html</code>)</summary>
+<br>
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/readme/world-greenhouse-storm.jpg" alt="Inside Greenhouse Range during a storm showing rain falling outside the glazing while the concrete interior stays dry." width="100%">
+      <br><sub><b>Greenhouse storm interior</b> — rain streaks stay strictly outside the glass envelope.</sub>
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/readme/voxel-dioramas.jpg" alt="Nine deterministic voxel environment dioramas rendered in showcase.html." width="100%">
+      <br><sub><b>Voxel asset showcase</b> — 170+ deterministic builders preserved in <code>showcase.html</code> and <code>gallery.html</code>.</sub>
+    </td>
+  </tr>
+</table>
+</details>
+
+## Planning & operations
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/readme/ui-calendar.png" alt="Planting Calendar showing 44 seasonal sow, transplant, and harvest windows aligned to last and first frost dates." width="100%">
+      <br><sub><b>Planting Calendar</b> — sow, transplant, and harvest bars aligned to frost dates.</sub>
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/readme/ui-weather.png" alt="Live Weather page displaying temperature, VPD, dew point, solar radiation, soil temperature and moisture by depth, and 15-minute precipitation intervals." width="100%">
+      <br><sub><b>Live Weather</b> — VPD, soil temperature/moisture by depth, and 15-minute intervals.</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/readme/ui-crops.png" alt="Crop Library showing 50 built-in crops with category, family, and frost-tolerance filters." width="100%">
+      <br><sub><b>Crop Library</b> — 50 built-in crops (plus custom crops) with agronomy filters.</sub>
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/readme/ui-simulations-done.png" alt="Completed deterministic Normal Weather simulation run card showing estimated yield, rain, water loss, stress, mature cells, and Open in world." width="100%">
+      <br><sub><b>Simulation Runs</b> — frozen deterministic runs ready to open and scrub in 3D World.</sub>
+    </td>
+  </tr>
+</table>
 
 ## Run it
 
@@ -33,11 +157,57 @@ npm ci
 npm run dev
 ```
 
-Open the address it prints. North Meadow is the farm in the picture.
+Open `http://localhost:5173` (or the address Vite prints). All 9 demo worlds load automatically—no account, API key, or seed script needed. The standalone voxel asset browsers are also served locally at `/showcase.html` and `/gallery.html`.
 
-To run or build the full demo with all six core-loop feature flags enabled, use
-`npm run dev:demo` or `npm run build:demo`. The standard `dev` and `build`
-commands keep those opt-in features disabled.
+By default, all six core-loop feature flags (`VITE_FF_ENV_RECORDS`, `VITE_FF_ENV_CLIMATE`, `VITE_FF_ASSET_PHYSICS`, `VITE_FF_TIMELINE`, `VITE_FF_CAMPAIGN`, `VITE_FF_TWIN`) are enabled unless explicitly set to `'false'`. `npm run dev:demo` and `npm run build:demo` explicitly set all six to `true`.
+
+*(The custom `1280×640` repository social-preview image lives at [docs/readme/social-preview.png](docs/readme/social-preview.png).)*
+
+## Architecture
+
+Many frontends share one typed `apiFetch` seam (`localApi` by default, or `restApi` against the optional Node 20+ server when `VITE_API_BASE_URL` is set) and one mutation seam (`usePlanEditor`):
+
+```mermaid
+flowchart LR
+  subgraph UI["Frontends (React 19 + Vite 8)"]
+    BP["2D Blueprint Canvas"]
+    W3["Photoreal 3D World (Three.js, lazy)"]
+    OPS["Dashboard, Calendar, Weather, Sims, Monitoring"]
+    VX["Voxel Showcase (showcase.html / gallery.html)"]
+  end
+
+  subgraph Core["Seams & Pure Engine"]
+    ED["usePlanEditor (undo/redo, 600 ms autosave)"]
+    API["apiFetch (src/lib/api.ts)"]
+    SIM["Deterministic Sim Engine (src/lib/sim/)"]
+    CRE["Voxel Builders (src/creative/)"]
+  end
+
+  subgraph Local["Browser Storage (default)"]
+    LS["localStorage: ff-pro:v1 (plans, worlds, settings)"]
+    IDB["IndexedDB: ff-pro-data v3 (runs, seasons, obs, calibrations)"]
+    MED["IndexedDB: ff-pro-media v1 (underlays, voice, photos — excluded from JSON backup)"]
+    BK["Workspace Backup JSON"]
+  end
+
+  SRV["Optional Node 20+ Backend (src/server/)"]
+  EXT["Optional Public Providers (Open-Meteo, NOAA NWS, NASA POWER, SoilGrids, USDA)"]
+
+  BP --> ED --> API
+  W3 --> ED
+  W3 --> API
+  OPS --> API
+  VX --> CRE
+
+  API --> SIM
+  API --> LS
+  API --> IDB
+  API -. "media only" .-> MED
+  API -. "VITE_API_BASE_URL" .-> SRV
+  API -. "read-only lookups" .-> EXT
+  LS --- BK
+  IDB --- BK
+```
 
 ## License
 
@@ -53,8 +223,8 @@ The notes below are the developer contract. They are not the farmer guide.
 
 ## Stack
 
-
-- **React 19** + **TypeScript** + **Vite 8**
+- **React 19** (`^19.3.1`) + **TypeScript 7** (`^7.0.2`) + **Vite 8** (`^8.4.2`)
+- **Three.js** (`^0.187.0`) + **camera-controls** — lazy-loaded vanilla Three.js photoreal 3D world (`AgXToneMapping`, daylight HDRI IBL, PBR materials, selective bloom) and voxel showcase
 - **Tailwind CSS 3** (Plus Jakarta Sans + JetBrains Mono)
 - **Wouter** — lightweight client-side router (hash mode)
 - **TanStack Query v5** — data fetching & cache
@@ -62,36 +232,37 @@ The notes below are the developer contract. They are not the farmer guide.
 - **Radix UI** primitives — accessible low-level components
 - **shadcn/ui**-style local components (Card, Button, Badge, …)
 - **react-hook-form** + **Zod** — forms & validation
+- **exifr** & **suncalc** — local photo EXIF metadata parsing and solar geometry
 - **Sonner** — toasts
 - **Lucide React** — icons
+- **Vitest 5** & **Playwright** — unit/integration suite, golden simulation snapshots, and production-browser smoke + WebGL gauntlets
 
 ## Pages
 
-| Path                     | Component      | Description                                      |
-| ------------------------ | -------------- | ------------------------------------------------ |
-| `/`                      | `Dashboard`    | Farm list, live weather, alerts, plan summaries  |
-| `/farms/new`             | `FarmForm`     | Create a farm with geocoding and frost dates     |
-| `/farms/:id/edit`        | `FarmForm`     | Edit farm metadata, location, and frost dates    |
-| `/farms/:id/map`         | `PlotDesigner` | Canvas plot designer with stats, pairings, export |
-| `/farms/:id/calendar`    | `Calendar`     | Crop calendar generated from the current plan    |
-| `/farms/:id/weather`     | `Weather`      | Live Open-Meteo weather + 7-day forecast         |
-| `/farms/:id/simulations` | `Simulations`  | Simulation run manager (deterministic engine runs) |
-| `/farms/:id/monitoring`  | `Monitoring`   | Sensors, NDVI, alerts, legacy cells              |
-| `/crops`                 | `Crops`        | Crop library with agronomy filters               |
-| `*`                      | `NotFound`     | 404                                              |
+| Path                     | Component      | Description                                                                                             |
+| ------------------------ | -------------- | ------------------------------------------------------------------------------------------------------- |
+| `/`                      | `Dashboard`    | Farm list, 9 demo worlds, live weather/alerts, plan summaries                                           |
+| `/farms/new`             | `FarmForm`     | Create a garden with photo/voice quick start, geocoding, soil & frost dates                             |
+| `/farms/:id/edit`        | `FarmForm`     | Edit farm metadata, location, and frost dates                                                           |
+| `/farms/:id/map`         | `PlotDesigner` | `Design & 3D`: 2D Blueprint, trace underlay, Quick Capture, 3D World, `3D Edit` Studio, and Site Campus |
+| `/farms/:id/calendar`    | `Calendar`     | Planting calendar (sow, transplant, harvest) generated from frost dates                                 |
+| `/farms/:id/weather`     | `Weather`      | Live Open-Meteo weather, 15-min/7-day forecast, NOAA NWS US alerts, `SiteWeatherBias`                   |
+| `/farms/:id/simulations` | `Simulations`  | Deterministic simulation run manager (`60–365` days, frozen snapshots)                                  |
+| `/farms/:id/monitoring`  | `Monitoring`   | `Sensors (Optional)`: plan estimates, manual/CSV observations, Quick Capture                            |
+| `/crops`                 | `Crops`        | Crop library (50 built-in + custom crops) with agronomy filters                                         |
+| `*`                      | `NotFound`     | 404                                                                                                     |
 
 ## Data
 
 The app runs without a server. `src/lib/api.ts` exports the single API seam used
 by pages; it currently points at `src/lib/localApi.ts`, backed by:
 
-- `src/lib/store.ts` — persistent localStorage state under `ff-pro:v1`; its
-  payload is versioned and contains site plans with independent growing worlds.
-- `src/data/crops.ts` — real crop library with spacing, frost, yield, companion,
-  and rotation metadata.
-- `src/data/assets.ts` — placeable garden assets with real-world footprints.
-- `src/lib/weather.ts` — live Open-Meteo weather/forecast/history with local
-  last-good fallback.
+- `src/lib/store.ts` — persistent `localStorage` state under `ff-pro:v1` (versioned payload with site plans, independent growing worlds, custom crops, and compact per-farm `SiteWeatherBiasRecord` calibrations).
+- `src/lib/db.ts` — IndexedDB database `ff-pro-data` (schema v3) holding five object stores (`runs`, `seasons`, `ensembles`, `observations`, `calibrations`).
+- `src/lib/underlayStore.ts` — separate IndexedDB database `ff-pro-media` (schema v1) for local binary media (per-farm 2D trace photo underlays, voice notes, and saved photos; excluded from JSON workspace backups), plus `exportWorkspaceBackup` / `importWorkspaceBackup` (`farmfriend-workspace-backup` JSON).
+- `src/data/crops.ts` — 50 built-in crops (custom crops start at ID 1000) with spacing, frost, yield, companion, and rotation metadata.
+- `src/data/assets.ts` — 45 placeable garden, ground, structure, and commercial CEA equipment assets with real-world footprints.
+- `src/lib/weather.ts` & `src/lib/weather/` — live Open-Meteo weather/forecast/history and NOAA NWS US alerts with local last-good fallback.
 
 Legacy cell, sensor, and NDVI APIs remain for Monitoring and Dashboard. The
 Simulations page is a run manager over the deterministic engine (`src/lib/sim/`):
@@ -100,7 +271,8 @@ new what-ifs are `createSimRun` runs. Plot Designer uses `getSitePlan` and
 environment-targeted plan reads/writes; every growing world owns a sparse
 `PlanState` independent of the other worlds on its farm.
 
-The API seam and optional backend (`src/server/app.ts`) expose these endpoints:
+<details>
+<summary><b>REST API endpoint contract (60 routes)</b> — shared by <code>localApi.ts</code>, <code>restApi.ts</code>, and <code>src/server/app.ts</code></summary>
 
 - `GET    /api/health`
 - `GET    /api/farms`
@@ -163,6 +335,8 @@ The API seam and optional backend (`src/server/app.ts`) expose these endpoints:
 - `GET    /api/crops`
 - `POST   /api/crops`
 
+</details>
+
 The farm-level `/plan` routes remain a compatibility adapter for farms with
 exactly one growing world: `getPlan(farmId)` returns `null` when a farm has
 several worlds, and `savePlan(plan)` rejects an ambiguous target. New planner
@@ -203,8 +377,8 @@ complete frozen record to persist a management fork or its small cached
 ensemble result without recomposing weather or reading the current plan.
 The returned and persisted `RunRecord.config` must round-trip `cropModelVersion`
 and `modelInputs` without dropping or rewriting them. `cropModelVersion` names
-the crop equations (`crop-model-v1` or `crop-model-v2`; it is absent on older
-records). `modelInputs.model` is a separate schema tag: `run-inputs-v1` freezes
+the crop equations (`crop-model-v1`..`crop-model-v4`; absent on older
+records), and `climateModel` selects `environment-v1` or `environment-v2`. `modelInputs.model` is a separate schema tag: `run-inputs-v1` freezes
 the crop records and soil fields used by v1, while `run-inputs-v2` also carries
 `parameterSetVersion`, per-crop parameters and explicit qualification status.
 Current v2 replay requires `parameterSetVersion: 'crop-parameters-v3'`, which
@@ -244,10 +418,12 @@ npm run dev
 
 Open <http://localhost:5173>.
 
-## Type-check
+## Tests & type-check
 
 ```bash
-npm run typecheck
+npm run typecheck      # tsc --noEmit (primary gate; strict + noUnusedLocals)
+npm test               # Vitest unit/integration suite (golden sim snapshots)
+npm run check:private  # guard against committing env/keys/private exports
 ```
 
 ## Production build
@@ -257,7 +433,7 @@ npm run build
 npm run preview
 ```
 
-Build artifacts land in `dist/`. The legacy build drop is preserved at `../ff-voxel-twin-legacy/` for reference.
+Build artifacts land in `dist/` (and `dist-server/cli.js` for `npm run build:server`).
 
 ### GitHub Pages
 
@@ -278,67 +454,70 @@ repository settings, and deployment requires an explicit approved workflow run.
 With the dev server running, screenshot any route and gate on runtime errors:
 
 ```bash
-node tools/appshot.mjs "http://localhost:5173/#/farms/1/map" out.png 1440x900 --gate --expect "Plot Designer"
+node tools/appshot.mjs "http://localhost:5173/#/farms/1/map" out.png 1440x900 --gate --expect "25 cm cells"
 ```
 
 `--gate` fails on console errors / unhandled rejections; `--expect` asserts page
 content. Dev-only URL hooks on the map page: `?ffview=world`, `?fftime=<0..1>`,
 `?ffdebug=1` — placed in the real query string BEFORE the hash.
 
+For full WebGL 3D verification against the dev server (using Playwright's full Chromium / Google Chrome for Testing):
+
+```bash
+node tools/spatial-gauntlet.mjs --out "$TMPDIR/ff-spatial-gauntlet" --base http://localhost:5173
+node tools/weather-gauntlet.mjs --out "$TMPDIR/ff-weather-gauntlet" --base http://localhost:5173
+```
+
 ## Project layout
 
 ```
 ff-voxel-twin/
-├── index.html              # Vite entry; showcase.html = voxel asset browser
-├── public/                 # Static assets (favicon, etc.)
+├── index.html              # Vite entry; showcase.html & gallery.html = voxel asset browsers
+├── docs/
+│   └── readme/             # Optimized README screenshots & 1280x640 social-preview.png
+├── public/                 # Static assets & CC0 PBR textures / daylight HDRI
 ├── src/
 │   ├── main.tsx            # App bootstrap (+ DEV-only boot-probe wiring)
 │   ├── App.tsx             # Theme + QueryClient + router
 │   ├── index.css           # Tailwind + design tokens
-│   ├── lib/                # api seam (localApi ⇄ restApi), store, weather,
-│   │                       #   calendar, plan helpers, renderPlan (2D canvas),
-│   │                       #   queryClient, achievements, geocode, frost
-│   ├── data/               # crop catalog (47), asset library (27 slugs),
-│   │                       #   seed farms, starter templates
-│   ├── creative/           # procedural voxel asset library: voxel kit,
-│   │                       #   terrain/ crops/ structures/ creatures/
-│   │                       #   studio/ registries + showcase entry
-│   ├── three/              # World3D systems & adapters: engine, sky (single
-│   │                       #   sun), plants/ground/structures/animals/dressing,
-│   │                       #   clouds/weather-fx/water/flight/tour/audio/perf,
-│   │                       #   use3DEditor, historyViz
+│   ├── lib/                # api seam (localApi ⇄ restApi), store, db (IDB v3),
+│   │                       #   underlayStore (ff-pro-media + backup), sim/, weather/,
+│   │                       #   observationCsv, calendar, plan helpers, renderPlan
+│   ├── server/             # Optional zero-dep Node 20+ backend (build:server)
+│   ├── data/               # 50 crops, 45 assets, 9 seed farms, 12 starter templates
+│   ├── creative/           # 170+ deterministic voxel builders (showcase/gallery)
+│   ├── three/              # Photoreal World3D systems: engine, sky (single sun),
+│   │                       #   real*, shells/, weatherSurface, agronomicLens, studio
 │   ├── components/
 │   │   ├── ui/             # shadcn-style primitives
 │   │   ├── layout/         # AppShell, Sidebar, Logo
+│   │   ├── context/        # QuickCapturePanel (photo/EXIF, voice, CSV)
 │   │   ├── designer/       # usePlanEditor seam + BlueprintCanvas, toolbar,
 │   │   │                   #   palettes, panels, TemplatesCard, ViewToggle
-│   │   ├── world/          # World3D lazy island
-│   │   └── …               # weather/, crops/, shared/, dev probe in src/dev/
+│   │   └── world/          # World3D lazy island + StudioEditOverlay
 │   ├── pages/              # One file per route
 │   ├── hooks/              # useTheme, useFarms, useNavigation
 │   └── types/              # Shared TypeScript types
-├── quality/                # Mission contracts & verification logs (MISSION-*.md),
-│                           #   asset gauntlet docs + screenshot evidence
-└── tools/                  # appshot.mjs headless smoke gate · shot.mjs
-                            #   (showcase) · update-progress.mjs (dashboard)
+├── tests/                  # Playwright production Pages-path smoke (pages-smoke.spec.ts)
+├── quality/                # Specs, RFCs, and beta/ qualification docs
+└── tools/                  # appshot.mjs, preview-pages.mjs, check-private-files.mjs,
+                            #   spatial-gauntlet.mjs, weather-gauntlet.mjs
 ```
 
 ## Contributing
 
-FarmFriend welcomes contributions! See [ROADMAP.md](ROADMAP.md) for priorities and open gaps, and [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines, setup, and verification steps. Our community is governed by the [Contributor Covenant](CODE_OF_CONDUCT.md). Report security vulnerabilities via [SECURITY.md](SECURITY.md).
+FarmFriend welcomes contributions! See [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines, setup, and verification steps, [HANDOFF.md](HANDOFF.md) and [quality/beta/README.md](quality/beta/README.md) for current status, and [ROADMAP.md](ROADMAP.md) for the historical `2026-09-30` roadmap snapshot. Our community is governed by the [Contributor Covenant](CODE_OF_CONDUCT.md). Report security vulnerabilities via [SECURITY.md](SECURITY.md).
 
 ## Data sources & attribution
 
-FarmFriend integrates several free, public data sources:
+FarmFriend queries the following public providers directly from the browser when optional lookups run (sending coordinates, place search text, or a 5-digit US ZIP code):
 
-- **Weather, forecast, soil moisture, UV, and climate data**: [Open-Meteo](https://open-meteo.com) (CC BY 4.0)
-  - The Open-Meteo free API is for non-commercial use only. Commercial deployments require an [Open-Meteo API plan](https://open-meteo.com/en/pricing).
-- **Soil properties**: [ISRIC SoilGrids](https://soilgrids.org) (CC BY 4.0)
-- **NASA meteorological data**: [NASA POWER](https://power.larc.nasa.gov) (public domain)
-- **Soil data lookups**: [USDA NRCS Soil Data Access](https://sdmdataaccess.nrcs.usda.gov)
+- **Weather, forecast, archive, geocoding, ensemble, flood, air quality, and climate data**: [Open-Meteo](https://open-meteo.com) (CC BY 4.0)
+  - The Open-Meteo free API is for non-commercial use only. Commercial deployments require an [Open-Meteo API plan](https://open-meteo.com/en/pricing) or self-hosted Open-Meteo.
+- **US active weather alerts**: [NOAA National Weather Service](https://www.weather.gov/documentation/services-web-api) (public domain; coordinates rounded to 4 decimals)
+- **Historical meteorological ensemble fallback**: [NASA POWER](https://power.larc.nasa.gov) (public domain)
+- **Soil properties**: [ISRIC SoilGrids](https://soilgrids.org) (CC BY 4.0) and [USDA NRCS Soil Data Access](https://sdmdataaccess.nrcs.usda.gov)
+- **Reverse geocoding & US hardiness zone**: BigDataCloud client reverse-geocode (`api.bigdatacloud.net`) and PHZM API (`phzmapi.org`, 5-digit US ZIP)
+- **Optional bring-your-own AI provider** (Quick Capture): off by default; only contacted if you explicitly enter your own API key (or local Ollama URL) and trigger an AI scan.
 
-All APIs are keyless and accessible from the browser. Data is fetched directly in the client; no data is sent to our servers.
-
-## License
-
-MIT — see `LICENSE`.
+In the default local-first browser mode, no data is sent to FarmFriend servers, and plans, runs, and observations are never uploaded automatically. See [LICENSE](LICENSE) (`AGPL-3.0-only`) above for licensing terms.
