@@ -1,24 +1,25 @@
 # BETA-05 — Full-Simulator Beta Qualification Delivery Packet
 
-- **Date:** `2026-12-17`
-- **Branch:** `feat/beta-02a-05-qualification` (branched from `main` at `69611e7`)
+- **Date:** `2026-12-18`
+- **Branch:** `feat/beta-02a-05-qualification` (branched from `main` at `69611e7`, merged `origin/main` PR #101 `7945fda` at `cb91473`)
 - **Release recommendation:** **`NOT READY`** — all autonomous engineering, fixture, build-profile, backup/recovery, offline-help/a11y, CI-gate, and independent read-only validation work (`BETA-02A`–`BETA-05`) is complete and passing locally; per `SPEC-05` line 69, unverified required human, operational, empirical-measured-trial, and extended browser-envelope gates leave the candidate unapproved for external launch until closed below.
 
 ---
 
 ## 1. Candidate Identity & Artifact Digest
 
-- **Code/CI/test candidate SHA:** `05afa8ec7aff92b2e9f9fc2fd806cdace6fa8950` (`feat(media): tighten local photo log, persistence warnings and farm-delete cleanup`; preceded by `BETA-05` `8273ef9472a2aa78b6305dbcbf43509cabbc040b`)
-- **Manifest build SHA:** `78cd1cf4da40203a54c727e122e5dfe5c2a708d9` (`docs: add step-by-step user guide and reconcile README, CONTRIBUTING and ROADMAP`; zero `src/`/`tests/` changes from `05afa8e`)
+- **Code/test candidate SHA:** `f9288a8d30451ee587f836f40d3faec3404e820e` (`feat(media): tighten local photo log, persistence warnings and farm-delete cleanup`; preceded by `BETA-05` Playwright suite `61c0636219f82e4dc5e3db47b210e10fcd856b30`)
+- **Manifest build SHA:** `cb91473b1866cfe3672c5448a8807f86b4188199` (merge of `origin/main` PR #101 `7945fda` after docs/showcase commits `645e43a` and `05fb3e6`; zero `src/`/`tests/` changes from `f9288a8`)
+- **Workflow split note:** The `.github/workflows/ci.yml` gate expansion (`+9/-3`: `beta-02a-report --check`, `generate-observation-fixtures --check`, `build:demo`, `build:server`, `build:beta`, `test -f dist/beta-manifest.json`, timeouts `10→15m` / `15→20m`) was intentionally split out onto local branch `ci/beta-05-workflow` (`68b18a3`) so this draft PR pushes under the `repo` OAuth scope without requiring `workflow` scope. `tests/beta-qualification.spec.ts` still runs automatically on `main`'s existing `npm run test:e2e` job; the 6 extra build-job checks can be applied via the GitHub web editor or by pushing `ci/beta-05-workflow` after `gh auth refresh -h github.com -s workflow`.
 - **Clean tracked checkout:** `true` (pre-existing untracked `marketing/farmfriend-demo/` — 121 files — strictly excluded from git and from `dist/`)
 - **Build command:** `npm run build:beta` (`mode: beta`, `VITE_FF_SIMULATOR_BETA=true`, `VITE_API_BASE_URL=""`)
-- **Build UTC:** `2026-12-18T00:13:40.667Z`
+- **Build UTC:** `2026-12-18T21:00:40.776Z`
 - **App:** `ff-voxel-twin` `1.0.0` (`AGPL-3.0-only`)
 - **Profile / API mode:** `beta` / `local` (no backend URL or secrets)
 - **Interactive 3D role:** `required-blueprint-integrated-threejs-playback-and-comparison`
 - **Artifact file count / size:** `53` files / `8,111,258` bytes (excluding `dist/beta-manifest.json` itself)
-- **Artifact SHA-256 tree digest (`treeDigestSha256`):** `73d8cf1db47de7a6db8b116af5181caa7a4a7c06055ac7cc0c53e72613e831ea`
-- **Chunk isolation (beta build):** `main-SaYNn_J_.js` (1,512.37 kB), `three-C5LkomqL.js` (845.83 kB, lazy), `World3D-DEbxPqWE.js` (665.59 kB, lazy), `recharts-gtDWysUq.js` (436.13 kB, lazy), `SiteCampus3D-DlvQ-XKh.js` (9.98 kB, lazy).
+- **Artifact SHA-256 tree digest (`treeDigestSha256`):** `1fff76f06d93a147e46557c643b8b0c5803dd47d9a95da8e7629ec5473aee094`
+- **Chunk isolation (beta build):** `main-DDmXPbPB.js` (1,512.38 kB), `three-C5LkomqL.js` (845.83 kB, lazy), `World3D-BOq0wX22.js` (665.60 kB, lazy), `recharts-gtDWysUq.js` (436.14 kB, lazy), `SiteCampus3D-C0BolCMR.js` (9.98 kB, lazy).
 - **Schema versions:** `storeSchemaVersion = 1`, `backupFormatVersion = 2`, `idbSchemaVersion = 4`
 - **Simulator contracts:** `crop-model-v1`..`v4` (ordinary new-run default remains `crop-model-v1`), `environment-v1`..`v2`, `assets-v1`..`v2`, `resources-v1`, `lifecycle-v1`
 - **Docs-only packet commit note:** Adding this delivery packet, `quality/beta/README.md` checkpoint, and `implementation-notes.md` entry changes zero bytes under `src/`, `public/`, `index.html`, `package.json`, `vite.config.ts`, `.github/`, or `tests/`. Because `vite.config.ts` injects `__FF_SOURCE_SHA__` from `HEAD`, GitHub Actions CI uploads the exact PR-head `dist` artifact + `dist/beta-manifest.json` (see the draft PR description for exact PR/CI run URLs).
@@ -36,9 +37,10 @@
 | `BETA-02` | `7d22312` | `PASS` (Batch 2 Item 4) |
 | `BETA-03` | `326eff3` | `PASS` (Batch 3 Item 3) |
 | `BETA-04` | `42936c5` | `PASS` (Batch 3 Item 4) |
-| `BETA-05` | `8273ef9` | CI & Playwright gates (`PASS` locally; draft PR CI linked in PR) |
-| `Media/UX` | `05afa8e` | Local photo log (view/trace/download/delete), `persisted` fallback warnings, concrete `ff-pro-media` backup exclusion counts, farm-delete cleanup, Playwright test #4 (`PASS` locally; independent review pending) |
-| `Docs` | `78cd1cf` | `docs/USER-GUIDE.md` + `README.md` / `CONTRIBUTING.md` / `ROADMAP.md` reconciliation |
+| `BETA-05` | `61c0636` | Playwright qualification suite (`PASS` locally; runs via `main`'s `npm run test:e2e`; `.github/workflows/ci.yml` `+9/-3` split to `ci/beta-05-workflow` `68b18a3`) |
+| `Media/UX` | `f9288a8` | Local photo log (view/trace/download/delete), `persisted` fallback warnings, concrete `ff-pro-media` backup exclusion counts, farm-delete cleanup, Playwright test #4 (`PASS` locally; independent review pending) |
+| `Docs` | `645e43a`, `05fb3e6` | Illustrated `docs/USER-GUIDE.md` (11 screenshots + live UI label reconciliation), `README.md` 3D showcase + 23 `docs/readme/` assets, `CONTRIBUTING.md` / `ROADMAP.md` / legacy snapshot notes |
+| `Main sync` | `cb91473` | Merge `origin/main` PR #101 (`7945fda`) keeping full beta `README.md` and 23 `docs/readme/` images |
 
 **Team model note:** Per project honesty rules, this qualification cycle used `gpt-6.3-astra` (worker, `t11f`) and `prime-agent` (`glm-5.3-flash:max`, strictly read-only independent validator, `t11g`) coordinated over `herdr-core` (`hc`), rather than the historical `GPT-6 Luna max` assignment in `NEXT-TEAM-PROMPT.md`.
 
@@ -61,11 +63,12 @@ Negative config check executed locally: `VITE_FF_SIMULATOR_BETA=true VITE_FF_TWI
 - **Environment:** macOS `27.0` (`Darwin 27.0.0 arm64`), Node `v26.10.0`, Playwright `1.66.0` (Chromium rev `1259`), headless desktop `1440×900`, mobile `390×844`, 200%-zoom equivalent `720×450`, origin `http://127.0.0.1:4188/ff-land-plan/`.
 - **`npm run typecheck` (`tsc --noEmit`):** PASS (0 errors).
 - **Unit/integration suite (`npx vitest run --maxWorkers=4`):** PASS — **103/103** files, **665/665** tests in `16.44 s` (0 failed, 0 skipped; all 4 `engine.golden.test.ts` snapshots byte-identical). _(Note: unbounded worker concurrency on this host previously caused 5000 ms contention timeouts on 5 `vi.resetModules()` storage tests at baseline; `--maxWorkers=4` clears cleanly without editing `vitest.config.ts`.)_
-- **Production builds:** `npm run build` (`1.28 s`), `npm run build:demo` (`1.23 s`), `npm run build:server` (`47 ms`), `npm run build:beta` (`1.23 s`, clean checkout SHA `78cd1cf`), `npm run build:pages` — all PASS.
+- **Production builds:** `npm run build` (`1.28 s`), `npm run build:demo` (`1.23 s`), `npm run build:server` (`47 ms`), `npm run build:beta` (`1.28 s`, clean checkout SHA `cb91473`), `npm run build:pages` — all PASS.
 - **Playwright production-browser suite (`PORT=4188`):**
   - `tests/pages-smoke.spec.ts`: PASS — **3/3** in `21.1 s` (Pages base-path boot, unsupported `environment-v2` stored-summary retention in World 3D, unsupported `v4` crop lifecycle explanation & stored-summary retention in World 3D).
   - `tests/beta-qualification.spec.ts`: PASS — **4/4** in `9.0 s` (`O-01`/`O-03`/`O-04`/`R-09` welcome card dismiss + offline bundled Help + allowlisted diagnostics + clipboard-denied fallback; `B-01`/`B-04`/`B-05`/`R-06` real download → byte inspection → invalid reject → preview cancel → fresh isolated context restore → reload → IDB non-`id` key & provenance retention; `O-02`/`O-05`/`R-05`/`R-10`/`R-11` zero unnamed controls, zero nested interactives, non-overlapping `390×844` and `720×450` headers, no dev query strings; local photo log save/preview/reload/backup-exclusion-count/delete).
-- **Evidence & hygiene checks:** `node tools/beta-02a-report.mjs --check` PASS (18 synthetic results, 0 measured validation claims, 0 reference agreement claims); `node tools/generate-observation-fixtures.mjs --check` PASS (14 byte-identical files); `npm run check:private` PASS (979 tracked files); `git diff --check main...HEAD` PASS; `src/creative/**` untouched; zero `Math.random` calls under `src/lib/sim/` or `src/creative/`.
+- **WebGL 3D gauntlets (2026-12-18, full Chromium rev `1259`):** `tools/spatial-gauntlet.mjs` PASS — **8/8** (`0` console/page errors, `0` HUD overlaps across 6 active stages); `tools/weather-gauntlet.mjs` PASS — **12/12** (`45–60 FPS`, greenhouse storm `excl=1` strict rain exclusion).
+- **Evidence & hygiene checks:** `node tools/beta-02a-report.mjs --check` PASS (18 synthetic results, 0 measured validation claims, 0 reference agreement claims); `node tools/generate-observation-fixtures.mjs --check` PASS (14 byte-identical files); `npm run check:private` PASS (`1002` tracked files); `git diff --check main...HEAD` PASS; `src/creative/**` untouched; zero `Math.random` calls under `src/lib/sim/` or `src/creative/`.
 
 ---
 
