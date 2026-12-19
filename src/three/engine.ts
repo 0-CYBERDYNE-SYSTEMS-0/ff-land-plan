@@ -46,7 +46,12 @@ class SceneSafeGTAOPass extends GTAOPass {
     this._hiddenForGtao.length = 0;
     this.scene.traverse((obj) => {
       if (!obj.visible) return;
-      if (obj.name === 'SkyDome') {
+      if (
+        obj.name === 'SkyDome' ||
+        obj.name === 'MeadowGrassBlades' ||
+        obj.name === 'MeadowWildflowers' ||
+        obj.userData?.skipGtao === true
+      ) {
         obj.visible = false;
         this._hiddenForGtao.push(obj);
         return;
@@ -55,8 +60,8 @@ class SceneSafeGTAOPass extends GTAOPass {
       if (!mesh.isMesh) return;
       const mat = mesh.material;
       const isSkip = Array.isArray(mat)
-        ? mat.every((m) => m.transparent || m.depthWrite === false)
-        : Boolean(mat && (mat.transparent || mat.depthWrite === false));
+        ? mat.every((m) => m.transparent || m.depthWrite === false || m.alphaTest > 0)
+        : Boolean(mat && (mat.transparent || mat.depthWrite === false || mat.alphaTest > 0));
       if (isSkip) {
         obj.visible = false;
         this._hiddenForGtao.push(obj);
@@ -93,16 +98,70 @@ export interface Engine {
   /** Re-bake a throttled sun-stripped PMREM environment map from the live sky + cloud
    *  materials so puddles, pond water, glass, and metal reflect real weather skies.
    *  Safe no-op on Safari/iOS WebKit & software renderers (keeps HDRI / RoomEnvironment). */
-  syncDynamicSkyIBL: (skyMaterial: THREE.ShaderMaterial, cloudMaterial: THREE.ShaderMaterial | null, signature: string) => void;
+  syncDynamicSkyIBL: (
+    skyMaterial: THREE.ShaderMaterial,
+    cloudMaterial: THREE.ShaderMaterial | null,
+    signature: string,
+    midCloudMaterial?: THREE.ShaderMaterial | null,
+  ) => void;
   resetView: (opts?: { distance?: number }) => void;
 }
 
-/** Display-space finishing pass: gamut-limited saturation (never clips or twists
- *  foliage/soil hues) + gentle photographic cos-4 lens vignette. */
+/** Build a dark-neutral indoor studio/bay PMREM scene (low overhead strips +
+ *  subtle warm-ivory rack bounce, zero outdoor sky sun) for sealed facilities. */
+function buildSealedIndoorPmremScene(): { scene: THREE.Scene; dispose: () => void } {
+  const s = new THREE.Scene();
+  s.background = new THREE.Color('#0c1016');
+  const geos: THREE.BufferGeometry[] = [];
+  const mats: THREE.Material[] = [];
+
+  const addPanel = (
+    w: number, h: number, d: number,
+    px: number, py: number, pz: number,
+    color: THREE.ColorRepresentation, intensity = 1.0,
+  ) => {
+    const g = new THREE.BoxGeometry(w, h, d);
+    const c = new THREE.Color(color).multiplyScalar(intensity);
+    const m = new THREE.MeshBasicMaterial({ color: c, toneMapped: false });
+    const mesh = new THREE.Mesh(g, m);
+    mesh.position.set(px, py, pz);
+    s.add(mesh);
+    geos.push(g);
+    mats.push(m);
+  };
+
+  // Matte enclosure envelope (dark slate walls/ceiling + satin concrete floor)
+  addPanel(24, 0.2, 24, 0, -4.5, 0, '#1f242c', 1.0);
+  addPanel(24, 0.2, 24, 0, 5.5, 0, '#141922', 1.0);
+  addPanel(0.2, 10, 24, -12, 0.5, 0, '#171c26', 1.0);
+  addPanel(0.2, 10, 24, 12, 0.5, 0, '#171c26', 1.0);
+  addPanel(24, 10, 0.2, 0, 0.5, -12, '#171c26', 1.0);
+  addPanel(24, 10, 0.2, 0, 0.5, 12, '#171c26', 1.0);
+
+  // Soft overhead high-bay LED strip banks (neutral cool-daylight + warm fill)
+  for (const x of [-4.5, 0, 4.5]) {
+    addPanel(0.75, 0.12, 10.0, x, 4.9, 0, '#f2f7ff', 1.9);
+  }
+  // Subtle full-spectrum horticultural rack-face bounce along side bays
+  addPanel(0.18, 2.2, 8.5, -8.8, 0.6, 0, '#ffe8dc', 0.95);
+  addPanel(0.18, 2.2, 8.5, 8.8, 0.6, 0, '#e8f4ff', 0.85);
+
+  return {
+    scene: s,
+    dispose: () => {
+      for (const g of geos) g.dispose();
+      for (const m of mats) m.dispose();
+    },
+  };
+}
+
+/** Display-space finishing pass: converts sRGB -> linear before applying an
+ *  AgX Punchy-style contrast/toe lift, gamut-limited linear saturation (~1.16),
+ *  and optical linear cos-4 lens vignette, then re-encodes sRGB cleanly. */
 const CinemaGradeShader = {
   uniforms: {
     tDiffuse: { value: null },
-    uVignette: { value: 0.12 },
+    uVignette: { value: 0.10 },
   },
   vertexShader: /* glsl */ `
     varying vec2 vUv;
@@ -116,6 +175,18 @@ const CinemaGradeShader = {
     uniform float uVignette;
     varying vec2 vUv;
 
+    vec3 srgbToLinear(vec3 s) {
+      vec3 lo = s / 12.92;
+      vec3 hi = pow((s + 0.055) / 1.055, vec3(2.4));
+      return mix(lo, hi, step(vec3(0.04045), s));
+    }
+
+    vec3 linearToSrgb(vec3 l) {
+      vec3 lo = l * 12.92;
+      vec3 hi = 1.055 * pow(max(l, vec3(0.0)), vec3(1.0 / 2.4)) - 0.055;
+      return mix(lo, hi, step(vec3(0.0031308), l));
+    }
+
     vec3 saturateInGamut(vec3 c, float amount) {
       float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
       vec3 d = c - vec3(l);
@@ -128,12 +199,16 @@ const CinemaGradeShader = {
 
     void main() {
       vec4 tex = texture2D(tDiffuse, vUv);
-      vec3 col = saturateInGamut(clamp(tex.rgb, 0.0, 1.0), 1.04);
-      // Soft photographic lens vignette
+      vec3 lin = srgbToLinear(clamp(tex.rgb, 0.0, 1.0));
+      // Gentle AgX Punchy power/slope lift in linear space (sharpens micro-contrast without crushing shadows)
+      vec3 punched = pow(max(lin, vec3(0.0)), vec3(1.07)) * 1.045;
+      lin = saturateInGamut(clamp(punched, 0.0, 1.0), 1.16);
+      // Soft optical lens vignette applied in linear exposure space
       vec2 centered = (vUv - 0.5) * vec2(1.10, 1.0);
-      float vig = smoothstep(0.50, 1.14, length(centered));
-      col *= 1.0 - vig * uVignette;
-      gl_FragColor = vec4(col, tex.a);
+      float vig = smoothstep(0.52, 1.18, length(centered));
+      lin *= 1.0 - vig * uVignette;
+      vec3 outCol = clamp(linearToSrgb(clamp(lin, 0.0, 1.0)), 0.0, 1.0);
+      gl_FragColor = vec4(outCol, tex.a);
     }
   `,
 };
@@ -224,11 +299,13 @@ export function createEngine(canvas: HTMLCanvasElement, theme: 'light' | 'dark')
   // asynchronously upgraded to CC0 Poly Haven daylight HDRI, and on hardware
   // desktop GPUs dynamically re-baked from the sun-stripped sky + cloud dome) -
   let envRT: THREE.WebGLRenderTarget | null = null;
+  let sealedEnvRT: THREE.WebGLRenderTarget | null = null;
   let hdriBaseRT: THREE.WebGLRenderTarget | null = null;
   let dynEnvRT: THREE.WebGLRenderTarget | null = null;
   let dynPmremGen: THREE.PMREMGenerator | null = null;
   let dynPmremScene: THREE.Scene | null = null;
   let dynSkyMesh: THREE.Mesh | null = null;
+  let dynMidCloudMesh: THREE.Mesh | null = null;
   let dynCloudMesh: THREE.Mesh | null = null;
   let lastDynamicSig = '';
   let lastDynamicBakeMs = 0;
@@ -240,8 +317,11 @@ export function createEngine(canvas: HTMLCanvasElement, theme: 'light' | 'dark')
       const roomEnv = new RoomEnvironment();
       envRT = pmrem.fromScene(roomEnv, 0.04);
       scene.environment = envRT.texture;
-      scene.environmentIntensity = 0.42;
+      scene.environmentIntensity = 0.30;
       roomEnv.dispose();
+      const sealedRoom = buildSealedIndoorPmremScene();
+      sealedEnvRT = pmrem.fromScene(sealedRoom.scene, 0.05);
+      sealedRoom.dispose();
       pmrem.dispose();
     } catch {
       // Non-fatal fallback on constrained contexts
@@ -253,7 +333,7 @@ export function createEngine(canvas: HTMLCanvasElement, theme: 'light' | 'dark')
       }
       const prevHdri = hdriBaseRT;
       hdriBaseRT = hdriRT;
-      if (!dynEnvRT) {
+      if (!dynEnvRT && lastDynamicSig !== 'sealed') {
         const prevEnv = envRT;
         envRT = null;
         scene.environment = hdriTex;
@@ -267,15 +347,20 @@ export function createEngine(canvas: HTMLCanvasElement, theme: 'light' | 'dark')
     skyMaterial: THREE.ShaderMaterial,
     cloudMaterial: THREE.ShaderMaterial | null,
     signature: string,
+    midCloudMaterial: THREE.ShaderMaterial | null = null,
   ): void {
-    if (disposed || !supportsFloatColorBuffer || isSoftwareRenderer || isSafari || isMobileTouch) return;
+    if (disposed || !supportsFloatColorBuffer) return;
     if (signature === 'sealed') {
-      if (hdriBaseRT && scene.environment !== hdriBaseRT.texture) {
-        scene.environment = hdriBaseRT.texture;
+      // Bind dark-neutral indoor studio/bay PMREM on ALL platforms (even Safari/mobile/software)
+      // so sealed facilities never reflect an outdoor sky or solar disc.
+      const indoorTex = sealedEnvRT?.texture ?? envRT?.texture ?? null;
+      if (indoorTex && scene.environment !== indoorTex) {
+        scene.environment = indoorTex;
       }
       lastDynamicSig = 'sealed';
       return;
     }
+    if (isSoftwareRenderer || isSafari || isMobileTouch) return;
     const now = performance.now();
     if (signature === lastDynamicSig) return;
     if (lastDynamicBakeMs > 0 && now - lastDynamicBakeMs < 900) return;
@@ -287,26 +372,39 @@ export function createEngine(canvas: HTMLCanvasElement, theme: 'light' | 'dark')
       }
       if (!dynPmremScene) {
         dynPmremScene = new THREE.Scene();
-        dynSkyMesh = new THREE.Mesh(new THREE.SphereGeometry(20, 18, 10), skyMaterial);
+        dynSkyMesh = new THREE.Mesh(new THREE.SphereGeometry(20, 24, 14), skyMaterial);
         dynPmremScene.add(dynSkyMesh);
+        if (midCloudMaterial) {
+          const mGeo = new THREE.SphereGeometry(19, 24, 12, 0, Math.PI * 2, 0, Math.PI * 0.53);
+          mGeo.scale(1, 0.54, 1);
+          dynMidCloudMesh = new THREE.Mesh(mGeo, midCloudMaterial);
+          dynPmremScene.add(dynMidCloudMesh);
+        }
         if (cloudMaterial) {
-          const cGeo = new THREE.SphereGeometry(18, 18, 10, 0, Math.PI * 2, 0, Math.PI * 0.53);
-          cGeo.scale(1, 0.52, 1);
+          const cGeo = new THREE.SphereGeometry(18, 24, 12, 0, Math.PI * 2, 0, Math.PI * 0.53);
+          cGeo.scale(1, 0.51, 1);
           dynCloudMesh = new THREE.Mesh(cGeo, cloudMaterial);
           dynPmremScene.add(dynCloudMesh);
         }
       } else {
         if (dynSkyMesh && dynSkyMesh.material !== skyMaterial) dynSkyMesh.material = skyMaterial;
+        if (dynMidCloudMesh && midCloudMaterial && dynMidCloudMesh.material !== midCloudMaterial) {
+          dynMidCloudMesh.material = midCloudMaterial;
+        }
         if (dynCloudMesh && cloudMaterial && dynCloudMesh.material !== cloudMaterial) dynCloudMesh.material = cloudMaterial;
       }
 
-      // Strip the physical solar disc during PMREM baking so reflections & sky fill
-      // match live zenith/horizon/storm clouds with ZERO shadowless second sun!
+      // Strip BOTH the physical solar disc AND Mie aureole/twilight glow during PMREM
+      // baking so reflections match live weather skies with ZERO shadowless second sun!
       const showSunUniform = skyMaterial.uniforms.uShowSunDisc;
+      const stripGlowUniform = skyMaterial.uniforms.uStripSolarGlow;
       const prevShowSun = showSunUniform ? showSunUniform.value : 1.0;
+      const prevStripGlow = stripGlowUniform ? stripGlowUniform.value : 0.0;
       if (showSunUniform) showSunUniform.value = 0.0;
+      if (stripGlowUniform) stripGlowUniform.value = 1.0;
       const nextRT = dynPmremGen.fromScene(dynPmremScene, 0.02, 0.1, 100);
       if (showSunUniform) showSunUniform.value = prevShowSun;
+      if (stripGlowUniform) stripGlowUniform.value = prevStripGlow;
 
       const prevDyn = dynEnvRT;
       dynEnvRT = nextRT;
@@ -358,7 +456,7 @@ export function createEngine(canvas: HTMLCanvasElement, theme: 'light' | 'dark')
           Math.max(1, Math.floor(height * pr * 0.5)),
         );
         gtaoPass.updateGtaoMaterial({
-          radius: 0.48,
+          radius: 0.56,
           distanceExponent: 1.9,
           thickness: 0.85,
           scale: 1.0,
@@ -375,7 +473,7 @@ export function createEngine(canvas: HTMLCanvasElement, theme: 'light' | 'dark')
           samples: 12,
         });
         gtaoPass.output = GTAOPass.OUTPUT.Default;
-        gtaoPass.blendIntensity = 0.46;
+        gtaoPass.blendIntensity = 0.54;
         composer.addPass(gtaoPass);
       }
       // Threshold > 1.02 in linear HDR space: diffuse grass/walls never bloom;
@@ -616,6 +714,10 @@ export function createEngine(canvas: HTMLCanvasElement, theme: 'light' | 'dark')
       dynSkyMesh.geometry.dispose();
       dynSkyMesh = null;
     }
+    if (dynMidCloudMesh) {
+      dynMidCloudMesh.geometry.dispose();
+      dynMidCloudMesh = null;
+    }
     if (dynCloudMesh) {
       dynCloudMesh.geometry.dispose();
       dynCloudMesh = null;
@@ -627,6 +729,11 @@ export function createEngine(canvas: HTMLCanvasElement, theme: 'light' | 'dark')
       scene.environment = null;
       dynEnvRT.dispose();
       dynEnvRT = null;
+    }
+    if (sealedEnvRT) {
+      scene.environment = null;
+      sealedEnvRT.dispose();
+      sealedEnvRT = null;
     }
     if (hdriBaseRT) {
       scene.environment = null;

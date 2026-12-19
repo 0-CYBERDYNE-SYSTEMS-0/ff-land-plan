@@ -184,6 +184,22 @@ export function getPbrTextureSet(
   return set;
 }
 
+/** Per-slot calibrated default tangent-space normal strength (boosts subtle
+ *  Poly Haven scans like cedar planks, concrete slabs, and brushed metal). */
+const DEFAULT_SLOT_NORMAL_SCALE: Record<PbrTextureSlot, number> = {
+  grass: 0.95,
+  soil: 1.05,
+  mulch: 1.15,
+  gravel: 1.15,
+  cedar: 1.85,
+  roof: 1.10,
+  stone: 1.00,
+  bark: 1.05,
+  concrete: 1.85,
+  metal: 1.95,
+  fabric: 0.95,
+};
+
 /** Create a calibrated MeshStandardMaterial wired to a cached CC0 PBR slot. */
 export function createPbrMaterial(
   slot: PbrTextureSlot,
@@ -199,7 +215,7 @@ export function createPbrMaterial(
   } = {},
 ): THREE.MeshStandardMaterial {
   const tex = getPbrTextureSet(slot, opts.repeatX ?? 1, opts.repeatY ?? opts.repeatX ?? 1);
-  const ns = opts.normalScale ?? 0.85;
+  const ns = opts.normalScale ?? DEFAULT_SLOT_NORMAL_SCALE[slot];
   return new THREE.MeshStandardMaterial({
     color: opts.color ?? 0xffffff,
     map: tex.map,
@@ -217,9 +233,46 @@ export function createPbrMaterial(
 // Real Daylight Sky HDRI Environment Map Loader (Poly Haven CC0 1K HDR)
 // ---------------------------------------------------------------------------
 
+/** Soft-compress ultra-bright solar disc texels (>4.0 lum, asymptotically <6.0)
+ *  so the static HDRI fallback (Safari/mobile/software/first-frame) never injects
+ *  a shadowless second sun into PBR reflections. Handles FloatType & HalfFloatType. */
+function stripHdrSolarSpike(hdrTex: THREE.DataTexture): void {
+  const img = hdrTex.image as { data?: Float32Array | Uint16Array } | undefined;
+  const data = img?.data;
+  if (!data || data.length < 4) return;
+  const knee = 4.0;
+  const headroom = 2.0;
+  const isHalf = hdrTex.type === THREE.HalfFloatType && data instanceof Uint16Array;
+  const isFloat = hdrTex.type === THREE.FloatType && data instanceof Float32Array;
+  if (!isHalf && !isFloat) return;
+  let changed = false;
+  for (let i = 0; i + 3 < data.length; i += 4) {
+    const r = isHalf ? THREE.DataUtils.fromHalfFloat(data[i]!) : data[i]!;
+    const g = isHalf ? THREE.DataUtils.fromHalfFloat(data[i + 1]!) : data[i + 1]!;
+    const b = isHalf ? THREE.DataUtils.fromHalfFloat(data[i + 2]!) : data[i + 2]!;
+    const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    if (!Number.isFinite(lum) || lum <= knee) continue;
+    const excess = lum - knee;
+    const compressed = knee + (excess * headroom) / (excess + headroom);
+    const scale = compressed / lum;
+    if (isHalf) {
+      data[i] = THREE.DataUtils.toHalfFloat(r * scale);
+      data[i + 1] = THREE.DataUtils.toHalfFloat(g * scale);
+      data[i + 2] = THREE.DataUtils.toHalfFloat(b * scale);
+    } else {
+      data[i] = r * scale;
+      data[i + 1] = g * scale;
+      data[i + 2] = b * scale;
+    }
+    changed = true;
+  }
+  if (changed) hdrTex.needsUpdate = true;
+}
+
 /**
  * Asynchronously load the CC0 daylight sky HDRI (`public/textures/hdri/day_sky_1k.hdr`),
- * pre-filter it through `PMREMGenerator`, and deliver `(envTexture, renderTarget)`.
+ * strip its 60k-nit solar disc spike, pre-filter it through `PMREMGenerator`, and
+ * deliver `(envTexture, renderTarget)`.
  * Returns a cancellation callback so disposed engines never overwrite/leak.
  */
 export function loadDaylightHdri(
@@ -238,6 +291,7 @@ export function loadDaylightHdri(
         return;
       }
       try {
+        stripHdrSolarSpike(hdrTex);
         hdrTex.mapping = THREE.EquirectangularReflectionMapping;
         const pmrem = new THREE.PMREMGenerator(renderer);
         pmrem.compileEquirectangularShader();

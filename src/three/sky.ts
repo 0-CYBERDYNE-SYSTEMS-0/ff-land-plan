@@ -96,6 +96,7 @@ const fragmentShader = /* glsl */ `
   uniform float uFogDensity;
   uniform float uLightningFlash;
   uniform float uShowSunDisc;
+  uniform float uStripSolarGlow;
   uniform float uVeilAerial;
   uniform float uSealed;
   varying vec3 vWorldPosition;
@@ -125,11 +126,11 @@ const fragmentShader = /* glsl */ `
     // Subtle Chappuis ozone band cools twilight/clear zenith naturally
     skyColor = mix(skyColor, uTopColor * vec3(0.84, 0.92, 1.06), zenithDeep * 0.28 * (1.0 - uNightWeight) * (1.0 - uCloudCover * 0.7));
 
-    // Measured Mie horizon aerosol belt (controlled by turbidity + fog + uVeilAerial audit bit)
+    // Measured Mie horizon aerosol belt (tightened clear exponent keeps cobalt Rayleigh lower behind ridges)
     float turbN = clamp((uTurbidity - 2.0) / 8.0, 0.0, 1.0);
-    float mieBelt = exp(-elev * mix(8.2, 4.4, turbN)) * (1.0 - uNightWeight * 0.72) * uVeilAerial;
+    float mieBelt = exp(-elev * mix(13.5, 5.8, turbN)) * (1.0 - uNightWeight * 0.72) * uVeilAerial;
     vec3 beltTint = mix(uHorizonColor * 1.04, uSunColor * 0.90 + uHorizonColor * 0.18, 0.20 * smoothstep(-0.04, 0.32, sunDir.y));
-    skyColor = mix(skyColor, beltTint, mieBelt * (0.34 + 0.30 * turbN) * (1.0 - uSealed));
+    skyColor = mix(skyColor, beltTint, mieBelt * (0.28 + 0.34 * turbN) * (1.0 - uSealed));
 
     // Fog & convective storm horizon blend (soft continuous deck, zero sharp dome edge)
     float fogMix = clamp(uFogDensity * 0.88 * exp(-elev * 2.4), 0.0, 0.92);
@@ -151,16 +152,17 @@ const fragmentShader = /* glsl */ `
     float limbDark = mix(0.55, 1.0, sqrt(muDisc));
     float sunDisc = smoothstep(discRadius * 1.18, discRadius * 0.78, discAng) * limbDark * uShowSunDisc * sunClear;
 
-    // Measured Henyey-Greenstein Mie aureole (narrow forward peak + subtle broad scatter — never half-sky milk)
-    float mieTight = hgPhase(sunDot, 0.88) * 0.036 * (0.65 + 0.55 * turbN);
-    float mieBroad = hgPhase(sunDot, 0.58) * 0.055 * (0.55 + 0.65 * turbN) * uVeilAerial;
+    // Measured Henyey-Greenstein Mie aureole (stripped during dynamic PMREM capture to prevent second sun)
+    float glowKeep = 1.0 - clamp(uStripSolarGlow, 0.0, 1.0);
+    float mieTight = hgPhase(sunDot, 0.88) * 0.036 * (0.65 + 0.55 * turbN) * glowKeep;
+    float mieBroad = hgPhase(sunDot, 0.58) * 0.055 * (0.55 + 0.65 * turbN) * uVeilAerial * glowKeep;
     float aureole = (mieTight + mieBroad) * (0.30 + 0.70 * sunClear);
 
-    // Directional twilight horizon belt along sun azimuth
+    // Directional twilight horizon belt along sun azimuth (also stripped during PMREM capture)
     vec2 dirH = normalize(vec2(dir.x, dir.z) + vec2(1e-5));
     vec2 sunH = normalize(vec2(sunDir.x, sunDir.z) + vec2(1e-5));
     float azGlow = pow(max(dot(dirH, sunH), 0.0), 3.2);
-    float twilBand = exp(-abs(dir.y) * 6.5) * azGlow * (1.0 - smoothstep(0.05, 0.52, sunDir.y)) * (1.0 - uCloudCover * 0.65);
+    float twilBand = exp(-abs(dir.y) * 6.5) * azGlow * (1.0 - smoothstep(0.05, 0.52, sunDir.y)) * (1.0 - uCloudCover * 0.65) * glowKeep;
 
     vec3 sunContribution = (sunDisc * 2.4 + aureole + twilBand * 0.26) * uSunColor * sunVis * (1.0 - uSealed);
 
@@ -174,18 +176,25 @@ const fragmentShader = /* glsl */ `
       moonContribution = vec3(0.78, 0.86, 1.0) * (moonDisc * 1.45 + moonHalo) * uNightWeight * smoothstep(-0.02, 0.10, moonDir.y);
     }
 
-    // Crisp procedural starfield in upper night sky (masked cleanly by clouds, fog, and lunar glare)
+    // Crisp circular pinpoint starfield in upper night sky (jittered cell center, zero chunky squares)
     vec3 stars = vec3(0.0);
     if (uNightWeight > 0.08 && dir.y > 0.04 && uSealed < 0.5) {
       float starVis = uNightWeight * (1.0 - uCloudCover * 0.92) * (1.0 - uFogDensity * 0.95);
       if (starVis > 0.02) {
-        vec2 grid = floor(dir.xz / (dir.y + 0.18) * 72.0);
-        float h = hash21(grid);
-        if (h > 0.992) {
-          float bright = smoothstep(0.992, 1.0, h) * smoothstep(0.04, 0.34, dir.y) * starVis;
+        vec2 starUv = (dir.xz / (dir.y + 0.18)) * 72.0;
+        vec2 cell = floor(starUv);
+        vec2 f = fract(starUv);
+        float h = hash21(cell);
+        if (h > 0.986) {
+          vec2 jitter = vec2(hash21(cell + vec2(17.1, 31.7)), hash21(cell + vec2(53.3, 11.9)));
+          vec2 starPos = 0.22 + jitter * 0.56;
+          float dist = length(f - starPos);
+          float pin = smoothstep(0.16, 0.02, dist);
+          float mag = smoothstep(0.986, 1.0, h);
+          float bright = pin * (0.45 + 0.55 * mag) * smoothstep(0.04, 0.34, dir.y) * starVis;
           // Subtle spectral star tints (warm K-type to cool B-type)
           vec3 starCol = mix(vec3(1.0, 0.88, 0.76), vec3(0.80, 0.90, 1.0), fract(h * 97.3));
-          stars = starCol * bright * 1.05;
+          stars = starCol * bright * 1.15;
         }
       }
     }
@@ -284,6 +293,7 @@ export function createSky(scene: THREE.Scene, opts?: { shadowMapSize?: number })
       uFogDensity: { value: 0.0 },
       uLightningFlash: { value: 0.0 },
       uShowSunDisc: { value: 1.0 },
+      uStripSolarGlow: { value: 0.0 },
       uVeilAerial: { value: 1.0 },
       uSealed: { value: 0.0 },
     },
@@ -369,7 +379,9 @@ export function createSky(scene: THREE.Scene, opts?: { shadowMapSize?: number })
     cam.far = mid + depth;
     cam.left = cam.bottom = -extent;
     cam.right = cam.top = extent;
-    shadow.normalBias = THREE.MathUtils.clamp(texel * 0.85, 0.006, 0.024);
+    // Keep 0.006 floor (pinned by skyShadow.test.ts) while capping overview offset to 0.016 m
+    // so cedar planks & fence rails stay tightly anchored.
+    shadow.normalBias = THREE.MathUtils.clamp(texel * 0.85, 0.006, 0.016);
     cam.updateProjectionMatrix();
   }
 
@@ -485,15 +497,15 @@ export function createSky(scene: THREE.Scene, opts?: { shadowMapSize?: number })
     const overcastAtten = 1 - 0.74 * cloudCover01 - 0.20 * convective01;
     const fogAtten = 1 - 0.62 * fogDensity01;
     const heatBoost = 1 + droughtDust01 * 0.22;
-    const baseSunI = Math.max(4.35 * dayF * heatBoost, 1.15 * glow * glow) * Math.max(0.10, overcastAtten * fogAtten);
+    const baseSunI = Math.max(5.2 * dayF * heatBoost, 1.25 * glow * glow) * Math.max(0.10, overcastAtten * fogAtten);
     const sunI = baseSunI + lightningFlash * 5.8;
 
-    const nightFillFloor = wNight * (0.04 + 0.08 * moonPhase);
+    const nightFillFloor = wNight * (0.045 + 0.085 * moonPhase);
     const ambientI =
-      Math.max(nightFillFloor, (0.042 + 0.018 * dayF) * (1 + 0.35 * cloudCover01) * Math.max(0.40, stormAtten)) +
+      Math.max(nightFillFloor, (0.018 + 0.010 * dayF) * (1 + 0.42 * cloudCover01) * Math.max(0.45, stormAtten)) +
       lightningFlash * 0.75;
     const hemiI =
-      Math.max(wNight * (0.07 + 0.14 * moonPhase), (0.12 + 0.14 * dayF) * (1 + 0.18 * cloudCover01) * (1 + 0.20 * snowCoverage01) * Math.max(0.40, stormAtten)) +
+      Math.max(wNight * (0.08 + 0.14 * moonPhase), (0.11 + 0.12 * dayF) * (1 + 0.24 * cloudCover01) * (1 + 0.28 * snowCoverage01) * Math.max(0.45, stormAtten)) +
       lightningFlash * 0.85;
     const moonElevWeight = THREE.MathUtils.smoothstep(moonDir.y, -0.05, 0.25);
     const moonI = (0.16 + 0.38 * moonPhase * moonElevWeight) * (1 - THREE.MathUtils.smoothstep(yn, -0.08, 0.10)) * (1 - cloudCover01 * 0.55);
@@ -523,12 +535,14 @@ export function createSky(scene: THREE.Scene, opts?: { shadowMapSize?: number })
     state.moonIntensity = sealed ? 0 : moonI;
 
     const elevBucket = Math.round(Math.asin(Math.max(-1, Math.min(1, yn))) * (180 / Math.PI) / 4);
+    const azBucket = Math.round(Math.atan2(sunDir.z, sunDir.x) * (180 / Math.PI) / 12);
     const covBucket = Math.round(cloudCover01 * 10);
     const stormBucket = Math.round(convective01 * 4);
     const fogBucket = Math.round(fogDensity01 * 4);
+    const flashBucket = lightningFlash > 0.15 ? 1 : 0;
     state.pmremSignature = sealed
       ? 'sealed'
-      : `e${elevBucket}|c${covBucket}|s${stormBucket}|f${fogBucket}`;
+      : `e${elevBucket}|a${azBucket}|c${covBucket}|s${stormBucket}|f${fogBucket}|l${flashBucket}`;
   }
 
   function update(timeOfDay: number, cloudCover01 = 0, sealed = false): void {
@@ -563,6 +577,10 @@ export function createSky(scene: THREE.Scene, opts?: { shadowMapSize?: number })
   ): void {
     scratch.sunDir.set(weather.celestial.sunDir.x, weather.celestial.sunDir.y, weather.celestial.sunDir.z).normalize();
     scratch.moonDir.set(weather.celestial.moonDir.x, weather.celestial.moonDir.y, weather.celestial.moonDir.z).normalize();
+    // Apply live shadow bias & cloud-softened penumbra radius on weather-driven frames
+    // (preserving legacy createSky()/syncShadowToCamera() defaults pinned by skyShadow.test.ts).
+    sunLight.shadow.bias = -0.00018;
+    sunLight.shadow.radius = THREE.MathUtils.lerp(1.25, 3.4, weather.cloudTotal01);
     applyAtmosphere({
       t: Math.max(0, Math.min(1, timeOfDay)),
       sunDir: scratch.sunDir,

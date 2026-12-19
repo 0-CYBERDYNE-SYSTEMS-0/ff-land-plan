@@ -208,6 +208,8 @@ const cumulusFragmentShader = /* glsl */ `
   uniform vec3 uLightningDir;
   uniform float uVeilCloudHaze;
   uniform vec3 uTint;
+  uniform vec3 uSkyTop;
+  uniform vec3 uSkyBottom;
   uniform vec3 uSunDir;
   varying vec3 vWorldPos;
 
@@ -264,7 +266,12 @@ const cumulusFragmentShader = /* glsl */ `
     vec2 p = dir.xz * domeProj * 1.38 + uOffset + uSharedOffset;
 
     float n0 = cumulusField(p, detailFade);
-    float density = shapeDensity(n0, cov);
+    float density0 = shapeDensity(n0, cov);
+    // 2-step parallax thickness sampling gives clouds dimensional volume with 0 extra draw calls
+    vec2 viewPar = (dir.xz / (dir.y + 0.32)) * 0.14;
+    float nHigh = fbmMacro(p + viewPar * 0.85);
+    float densityHigh = shapeDensity(nHigh, cov);
+    float density = max(density0, densityHigh * 0.58);
     float alpha = density * horizonFade * mix(0.76, 0.96, cov) * smoothstep(0.0, 0.08, cov);
     if (alpha <= 0.003) discard;
 
@@ -275,13 +282,14 @@ const cumulusFragmentShader = /* glsl */ `
 
     float d1 = shapeDensity(fbmMacro(p + sunStep * 0.50), cov);
     float d2 = shapeDensity(fbmMacro(p + sunStep * 1.25), cov);
-    float opticalDepth = max(0.0, d1 * 0.62 + d2 * 0.56 - density * 0.20) * (1.0 + uConvective * 0.65);
+    float thickBias = clamp((densityHigh - density0) * 0.55 + 0.5, 0.0, 1.0);
+    float opticalDepth = max(0.0, d1 * 0.62 + d2 * 0.56 - density0 * 0.20) * (1.0 + uConvective * 0.65);
     float beer = exp(-opticalDepth * 2.65);
     float powder = 1.0 - exp(-density * 3.8);
-    float crownBias = smoothstep(0.32, 0.84, n0) * 0.36;
+    float crownBias = smoothstep(0.30, 0.82, max(n0, nHigh)) * 0.38;
 
     float overcast = smoothstep(0.58, 0.98, cov);
-    float litFactor = clamp(beer * 0.72 + crownBias + (1.0 - opticalDepth * 0.55) * 0.16, 0.0, 1.0);
+    float litFactor = clamp(beer * 0.70 + crownBias + (1.0 - opticalDepth * 0.55) * 0.14 + thickBias * 0.10, 0.0, 1.0);
     litFactor = mix(litFactor, litFactor * (0.72 + 0.28 * powder), 0.45);
     litFactor = mix(litFactor, 0.34 + litFactor * 0.46, overcast * 0.65);
     litFactor *= (1.0 - uConvective * 0.38);
@@ -292,12 +300,14 @@ const cumulusFragmentShader = /* glsl */ `
     float sunUp = smoothstep(-0.08, 0.10, sunDir.y) * (1.0 - nightF);
 
     vec3 topDay = uTint * vec3(1.06, 1.04, 1.00);
-    vec3 topGolden = mix(topDay, vec3(1.18, 0.78, 0.56), warmth * 0.68);
-    vec3 topCol = mix(topGolden, vec3(0.74, 0.79, 0.86) * max(tintLum, 0.24), overcast * 0.48);
+    vec3 topGolden = mix(topDay, vec3(1.22, 0.80, 0.56), warmth * 0.68);
+    vec3 topCol = mix(topGolden, vec3(0.76, 0.81, 0.88) * max(tintLum, 0.24), overcast * 0.48);
     topCol = mix(topCol, vec3(0.36, 0.42, 0.50) * max(tintLum, 0.20), uConvective * 0.62);
     topCol = mix(topCol, uTint * vec3(0.80, 0.86, 1.02), nightF * 0.82);
 
-    vec3 baseDay = uTint * vec3(0.56, 0.66, 0.80);
+    // Sky + ground/snow bounce on shaded cloud undersides (winters lift cloud bases naturally!)
+    vec3 envBounce = mix(uSkyTop * 0.62, uSkyBottom * 0.78, 0.52);
+    vec3 baseDay = mix(uTint * vec3(0.56, 0.66, 0.80), envBounce * 1.15, 0.42);
     vec3 baseGolden = mix(baseDay, vec3(0.46, 0.38, 0.50), warmth * 0.72);
     vec3 baseCol = mix(baseGolden, vec3(0.40, 0.48, 0.58) * max(tintLum, 0.24), overcast * 0.55);
     // Deep brooding slate-indigo storm bases in cumulonimbus
@@ -306,12 +316,12 @@ const cumulusFragmentShader = /* glsl */ `
 
     vec3 col = mix(baseCol, topCol, smoothstep(0.08, 0.92, litFactor));
 
-    // Dual-lobe solar silver-lining along thin backlit cumulus rims
+    // Dual-lobe solar silver-lining along thin backlit cumulus rims (reaches ~1.45 HDR for gentle bloom)
     float cosTheta = max(dot(dir, sunDir), 0.0);
     float thinRim = (1.0 - smoothstep(0.28, 0.86, density)) * 0.65 + 0.35;
-    float silverPhase = (pow(cosTheta, 7.0) * 0.44 + pow(cosTheta, 26.0) * 0.58) * thinRim * sunUp * (1.0 - overcast * 0.65) * (1.0 - uConvective * 0.7);
-    vec3 silverTint = mix(vec3(1.12, 1.07, 0.96), vec3(1.26, 0.80, 0.52), warmth);
-    col += silverTint * silverPhase * 0.46;
+    float silverPhase = (pow(cosTheta, 7.0) * 0.46 + pow(cosTheta, 26.0) * 0.68) * thinRim * sunUp * (1.0 - overcast * 0.62) * (1.0 - uConvective * 0.7);
+    vec3 silverTint = mix(vec3(1.22, 1.16, 1.04), vec3(1.42, 0.90, 0.58), warmth);
+    col += silverTint * silverPhase * 0.56;
 
     // Internal thunderstorm sheet-lightning scatter radiating from uLightningDir
     if (uLightningFlash > 0.005) {
@@ -325,8 +335,8 @@ const cumulusFragmentShader = /* glsl */ `
     vec3 hazeRef = mix(topCol * 0.88, baseCol * 1.08, 0.45);
     col = mix(col, hazeRef, nearHoriz * 0.34);
 
-    // Allow subtle HDR boost only during lightning flashes; normal clouds stay cleanly under bloom threshold
-    float peakCap = mix(1.28, 1.65, uLightningFlash);
+    // Allow backlit silver-linings up to ~1.45 HDR to catch subtle bloom; lightning higher
+    float peakCap = mix(1.46, 1.72, uLightningFlash);
     col = min(col, vec3(peakCap));
 
     gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.95));
@@ -405,6 +415,8 @@ export function createClouds(scene: THREE.Scene): Clouds {
       uLightningDir: WORLD_SHADER_UNIFORMS.uLightningDir,
       uVeilCloudHaze: { value: 1.0 },
       uTint: { value: DEFAULT_TINT.clone() },
+      uSkyTop: { value: new THREE.Color('#3c7fd8') },
+      uSkyBottom: { value: new THREE.Color('#4a3b28') },
       uSunDir: { value: DEFAULT_SUN_DIR.clone() },
     },
     side: THREE.BackSide,
@@ -469,6 +481,16 @@ export function createClouds(scene: THREE.Scene): Clouds {
     veilCloudHaze = true,
   ): void {
     const covers = [weather.cloudHigh01, weather.cloudMid01, Math.max(weather.cloudLow01, weather.convective01 * 0.85)];
+    // Differential wind-shear drift per layer keeps cirrus/alto/cumulus shearing independently
+    const shearMult = [0.22, 0.48, 0.82];
+    const tWorld = WORLD_SHADER_UNIFORMS.uWorldTime.value;
+    const wx = WORLD_SHADER_UNIFORMS.uWindVec.value.x;
+    const wz = WORLD_SHADER_UNIFORMS.uWindVec.value.y;
+    const wMag = Math.max(0.1, Math.hypot(wx, wz));
+    const dirX = wx / wMag;
+    const dirZ = wz / wMag;
+    const windFactor = 0.0028 * (0.45 + Math.min(18, wMag) * 0.14);
+
     for (let i = 0; i < layers.length; i++) {
       const layer = layers[i]!;
       layer.mesh.visible = visible && covers[i]! > 0.008;
@@ -477,6 +499,14 @@ export function createClouds(scene: THREE.Scene): Clouds {
       u.uCloudCover!.value = covers[i]!;
       (u.uTint!.value as THREE.Color).copy(sky.cloudColor);
       (u.uSunDir!.value as THREE.Vector3).copy(sky.sunDirection);
+      const off = u.uOffset!.value as THREE.Vector2;
+      const baseSeed = layer.initialOffset;
+      off.set(
+        baseSeed + dirX * tWorld * windFactor * shearMult[i]!,
+        baseSeed * 0.55 + dirZ * tWorld * windFactor * shearMult[i]!,
+      );
+      if (u.uSkyTop) (u.uSkyTop.value as THREE.Color).copy(sky.hemiSkyColor);
+      if (u.uSkyBottom) (u.uSkyBottom.value as THREE.Color).copy(sky.hemiGroundColor);
       if (u.uVeilCloudHaze) u.uVeilCloudHaze.value = veilCloudHaze ? 1.0 : 0.0;
     }
   }
