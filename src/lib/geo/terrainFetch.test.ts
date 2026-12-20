@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest';
-import { fetchUsTerrainAndAerial } from './terrainFetch';
+import { fetchSiteTerrainAndAerial, fetchUsTerrainAndAerial } from './terrainFetch';
 import { buildFootprintGridSpec } from './utm';
 
 const site = { farmId: 4, lat: 45.5101, lng: -122.6901, widthM: 64, heightM: 40 };
@@ -27,9 +27,9 @@ function dem(width: number, height: number) {
   return new Response(buf, { headers: { 'Content-Type': 'image/tiff' } });
 }
 
-it('avoids both requests outside US coverage', async () => {
+it('avoids requests outside US coverage when fallback is disabled', async () => {
   const fetchImpl = vi.fn();
-  expect(await fetchUsTerrainAndAerial({ ...site, lng: 2 }, { fetchImpl })).toMatchObject({ status: 'outside-coverage' });
+  expect(await fetchUsTerrainAndAerial({ ...site, lng: 2 }, { fetchImpl, allowGlobalFallback: false })).toMatchObject({ status: 'outside-coverage' });
   expect(fetchImpl).not.toHaveBeenCalled();
 });
 
@@ -38,6 +38,7 @@ it('uses identical UTM cell edges and derives sanitized terrain and a locked aer
   const result = await fetchUsTerrainAndAerial({ ...site, restrictionDepthCm: 80 }, {
     fetchImpl: async input => {
       const url = new URL(String(input));
+      if (url.hostname.startsWith('overpass')) return Response.json({ elements: [] });
       urls.push(url);
       return url.hostname.startsWith('elevation.') ? dem(64, 40) : image();
     },
@@ -66,36 +67,38 @@ it('uses identical UTM cell edges and derives sanitized terrain and a locked aer
 });
 
 it('retains terrain on an aerial 404 without retrying', async () => {
-  const fetchImpl = vi.fn(async (url: RequestInfo | URL) =>
-    String(url).includes('3DEP') ? dem(64, 40) : new Response(null, { status: 404 }));
-  const result = await fetchUsTerrainAndAerial(site, { fetchImpl, retryBaseMs: 0 });
+  const fetchImpl = vi.fn(async (url: RequestInfo | URL) => {
+    if (String(url).includes('overpass')) return Response.json({ elements: [] });
+    return String(url).includes('3DEP') ? dem(64, 40) : new Response(null, { status: 404 });
+  });
+  const result = await fetchUsTerrainAndAerial(site, { fetchImpl, retryBaseMs: 0, allowGlobalFallback: false });
   expect(result.status).toBe('partial');
   expect(result.terrain).toBeDefined();
   expect(result.aerial).toBeUndefined();
   expect(result.errors[0]).toMatch(/NAIP.*404/);
-  expect(fetchImpl).toHaveBeenCalledTimes(2);
+  expect(fetchImpl.mock.calls.filter(([url]) => String(url).includes('NAIP'))).toHaveLength(1);
 });
 
-it('retries 503 and 429, retaining the aerial if the DEM is malformed', async () => {
+it.each([503, 429])('retries %i once, retaining the aerial if the DEM is malformed', async status => {
   let attempts = 0;
   const result = await fetchUsTerrainAndAerial(site, {
-    retryBaseMs: 0,
+    retryBaseMs: 0, allowGlobalFallback: false,
     fetchImpl: async url => {
       if (String(url).includes('3DEP')) return new Response('invalid');
       attempts++;
-      return attempts === 3 ? image() : new Response(null, { status: attempts === 1 ? 503 : 429 });
+      return attempts === 2 ? image() : new Response(null, { status });
     },
   });
-  expect(attempts).toBe(3);
+  expect(attempts).toBe(2);
   expect(result.status).toBe('partial');
   expect(result.aerial?.blob.size).toBe(6);
   expect(result.errors[0]).toMatch(/3DEP/);
 });
 
-it('limits network failures to three attempts per source', async () => {
+it('limits network failures to two attempts per US source', async () => {
   const fetchImpl = vi.fn(async () => { throw new TypeError('offline'); });
-  const result = await fetchUsTerrainAndAerial(site, { fetchImpl, retryBaseMs: 0 });
-  expect(fetchImpl).toHaveBeenCalledTimes(6);
+  const result = await fetchUsTerrainAndAerial(site, { fetchImpl, retryBaseMs: 0, allowGlobalFallback: false });
+  expect(fetchImpl).toHaveBeenCalledTimes(4);
   expect(result.status).toBe('error');
   expect(result.errors).toHaveLength(2);
 });
@@ -119,4 +122,51 @@ it.each([
     fetchImpl: async url => String(url).includes('3DEP') ? dem(Math.min(widthM, 256), heightM) : image(),
   });
   expect(result.terrain?.resolutionWarning).toBe(warning);
+});
+
+it.each([2.6, -122.69])('uses the global grid and Esri at longitude %s when needed', async lng => {
+  const urls: URL[] = [];
+  const result = await fetchSiteTerrainAndAerial({ ...site, lng }, {
+    fetchImpl: async input => {
+      const url = new URL(String(input));
+      urls.push(url);
+      if (url.host.includes('overpass')) return Response.json({ elements: [] });
+      if (url.host.includes('nationalmap')) return new Response(null, { status: 404 });
+      return Response.json({ elevation: Array.from({ length: 100 }, (_, i) => i) });
+    },
+    stitchImpl: async () => ({
+      blob: await image().blob(),
+      meta: {
+        source: 'esri-world-imagery', filename: 'Esri', naturalWidth: 640, naturalHeight: 400,
+        scaleMetersPerPx: 0.1, opacity: 0.55, locked: true, offsetXM: 0, offsetYM: 0, rotationDeg: 0,
+      },
+    }),
+  });
+  expect(urls.filter(u => u.host.includes('nationalmap'))).toHaveLength(lng < 0 ? 2 : 0);
+  const elevation = urls.filter(u => u.host === 'api.open-meteo.com');
+  expect(elevation).toHaveLength(1);
+  const lat = elevation[0].searchParams.get('latitude')!.split(',').map(Number);
+  expect(lat).toHaveLength(100);
+  expect(lat[0]).toBeGreaterThan(lat[99]);
+  expect(result.status).toBe('ok');
+  expect(result.terrain).toMatchObject({ source: 'open-meteo-dem', aerialSource: 'esri-world-imagery' });
+  expect(result.terrain!.heights[0]).toBeCloseTo(90 * 0.5 / 40 + 9 * 0.5 / 64);
+  expect(result.terrain!.heights[1] - result.terrain!.heights[0]).toBeCloseTo(9 / 64);
+  expect(result.terrain!.features!.waypoints.map(w => w.kind)).toEqual(['high-point', 'low-spot']);
+});
+
+it('preserves a successful US aerial when only elevation needs fallback', async () => {
+  const stitchImpl = vi.fn();
+  const result = await fetchSiteTerrainAndAerial(site, {
+    stitchImpl,
+    fetchImpl: async url => {
+      if (String(url).includes('NAIP')) return image();
+      if (String(url).includes('3DEP')) return new Response('malformed');
+      if (String(url).includes('overpass')) return Response.json({ elements: [] });
+      return Response.json({ elevation: Array(100).fill(123) });
+    },
+  });
+  expect(result.terrain).toMatchObject({ source: 'open-meteo-dem', aerialSource: 'usgs-naip' });
+  expect(stitchImpl).not.toHaveBeenCalled();
+  expect(result.terrain!.features!.waypoints).toEqual([]);
 });

@@ -140,4 +140,45 @@ describe('terrainStore', () => {
     expect(store.isTerrainStale(record, Number.NaN, originLng, widthM, heightM)).toBe(true);
     expect(store.isTerrainStale(record, originLat, originLng, Number.POSITIVE_INFINITY, heightM)).toBe(true);
   });
+
+  it('updates earthworks and features on an existing terrain record and dispatches events', async () => {
+    vi.stubGlobal('indexedDB', new IDBFactory());
+    const win = new EventTarget();
+    vi.stubGlobal('window', win);
+    const events: number[] = [];
+    win.addEventListener('ff-terrain-updated', (event) => {
+      events.push((event as CustomEvent<{ farmId: number }>).detail.farmId);
+    });
+
+    const store = await import('./terrainStore');
+    expect(await store.saveTerrainEarthworks(42, null)).toBeNull();
+    expect(await store.saveTerrainFeatures(42, null)).toBeNull();
+
+    await store.saveTerrain(makeSampleTerrain(42));
+    const ew = {
+      version: 1 as const,
+      strokes: [{ id: 's1', tool: 'pond' as const, points: [[0, 0]] as Array<[number, number]>, radiusM: 4, depthOrHeightM: 1, createdAt: '2026-12-20T00:00:00Z' }],
+      redoStack: [],
+      updatedAt: '2026-12-20T00:00:00Z',
+    };
+    const updatedEw = await store.saveTerrainEarthworks(42, ew);
+    expect(updatedEw?.earthworks?.strokes).toHaveLength(1);
+
+    const features = {
+      version: 1 as const,
+      detectedAt: '2026-12-20T00:00:00Z',
+      provenance: ['satellite-canopy' as const],
+      treeClusters: [],
+      roads: [],
+      waterways: [],
+      buildings: [],
+      waypoints: [],
+      hasForestEdge: false,
+    };
+    const updatedFt = await store.saveTerrainFeatures(42, features);
+    expect(updatedFt?.features?.provenance).toEqual(['satellite-canopy']);
+    expect((await store.loadTerrain(42))?.earthworks?.strokes[0]?.id).toBe('s1');
+    expect((await store.loadTerrain(42))?.features?.version).toBe(1);
+    expect(events).toEqual([42, 42, 42]);
+  });
 });

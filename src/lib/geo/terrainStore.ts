@@ -194,6 +194,28 @@ export async function clearTerrainCache(): Promise<void> {
   }
 }
 
+export async function saveTerrainEarthworks(
+  farmId: number,
+  earthworks: EarthworkPlanState | null,
+): Promise<StoredTerrain | null> {
+  const existing = await loadTerrain(farmId);
+  if (!existing) return null;
+  const updated: StoredTerrain = { ...existing, earthworks };
+  await saveTerrain(updated);
+  return updated;
+}
+
+export async function saveTerrainFeatures(
+  farmId: number,
+  features: LandscapeFeatureSet | null,
+): Promise<StoredTerrain | null> {
+  const existing = await loadTerrain(farmId);
+  if (!existing) return null;
+  const updated: StoredTerrain = { ...existing, features };
+  await saveTerrain(updated);
+  return updated;
+}
+
 /**
  * Returns true when a cached terrain record no longer matches the farm's
  * saved origin (`> 0.0001°`) or plan footprint (`> 0.5 m`).
