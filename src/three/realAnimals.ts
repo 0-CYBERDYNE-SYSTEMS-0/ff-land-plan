@@ -789,9 +789,9 @@ export function buildRealHen(variant = 0): THREE.Group {
   return root;
 }
 
-export function tickRealHen(obj: THREE.Object3D, t: number): void {
+export function tickRealHen(obj: THREE.Object3D, t: number, gait = 0, weight = 0): void {
   const r = rigOf(obj);
-  const ws = t * 1.1;
+  const step = Math.sin(gait) * weight;
   if (r.head) {
     const p = poseOf(r.head);
     const peck = pulse(t, 0.45, 1.3);
@@ -805,14 +805,16 @@ export function tickRealHen(obj: THREE.Object3D, t: number): void {
   }
   if (r.body) {
     const p = poseOf(r.body);
-    r.body.rotation.z = p.rz + Math.sin(ws) * 0.024;
-    r.body.position.y = p.py + Math.max(0, Math.sin(ws * 2)) * 0.003;
+    r.body.rotation.z = p.rz + step * 0.024;
+    r.body.position.y = p.py + Math.max(0, Math.sin(gait * 2) * weight) * 0.003;
   }
   const flutter = pulse(t, 0.33, 2.1);
   if (r.wingL) r.wingL.rotation.z = poseOf(r.wingL).rz + (flutter * (0.28 + 0.24 * Math.sin(t * 26)) + 0.015 * Math.sin(t * 1.4));
   if (r.wingR) r.wingR.rotation.z = poseOf(r.wingR).rz - (flutter * (0.28 + 0.24 * Math.sin(t * 26)) + 0.015 * Math.sin(t * 1.4));
-  if (r.legL) r.legL.position.y = poseOf(r.legL).py + Math.max(0, Math.sin(ws)) * 0.008;
-  if (r.legR) r.legR.position.y = poseOf(r.legR).py + Math.max(0, -Math.sin(ws)) * 0.008;
+  if (r.legL) r.legL.rotation.x = poseOf(r.legL).rx + Math.cos(gait) * weight * 0.25;
+  if (r.legL) r.legL.position.y = poseOf(r.legL).py + Math.max(0, step) * 0.008;
+  if (r.legR) r.legR.rotation.x = poseOf(r.legR).rx - Math.cos(gait) * weight * 0.25;
+  if (r.legR) r.legR.position.y = poseOf(r.legR).py + Math.max(0, -step) * 0.008;
 }
 
 // ---------------------------------------------------------------------------
@@ -1015,9 +1017,9 @@ export function buildRealRooster(): THREE.Group {
   return root;
 }
 
-export function tickRealRooster(obj: THREE.Object3D, t: number): void {
+export function tickRealRooster(obj: THREE.Object3D, t: number, gait = 0, weight = 0): void {
   const r = rigOf(obj);
-  const ws = t * 0.95;
+  const step = Math.sin(gait) * weight;
   const crow = pulse(t, 0.28, 0.7);
   if (r.head) {
     const p = poseOf(r.head);
@@ -1031,13 +1033,15 @@ export function tickRealRooster(obj: THREE.Object3D, t: number): void {
   }
   if (r.body) {
     const p = poseOf(r.body);
-    r.body.rotation.z = p.rz + Math.sin(ws) * 0.022;
+    r.body.rotation.z = p.rz + step * 0.022;
     r.body.rotation.x = p.rx - crow * 0.08;
   }
   if (r.wingL) r.wingL.rotation.z = poseOf(r.wingL).rz + (crow * (0.34 + 0.18 * Math.sin(t * 22)) + 0.018 * Math.sin(t * 1.3));
   if (r.wingR) r.wingR.rotation.z = poseOf(r.wingR).rz - (crow * (0.34 + 0.18 * Math.sin(t * 22)) + 0.018 * Math.sin(t * 1.3));
-  if (r.legL) r.legL.position.y = poseOf(r.legL).py + Math.max(0, Math.sin(ws)) * 0.010;
-  if (r.legR) r.legR.position.y = poseOf(r.legR).py + Math.max(0, -Math.sin(ws)) * 0.010;
+  if (r.legL) r.legL.rotation.x = poseOf(r.legL).rx + Math.cos(gait) * weight * 0.25;
+  if (r.legL) r.legL.position.y = poseOf(r.legL).py + Math.max(0, step) * 0.010;
+  if (r.legR) r.legR.rotation.x = poseOf(r.legR).rx - Math.cos(gait) * weight * 0.25;
+  if (r.legR) r.legR.position.y = poseOf(r.legR).py + Math.max(0, -step) * 0.010;
 }
 
 // ---------------------------------------------------------------------------
@@ -1205,7 +1209,7 @@ export function buildRealDuck(variant = 0): THREE.Group {
   return root;
 }
 
-export function tickRealDuck(obj: THREE.Object3D, t: number): void {
+export function tickRealDuck(obj: THREE.Object3D, t: number, gait = 0, weight = 0): void {
   const r = rigOf(obj);
   const bob = Math.sin(t * 2.1);
   if (r.body) {
@@ -1227,8 +1231,8 @@ export function tickRealDuck(obj: THREE.Object3D, t: number): void {
     r.tail.position.y = p.py + bob * 0.007;
     r.tail.rotation.y = p.ry + Math.sin(t * 14) * 0.18 * wag + Math.sin(t * 1.8) * 0.05;
   }
-  if (r.footL) r.footL.rotation.x = poseOf(r.footL).rx + Math.sin(t * 3.2) * 0.35;
-  if (r.footR) r.footR.rotation.x = poseOf(r.footR).rx - Math.sin(t * 3.2) * 0.35;
+  if (r.footL) r.footL.rotation.x = poseOf(r.footL).rx + Math.sin(gait) * weight * 0.35;
+  if (r.footR) r.footR.rotation.x = poseOf(r.footR).rx - Math.sin(gait) * weight * 0.35;
   const rustle = pulse(t, 0.29, 2.2);
   if (r.wingL) r.wingL.rotation.z = poseOf(r.wingL).rz + rustle * (0.18 + 0.14 * Math.sin(t * 20));
   if (r.wingR) r.wingR.rotation.z = poseOf(r.wingR).rz - rustle * (0.18 + 0.14 * Math.sin(t * 20));
@@ -1472,7 +1476,7 @@ export function buildRealCow(): THREE.Group {
   return root;
 }
 
-export function tickRealCow(obj: THREE.Object3D, t: number): void {
+export function tickRealCow(obj: THREE.Object3D, t: number, gait = 0, weight = 0): void {
   const r = rigOf(obj);
   const graze = pulse(t, 0.22, 0.6);
   if (r.head) {
@@ -1493,7 +1497,7 @@ export function tickRealCow(obj: THREE.Object3D, t: number): void {
     const p = poseOf(r.body);
     r.body.position.y = p.py + Math.sin(t * 1.1) * 0.005;
   }
-  const stride = Math.sin(t * 0.85) * 0.07;
+  const stride = Math.sin(gait) * weight * 0.07;
   if (r.legFL) r.legFL.rotation.x = poseOf(r.legFL).rx + stride;
   if (r.legBR) r.legBR.rotation.x = poseOf(r.legBR).rx + stride;
   if (r.legFR) r.legFR.rotation.x = poseOf(r.legFR).rx - stride;
@@ -1629,7 +1633,7 @@ export function buildRealPig(): THREE.Group {
   return root;
 }
 
-export function tickRealPig(obj: THREE.Object3D, t: number): void {
+export function tickRealPig(obj: THREE.Object3D, t: number, gait = 0, weight = 0): void {
   const r = rigOf(obj);
   const root = pulse(t, 0.36, 1.1);
   if (r.head) {
@@ -1644,7 +1648,7 @@ export function tickRealPig(obj: THREE.Object3D, t: number): void {
   }
   if (r.earL) r.earL.rotation.x = poseOf(r.earL).rx + Math.sin(t * 2.4) * 0.09;
   if (r.earR) r.earR.rotation.x = poseOf(r.earR).rx + Math.sin(t * 2.4 + 0.4) * 0.09;
-  const trot = Math.sin(t * 1.4) * 0.08;
+  const trot = Math.sin(gait) * weight * 0.08;
   if (r.legFL) r.legFL.rotation.x = poseOf(r.legFL).rx + trot;
   if (r.legBR) r.legBR.rotation.x = poseOf(r.legBR).rx + trot;
   if (r.legFR) r.legFR.rotation.x = poseOf(r.legFR).rx - trot;
@@ -1790,7 +1794,7 @@ export function buildRealSheep(): THREE.Group {
   return root;
 }
 
-export function tickRealSheep(obj: THREE.Object3D, t: number): void {
+export function tickRealSheep(obj: THREE.Object3D, t: number, gait = 0, weight = 0): void {
   const r = rigOf(obj);
   const graze = pulse(t, 0.25, 1.9);
   if (r.head) {
@@ -1806,7 +1810,7 @@ export function tickRealSheep(obj: THREE.Object3D, t: number): void {
   const flick = pulse(t, 0.41, 2.7);
   if (r.earL) r.earL.rotation.z = poseOf(r.earL).rz + flick * 0.22;
   if (r.earR) r.earR.rotation.z = poseOf(r.earR).rz - flick * 0.18;
-  const step = Math.sin(t * 1.1) * 0.07;
+  const step = Math.sin(gait) * weight * 0.07;
   if (r.legFL) r.legFL.rotation.x = poseOf(r.legFL).rx + step;
   if (r.legBR) r.legBR.rotation.x = poseOf(r.legBR).rx + step;
   if (r.legFR) r.legFR.rotation.x = poseOf(r.legFR).rx - step;
