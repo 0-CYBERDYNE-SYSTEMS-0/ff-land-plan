@@ -1,0 +1,358 @@
+// Seeded showcase demo farms (IDs 101..112, reserved above legacy user farm IDs
+// 10..99 so existing personal gardens never collide) exposing every new world
+// archetype, 3-level Russian-doll nesting, dual medical grow tents (living soil
+// + RDWC), shrimp RAS, aquaponics, mushroom fruiting, shade nursery, Walipini,
+// urban terrace, food-forest orchard, houseplant glass cabinet, and 40 ft container.
+
+import { archetypes } from '@/creative/archetypes';
+import { cropLibrary } from '@/data/crops';
+import { extendedCropBySlug, extendedCropLibrary } from '@/data/cropsV5';
+import { hardwareVariantById, TENT_SIZE_PRESETS } from '@/data/hardwareCatalog';
+import { buildMedicalTentDemo } from '@/data/medicalTentDemo';
+import { buildMasterHomesteadCompound } from '@/data/nestedCompoundDemo';
+import { templates } from '@/data/templates';
+import { legacyPlanForEnvironment, makeEnvironment, siteForEnvironments } from '@/lib/environment-model';
+import { buildPortalEnvironmentInput, extractStructurePortals } from '@/lib/structurePortals';
+import { environmentForTemplate } from '@/lib/template-plan';
+import type { ArchetypeId, Crop, Environment, EnvironmentAssetInstance, Farm, PlanState, SitePlan } from '@/types';
+
+const ALL_CROPS: Crop[] = [...cropLibrary, ...extendedCropLibrary];
+const CROP_BY_ID = new Map(ALL_CROPS.map((crop) => [crop.id, crop]));
+const DAY_MS = 86_400_000;
+const SHOWCASE_STAMP = '2026-12-20T00:00:00.000Z';
+
+function daysAgoIso(days: number): string {
+  return new Date(Date.now() - Math.round(days) * DAY_MS).toISOString().slice(0, 10);
+}
+
+/** Stamp lush mid-season (~70% maturity) plantedAt dates onto any planted cell
+ *  that lacks one so every showcase world opens visually rich in 3D. */
+function stampMidSeasonDates(env: Environment): Environment {
+  const stampMap = (
+    planting: Record<string, number>,
+    existing?: Record<string, string>,
+  ): Record<string, string> | undefined => {
+    const keys = Object.keys(planting);
+    if (keys.length === 0) return existing;
+    const out: Record<string, string> = { ...(existing ?? {}) };
+    for (const key of keys) {
+      if (out[key]) continue;
+      const crop = CROP_BY_ID.get(planting[key]!);
+      const growthDays = crop?.growthDays ?? 60;
+      const targetDaysAgo = Math.max(12, Math.min(240, Math.round(growthDays * 0.72)));
+      out[key] = daysAgoIso(targetDaysAgo);
+    }
+    return out;
+  };
+
+  const floorPlantedAt = stampMap(env.plan.planting, env.plan.plantedAt);
+  if (floorPlantedAt) env.plan.plantedAt = floorPlantedAt;
+  if (env.plan.targets) {
+    for (const target of Object.values(env.plan.targets)) {
+      const targetPlantedAt = stampMap(target.planting, target.plantedAt);
+      if (targetPlantedAt) target.plantedAt = targetPlantedAt;
+    }
+  }
+  return env;
+}
+
+function buildDualMedicalGarageSite(farmId: number): SitePlan {
+  const { hostRoom, medicalTent } = buildMedicalTentDemo(farmId);
+  hostRoom.label = 'Garage Lung Room (Dual Tents)';
+  medicalTent.label = '4×4 Living Soil + KNF Medical Tent';
+
+  // Add lung-room HVAC + dehumidifier + VPD hub + a second 4×4 RDWC Hydro Tent
+  const size = TENT_SIZE_PRESETS.find((entry) => entry.id === 'tent-4x4')!;
+  const prefix = `demo:v5:${farmId}`;
+  const addDevice = (
+    id: string,
+    variantId: string,
+    x: number,
+    y: number,
+    widthM: number,
+    depthM: number,
+    elevationM?: number,
+    extraConfig?: Record<string, unknown>,
+  ): EnvironmentAssetInstance => {
+    const variant = hardwareVariantById(variantId)!;
+    return {
+      id,
+      slug: variant.slug,
+      x,
+      y,
+      widthM,
+      depthM,
+      mount: elevationM === undefined ? { kind: 'floor' } : { kind: 'environment', elevationM },
+      config: { ...variant.defaultConfig, ...(extraConfig ?? {}) },
+    };
+  };
+
+  hostRoom.instances = [
+    ...(hostRoom.instances ?? []),
+    {
+      id: `${prefix}:rdwc-shell`,
+      slug: 'grow-tent',
+      x: 3,
+      y: 1,
+      widthM: size.widthM,
+      depthM: size.depthM,
+      mount: { kind: 'floor' },
+    },
+    addDevice(`${prefix}:garage-hvac`, 'hvac-mini-split-12k', 3.75, 0, 1, 0.4, 2.0, {
+      dayTempC: 21,
+      nightTempC: 19,
+    }),
+    addDevice(`${prefix}:garage-dehum`, 'dehum-commercial-overhead', 0.25, 0.25, 0.75, 0.5, 2.1, {
+      targetRhPct: 50,
+    }),
+    addDevice(`${prefix}:garage-hub`, 'controller-vpd-hub', 0, 2.25, 0.25, 0.25, 1.4),
+  ];
+
+  // Extract the second tent portal and wire a complete 5-Gal RDWC Autoflower interior
+  const rdwcPortal = extractStructurePortals(hostRoom.plan, hostRoom.id, [medicalTent], hostRoom)
+    .find((p) => p.instanceId === `${prefix}:rdwc-shell`)!;
+  const rdwcTent = makeEnvironment(
+    farmId,
+    {
+      ...buildPortalEnvironmentInput(hostRoom, rdwcPortal),
+      label: '4×4 RDWC Hydro Autoflower Tent',
+      usableHeightM: size.heightM,
+    },
+    `${prefix}:rdwc-tent`,
+    SHOWCASE_STAMP,
+  );
+  rdwcTent.instances = [
+    addDevice(`${prefix}:rdwc:led`, 'led-quantum-board', 0.125, 0.125, 1.0, 1.0, 1.6, {
+      dimmerPct: 85,
+      photoperiodH: 18,
+    }),
+    addDevice(`${prefix}:rdwc:fan`, 'fan-inline-duct-6', 0.8, 0.05, 0.4, 0.2, 1.85, {
+      exhaustRouting: 'outdoor',
+    }),
+    addDevice(`${prefix}:rdwc:dehum`, 'dehum-compact-floor', 0.8, 0, 0.4, 0.35),
+    addDevice(`${prefix}:rdwc:hub`, 'controller-vpd-hub', 0, 0.85, 0.2, 0.2, 1.2),
+  ];
+  // 2x2 RDWC 5-gal buckets in the back-left corner, clear of floor appliances & doorway
+  rdwcTent.plan.ground['0,0'] = 'rdwc-bucket';
+  rdwcTent.plan.ground['2,0'] = 'rdwc-bucket';
+  rdwcTent.plan.ground['0,2'] = 'rdwc-bucket';
+  rdwcTent.plan.ground['2,2'] = 'rdwc-bucket';
+  const autoId = extendedCropBySlug('cannabis-autoflower')!.id;
+  rdwcTent.plan.planting['0,0'] = autoId;
+  rdwcTent.plan.planting['2,0'] = autoId;
+  rdwcTent.plan.planting['0,2'] = autoId;
+  rdwcTent.plan.planting['2,2'] = autoId;
+  rdwcTent.plan.vesselConfigs = {
+    'rdwc-bucket@0,0': { medium: 'dwc-rdwc', volumeL: 20, regimenId: 'rdwc-hydro', training: 'lst' },
+    'rdwc-bucket@2,0': { medium: 'dwc-rdwc', volumeL: 20, regimenId: 'rdwc-hydro', training: 'lst' },
+    'rdwc-bucket@0,2': { medium: 'dwc-rdwc', volumeL: 20, regimenId: 'rdwc-hydro', training: 'lst' },
+    'rdwc-bucket@2,2': { medium: 'dwc-rdwc', volumeL: 20, regimenId: 'rdwc-hydro', training: 'lst' },
+  };
+
+  // Enrich Tent 1 with 3 flowering plants inside the 4x4 living soil bed
+  const hybridId = extendedCropBySlug('cannabis-hybrid')!.id;
+  const indicaId = extendedCropBySlug('cannabis-indica')!.id;
+  medicalTent.plan.planting['0,0'] = indicaId;
+  medicalTent.plan.planting['2,0'] = hybridId;
+  medicalTent.plan.planting['1,2'] = hybridId;
+
+  return siteForEnvironments(farmId, [
+    stampMidSeasonDates(hostRoom),
+    stampMidSeasonDates(medicalTent),
+    stampMidSeasonDates(rdwcTent),
+  ]);
+}
+
+function buildTemplateShowcaseSite(
+  farmId: number,
+  archetype: ArchetypeId,
+  templateId: string,
+  label: string,
+  idSuffix: string,
+): SitePlan {
+  const template = templates.find((entry) => entry.id === templateId);
+  if (!template) throw new Error(`Missing showcase template: ${templateId}`);
+  const empty = makeEnvironment(
+    farmId,
+    {
+      archetype,
+      label,
+      widthM: template.widthM ?? archetypes[archetype].defaultFootprint.wM,
+      heightM: template.heightM ?? archetypes[archetype].defaultFootprint.hM,
+      cellM: 0.25,
+    },
+    `demo:v4:${farmId}:${idSuffix}`,
+    SHOWCASE_STAMP,
+  );
+  const env = environmentForTemplate(empty, template, ALL_CROPS, new Date(SHOWCASE_STAMP)).environment;
+  return siteForEnvironments(farmId, [stampMidSeasonDates(env)]);
+}
+
+export const SHOWCASE_DEMO_FARMS: Farm[] = [
+  {
+    id: 101,
+    name: 'Master Homestead & CEA Compound',
+    description: '3-level Russian-doll showcase: Orchard → Garage, Warehouse, Walipini & Shade House → Medical Tent, Mushroom Chamber & Clone Tent + Shrimp RAS',
+    lat: 45.5231,
+    lng: -122.6765,
+    areHa: 0.045,
+    soilType: 'loam',
+    locationLabel: 'Willamette Valley, OR',
+    createdAt: '2026-12-01T00:00:00.000Z',
+  },
+  {
+    id: 102,
+    name: 'Garage + Dual 4×4 Medical Tents',
+    description: '2-level lung-room garage hosting a 4×4 Living Soil + KNF Medical Tent and a 4×4 5-Gal RDWC Hydro Autoflower Tent with live VPD & exhaust controls',
+    lat: 45.5295,
+    lng: -122.6585,
+    areHa: 0.002,
+    soilType: null,
+    locationLabel: 'Portland, OR',
+    createdAt: '2026-12-02T00:00:00.000Z',
+  },
+  {
+    id: 103,
+    name: 'Whiteleg Shrimp RAS Hall',
+    description: 'Closed-loop brackish (15 ppt) biofloc shrimp raceways with drum filter, air blower, VPD controller, and live salinity guardrail',
+    lat: 29.7604,
+    lng: -95.3698,
+    areHa: 0.011,
+    soilType: null,
+    locationLabel: 'Gulf Coast, TX',
+    createdAt: '2026-12-03T00:00:00.000Z',
+  },
+  {
+    id: 104,
+    name: 'Aquaponics Raft House',
+    description: 'Freshwater (0 ppt) recirculating fish/prawn tank coupled to dual DWC lettuce & basil rafts inside a polycarbonate gable house',
+    lat: 33.4484,
+    lng: -112.074,
+    areHa: 0.006,
+    soilType: null,
+    locationLabel: 'Phoenix, AZ',
+    createdAt: '2026-12-04T00:00:00.000Z',
+  },
+  {
+    id: 105,
+    name: 'Outdoor Aquaculture Pond',
+    description: 'Lined outdoor aquaculture pond with paddlewheel aerator, floating rafts, and bankside beds under live solar & weather optics',
+    lat: 30.2672,
+    lng: -97.7431,
+    areHa: 0.025,
+    soilType: 'clay',
+    locationLabel: 'Central Texas',
+    createdAt: '2026-12-05T00:00:00.000Z',
+  },
+  {
+    id: 106,
+    name: 'Mushroom Fruiting House',
+    description: 'Dedicated white-FRP fruiting room at 94% RH with overhead ultrasonic fogger, cool-blue pinning LEDs, and multi-tier oyster/shiitake racks',
+    lat: 47.6062,
+    lng: -122.3321,
+    areHa: 0.005,
+    soilType: null,
+    locationLabel: 'Puget Sound, WA',
+    createdAt: '2026-12-06T00:00:00.000Z',
+  },
+  {
+    id: 107,
+    name: '50% Shade Medicinal Nursery',
+    description: 'Rain-permeable cedar & shade-cloth nursery protecting chamomile, lavender, lemon balm, echinacea, and calendula from summer heat peaks',
+    lat: 38.5816,
+    lng: -121.4944,
+    areHa: 0.006,
+    soilType: 'loam',
+    locationLabel: 'Sacramento Valley, CA',
+    createdAt: '2026-12-07T00:00:00.000Z',
+  },
+  {
+    id: 108,
+    name: 'Winter Walipini Greenhouse',
+    description: 'Passive-solar earth-bermed greenhouse with masonry north thermal wall, black water barrels, and pitched south glazing for 4-season growing',
+    lat: 40.015,
+    lng: -105.2705,
+    areHa: 0.006,
+    soilType: 'loam',
+    locationLabel: 'Boulder, CO',
+    createdAt: '2026-12-08T00:00:00.000Z',
+  },
+  {
+    id: 109,
+    name: 'Urban Rooftop Terrace',
+    description: 'Parapet balcony & rooftop deck planted in breathable fabric pots and elevated benches — container & micro-hydro urban growing',
+    lat: 40.7128,
+    lng: -74.006,
+    areHa: 0.002,
+    soilType: null,
+    locationLabel: 'Brooklyn, NY',
+    createdAt: '2026-12-09T00:00:00.000Z',
+  },
+  {
+    id: 110,
+    name: 'Food Forest Orchard',
+    description: 'Multi-strata perennial orchard guild on foothills terrain (fetch live 3D DEM slopes in Land Studio!) with tree canopy shading understory berries & herbs',
+    lat: 40.015,
+    lng: -105.2928,
+    areHa: 0.06,
+    soilType: 'loam',
+    locationLabel: 'Rocky Mountain Foothills, CO',
+    createdAt: '2026-12-10T00:00:00.000Z',
+  },
+  {
+    id: 111,
+    name: 'Houseplant Glass Cabinet & Rack',
+    description: 'Illuminated matte-black glass display cabinet & shelf for Monstera, Pothos, Fiddle-Leaf Fig, Calathea, Orchid, and Jade with cardinal window DLI',
+    lat: 45.5231,
+    lng: -122.6765,
+    areHa: 0.0005,
+    soilType: null,
+    locationLabel: 'Indoor Living Room',
+    createdAt: '2026-12-11T00:00:00.000Z',
+  },
+  {
+    id: 112,
+    name: '40 ft ISO Container Farm',
+    description: 'Standalone 40 ft insulated vertical hydroponic shipping container with 4-tier LED racks, CO₂ cylinder, HVAC, and narrow service aisle',
+    lat: 42.3601,
+    lng: -71.0589,
+    areHa: 0.003,
+    soilType: null,
+    locationLabel: 'Boston, MA',
+    createdAt: '2026-12-12T00:00:00.000Z',
+  },
+];
+
+let cachedShowcaseSites: Record<number, SitePlan> | null = null;
+
+export function buildShowcaseDemoSites(): Record<number, SitePlan> {
+  if (!cachedShowcaseSites) {
+    const compound = buildMasterHomesteadCompound(101);
+    for (const env of compound.environments) stampMidSeasonDates(env);
+
+    cachedShowcaseSites = {
+      101: compound,
+      102: buildDualMedicalGarageSite(102),
+      103: buildTemplateShowcaseSite(103, 'shrimp-ras', 'shrimp-ras-raceways', 'Whiteleg Shrimp RAS Hall', 'shrimp-ras'),
+      104: buildTemplateShowcaseSite(104, 'aquaponics-house', 'aquaponics-raft-house', 'Aquaponics Raft House', 'aquaponics'),
+      105: buildTemplateShowcaseSite(105, 'aquaculture-pond', 'aquaculture-pond-layout', 'Outdoor Aquaculture Pond', 'aqua-pond'),
+      106: buildTemplateShowcaseSite(106, 'mushroom-house', 'mushroom-fruiting-house', 'Mushroom Fruiting House', 'mushroom-house'),
+      107: buildTemplateShowcaseSite(107, 'shade-house', 'shade-house-nursery', '50% Shade Medicinal Nursery', 'shade-house'),
+      108: buildTemplateShowcaseSite(108, 'passive-solar-greenhouse', 'passive-solar-beds', 'Winter Walipini Greenhouse', 'walipini'),
+      109: buildTemplateShowcaseSite(109, 'urban-terrace', 'urban-terrace-containers', 'Urban Rooftop Terrace', 'urban-terrace'),
+      110: buildTemplateShowcaseSite(110, 'orchard-food-forest', 'orchard-food-forest-guild', 'Food Forest Orchard', 'orchard'),
+      111: buildTemplateShowcaseSite(111, 'houseplant-zone', 'houseplant-cabinet-shelf', 'Houseplant Glass Cabinet & Rack', 'houseplant'),
+      112: buildTemplateShowcaseSite(112, 'container-farm', 'container-farm-greens', '40 ft ISO Container Farm', 'container'),
+    };
+  }
+  return structuredClone(cachedShowcaseSites);
+}
+
+export function buildShowcaseSeedPlans(): Record<number, PlanState> {
+  const sites = buildShowcaseDemoSites();
+  const out: Record<number, PlanState> = {};
+  for (const [id, site] of Object.entries(sites)) {
+    out[Number(id)] = legacyPlanForEnvironment(site.environments[0]!);
+  }
+  return out;
+}

@@ -23,6 +23,7 @@ import {
 } from 'lucide-react';
 
 import { apiFetch } from '@/lib/api';
+import { isSeedDemoFarm } from '@/data/seed';
 import { getActiveFarmPlan } from '@/lib/activePlan';
 import { computeStats } from '@/lib/plan';
 import { drawPlanThumbnail } from '@/lib/renderPlan';
@@ -426,7 +427,7 @@ const SHORTCUTS = (farmId: number | undefined) => [
 
 // Seeded showcase farms ship with fixed ids 1..9 (src/data/seed.ts); anything
 // else belongs to the user.
-const isDemoFarm = (farm: Farm) => farm.id <= 9;
+const isDemoFarm = (farm: Farm) => isSeedDemoFarm(farm.id);
 
 export function Dashboard() {
   const { data: farms = [], isLoading } = useFarms();
