@@ -20,6 +20,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { createPbrMaterial } from '@/three/pbrAssets';
+import { makeRealEquipmentVariant } from '@/three/realEquipmentVariants';
 
 // ---------------------------------------------------------------------------
 // Public Registry & Options
@@ -54,6 +55,7 @@ export interface RealEquipmentOptions {
   rackBayWidthM?: number;
   tierLightMount?: boolean;
   channelLengthM?: number;
+  hardwareVariantId?: string;
 }
 
 // ---------------------------------------------------------------------------
@@ -1778,6 +1780,10 @@ export function makeRealEquipment(
   slug: string,
   opts: RealEquipmentOptions = {},
 ): THREE.Group | null {
+  if (opts.hardwareVariantId) {
+    const variantGroup = makeRealEquipmentVariant(slug, opts.hardwareVariantId, opts);
+    if (variantGroup) return variantGroup;
+  }
   switch (slug) {
     case 'plant-rack':
       return makeRealPlantRack({

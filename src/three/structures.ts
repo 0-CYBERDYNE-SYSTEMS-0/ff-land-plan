@@ -325,6 +325,7 @@ interface TemplateVariant {
   rackBayWidthM?: number;
   tierLightMount?: boolean;
   channelLengthM?: number;
+  hardwareVariantId?: string;
 }
 
 function buildRealPropTemplate(slug: string): THREE.Object3D | null {
@@ -352,7 +353,8 @@ function getTemplate(entryId: string, variant?: TemplateVariant): Template | nul
     ? `${entryId}|planned-tiers:${variant.rackTiers ?? ''}` +
       `|elev:${(variant.rackLevelElevationsM ?? []).map((value) => value.toFixed(2)).join(',')}` +
       `|bay:${variant.rackBayWidthM?.toFixed(1) ?? ''}|tier-light:${variant.tierLightMount ? 1 : 0}` +
-      `|ch:${variant.channelLengthM?.toFixed(1) ?? ''}`
+      `|ch:${variant.channelLengthM?.toFixed(1) ?? ''}` +
+      `|hv:${variant.hardwareVariantId ?? ''}`
     : entryId;
   const cached = templateCache.get(cacheKey);
   if (cached) return cached;
@@ -916,17 +918,21 @@ export function buildEnvironmentAssets(environment: Environment, plan: PlanState
       ? space?.levels.find((entry) => entry.id === mount.levelId)
       : undefined;
     if (mount.kind === 'growing-level' && !level) continue;
+    const hvId = instance.config?.variantId;
     const template = instance.slug === 'plant-rack'
       ? getTemplate(mapping.entryId, {
           rackTiers: space?.levels.length,
           rackLevelElevationsM: space?.levels.map((entry) => entry.elevationM),
           rackBayWidthM: instance.widthM,
+          ...(hvId ? { hardwareVariantId: hvId } : {}),
         })
       : instance.slug === 'grow-light' && mount.kind === 'growing-level'
-        ? getTemplate(mapping.entryId, { tierLightMount: true })
+        ? getTemplate(mapping.entryId, { tierLightMount: true, ...(hvId ? { hardwareVariantId: hvId } : {}) })
         : instance.slug === 'hydro-channel' && instance.widthM > 2.5
-          ? getTemplate(mapping.entryId, { channelLengthM: instance.widthM })
-          : getTemplate(mapping.entryId);
+          ? getTemplate(mapping.entryId, { channelLengthM: instance.widthM, ...(hvId ? { hardwareVariantId: hvId } : {}) })
+          : hvId
+            ? getTemplate(mapping.entryId, { hardwareVariantId: hvId })
+            : getTemplate(mapping.entryId);
     if (!template) continue;
     const root = template.obj.clone();
     root.name = `asset-instance:${instance.id}:${instance.slug}`;

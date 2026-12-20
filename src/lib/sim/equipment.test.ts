@@ -1,8 +1,9 @@
+import { makeEnvironment } from '@/lib/environment-model';
 import { describe, expect, it } from 'vitest';
 import { archetypes } from '@/creative/archetypes';
 import { growingTargetKey } from '@/lib/growingTargets';
 import type { EnvironmentAssetInstance, EnvironmentLayout, GrowingTargetRef, PlanState } from '@/types';
-import { equipmentTermsFor } from './equipment';
+import { equipmentTermsFor, resolveInstanceExhaustRouting } from './equipment';
 
 function plan(overrides: Partial<PlanState> = {}): PlanState {
   return {
@@ -247,5 +248,68 @@ describe('equipmentTermsFor', () => {
     expect(terms.soilless).toBe(true);
     expect(terms.waterStoreL).toBe(200);
     expect(terms.sensorCount).toBe(1);
+  });
+});
+
+describe('configured equipment', () => {
+  const room = archetypes['grow-room'];
+  const floor = { kind: 'floor' } as const;
+  function terms(slug: string, config?: EnvironmentAssetInstance['config']) {
+    return equipmentTermsFor(plan({ widthM: 2, heightM: 2 }), room, {
+      instances: [{ ...instance('device', slug, floor, 0.5, 0.5, 1, 1), config }],
+    });
+  }
+
+  it('preserves unconfigured fixture output, the legacy ACH cap and inert fish tanks', () => {
+    const legacy = equipmentTermsFor(plan({ widthM: 2, heightM: 2 }), room, {
+      instances: [instance('device', 'grow-light', floor, 0.5, 0.5, 1, 1)],
+    });
+    expect(terms('grow-light')).toStrictEqual(legacy);
+    expect(legacy.lightingW).toBe(40);
+    expect(legacy.ppfdUmol).toBeCloseTo(26);
+    expect(legacy.photoperiodH).toBe(18);
+    expect(terms('exhaust-fan').achBoost).toBe(3 * room.achInfiltration);
+    expect(terms('fish-tank').waterStoreL).toBe(0);
+  });
+
+  it('dims rated power and photon output together, with explicit PPF taking priority', () => {
+    const full = terms('grow-light', { watts: 200, ppfUmolS: 600, photoperiodH: 12 });
+    expect(full.ppfdUmol).toBeCloseTo(150);
+    expect(full.photoperiodH).toBe(12);
+    const half = terms('grow-light', { watts: 200, ppfUmolS: 600, efficacyUmolJ: 2, dimmerPct: 50 });
+    expect(half.lightingW).toBe(100);
+    expect(half.ppfdUmol).toBe(full.ppfdUmol / 2);
+    expect(terms('grow-light', { dimmerPct: -10 }).lightingW).toBe(0);
+    expect(terms('grow-light', { dimmerPct: 120 }).lightingW).toBe(40);
+  });
+
+  it('uses variant defaults and accepts replacement watts and efficacy', () => {
+    const variantId = 'led-bar-array';
+    expect(terms('grow-light', { variantId }).lightingW).toBe(520);
+    expect(terms('grow-light', { variantId }).ppfdUmol).toBeCloseTo(351);
+    expect(terms('grow-light', { variantId, watts: 100, efficacyUmolJ: 2 }).ppfdUmol).toBeCloseTo(40);
+  });
+
+  it('uses rated CFM and resolves nested ducting', () => {
+    expect(terms('exhaust-fan', { cfm: 350 }).achBoost).toBe(10);
+    expect(terms('clip-fan', { cfm: 70 }).achBoost).toBe(2);
+    const env = makeEnvironment(1, { archetype: 'grow-tent', parentEnvironmentId: 'room' }, 'tent');
+    const fan = instance('fan', 'exhaust-fan', floor);
+    env.instances = [fan];
+    expect(resolveInstanceExhaustRouting(env)).toBe('parent-room');
+    fan.config = { exhaustRouting: 'outdoor' };
+    expect(resolveInstanceExhaustRouting(env)).toBe('outdoor');
+  });
+
+  it('aggregates configured thermal, humidity and reservoir capacities', () => {
+    expect(terms('hvac-unit', { heatingKw: 3, coolingKw: 4, watts: 1500 }))
+      .toMatchObject({ heatingKw: 3, coolingKw: 4, coolingElectricalKw: 1.5 });
+    expect(terms('heater-unit', { watts: 900 }).coolingElectricalKw).toBe(0.9);
+    expect(terms('dehumidifier', { litresPerDay: 40, targetRhPct: 55 }))
+      .toMatchObject({ dehumLpd: 40, dehumDerateBelowRh: 55 });
+    expect(terms('humidifier', { litresPerDay: 8, targetRhPct: 65 }))
+      .toMatchObject({ humidifierLpd: 8, humidifierTargetRh: 65 });
+    expect(terms('nutrient-reservoir', { reservoirL: 90 }).waterStoreL).toBe(90);
+    expect(terms('fish-tank', { variantId: 'tank-round-ras-1200' }).waterStoreL).toBe(1200);
   });
 });

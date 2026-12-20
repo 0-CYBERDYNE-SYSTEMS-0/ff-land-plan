@@ -9,6 +9,7 @@
  * zero litre reservoir until a capacity is specified; water stores must be
  * placed separately.
  */
+import { hardwareVariantById } from '@/data/hardwareCatalog';
 import { assetLibrary } from '@/data/assets';
 import { growingTargetKey } from '@/lib/growingTargets';
 import type {
@@ -18,6 +19,7 @@ import type {
   EnvironmentAssetMount,
   EnvironmentArchetype,
   EnvironmentLayout,
+  ExhaustRouting,
   GrowingTargetRef,
   PlanState,
 } from '@/types';
@@ -59,6 +61,7 @@ interface Placement {
   physics: AssetPhysics;
   mount: EnvironmentAssetMount;
   rect: Rect;
+  configuredAch?: number;
 }
 
 interface LightPlacement extends Placement {
@@ -156,17 +159,70 @@ function legacyPlacements(plan: PlanState, slug: string, physics: AssetPhysics):
   return placements;
 }
 
+function instanceVariant(instance: EnvironmentAssetInstance) {
+  const variant = hardwareVariantById(instance.config?.variantId);
+  return variant?.slug === instance.slug ? variant : undefined;
+}
+
+export function resolveInstanceExhaustRouting(env: Environment): ExhaustRouting {
+  if (!env.parentEnvironmentId) return 'outdoor';
+  const outdoor = env.instances?.some((inst) => inst.slug === 'exhaust-fan' &&
+    (inst.config?.exhaustRouting ?? instanceVariant(inst)?.defaultConfig.exhaustRouting) === 'outdoor');
+  return outdoor ? 'outdoor' : 'parent-room';
+}
+
+function configuredPhysics(instance: EnvironmentAssetInstance, base: AssetPhysics): Pick<Placement, 'physics' | 'configuredAch'> {
+  const overrides = instance.config;
+  if (!overrides) return { physics: base };
+  const variant = instanceVariant(instance);
+  const cfg = { ...variant?.defaultConfig, ...overrides };
+  switch (base.kind) {
+    case 'light': {
+      const watts = positive(cfg.watts ?? base.watts);
+      const dimmer = Math.min(100, positive(cfg.dimmerPct ?? 100)) / 100;
+      const ppf = overrides.ppfUmolS ?? (overrides.watts == null && overrides.efficacyUmolJ == null
+        ? variant?.defaultConfig.ppfUmolS : undefined);
+      return { physics: {
+        ...base, watts: watts * dimmer,
+        efficacyUmolJ: ppf != null && watts > 0 ? ppf / watts : cfg.efficacyUmolJ ?? base.efficacyUmolJ,
+        photoperiodH: cfg.photoperiodH ?? base.photoperiodH,
+        footprintM2: variant?.footprintM2 ?? base.footprintM2,
+      } };
+    }
+    case 'fan':
+      if (cfg.cfm == null) return { physics: base };
+      return { physics: { ...base, achBoost: 0 }, configuredAch: Math.min(60, positive(cfg.cfm) / 35) };
+    case 'hvac':
+      return { physics: {
+        ...base, heatingKw: cfg.heatingKw ?? base.heatingKw, coolingKw: cfg.coolingKw ?? base.coolingKw,
+        electricalKw: cfg.watts == null ? base.electricalKw : cfg.watts / 1000,
+      } };
+    case 'dehumidifier':
+      return { physics: { ...base, litresPerDay: cfg.litresPerDay ?? base.litresPerDay, derateBelowRh: cfg.targetRhPct ?? base.derateBelowRh } };
+    case 'humidifier':
+      return { physics: { ...base, litresPerDay: cfg.litresPerDay ?? base.litresPerDay, targetRhPct: cfg.targetRhPct ?? base.targetRhPct } };
+    case 'soilless':
+      return { physics: { ...base, reservoirL: cfg.reservoirL ?? base.reservoirL } };
+    case 'water-store':
+      return { physics: { ...base, litres: cfg.reservoirL ?? base.litres } };
+    default:
+      return { physics: base };
+  }
+}
+
 function instancePlacements(instances: readonly EnvironmentAssetInstance[] = []): Placement[] {
   const seen = new Set<string>();
   const placements: Placement[] = [];
   for (const instance of instances) {
     if (instance.id && seen.has(instance.id)) continue;
     if (instance.id) seen.add(instance.id);
-    const physics = assetsBySlug.get(instance.slug)?.physics;
+    const physics = instance.slug === 'fish-tank' && instance.config
+      ? { kind: 'water-store' as const, litres: 0 }
+      : assetsBySlug.get(instance.slug)?.physics;
     if (!physics) continue;
     placements.push({
       slug: instance.slug,
-      physics,
+      ...configuredPhysics(instance, physics),
       mount: instance.mount,
       rect: { x: instance.x, y: instance.y, widthM: instance.widthM, depthM: instance.depthM },
     });
@@ -416,6 +472,9 @@ export function equipmentTermsFor(
     terms.tiers = Math.max(1, terms.tiers, ...rackLevels);
   }
   terms.achBoost = Math.min(terms.achBoost, positive(archetype.achInfiltration) * 3);
+  // Rated airflow is independent of the legacy infiltration-based fan cap.
+  const ratedAch = nonLights.reduce((sum, placement) => sum + (placement.configuredAch ?? 0), 0);
+  if (ratedAch > 0) terms.achBoost = Math.min(60, terms.achBoost + ratedAch);
   terms.mixing = Math.min(terms.mixing, 1);
   return terms;
 }
