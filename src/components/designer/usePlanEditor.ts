@@ -59,6 +59,9 @@ import {
   rotateGroundRegionInPlan,
   type GridBounds,
 } from '@/lib/spatialMutations';
+import { fetchUsTerrainAndAerial } from '@/lib/geo/terrainFetch';
+import { deleteTerrain, isTerrainStale, loadTerrain, saveTerrain, TERRAIN_UPDATED_EVENT, type StoredTerrain } from '@/lib/geo/terrainStore';
+import type { SoilProfile } from '@/lib/soil';
 import { drawPlanInteractive, drawPlanStatic, renderPlanToPng, type RenderOptions, type SimOverlayChannels, type UnderlayRenderOptions } from '@/lib/renderPlan';
 import {
   deleteUnderlayBlob,
@@ -102,6 +105,17 @@ function cloneEnvironment(environment: Environment): Environment {
 
 function cloneSite(site: SitePlan): SitePlan {
   return structuredClone(site);
+}
+
+// The Weather query can expire while the v2 soil profile remains cached locally.
+function cachedBedrockDepth(lat: number, lng: number): number | null {
+  try {
+    const raw = localStorage.getItem(`ff-pro:soil:${lat.toFixed(2)},${lng.toFixed(2)}`);
+    const cache = raw && JSON.parse(raw);
+    return cache?.v === 2 && Number.isFinite(cache.p?.bedrockDepthMinCm) ? cache.p.bedrockDepthMinCm : null;
+  } catch {
+    return null;
+  }
 }
 
 function emptySite(farmId: number): SitePlan {
@@ -593,6 +607,10 @@ export function usePlanEditor(farmId: number) {
     p1?: { xM: number; yM: number };
     p2?: { xM: number; yM: number };
   } | null>(null);
+  const [terrain, setTerrain] = useState<StoredTerrain | null>(null);
+  const [terrainLoading, setTerrainLoading] = useState(false);
+  const [terrainError, setTerrainError] = useState<string | null>(null);
+  const terrainRequest = useRef<AbortController | null>(null);
   const underlayObjectUrlRef = useRef<string | null>(null);
 
   scopeRef.current = scope;
@@ -875,7 +893,7 @@ export function usePlanEditor(farmId: number) {
   }, [underlayImage, underlayMeta, underlayVisible]);
 
   const underlayCacheKey = underlayOption && underlayMeta
-    ? `${underlayMeta.filename}|${underlayMeta.opacity}|${underlayMeta.scaleMetersPerPx}|${underlayMeta.offsetXM}|${underlayMeta.offsetYM}|${underlayMeta.rotationDeg}|${underlayMeta.naturalWidth}x${underlayMeta.naturalHeight}`
+    ? `${underlayMeta.fetchedAt ?? ''}|${underlayMeta.filename}|${underlayMeta.opacity}|${underlayMeta.scaleMetersPerPx}|${underlayMeta.offsetXM}|${underlayMeta.offsetYM}|${underlayMeta.rotationDeg}|${underlayMeta.naturalWidth}x${underlayMeta.naturalHeight}`
     : '';
 
   const overlayOpts = useMemo(
@@ -2911,9 +2929,37 @@ export function usePlanEditor(farmId: number) {
     };
   }, [farmId]);
 
-  const uploadUnderlay = useCallback(async (file: File) => {
+  useEffect(() => {
+    let active = true;
+    const refresh = async () => {
+      const record = await loadTerrain(farmId);
+      if (active) setTerrain(record);
+    };
+    const onUpdate = (event: Event) => {
+      if ((event as CustomEvent<{ farmId: number }>).detail?.farmId === farmId) void refresh();
+    };
+    setTerrain(null);
+    setTerrainError(null);
+    setTerrainLoading(false);
+    void refresh();
+    window.addEventListener(TERRAIN_UPDATED_EVENT, onUpdate);
+    return () => {
+      active = false;
+      terrainRequest.current?.abort();
+      terrainRequest.current = null;
+      window.removeEventListener(TERRAIN_UPDATED_EVENT, onUpdate);
+    };
+  }, [farmId]);
+
+  const terrainStale = !!(terrain && farm && planRef.current &&
+    isTerrainStale(terrain, farm.lat, farm.lng, planRef.current.widthM, planRef.current.heightM));
+
+  const applyUnderlayBlob = useCallback(async (
+    blob: Blob, input: UnderlayMeta | { source: 'upload'; filename: string }, toastMessage?: string,
+    signal?: AbortSignal,
+  ) => {
     const plan = planRef.current;
-    const url = URL.createObjectURL(file);
+    const url = URL.createObjectURL(blob);
     try {
       const img = await new Promise<HTMLImageElement>((resolve, reject) => {
         const el = new Image();
@@ -2921,23 +2967,23 @@ export function usePlanEditor(farmId: number) {
         el.onerror = () => reject(new Error('Could not decode image file.'));
         el.src = url;
       });
+      signal?.throwIfAborted();
       const naturalWidth = Math.max(1, img.naturalWidth || img.width || 1);
       const naturalHeight = Math.max(1, img.naturalHeight || img.height || 1);
       const planW = plan?.widthM ?? 10;
       const planH = plan?.heightM ?? 8;
       const scaleMetersPerPx = Math.min(planW / naturalWidth, planH / naturalHeight);
-      const meta: UnderlayMeta = {
-        filename: file.name,
-        opacity: 0.5,
-        scaleMetersPerPx,
+      const meta: UnderlayMeta = 'naturalWidth' in input ? {
+        ...input, naturalWidth, naturalHeight,
+        scaleMetersPerPx: input.scaleMetersPerPx * input.naturalWidth / naturalWidth,
+      } : {
+        ...input, opacity: 0.5, scaleMetersPerPx,
         offsetXM: (planW - naturalWidth * scaleMetersPerPx) / 2,
         offsetYM: (planH - naturalHeight * scaleMetersPerPx) / 2,
-        rotationDeg: 0,
-        locked: false,
-        naturalWidth,
-        naturalHeight,
+        rotationDeg: 0, locked: false, naturalWidth, naturalHeight,
       };
-      const writeStatus = await saveUnderlayBlobWithStatus(farmId, file, meta);
+      const writeStatus = await saveUnderlayBlobWithStatus(farmId, blob, meta);
+      signal?.throwIfAborted();
       if (underlayObjectUrlRef.current) URL.revokeObjectURL(underlayObjectUrlRef.current);
       underlayObjectUrlRef.current = url;
       setUnderlayMetaState(meta);
@@ -2945,15 +2991,67 @@ export function usePlanEditor(farmId: number) {
       setUnderlayVisible(true);
       setCalibratingUnderlay(null);
       if (writeStatus.persisted) {
-        toast.success(`Loaded trace photo “${file.name}” (saved in this browser only; excluded from JSON backups).`);
+        toast.success(toastMessage ?? `Loaded trace photo “${meta.filename}” (saved in this browser only; excluded from JSON backups).`);
       } else {
-        toast.warning(`Loaded trace photo “${file.name}” for this session only — browser media storage is full or unavailable.`);
+        toast.warning(`Loaded trace photo “${meta.filename}” for this session only — browser media storage is full or unavailable.`);
       }
     } catch (error) {
       URL.revokeObjectURL(url);
-      toast.error(error instanceof Error ? error.message : 'Could not load trace photo.');
+      throw error;
     }
   }, [farmId]);
+
+  const uploadUnderlay = useCallback(async (file: File) => {
+    try {
+      await applyUnderlayBlob(file, { source: 'upload', filename: file.name });
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Could not load trace photo.');
+    }
+  }, [applyUnderlayBlob]);
+
+  const cancelSiteTerrainFetch = useCallback(() => {
+    terrainRequest.current?.abort();
+  }, []);
+
+  const fetchSiteTerrainAndAerial = useCallback(async () => {
+    const plan = planRef.current;
+    if (!farm || !plan || terrainRequest.current) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    terrainRequest.current = controller;
+    setTerrainLoading(true);
+    setTerrainError(null);
+    try {
+      const { lat, lng } = farm;
+      const soil = queryClient.getQueryData<SoilProfile>(['soil-profile', lat, lng]);
+      const result = await fetchUsTerrainAndAerial({
+        farmId, lat, lng, widthM: plan.widthM, heightM: plan.heightM,
+        restrictionDepthCm: soil ? soil.bedrockDepthMinCm ?? null : cachedBedrockDepth(lat, lng),
+      }, { signal });
+      signal.throwIfAborted();
+      if (result.terrain) await saveTerrain(result.terrain);
+      signal.throwIfAborted();
+      if (result.aerial) {
+        await applyUnderlayBlob(result.aerial.blob, result.aerial.meta, 'Loaded USGS NAIP Plus aerial.', signal);
+      }
+      signal.throwIfAborted();
+      const prefix = result.terrain ? 'Terrain loaded. ' : result.aerial ? 'Aerial loaded. ' : '';
+      if (result.errors.length) setTerrainError(prefix + result.errors.join(' '));
+    } catch (error) {
+      if (!signal.aborted) setTerrainError(error instanceof Error ? error.message : 'Could not load US site data.');
+    } finally {
+      if (terrainRequest.current === controller) {
+        terrainRequest.current = null;
+        setTerrainLoading(false);
+      }
+    }
+  }, [applyUnderlayBlob, farm, farmId, queryClient]);
+
+  const clearSiteTerrain = useCallback(async () => {
+    cancelSiteTerrainFetch();
+    setTerrainError(null);
+    await deleteTerrain(farmId);
+  }, [cancelSiteTerrainFetch, farmId]);
 
   const setUnderlayMeta = useCallback((patch: Partial<UnderlayMeta>) => {
     setUnderlayMetaState((current) => {
@@ -3620,6 +3718,13 @@ export function usePlanEditor(farmId: number) {
     showSimReady,
     toggleSimReady,
 
+    terrain,
+    terrainLoading,
+    terrainError,
+    terrainStale,
+    fetchSiteTerrainAndAerial,
+    cancelSiteTerrainFetch,
+    clearSiteTerrain,
     // 2D photo / sketch tracing underlay
     underlayMeta,
     underlayVisible,

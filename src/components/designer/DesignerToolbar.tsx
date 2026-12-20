@@ -121,6 +121,8 @@ export function DesignerToolbar({
     showSimStress, toggleSimStress,
     showSimReady, toggleSimReady,
     simChannels,
+    terrain, terrainLoading, terrainError, terrainStale,
+    fetchSiteTerrainAndAerial, cancelSiteTerrainFetch, clearSiteTerrain,
     underlayMeta,
     underlayVisible,
     setUnderlayVisible,
@@ -426,7 +428,7 @@ export function DesignerToolbar({
               }}
             />
             {traceOpen && (
-              <div className="absolute left-0 top-full z-40 mt-1 w-72 rounded-lg border border-border bg-popover p-3 text-xs shadow-lg space-y-2.5">
+              <div className="absolute left-0 top-full z-40 mt-1 w-72 max-h-[60dvh] overflow-y-auto rounded-lg border border-border bg-popover p-3 text-xs shadow-lg space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-semibold">Trace Photo Underlay</span>
                   <Button
@@ -434,11 +436,48 @@ export function DesignerToolbar({
                     size="sm"
                     variant="outline"
                     className="h-7 gap-1 text-xs"
+                    disabled={terrainLoading}
                     onClick={() => traceInputRef.current?.click()}
                   >
                     <Upload className="h-3 w-3" /> {underlayMeta ? 'Replace' : 'Upload photo'}
                   </Button>
                 </div>
+                {(editor.surface ?? 'outdoor') === 'outdoor' && (
+                  <section className="space-y-2 border-y py-2">
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="font-semibold">US Site Data</span>
+                      {terrainStale && <span className="rounded-full bg-muted px-2 py-0.5 text-[10px]">Stale — refetch</span>}
+                    </div>
+                    <div className="flex items-center gap-1">
+                      <Button
+                        type="button" size="sm" variant="outline" className="h-7 flex-1 px-2 text-xs"
+                        onClick={() => terrainLoading ? cancelSiteTerrainFetch() : void fetchSiteTerrainAndAerial()}
+                      >
+                        {terrainLoading ? 'Cancel' : 'Fetch US aerial & terrain'}
+                      </Button>
+                      {terrain && (
+                        <Button type="button" size="sm" variant="ghost" className="h-7 px-1 text-xs"
+                          disabled={terrainLoading} onClick={() => void clearSiteTerrain()}>
+                          Clear terrain
+                        </Button>
+                      )}
+                    </div>
+                    {underlayMeta && !terrainLoading && (
+                      <p className="text-[11px] text-muted-foreground">Fetching an aerial replaces the current trace photo.</p>
+                    )}
+                    {terrainError && <p role="status" className="text-[11px] leading-snug">{terrainError}</p>}
+                    {terrain && (
+                      <p className="text-[10px] tracking-tight tabular-nums">
+                        Elev {terrain.minElevationM.toFixed(1)}–{terrain.maxElevationM.toFixed(1)} m · Max slope {Math.round(terrain.hydrology.maxSlopeDeg)}° · Max ponding {Math.round(terrain.hydrology.maxPondingM * 100)} cm
+                      </p>
+                    )}
+                    {terrain?.resolutionWarning === 'small-plot' && (
+                      <p className="rounded-lg bg-muted px-2 py-1 text-[10px] leading-snug">
+                        USGS 3DEP · Best for plots ≥ 40 m. Vertical RMSE ~10 cm where LiDAR was flown.
+                      </p>
+                    )}
+                  </section>
+                )}
                 {underlayMeta ? (
                   <>
                     <div className="flex items-center justify-between gap-2 rounded bg-muted/50 px-2 py-1 text-[11px]">

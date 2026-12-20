@@ -12,6 +12,9 @@ type MediaStoreName = 'underlays' | 'voiceNotes' | 'photos';
 const MEDIA_STORES: MediaStoreName[] = ['underlays', 'voiceNotes', 'photos'];
 
 export interface UnderlayMeta {
+  source?: 'upload' | 'usgs-naip';
+  georefEpsg?: number;
+  fetchedAt?: string;
   filename: string;
   opacity: number;
   scaleMetersPerPx: number;
@@ -306,9 +309,10 @@ export async function countLocalMedia(): Promise<LocalMediaCounts> {
   };
 }
 
-/** Remove all local trace underlays, voice notes, and photos belonging to a deleted farm. */
+/** Remove local terrain, trace underlays, voice notes, and photos belonging to a deleted farm. */
 export async function deleteFarmMedia(farmId: number): Promise<void> {
-  await deleteUnderlayBlob(farmId);
+  const { deleteTerrain } = await import('@/lib/geo/terrainStore');
+  await Promise.all([deleteUnderlayBlob(farmId), deleteTerrain(farmId)]);
   const [notes, photos] = await Promise.all([
     listVoiceNotes(farmId),
     listCapturedPhotos(farmId),
