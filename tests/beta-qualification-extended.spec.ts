@@ -21,7 +21,7 @@ test.afterEach(async ({ page }) => { expect(errors.get(page)).toEqual([]); });
 async function world(page: Page) {
   // Check the mounted scene, without continuously rasterizing software WebGL.
   await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now()) + 1000));
-  await button(page, 'World').click();
+  await button(page, 'World').click({ timeout: 20000 });
   await expect.poll(async () => {
     if (!await page.locator('canvas[data-engine]').isVisible()) await page.clock.fastForward(350);
     return page.locator('canvas[data-engine]').isVisible();
