@@ -356,9 +356,32 @@ function buildLivingSoilBed(): THREE.Group {
   // Central dark humus planting zone exposed cleanly inside straw collar
   b.box('soil', inner - collarT * 2 + 0.1, 0.24, inner - collarT * 2 + 0.1, 0, H - 0.37, 0, COL.humusTop);
 
-  // Dark poly perimeter drip irrigation ring + brass feeder tee
+  // Dark poly perimeter drip irrigation ring + Blumat emitter tees + brass feeder valve
   b.torus('darkAnodized', 3.45, 0.09, 6, 26, 0, H - 0.22, 0, COL.webbing, { rx: Math.PI * 0.5 });
   b.cyl('brass', 0.14, 0.14, 1.45, 8, -4.15, H - 0.22, 0, COL.brassFitting, { rz: Math.PI * 0.5 });
+  b.box('brass', 0.32, 0.18, 0.16, -4.72, H - 0.04, 0, COL.brassFitting);
+  for (let i = 0; i < 6; i++) {
+    const a = (i * Math.PI * 2) / 6;
+    b.cyl('darkAnodized', 0.07, 0.07, 0.42, 6, Math.cos(a) * 3.1, H - 0.28, Math.sin(a) * 3.1, COL.pvcDark);
+  }
+
+  // Authentic SCROG (Screen of Green) trellis uprights & 4x4 elastic netting ~26 cm above soil
+  const scrogH = H + 2.85;
+  for (const sx of [-1, 1]) {
+    for (const sz of [-1, 1]) {
+      const px = sx * (half + 0.05);
+      const pz = sz * (half + 0.05);
+      b.cyl('stainlessSteel', 0.14, 0.14, 3.05, 8, px, H + 1.42, pz, COL.galvSilver);
+      b.box('darkAnodized', 0.34, 0.22, 0.34, px, scrogH, pz, COL.webbing);
+    }
+  }
+  const gridSpan = W + 0.06;
+  const gridLines = 5;
+  for (let i = 0; i < gridLines; i++) {
+    const off = -half + (i / (gridLines - 1)) * W;
+    b.box('darkAnodized', gridSpan, 0.045, 0.045, 0, scrogH, off, COL.fabricRim);
+    b.box('darkAnodized', 0.045, 0.045, gridSpan, off, scrogH, 0, COL.fabricRim);
+  }
 
   return b.buildGroup('real-vessel:living-soil-bed', 'living-soil-bed');
 }
@@ -391,13 +414,18 @@ function buildRdwcBucket(): THREE.Group {
       i % 3 === 0 ? COL.hydrotonDark : COL.hydroton,
     );
   }
-  // Opposed side PVC bulkhead / recirculation manifold stubs (-X and +X)
+  // Opposed 2" Schedule-80 black PVC bulkhead unions & recirculation manifold stubs (-X and +X)
   for (const sx of [-1, 1]) {
-    b.cyl('darkAnodized', 0.34, 0.34, 0.45, 12, sx * 1.60, 0.85, 0, COL.pvcDark, { rz: Math.PI * 0.5 });
-    b.cyl('darkAnodized', 0.26, 0.26, 0.95, 12, sx * 2.08, 0.85, 0, COL.bucketRib, { rz: Math.PI * 0.5 });
+    b.cyl('darkAnodized', 0.36, 0.36, 0.48, 12, sx * 1.60, 0.85, 0, COL.pvcDark, { rz: Math.PI * 0.5 });
+    b.torus('darkAnodized', 0.38, 0.07, 6, 12, sx * 1.84, 0.85, 0, COL.bucketRib, { ry: Math.PI * 0.5 });
+    b.cyl('darkAnodized', 0.26, 0.26, 0.98, 12, sx * 2.10, 0.85, 0, COL.bucketRib, { rz: Math.PI * 0.5 });
     b.cyl('brass', 0.30, 0.30, 0.16, 12, sx * 1.78, 0.85, 0, COL.brassFitting, { rz: Math.PI * 0.5 });
   }
-  // Translucent blue airline tubing curving into top rubber grommet
+  // Front translucent water-level sight gauge tube + rubber elbow grommet
+  b.cyl('darkAnodized', 0.14, 0.14, 0.32, 8, 0, 0.65, 1.56, COL.webbing, { rx: Math.PI * 0.5 });
+  b.cyl('clearPoly', 0.09, 0.09, 2.35, 10, 0, 1.85, 1.74, COL.airlineBlue);
+  b.cyl('darkAnodized', 0.12, 0.12, 0.18, 8, 0, 3.05, 1.72, COL.webbing);
+  // Translucent blue airline tubing curving into top rubber grommet + inline check valve
   b.cyl('darkAnodized', 0.14, 0.14, 0.18, 10, 0, 3.92, 1.32, COL.webbing);
   b.tube(
     'clearPoly',

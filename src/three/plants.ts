@@ -493,11 +493,51 @@ function getPlantHeight(crop: Crop): number {
  * low greens/herbs/mushrooms stay lush at true scale while tall vines cap
  * cleanly underneath overhead LED bars.
  */
-function resolvePhotorealBatchHeight(crop: Crop, rawScale: number): number {
+function resolvePhotorealBatchHeight(crop: Crop, rawScale: number, elevationM = 0): number {
   const naturalH = getPlantHeight(crop);
   if (rawScale >= 0.99) return naturalH;
-  const ceilingM = rawScale <= 0.40 ? 0.34 : rawScale <= 0.78 ? 0.62 : 1.35;
+  if (elevationM > 0) {
+    // Elevated rack/bench tiers need tight vertical clearance under tier LED bars.
+    const tierCeilingM = rawScale <= 0.45 ? 0.34 : 0.48;
+    return Math.min(naturalH, tierCeilingM);
+  }
+  const ceilingM = rawScale <= 0.40 ? 0.38 : rawScale <= 0.78 ? 0.92 : 1.35;
   return Math.min(naturalH, ceilingM);
+}
+
+/** Measure the contiguous ground-slug footprint around `(cellX, cellY)` so
+ *  scaled vessels (`living-soil-bed`, `fabric-pot`, `rdwc-bucket`) seat crops
+ *  right into their visible soil / hydroton top surface at any painted size. */
+function resolveVesselLiftM(plan: PlanState, slug: string, cellX: number, cellY: number): number | null {
+  if (slug === 'rdwc-bucket') {
+    // 5-gal RDWC bucket template: width 5.1u, net-pot clay-pebble surface at y = 3.98u.
+    // structures.ts Path D scales defaultWM 0.5m against tpl.sizeM 5.1, clamped by MIN_FIT_SCALE 0.5.
+    const cellSpanM = plan.cellM;
+    const scaleBase = 0.5 / 5.1;
+    const fit = Math.max(0.5, Math.min(1, cellSpanM / 0.5));
+    return 3.98 * scaleBase * fit - 0.012;
+  }
+  if (slug !== 'living-soil-bed' && slug !== 'fabric-pot') return null;
+  let minX = cellX;
+  let maxX = cellX;
+  let minY = cellY;
+  let maxY = cellY;
+  while (plan.ground[`${minX - 1},${cellY}`] === slug && cellX - minX < 12) minX--;
+  while (plan.ground[`${maxX + 1},${cellY}`] === slug && maxX - cellX < 12) maxX++;
+  while (plan.ground[`${cellX},${minY - 1}`] === slug && cellY - minY < 12) minY--;
+  while (plan.ground[`${cellX},${maxY + 1}`] === slug && maxY - cellY < 12) maxY++;
+  const regionW = (maxX - minX + 1) * plan.cellM;
+  const regionH = (maxY - minY + 1) * plan.cellM;
+  if (slug === 'living-soil-bed') {
+    // Living-soil bed template: 12.2u wide, humus soil surface at y = 4.08u, defaultWM = 1.25m.
+    const scaleBase = 1.25 / 12.2;
+    const fit = Math.max(0.5, Math.min(1, regionW / 1.25, regionH / 1.25));
+    return 4.08 * scaleBase * fit - 0.012;
+  }
+  // Fabric grow pot template: ~4.96u wide, humus soil surface at y = 3.28u, defaultWM = 0.5m.
+  const scaleBase = 0.5 / 4.96;
+  const fit = Math.max(0.5, Math.min(1, regionW / 0.5, regionH / 0.5));
+  return 3.28 * scaleBase * fit - 0.012;
 }
 
 /**
@@ -506,6 +546,8 @@ function resolvePhotorealBatchHeight(crop: Crop, rawScale: number): number {
  *    root the plant 8 mm below the exact physical soil surface (`outdoorCellSurfaceY`)
  *    so crops grow cleanly out of sculpted cedar raised-bed loam (0.40 m),
  *    in-ground mounds (0.195 m), or outdoor grade / greenhouse soil (0.11 m).
+ *  - On plantable vessels (`living-soil-bed`, `rdwc-bucket`, `fabric-pot`),
+ *    seat crops directly into the vessel's humus or clay-pebble surface.
  *  - On enclosed surfaces or elevated rack/bench levels, preserve exact deck math.
  */
 function resolveCellWorldY(
@@ -518,8 +560,10 @@ function resolveCellWorldY(
   wz?: number,
 ): number {
   const elevationM = opts?.elevationM ?? 0;
-  const liftSlugs = elevationM > 0 ? undefined : SHELF_LIFTS[plan.ground[key] ?? ''];
-  const lift = liftSlugs ? liftSlugs[shelfForCell(cellX, cellY)]! : 0;
+  const groundSlug = plan.ground[key] ?? '';
+  const liftSlugs = elevationM > 0 ? undefined : SHELF_LIFTS[groundSlug];
+  const vesselLift = elevationM > 0 ? null : resolveVesselLiftM(plan, groundSlug, cellX, cellY);
+  const lift = liftSlugs ? liftSlugs[shelfForCell(cellX, cellY)]! : (vesselLift ?? 0);
   if ((plan.surface ?? 'outdoor') === 'outdoor' && elevationM === 0 && !liftSlugs) {
     const tf = opts?.terrainField;
     let tOff = 0;
@@ -528,7 +572,7 @@ function resolveCellWorldY(
       const sampleZ = wz ?? (cellY * plan.cellM + plan.cellM / 2 - plan.heightM / 2);
       tOff = tf.offsetAt(sampleX, sampleZ);
     }
-    return outdoorCellSurfaceY(plan.ground[key], plan.cellM) + tOff - 0.008;
+    return outdoorCellSurfaceY(groundSlug, plan.cellM) + tOff + (vesselLift ?? 0) - 0.008;
   }
   return 0.01 + elevationM + lift;
 }
@@ -1538,7 +1582,7 @@ export function buildPlants(
     const crop = cropById.get(cropId);
     if (!crop) continue;
     const rawScale = opts?.plantScale ?? SURFACE_PLANT_SCALE[plan.surface ?? 'outdoor'];
-    const fullHeight = resolvePhotorealBatchHeight(crop, rawScale);
+    const fullHeight = resolvePhotorealBatchHeight(crop, rawScale, opts?.elevationM ?? 0);
     const batch = createBatch(cropId, crop, plan, fullHeight, scene);
     if (batch.fallback) {
       reconcileFallbackBatch(batch, crop, plan, keys, currentDate, scenario, growthCtx, opts);
@@ -1591,7 +1635,7 @@ export function updatePlants(
     if (!crop) continue;
 
     const rawScale = opts?.plantScale ?? SURFACE_PLANT_SCALE[plan.surface ?? 'outdoor'];
-    const fullHeight = resolvePhotorealBatchHeight(crop, rawScale);
+    const fullHeight = resolvePhotorealBatchHeight(crop, rawScale, opts?.elevationM ?? 0);
     let batch = reusable.get(cropId);
     reusable.delete(cropId);
 

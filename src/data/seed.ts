@@ -707,27 +707,43 @@ function buildMushroomPlan(): PlanState {
   };
 
   // Sealed growing room: vertical rack walls of mushrooms in four fruiting
-  // aisles, climate gear along the walls, packing corner by the door. Each bay
-  // rotates its species so the racks read as distinct crops, not a stamp.
+  // aisles, perimeter-only HVAC & fans (never floating mid-room), and a clean
+  // outer-corner packing & hydration zone leaving the central corridor open.
   const rackCols = [3, 10, 17, 24, 31, 38];
   const bandRows = [3, 9, 15, 21];
   const species = [OYSTER, BUTTON, SHIITAKE, OYSTER];
   eachBay(plan, grid, (p, ox, oy, index) => {
+    const bx = index % grid.cols;
+    const by = Math.floor(index / grid.cols);
     for (const bandRow of bandRows) {
       for (const rx of rackCols) fillGround(p, ox + rx, oy + bandRow, 4, 2, 'plant-rack');
     }
-    fillGround(p, ox + 2, oy + 0, 4, 1, 'hvac-unit');
-    fillGround(p, ox + 20, oy + 0, 4, 1, 'hvac-unit');
-    fillGround(p, ox + 38, oy + 0, 4, 1, 'hvac-unit');
-    fillGround(p, ox + 0, oy + 6, 1, 1, 'clip-fan');
-    fillGround(p, ox + 12, oy + 6, 1, 1, 'clip-fan');
-    fillGround(p, ox + 26, oy + 6, 1, 1, 'clip-fan');
-    fillGround(p, ox + 40, oy + 6, 1, 1, 'clip-fan');
-    fillGround(p, ox + 43, oy + 26, 5, 5, 'ibc-tote');
-    fillGround(p, ox + 43, oy + 20, 1, 1, 'water-tap');
-    fillGround(p, ox + 36, oy + 27, 3, 3, 'crate-stack');
-    fillGround(p, ox + 40, oy + 28, 3, 3, 'crate-stack');
-    fillGround(p, ox + 33, oy + 28, 1, 1, 'signpost');
+    // Wall-mounted HVAC strictly on outer North/South perimeter walls
+    if (by === 0) {
+      fillGround(p, ox + 2, oy + 0, 4, 1, 'hvac-unit');
+      fillGround(p, ox + 20, oy + 0, 4, 1, 'hvac-unit');
+      fillGround(p, ox + 38, oy + 0, 4, 1, 'hvac-unit');
+    } else if (by === grid.rows - 1) {
+      fillGround(p, ox + 2, oy + 31, 4, 1, 'hvac-unit');
+      fillGround(p, ox + 20, oy + 31, 4, 1, 'hvac-unit');
+    }
+    // Circulation fans strictly along outer West/East perimeter walls
+    if (bx === 0) {
+      fillGround(p, ox + 0, oy + 6, 1, 1, 'clip-fan');
+      fillGround(p, ox + 0, oy + 18, 1, 1, 'clip-fan');
+    }
+    if (bx === grid.cols - 1) {
+      fillGround(p, ox + 47, oy + 6, 1, 1, 'clip-fan');
+      fillGround(p, ox + 47, oy + 18, 1, 1, 'clip-fan');
+    }
+    // Outer-corner packing & water staging zone (never obstructing the central aisle)
+    if (bx === grid.cols - 1 && by === grid.rows - 1) {
+      fillGround(p, ox + 43, oy + 26, 5, 5, 'ibc-tote');
+      fillGround(p, ox + 43, oy + 20, 1, 1, 'water-tap');
+      fillGround(p, ox + 36, oy + 27, 3, 3, 'crate-stack');
+      fillGround(p, ox + 40, oy + 28, 3, 3, 'crate-stack');
+      fillGround(p, ox + 33, oy + 28, 1, 1, 'signpost');
+    }
 
     // Mushroom species per rack band — front band leads, rotated per bay.
     bandRows.forEach((bandRow, bandIndex) => {
@@ -846,6 +862,8 @@ function buildWarehousePlan(): PlanState {
   const RACK_RUN_CELLS = 20; // 5 m of rack, then a 1 m aisle, then 5 m more
   const RACK_AISLE_WIDTH = 4; // cells (1 m)
   eachBay(plan, grid, (p, ox, oy, index) => {
+    const bx = index % grid.cols;
+    const by = Math.floor(index / grid.cols);
     rackRows.forEach((ry, rowIndex) => {
       const crop = rackCrops[(rowIndex + index) % rackCrops.length]!;
       fillGround(p, ox + 2, oy + ry, RACK_RUN_CELLS, 2, 'plant-rack');
@@ -854,13 +872,24 @@ function buildWarehousePlan(): PlanState {
       fillGround(p, eastX, oy + ry, RACK_RUN_CELLS, 2, 'plant-rack');
       fillCrop(p, eastX, oy + ry, RACK_RUN_CELLS, 2, crop);
     });
-    fillGround(p, ox + 0, oy + 6, 1, 1, 'clip-fan');
-    fillGround(p, ox + 46, oy + 14, 1, 1, 'clip-fan');
-    fillGround(p, ox + 0, oy + 37, 4, 1, 'hvac-unit');
-    fillGround(p, ox + 43, oy + 37, 4, 1, 'hvac-unit');
-    fillGround(p, ox + 46, oy + 0, 1, 1, 'co2-tank');
-    fillGround(p, ox + 46, oy + 30, 2, 2, 'seedling-tray');
-    fillGround(p, ox + 0, oy + 0, 2, 2, 'crate-stack');
+    // Perimeter-only mechanical fixtures: fans on West/East outer walls, HVAC on North/South outer walls,
+    // CO2 & staging crates on outer perimeter corners so central aisles stay 100% clear.
+    if (bx === 0) {
+      fillGround(p, ox + 0, oy + 6, 1, 1, 'clip-fan');
+      fillGround(p, ox + 0, oy + 0, 2, 2, 'crate-stack');
+    }
+    if (bx === grid.cols - 1) {
+      fillGround(p, ox + 46, oy + 14, 1, 1, 'clip-fan');
+      fillGround(p, ox + 46, oy + 0, 1, 1, 'co2-tank');
+      fillGround(p, ox + 46, oy + 30, 2, 2, 'seedling-tray');
+    }
+    if (by === 0) {
+      fillGround(p, ox + 10, oy + 0, 4, 1, 'hvac-unit');
+    }
+    if (by === grid.rows - 1) {
+      fillGround(p, ox + 2, oy + 38, 4, 1, 'hvac-unit');
+      fillGround(p, ox + 42, oy + 38, 4, 1, 'hvac-unit');
+    }
 
     if (index === 0) {
       fillGround(p, ox + 0, oy + 28, 4, 6, 'hydro-raft');

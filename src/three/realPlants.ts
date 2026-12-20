@@ -130,6 +130,28 @@ const SPECIES_HEIGHT_M: Record<string, number> = {
   'oyster mushroom': 0.34,
   'button mushroom': 0.26,
   shiitake: 0.30,
+
+  // Extended crop-model-v5 botanicals (medical cannabis, medicinal herbs, houseplants, microgreens)
+  'medical cannabis — indica-dom': 0.86,
+  'medical cannabis — sativa-dom': 1.12,
+  'medical cannabis — hybrid': 0.94,
+  'medical cannabis — autoflower': 0.78,
+  'hemp (cbd)': 1.18,
+  chamomile: 0.42,
+  lavender: 0.58,
+  'lemon balm': 0.48,
+  echinacea: 0.72,
+  calendula: 0.42,
+  valerian: 0.82,
+  'holy basil (tulsi)': 0.52,
+  'monstera deliciosa': 0.92,
+  'golden pothos': 0.38,
+  'fiddle-leaf fig': 1.12,
+  'heartleaf philodendron': 0.38,
+  calathea: 0.48,
+  'phalaenopsis orchid': 0.52,
+  'jade plant': 0.42,
+  'microgreens mix': 0.10,
 };
 
 const CATEGORY_HEIGHT_FALLBACK: Record<string, [number, number]> = {
@@ -2685,7 +2707,7 @@ function buildCrimsonClover(b: BotanicalMeshBuilder, H: number, stage: number, s
   }
 }
 
-/** 24. MUSHROOMS — Oyster shelf clusters, creamy Button domes, chestnut Shiitake caps! */
+/** 24. MUSHROOMS — Commercial colonized substrate blocks / casing mounds + fruiting flushes! */
 function buildMushroomCluster(
   b: BotanicalMeshBuilder,
   H: number,
@@ -2699,42 +2721,101 @@ function buildMushroomCluster(
   const gillCol = kind === 'oyster' ? 0xebe4d4 : kind === 'button' ? 0xd6b09c : 0xe4d8c0;
   const stemCol = kind === 'shiitake' ? 0xd0be9e : 0xece6d8;
 
-  const count = sm.stubble ? 2 : stage === 0 ? 2 : stage === 1 ? 3 : stage >= 4 ? 6 : 4;
-  const spread = H * 0.56;
+  // Commercial colonized fruiting substrate base:
+  //  - Oyster: white mycelium-colonized sawdust block wrapped in folded filter-patch bag
+  //  - Shiitake: browned hardwood sawdust synthetic fruiting log
+  //  - Button: dark moist peat-moss casing compost mound
+  const blockH = kind === 'button' ? H * 0.24 : H * 0.46;
+  const blockR = kind === 'button' ? H * 0.42 : H * 0.28;
+  if (kind === 'oyster') {
+    b.addStem(
+      [[0, 0, 0], [0, blockH * 0.55, 0], [0, blockH, 0]],
+      blockR * 1.02, blockR * 0.92, 6, 0xd8d3c8, 0xeae6dc, UV_WOODY_X,
+    );
+    // Folded gusset bag collar at top of colonized block
+    b.addStem(
+      [[0, blockH * 0.94, 0], [0, blockH * 1.18, 0]],
+      blockR * 0.56, blockR * 0.28, 5, 0xd6dde2, 0xe6ecf0, UV_FRUIT_X,
+    );
+  } else if (kind === 'shiitake') {
+    b.addStem(
+      [[0, 0, 0], [0, blockH * 0.5, 0], [0, blockH, 0]],
+      blockR * 1.04, blockR * 0.94, 7, 0x4c3624, 0x5f442d, UV_WOODY_X,
+    );
+  } else {
+    b.addFruit({
+      x: 0, y: blockH * 0.45, z: 0,
+      rx: blockR, ry: blockH * 0.65,
+      colorTop: 0x3b2c20, colorMid: 0x32251b, colorBottom: 0x261c14,
+      sides: 7, rings: 2, taperTop: 0.85, uvChannelX: UV_WOODY_X,
+    });
+  }
+
+  const count = sm.stubble ? 2 : stage === 0 ? 3 : stage === 1 ? 4 : stage >= 4 ? 8 : 6;
+  const spread = H * 0.58;
   const yawOff = rnd() * Math.PI * 2;
 
   for (let i = 0; i < count; i++) {
     const isHero = i === 0;
     const a = yawOff + i * 2.39996;
-    const r = isHero ? 0 : spread * (0.28 + (i % 3) * 0.16);
-    const mh = H * (isHero ? 0.92 : 0.48 + (i % 3) * 0.16);
-    const sx = Math.sin(a) * r;
-    const sz = Math.cos(a) * r;
-
     if (kind === 'oyster') {
-      // Sculpted cascading shelf/fan cap
-      b.addStem([[sx * 0.3, 0, sz * 0.3], [sx, mh * 0.65, sz]], H * 0.06, H * 0.045, 4, stemCol, gillCol, UV_WOODY_X);
-      b.addLeaf({
-        ox: sx, oy: mh * 0.62, oz: sz,
-        yaw: a, pitch: 0.18 + (isHero ? 0.15 : 0),
-        len: spread * (isHero ? 0.72 : 0.54),
-        wid: spread * (isHero ? 0.48 : 0.38),
-        arch: 0.20, cup: -0.18, ruffle: 0.18,
-        colorBase: gillCol, colorTip: capTop, colorMidrib: capMid,
-        shape: 'spoon', segs: 3, uvChannelX: UV_PETAL_X,
+      // Overlapping rosette of scalloped pearl-oyster caps emerging from vertical bag slit
+      const slitY = blockH * (0.42 + (i % 3) * 0.20);
+      const sx = Math.sin(a) * blockR * 0.85;
+      const sz = Math.cos(a) * blockR * 0.85;
+      const capR = H * (isHero ? 0.22 : 0.14 + (i % 3) * 0.028);
+      const capH = capR * 0.36;
+      const outR = blockR * 0.85 + capR * 0.72;
+      const cx = Math.sin(a) * outR;
+      const cy = Math.min(H * 0.90, slitY + H * (0.12 + (i % 2) * 0.12));
+      const cz = Math.cos(a) * outR;
+      b.addStem([[sx * 0.65, slitY, sz * 0.65], [cx, cy - capH * 0.25, cz]], capR * 0.28, capR * 0.20, 5, stemCol, gillCol, UV_WOODY_X);
+      b.addFruit({
+        x: cx, y: cy, z: cz,
+        rx: capR * 1.15, ry: capH,
+        colorTop: capTop, colorMid: capMid, colorBottom: gillCol,
+        sides: 7, rings: 2, taperTop: 0.78, taperBottom: 1.12, tiltZ: 0.24, yaw: a,
+        uvChannelX: UV_PETAL_X,
       });
-    } else {
-      const capR = H * (isHero ? 0.28 : 0.18 + (i % 2) * 0.05);
-      const capH = capR * (kind === 'button' ? 0.74 : 0.48);
+    } else if (kind === 'shiitake') {
+      // Chestnut cracked-cap shiitakes bursting from top and upper sides of synthetic log
+      const sidePin = i >= 2;
+      const baseY = sidePin ? blockH * (0.48 + (i % 3) * 0.18) : blockH * 0.92;
+      const r = sidePin ? blockR * 0.92 : spread * (isHero ? 0.05 : 0.22);
+      const sx = Math.sin(a) * r;
+      const sz = Math.cos(a) * r;
+      const outR = sidePin ? r + H * 0.14 : r;
+      const capR = H * (isHero ? 0.25 : 0.17 + (i % 2) * 0.04);
+      const capH = capR * 0.46;
+      const mh = sidePin ? Math.min(H * 0.92, baseY + H * 0.22) : H * (isHero ? 0.95 : 0.78);
       b.addStem(
-        [[sx * 0.5, 0, sz * 0.5], [sx, mh - capH * 0.4, sz]],
-        capR * 0.36, capR * 0.28, 5, stemCol, gillCol, UV_WOODY_X,
+        [[sx * 0.8, baseY, sz * 0.8], [Math.sin(a) * outR, mh - capH * 0.35, Math.cos(a) * outR]],
+        capR * 0.34, capR * 0.26, 5, stemCol, gillCol, UV_WOODY_X,
       );
       b.addFruit({
-        x: sx, y: mh - capH * 0.15, z: sz,
+        x: Math.sin(a) * outR, y: mh - capH * 0.1, z: Math.cos(a) * outR,
         rx: capR, ry: capH,
         colorTop: capTop, colorMid: capMid, colorBottom: gillCol,
-        sides: 6, rings: 2, taperBottom: 1.08, tiltZ: isHero ? 0 : 0.14, yaw: a,
+        sides: 6, rings: 2, taperBottom: 1.08, tiltZ: sidePin ? 0.28 : 0.08, yaw: a,
+        uvChannelX: UV_PETAL_X,
+      });
+    } else {
+      // Plump ivory button mushrooms clustered tightly across dark peat casing mound
+      const r = isHero ? 0 : blockR * (0.36 + (i % 3) * 0.22);
+      const mh = blockH * 0.8 + H * (isHero ? 0.56 : 0.30 + (i % 3) * 0.10);
+      const sx = Math.sin(a) * r;
+      const sz = Math.cos(a) * r;
+      const capR = H * (isHero ? 0.23 : 0.15 + (i % 2) * 0.04);
+      const capH = capR * 0.76;
+      b.addStem(
+        [[sx * 0.85, blockH * 0.55, sz * 0.85], [sx, mh - capH * 0.38, sz]],
+        capR * 0.44, capR * 0.34, 5, stemCol, gillCol, UV_WOODY_X,
+      );
+      b.addFruit({
+        x: sx, y: mh - capH * 0.12, z: sz,
+        rx: capR, ry: capH,
+        colorTop: capTop, colorMid: capMid, colorBottom: gillCol,
+        sides: 6, rings: 2, taperBottom: 1.05, tiltZ: isHero ? 0 : 0.10, yaw: a,
         uvChannelX: UV_PETAL_X,
       });
     }

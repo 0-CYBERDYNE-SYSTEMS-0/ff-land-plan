@@ -96,8 +96,14 @@ export function makeArchIndoorShell(spec: ShellSpec): THREE.Group {
     envMapIntensity: 0.90,
   });
   const ledGlowMat = new THREE.MeshBasicMaterial({
-    color: new THREE.Color(1.42, 1.45, 1.50),
+    color: new THREE.Color(1.30, 1.34, 1.38),
     toneMapped: false,
+  });
+  const airSockMat = new THREE.MeshStandardMaterial({
+    color: '#e6edf4',
+    roughness: 0.82,
+    metalness: 0.04,
+    envMapIntensity: 0.35,
   });
   const doorMat = new THREE.MeshStandardMaterial({
     color: '#c2cad2',
@@ -206,6 +212,20 @@ export function makeArchIndoorShell(spec: ShellSpec): THREE.Group {
       const dz = ((i + 0.5) / diffCount - 0.5) * (innerD - 0.6);
       addBox(frame, ductW * 0.84, 0.028, 0.36, 0, ductY - ductH / 2 - 0.014, dz, diffuserMat);
       addBox(frame, ductW * 0.88, 0.010, 0.38, 0, ductY - ductH / 2 - 0.004, dz, stainlessMat);
+    }
+  }
+
+  // Overhead laminar fabric air-sock secondary distribution tubes flanking the HVAC trunk
+  if (Math.min(widthM, depthM) >= 6.0 && H >= 2.2) {
+    const sockR = 0.11;
+    const sockY = H - 0.24;
+    const sockOff = Math.min(3.4, (runAlongX ? innerD : innerW) * 0.28);
+    for (const side of [-1, 1]) {
+      if (runAlongX) {
+        addCylinder(frame, sockR, sockR, innerW - 0.6, 12, 0, sockY, side * sockOff, airSockMat, { rotZ: Math.PI / 2 });
+      } else {
+        addCylinder(frame, sockR, sockR, innerD - 0.6, 12, side * sockOff, sockY, 0, airSockMat, { rotX: Math.PI / 2 });
+      }
     }
   }
 

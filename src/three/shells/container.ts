@@ -81,7 +81,17 @@ export function makeArchContainerShell(spec: ShellSpec): THREE.Group {
     metalness: 0.04,
   });
   const ledGlowMat = new THREE.MeshBasicMaterial({
-    color: new THREE.Color(1.42, 1.40, 1.34),
+    color: new THREE.Color(1.25, 1.24, 1.20),
+    toneMapped: false,
+  });
+  const ledHousingMat = new THREE.MeshStandardMaterial({
+    color: '#2d343e',
+    roughness: 0.38,
+    metalness: 0.72,
+  });
+  const lcdMat = new THREE.MeshBasicMaterial({
+    color: tex.controllerLcd.map ? new THREE.Color(1.15, 1.20, 1.18) : new THREE.Color(0.2, 0.9, 0.85),
+    map: tex.controllerLcd.map,
     toneMapped: false,
   });
   const grilleMat = new THREE.MeshStandardMaterial({
@@ -113,12 +123,12 @@ export function makeArchContainerShell(spec: ShellSpec): THREE.Group {
     addBox(frame, railT, railH, depthM - castSz * 2, halfW - railT / 2, ry, 0, railMat);
   }
 
-  // Thin dark-rubber sanitary baseboard trim along inner walls (ZERO floor slab!)
-  const coveH = 0.06;
+  // Brushed aluminum diamond-plate kick-plate curb hugging inner walls (ZERO floor slab!)
+  const coveH = 0.09;
   const coveT = 0.014;
-  addBox(frame, innerW, coveH, coveT, 0, coveH / 2 + 0.004, -halfD + wallT + coveT / 2, gasketMat);
-  addBox(frame, innerW, coveH, coveT, 0, coveH / 2 + 0.004, halfD - wallT - coveT / 2, gasketMat);
-  addBox(frame, coveT, coveH, innerD, halfW - wallT - coveT / 2, coveH / 2 + 0.004, 0, gasketMat);
+  addBox(frame, innerW, coveH, coveT, 0, coveH / 2 + 0.004, -halfD + wallT + coveT / 2, lockRodMat);
+  addBox(frame, innerW, coveH, coveT, 0, coveH / 2 + 0.004, halfD - wallT - coveT / 2, lockRodMat);
+  addBox(frame, coveT, coveH, innerD, halfW - wallT - coveT / 2, coveH / 2 + 0.004, 0, lockRodMat);
 
   // Overhead perforated white fabric air-sock HVAC plenum along container centerline
   const alongX = widthM >= depthM;
@@ -137,25 +147,53 @@ export function makeArchContainerShell(spec: ShellSpec): THREE.Group {
     airSockMat,
     alongX ? { rotZ: Math.PI / 2 } : { rotX: Math.PI / 2 },
   );
-  // Suspension rings & slim linear ceiling utility LED strips flanking the air-sock
-  const stripOffset = Math.min(0.42, (alongX ? innerD : innerW) * 0.26);
-  for (const side of [-1, 1]) {
+  // Suspension retention rings & side discharge vent dots along the fabric air-sock
+  const sockRings = Math.max(2, Math.min(9, Math.round(sockLen / 1.25)));
+  for (let i = 0; i < sockRings; i++) {
+    const pos = ((i + 0.5) / sockRings - 0.5) * (sockLen * 0.88);
     if (alongX) {
-      addBox(frame, sockLen * 0.92, 0.014, 0.036, 0, H - 0.06, side * stripOffset, ledGlowMat, {
-        castShadow: false,
-        receiveShadow: false,
-      });
+      addCylinder(frame, sockR + 0.006, sockR + 0.006, 0.022, 12, pos, sockY, 0, lockRodMat, { rotZ: Math.PI / 2 });
+      addCylinder(frame, 0.005, 0.005, H - sockY - 0.04, 6, pos, (H - 0.04 + sockY) * 0.5, 0, lockRodMat);
     } else {
-      addBox(frame, 0.036, 0.014, sockLen * 0.92, side * stripOffset, H - 0.06, 0, ledGlowMat, {
-        castShadow: false,
-        receiveShadow: false,
-      });
+      addCylinder(frame, sockR + 0.006, sockR + 0.006, 0.022, 12, 0, sockY, pos, lockRodMat, { rotX: Math.PI / 2 });
+      addCylinder(frame, 0.005, 0.005, H - sockY - 0.04, 6, 0, (H - 0.04 + sockY) * 0.5, pos, lockRodMat);
+    }
+  }
+  // Segmented anodized commercial ceiling utility LED battens flanking the air-sock
+  const stripOffset = Math.min(0.38, (alongX ? innerD : innerW) * 0.24);
+  const battenCount = Math.max(1, Math.min(5, Math.round(sockLen / 2.2)));
+  const battenLen = Math.min(1.15, (sockLen / battenCount) * 0.52);
+  for (let bi = 0; bi < battenCount; bi++) {
+    const bp = battenCount === 1 ? 0 : ((bi + 0.5) / battenCount - 0.5) * (sockLen * 0.84);
+    for (const side of [-1, 1]) {
+      if (alongX) {
+        addBox(frame, battenLen, 0.024, 0.046, bp, H - 0.056, side * stripOffset, ledHousingMat);
+        addBox(frame, battenLen - 0.04, 0.008, 0.028, bp, H - 0.070, side * stripOffset, ledGlowMat, {
+          castShadow: false,
+          receiveShadow: false,
+        });
+      } else {
+        addBox(frame, 0.046, 0.024, battenLen, side * stripOffset, H - 0.056, bp, ledHousingMat);
+        addBox(frame, 0.028, 0.008, battenLen - 0.04, side * stripOffset, H - 0.070, bp, ledGlowMat, {
+          castShadow: false,
+          receiveShadow: false,
+        });
+      }
     }
   }
 
   // --- 2. Long Corrugated Corten Exterior / Satin FRP Interior Side Walls ---
   addDoubleFaceWallPanel(wallNorth, 'north', 0, widthM, railH, H - railH, -halfD, wallT, cortenMat, frpMat, 1.15, 0.85);
   addDoubleFaceWallPanel(wallSouth, 'south', 0, widthM, railH, H - railH, halfD, wallT, cortenMat, frpMat, 1.15, 0.85);
+  // Hygienic vertical FRP seam moldings along both long interior container walls
+  if (widthM >= 4.0) {
+    const seams = Math.max(2, Math.min(9, Math.round(widthM / 1.4)));
+    for (let i = 1; i < seams; i++) {
+      const sx = -halfW + (i / seams) * widthM;
+      addBox(wallNorth, 0.020, H - railH * 2, 0.008, sx, H * 0.5, -halfD + wallT + 0.004, lockRodMat, { castShadow: false });
+      addBox(wallSouth, 0.020, H - railH * 2, 0.008, sx, H * 0.5, halfD - wallT - 0.004, lockRodMat, { castShadow: false });
+    }
+  }
 
   // --- 3. West (-X) Recessed Double ISO Cargo Doors with 4 Vertical Galvanized Lock Rods
   const doorH = H - railH * 2;
@@ -178,7 +216,7 @@ export function makeArchContainerShell(spec: ShellSpec): THREE.Group {
     addBox(wallWest, 0.018, 0.024, 0.13, rodX - 0.004, Math.min(H * 0.48, 1.05), rz + (f < 0 ? 0.06 : -0.06), lockRodMat);
   }
 
-  // --- 4. East (+X) Bulkhead with Integrated Reefer / HVAC Condenser Grille -
+  // --- 4. East (+X) Bulkhead with Integrated Reefer / HVAC Condenser Grille & Automation Cabinet
   addDoubleFaceWallPanel(wallEast, 'east', 0, doorW, railH, H - railH, halfW, wallT, cortenMat, frpMat, 1.15, 0.85);
   const louverW = Math.min(0.85, doorW * 0.56);
   const louverH = Math.min(0.75, doorH * 0.38);
@@ -187,6 +225,18 @@ export function makeArchContainerShell(spec: ShellSpec): THREE.Group {
   for (let i = 0; i < 6; i++) {
     const ly = louverY - louverH * 0.38 + (i / 5) * (louverH * 0.76);
     addBox(wallEast, 0.030, 0.018, louverW - 0.06, halfW - 0.004, ly, 0, lockRodMat);
+  }
+  // Interior stainless farm-automation & electrical control cabinet mounted flush on East bulkhead
+  if (depthM >= 1.5 && H >= 1.8) {
+    const cabX = halfW - wallT - 0.045;
+    addBox(wallEast, 0.08, 0.62, 0.44, cabX, 1.38, -Math.min(0.45, doorW * 0.24), lockRodMat);
+    addPlane(wallEast, 0.26, 0.16, cabX - 0.042, 1.48, -Math.min(0.45, doorW * 0.24), lcdMat, {
+      rotY: -Math.PI / 2,
+      castShadow: false,
+      receiveShadow: false,
+    });
+    // Overhead air-sock intake transition plenum collar into East evaporator bulkhead
+    addBox(wallEast, 0.14, sockR * 2.2, sockR * 2.4, halfW - wallT - 0.07, sockY, 0, ledHousingMat);
   }
 
   // --- 5. Corrugated Roof Deck + White Insulated Ceiling Liner (`roof`) -----

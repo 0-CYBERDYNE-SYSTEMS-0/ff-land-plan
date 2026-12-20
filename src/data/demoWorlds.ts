@@ -137,8 +137,15 @@ function enrichSeededEnvironment(farmId: number, environment: Environment, sourc
       const cropId = plan.planting[key];
       if (cropId === undefined) continue;
       delete plan.planting[key];
-      const [, localRow] = key.split(',').map(Number);
-      const level = rack ? levels[(localRow! - rect.y) % 2 === 0 ? 0 : 2]! : levels[0]!;
+      const [localCol, localRow] = key.split(',').map(Number);
+      // Distribute rack crops across all 4 vertical heights while keeping draw calls
+      // lean in large multi-rack rooms (2 alternating tiers per rack in Farm 6; all 4 in compact tents).
+      const tierIdx = rack
+        ? farmId === 6
+          ? ((localRow! - rect.y) % 2 === 0 ? (spaceIndex % 2 === 0 ? 0 : 1) : (spaceIndex % 2 === 0 ? 2 : 3))
+          : ((localRow! - rect.y) * 2 + (localCol! - rect.x)) % levels.length
+        : 0;
+      const level = levels[tierIdx]!;
       const targetRef = { kind: 'growing-level' as const, growingSpaceId: id, levelId: level.id };
       const targetKey = growingTargetKey(targetRef);
       const target = targets[targetKey] ?? (targets[targetKey] = { growingSpaceId: id, levelId: level.id, planting: {} });
@@ -283,8 +290,6 @@ function tieredWarehouse(): Environment {
       label: `Level ${index + 1}`,
       elevationM,
     }));
-    // Alternating target levels keep the runs visually distinct, as before.
-    const targetLevel = levels[rectIndex % 2 === 0 ? 0 : 2]!;
     const space: GrowingSpace = {
       id,
       label: `Rack run ${rectIndex + 1}`,
@@ -314,24 +319,31 @@ function tieredWarehouse(): Environment {
       }
     }
 
-    // Every seeded crop on this run moves onto its target level.
-    const planting: Record<string, number> = {};
-    const plantedAt: Record<string, string> = {};
+    // Distribute seeded cells cleanly across all 4 rack levels so every tier in the
+    // vertical-farm hall shows lush illuminated canopies while keeping exact cropCounts.
+    const perLevelPlanting = levels.map(() => ({} as Record<string, number>));
+    const perLevelPlantedAt = levels.map(() => ({} as Record<string, string>));
     for (const key of rect.cells) {
       const cropId = plan.planting[key];
       if (cropId === undefined) continue;
-      planting[key] = cropId;
+      const [localCol, localRow] = key.split(',').map(Number);
+      const tierIdx = ((localRow! - rect.y) * 2 + (localCol! - rect.x) + rectIndex) % levels.length;
+      perLevelPlanting[tierIdx]![key] = cropId;
       const at = plan.plantedAt?.[key];
-      if (at) plantedAt[key] = at;
+      if (at) perLevelPlantedAt[tierIdx]![key] = at;
     }
-    if (Object.keys(planting).length > 0) {
-      targets[growingTargetKey({ kind: 'growing-level', growingSpaceId: id, levelId: targetLevel.id })] = {
-        growingSpaceId: id,
-        levelId: targetLevel.id,
-        planting,
-        ...(Object.keys(plantedAt).length > 0 ? { plantedAt } : {}),
-      };
-    }
+    levels.forEach((level, tierIdx) => {
+      const planting = perLevelPlanting[tierIdx]!;
+      const plantedAt = perLevelPlantedAt[tierIdx]!;
+      if (Object.keys(planting).length > 0) {
+        targets[growingTargetKey({ kind: 'growing-level', growingSpaceId: id, levelId: level.id })] = {
+          growingSpaceId: id,
+          levelId: level.id,
+          planting,
+          ...(Object.keys(plantedAt).length > 0 ? { plantedAt } : {}),
+        };
+      }
+    });
   });
 
   // The gap between the two rack runs of a row is the walkway down that row.

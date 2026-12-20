@@ -2006,7 +2006,17 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
   // Growth ctx for the ref-based plant builders (mount-once init + plan-change
   // effects): the latest climate ctx plus the DLI of the SCRUB DATE's month,
   // so a December scrub shows winter light stress even on later plan edits.
+  // Artificially lit sealed CEA worlds (`dliMode === 'supplement-only'`) supply
+  // their own LED photoperiod and climate conditioning year-round.
   const growthCtxForBuilders = (): typeof growthCtxRef.current => {
+    const arch = sceneArchetype ? archetypes[sceneArchetype] : undefined;
+    if (arch?.dliMode === 'supplement-only') {
+      return {
+        ...growthCtxRef.current,
+        baselineTempC: 22,
+        dliMol: undefined,
+      };
+    }
     const dli = monthlyDliRef.current;
     const m = Number(scrubDateRef.current.slice(5, 7)); // calendar month from the string — new Date('YYYY-MM-DD') parses UTC and shifts the day in TZ behind UTC
     return { ...growthCtxRef.current, dliMol: dli ? (dli[m - 1] ?? undefined) : undefined }; // m is 1..12; MonthlyDli is 0-based
@@ -2888,8 +2898,8 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
     reconcileAllPlantTargets(plan, new Date(scrubDateRef.current), scenarioRef.current, growthCtxForBuilders());
     waterPlanesRef.current = buildWaterPlanes(plan, engine.scene);
 
-    // Animals
-    animalsRef.current = buildAnimals(plan, engine.scene, terrainFieldRef.current);
+    // Animals (pass resolved activeSurface so canonical sealed tents/rooms never spawn outdoor butterflies)
+    animalsRef.current = buildAnimals(planWithSurface(plan, activeSurface), engine.scene, terrainFieldRef.current);
 
     // Auto-dressing props (static tools near shed/tap/barrel/bed anchors)
     dressingRef.current = buildDressing(plan, engine.scene, terrainFieldRef.current);
@@ -3231,9 +3241,9 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
         if (engine.scene.background !== STUDIO_INTERIOR_BG) engine.scene.background = STUDIO_INTERIOR_BG;
         if (engine.scene.fog !== null) engine.scene.fog = null;
         moodOpts.environmentIntensity = 0.28;
-        moodOpts.exposure = 1.04;
-        moodOpts.bloomStrength = 0.18;
-        moodOpts.bloomThreshold = 1.02;
+        moodOpts.exposure = 1.02;
+        moodOpts.bloomStrength = 0.14;
+        moodOpts.bloomThreshold = 1.24;
         moodOpts.bloomEnabled = weatherOverrides.veilFlags.bloom;
         moodOpts.gradeEnabled = weatherOverrides.veilFlags.grade;
         moodOpts.vignetteStrength = 0.14;
@@ -3869,7 +3879,7 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
     // Animals
     if (animalsRef.current) {
       disposeAnimals(animalsRef.current);
-      animalsRef.current = buildAnimals(plan, engine.scene, terrainFieldRef.current);
+      animalsRef.current = buildAnimals(planWithSurface(plan, activeSurface), engine.scene, terrainFieldRef.current);
     }
 
     // Auto-dressing props & living atmosphere rebuild on plan/surface changes
@@ -3955,11 +3965,14 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
     // under virtual-time headless captures the demo's re-apply would never
     // get a rendered frame (the round-1/2 critic failures).
     if (visStressDemo || visLifecycleDemo || visDroughtDemo || visRainDemo) return;
-    const ctx: GrowthModCtx = {
-      ambientTempC: ambientTempC ?? undefined,
-      baselineTempC: climateBaseline.source === 'era5-normals' ? climateBaseline.tempC : undefined,
-      dliMol: scrubDliMol,
-    };
+    const isSupplementOnly = Boolean(sceneArchetype && archetypes[sceneArchetype]?.dliMode === 'supplement-only');
+    const ctx: GrowthModCtx = isSupplementOnly
+      ? { ambientTempC: ambientTempC ?? undefined, baselineTempC: 22, dliMol: undefined }
+      : {
+          ambientTempC: ambientTempC ?? undefined,
+          baselineTempC: climateBaseline.source === 'era5-normals' ? climateBaseline.tempC : undefined,
+          dliMol: scrubDliMol,
+        };
 
     // Monotonic playback clamp (legacy-path stopgap until the stateful sim
     // engine): while playing, each cell's progress is the max ever computed
@@ -3984,8 +3997,8 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
       monotonicProgressRef.current = null;
     }
 
-    reconcileAllPlantTargets(plan, new Date(scrubDate), scenario, { ...ctx, dliMol: scrubDliMol }, opts);
-  }, [scrubDate, scenario, ambientTempC, climateBaseline, scrubDliMol, editor.cropById, runActive]);
+    reconcileAllPlantTargets(plan, new Date(scrubDate), scenario, ctx, opts);
+  }, [scrubDate, scenario, ambientTempC, climateBaseline, scrubDliMol, editor.cropById, runActive, sceneArchetype]);
 
   // Run-mode growth reconcile: run state (per-cell biomass) is the target.
   // Separate effect — the init effect's deps stay [sceneReady, farmId], and
@@ -4585,11 +4598,14 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
     const plan = editor.planRef.current;
     if (!plan) return [];
     const date = new Date(scrubDate);
-    const ctx: GrowthModCtx = {
-      ambientTempC: ambientTempC ?? undefined,
-      baselineTempC: climateBaseline.source === 'era5-normals' ? climateBaseline.tempC : undefined,
-      dliMol: scrubDliMol,
-    };
+    const isSupplementOnly = Boolean(sceneArchetype && archetypes[sceneArchetype]?.dliMode === 'supplement-only');
+    const ctx: GrowthModCtx = isSupplementOnly
+      ? { ambientTempC: ambientTempC ?? undefined, baselineTempC: 22, dliMol: undefined }
+      : {
+          ambientTempC: ambientTempC ?? undefined,
+          baselineTempC: climateBaseline.source === 'era5-normals' ? climateBaseline.tempC : undefined,
+          dliMol: scrubDliMol,
+        };
     const rows: CropProgressRow[] = [];
     const seen = new Set<string>();
     for (const [key, cropId] of Object.entries(plan.planting)) {

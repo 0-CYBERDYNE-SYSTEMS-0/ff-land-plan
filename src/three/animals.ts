@@ -241,8 +241,11 @@ export function buildAnimals(
     spawn(system, 'sheep', sx, groundY + terrainOffAt(sx, sz), sz, scene, rand);
   }
 
-  // Butterflies over planted cells.
-  const plantKeys = Object.keys(plan.planting);
+  // Butterflies over planted cells — strictly outdoors or glazed sunlit tunnels,
+  // never inside sealed indoor tents, grow rooms, or vertical warehouses.
+  const surface = plan.surface ?? 'outdoor';
+  const allowButterflies = isOutdoor || surface === 'greenhouse' || surface === 'hoophouse';
+  const plantKeys = allowButterflies ? Object.keys(plan.planting) : [];
   if (plantKeys.length > 0) {
     const count = Math.min(4, plantKeys.length);
     for (let i = 0; i < count; i++) {

@@ -77,10 +77,30 @@ export function makeArchMushroomHouseShell(spec: ShellSpec): THREE.Group {
     roughness: 0.45,
     metalness: 0.68,
   });
-  // Soft cool-blue pinning signal LEDs (selective bloom)
+  // Soft cool-daylight 6500K pinning LED strips (selective bloom without whiteout)
   const pinningLedMat = new THREE.MeshBasicMaterial({
-    color: new THREE.Color(0.35, 1.05, 1.52),
+    color: new THREE.Color(0.88, 1.24, 1.46),
     toneMapped: false,
+  });
+  const pvcWhiteMat = new THREE.MeshStandardMaterial({
+    color: '#eef2f5',
+    roughness: 0.34,
+    metalness: 0.06,
+    envMapIntensity: 0.55,
+  });
+  const darkPortMat = new THREE.MeshStandardMaterial({
+    color: '#1e242c',
+    roughness: 0.65,
+    metalness: 0.2,
+  });
+  const visionGlassMat = new THREE.MeshStandardMaterial({
+    color: '#cfe6f2',
+    transparent: true,
+    opacity: 0.34,
+    roughness: 0.10,
+    metalness: 0.14,
+    depthWrite: false,
+    side: THREE.DoubleSide,
   });
   const roofDeckMat = new THREE.MeshStandardMaterial({
     color: '#444c54',
@@ -110,32 +130,65 @@ export function makeArchMushroomHouseShell(spec: ShellSpec): THREE.Group {
     addBox(frame, stripW, 0.012, Math.max(0.2, innerD - coveT * 2), halfW - wallT - coveT - stripW * 0.6, 0.006, 0, drainMat);
   }
 
-  // Overhead stainless misting header pipe with brass fogging nozzles
-  const pipeY = deckY - Math.min(0.24, H * 0.12);
-  const headerRuns = depthM >= 4 ? [-halfD * 0.34, halfD * 0.34] : [0];
+  // Overhead 4" Schedule-40 white PVC fresh-air & ultrasonic fog distribution manifolds
+  // with precision-spaced laminar air/mist discharge ports + corner fogger riser elbow
+  const pipeY = deckY - Math.min(0.22, H * 0.10);
+  const pvcR = 0.052 * (0.55 + 0.45 * scale);
+  const headerRuns = depthM >= 3.2 ? [-halfD * 0.32, halfD * 0.32] : [0];
   for (const rz of headerRuns) {
-    addCylinder(frame, 0.022 * (0.5 + 0.5 * scale), 0.022 * (0.5 + 0.5 * scale), Math.max(0.2, innerW - 0.16), 8, 0, pipeY, rz, stainlessMat, { rotZ: Math.PI / 2 });
-    const nozzleCount = widthM >= 3 ? Math.max(3, Math.floor(widthM / 1.8)) : 2;
-    for (let n = 0; n < nozzleCount; n++) {
-      const nx = nozzleCount === 1 ? 0 : -innerW * 0.38 + (n / (nozzleCount - 1)) * (innerW * 0.76);
-      addCylinder(frame, 0.012 * (0.6 + 0.4 * scale), 0.018 * (0.6 + 0.4 * scale), 0.06 * (0.6 + 0.4 * scale), 6, nx, pipeY - 0.035 * (0.6 + 0.4 * scale), rz, brassMat);
+    addCylinder(frame, pvcR, pvcR, Math.max(0.2, innerW - 0.24), 12, 0, pipeY, rz, pvcWhiteMat, { rotZ: Math.PI / 2 });
+    // Stainless suspension clevis rings + laminar discharge port nozzles along PVC manifold
+    const portCount = widthM >= 3 ? Math.max(4, Math.floor(widthM / 1.1)) : 2;
+    for (let n = 0; n < portCount; n++) {
+      const nx = portCount === 1 ? 0 : -innerW * 0.40 + (n / (portCount - 1)) * (innerW * 0.80);
+      addCylinder(frame, pvcR + 0.008, pvcR + 0.008, 0.026, 10, nx, pipeY, rz, stainlessMat, { rotZ: Math.PI / 2 });
+      addCylinder(frame, 0.006, 0.006, deckY - pipeY, 6, nx, (deckY + pipeY) * 0.5, rz, stainlessMat);
+      addCylinder(frame, 0.014 * (0.6 + 0.4 * scale), 0.016 * (0.6 + 0.4 * scale), 0.04 * (0.6 + 0.4 * scale), 6, nx, pipeY - pvcR - 0.01, rz, darkPortMat);
+      // Secondary stainless fine-mist brass fogger nozzle alternating along manifold
+      if (n % 2 === 0) {
+        addCylinder(frame, 0.010 * (0.6 + 0.4 * scale), 0.015 * (0.6 + 0.4 * scale), 0.055 * (0.6 + 0.4 * scale), 6, nx + 0.12 * scale, pipeY - pvcR - 0.015, rz, brassMat);
+      }
     }
   }
+  // Cross-header linking both PVC trunks + vertical riser descending to West utility fogger corner
+  if (depthM >= 3.2 && widthM >= 3.0) {
+    const riserX = -halfW + wallT + 0.24;
+    addCylinder(frame, pvcR, pvcR, Math.abs(headerRuns[1]! - headerRuns[0]!) + 0.1, 10, riserX, pipeY, 0, pvcWhiteMat, { rotX: Math.PI / 2 });
+    const riserH = Math.max(0.4, pipeY - 0.95);
+    addCylinder(frame, pvcR * 0.95, pvcR * 0.95, riserH, 10, riserX, 0.95 + riserH * 0.5, headerRuns[1]!, pvcWhiteMat);
+  }
 
-  // Soft cool-blue pinning signal LED strips mounted under ceiling
-  const ledY = deckY - 0.04;
-  const ledLen = Math.min(1.6, Math.max(0.18, widthM * 0.42));
-  const ledWid = Math.min(0.08, depthM * 0.06);
-  const ledOffsets = widthM >= 4.5 ? [-halfW * 0.42, 0, halfW * 0.42] : [0];
+  // IP65 vapor-tight 6500K cool-daylight pinning LED strips mounted along aisle ceiling + vertical side strips
+  const ledY = deckY - 0.045;
+  const ledLen = Math.min(1.5, Math.max(0.18, widthM * 0.38));
+  const ledWid = Math.min(0.08, depthM * 0.05);
+  const ledOffsets = widthM >= 4.5 ? [-halfW * 0.44, 0, halfW * 0.44] : [0];
   for (const lx of ledOffsets) {
-    addBox(frame, ledLen * 0.85, 0.02, ledWid, lx, ledY, 0, stainlessMat, { castShadow: false });
-    addBox(frame, ledLen * 0.8, 0.012, ledWid * 0.7, lx, ledY - 0.018, 0, pinningLedMat, { castShadow: false, receiveShadow: false });
+    addBox(frame, ledLen * 0.86, 0.024, ledWid, lx, ledY, 0, stainlessMat, { castShadow: false });
+    addBox(frame, ledLen * 0.80, 0.010, ledWid * 0.65, lx, ledY - 0.016, 0, pinningLedMat, { castShadow: false, receiveShadow: false });
+  }
+  // Vertical IP65 side-wall photoperiod strips illuminating lower mushroom fruiting tiers
+  if (scale >= 0.5 && H >= 2.0 && widthM >= 4.0) {
+    const stripH = Math.min(1.45, deckY * 0.56);
+    const stripY = Math.min(deckY * 0.52, 1.35);
+    for (const sx of [-halfW * 0.52, halfW * 0.52]) {
+      addBox(wallNorth, 0.042, stripH, 0.022, sx, stripY, -halfD + wallT + 0.014, stainlessMat, { castShadow: false });
+      addBox(wallNorth, 0.024, stripH - 0.06, 0.010, sx, stripY, -halfD + wallT + 0.026, pinningLedMat, { castShadow: false, receiveShadow: false });
+    }
   }
 
   // --- 2. Cutaway Walls -----------------------------------------------------
   addDoubleFaceWallPanel(wallNorth, 'north', 0, widthM, 0, deckY, -halfD, wallT, extMat, frpMat, 0.4, 0.5);
   addDoubleFaceWallPanel(wallEast, 'east', 0, depthM, 0, deckY, halfW, wallT, extMat, frpMat, 0.4, 0.5);
   addDoubleFaceWallPanel(wallWest, 'west', 0, depthM, 0, deckY, -halfW, wallT, extMat, frpMat, 0.4, 0.5);
+  // Hygienic stainless FRP vertical panel H-trim seams along interior walls
+  if (scale >= 0.45) {
+    const seamCols = Math.max(2, Math.min(8, Math.round(widthM / 1.25)));
+    for (let i = 1; i < seamCols; i++) {
+      const sx = -halfW + (i / seamCols) * widthM;
+      addBox(wallNorth, 0.022, deckY - coveH, 0.010, sx, (deckY + coveH) * 0.5, -halfD + wallT + 0.004, stainlessMat, { castShadow: false });
+    }
+  }
 
   // North HEPA intake louver assembly
   if (scale >= 0.4) {
@@ -148,7 +201,7 @@ export function makeArchMushroomHouseShell(spec: ShellSpec): THREE.Group {
     }
   }
 
-  // South wall with insulated hygienic swing door
+  // South wall with insulated hygienic walk-in cooler door, stainless latch & vision glass
   const doorW = Math.min(1.05, Math.max(0.22, widthM * 0.25));
   const doorH = Math.min(deckY * 0.85, 2.15);
   const sideW = Math.max(0, halfW - doorW / 2);
@@ -158,6 +211,11 @@ export function makeArchMushroomHouseShell(spec: ShellSpec): THREE.Group {
   }
   addDoubleFaceWallPanel(wallSouth, 'south', 0, doorW, doorH, deckY, halfD, wallT, extMat, frpMat, 0.4, 0.5);
   addBox(wallSouth, doorW - 0.02, doorH, wallT * 0.55, 0, doorH / 2, halfD - wallT * 0.5, doorMat);
+  if (scale >= 0.45 && doorH >= 1.5) {
+    addBox(wallSouth, doorW + 0.06, 0.045, wallT + 0.015, 0, doorH + 0.02, halfD - wallT * 0.5, stainlessMat);
+    addPlane(wallSouth, doorW * 0.36, 0.44, 0, doorH * 0.72, halfD - wallT * 0.82, visionGlassMat, { rotY: Math.PI });
+    addBox(wallSouth, 0.06, 0.24, 0.05, doorW * 0.36, 1.05, halfD - wallT * 0.84, stainlessMat);
+  }
 
   // --- 3. Roof Deck (flush top at y = H) ------------------------------------
   const roofT = Math.max(0.03, H - deckY);

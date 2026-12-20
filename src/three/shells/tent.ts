@@ -73,14 +73,14 @@ export function makeArchTentShell(spec: ShellSpec): THREE.Group {
     side: THREE.DoubleSide,
   });
   const mylarInnerMat = new THREE.MeshStandardMaterial({
-    color: tex.mylar.map ? '#e4ecf4' : '#d2dce6',
+    color: tex.mylar.map ? '#dbe4ee' : '#cbd6e2',
     map: tex.mylar.map,
     bumpMap: tex.mylar.bumpMap,
-    bumpScale: 0.018,
+    bumpScale: 0.022,
     roughnessMap: tex.mylar.roughnessMap,
-    metalness: 0.76,
-    roughness: 0.36,
-    envMapIntensity: 1.24,
+    metalness: 0.68,
+    roughness: 0.42,
+    envMapIntensity: 0.92,
   });
   const pipingMat = new THREE.MeshStandardMaterial({
     color: '#2f855a',
@@ -375,10 +375,33 @@ export function makeArchTentShell(spec: ShellSpec): THREE.Group {
     void upAxis;
   }
 
+  // High-CFM horizontal wall-tensioning bars (prevent negative-pressure wall caving)
+  // + off-floor GFCI power strip clipped high on rear-left upright + canopy probe cord
+  if (widthM >= 1.0 && depthM >= 1.0 && H >= 1.5) {
+    const cfmY = H * 0.48;
+    addCylinder(frame, poleR * 0.72, poleR * 0.72, railSpanX, 8, 0, cfmY, -pz, steelMat, { rotZ: Math.PI / 2 });
+    addCylinder(frame, poleR * 0.72, poleR * 0.72, railSpanZ, 8, -px, cfmY, 0, steelMat, { rotX: Math.PI / 2 });
+    addCylinder(frame, poleR * 0.72, poleR * 0.72, railSpanZ, 8, px, cfmY, 0, steelMat, { rotX: Math.PI / 2 });
+    // High-mounted GFCI surge power strip strapped to back-left pole (off floor for water safety)
+    addBox(frame, 0.048, 0.28, 0.036, -px + 0.032, Math.min(H * 0.62, 1.25), -pz + 0.032, fanHousingMat);
+    addBox(frame, 0.014, 0.014, 0.010, -px + 0.056, Math.min(H * 0.62, 1.25) + 0.11, -pz + 0.032, ledDeepRedMat, { castShadow: false, receiveShadow: false });
+    // Suspended black canopy VPD/temp sensor probe looping cleanly down from rear bar
+    const probeX = px - 0.18;
+    const probeZ = -pz + 0.16;
+    const probeBotY = Math.max(0.55, H * 0.44);
+    addCylinder(frame, 0.003, 0.003, crossbarY - probeBotY, 6, probeX, (crossbarY + probeBotY) / 2, probeZ, cableMat);
+    addCylinder(frame, 0.009, 0.009, 0.042, 8, probeX, probeBotY, probeZ, carbonCapMat);
+  }
+
   // --- 6. Suspended Full-Spectrum Multi-Bar LED Grow Light(s) ---------------
+  // Keep compact 4×4 tents' shell LED bar tucked high near ceiling crossbars so an
+  // explicitly placed instance `led-bar-array` at 1.6 m hangs below without colliding.
   const ledCols = Math.max(1, Math.min(3, Math.round(widthM / 1.9)));
   const ledRows = Math.max(1, Math.min(2, Math.round(depthM / 1.9)));
-  const ledY = Math.max(0.65, H - Math.min(0.36, H * 0.19));
+  const compactSingleBay = widthM <= 1.55 && depthM <= 1.55;
+  const ledY = compactSingleBay
+    ? Math.max(0.65, H - 0.14)
+    : Math.max(0.65, H - Math.min(0.34, H * 0.18));
   const bayW = (widthM - 0.30) / ledCols;
   const bayD = (depthM - 0.30) / ledRows;
   const fixW = Math.max(0.32, Math.min(1.18, bayW * 0.58));
