@@ -1,10 +1,10 @@
 # SPEC: Minimal Outdoor Soils, Terrain & Hydrology (Phases 1–3 MVP)
 
-**Status:** Draft — awaiting approval before implementation  
-**Date:** 2026-12-18  
-**Baseline:** `land-sims` @ `cb91473` (`Merge origin/main (PR #101) into feat/beta-02a-05-qualification`)  
-**License:** `AGPL-3.0-only` (preserving FarmFriend's commercial dual-licensing option per `SPEC-WEATHER-SYSTEM.md`). **All new code MUST be authored clean-room in TypeScript** from published algorithms and public API docs below — do **not** copy or directly translate code from `zymazza/mazzap` (MIT), which serves strictly as architectural inspiration.  
-**Dependencies added:** **0** npm packages, **0** Python/GDAL/Docker dependencies, **0** accounts, **0** API keys, **0** external CLIs.
+- **Status:** Implemented & Verified (Phases 1–3 MVP; 2026-12-19)
+- **Date:** 2026-12-18 (implemented & validated 2026-12-19)
+- **Baseline:** `land-sims` @ `cb91473` (`restore-point/pre-outdoor-terrain-20261219`)
+- **License:** `AGPL-3.0-only` (preserving FarmFriend's commercial dual-licensing option per `SPEC-WEATHER-SYSTEM.md`). **All new code MUST be authored clean-room in TypeScript** from published algorithms and public API docs below — do **not** copy or directly translate code from `zymazza/mazzap` (MIT), which serves strictly as architectural inspiration.
+- **Dependencies added:** **0** npm packages, **0** Python/GDAL/Docker dependencies, **0** accounts, **0** API keys, **0** external CLIs.
 
 ---
 
