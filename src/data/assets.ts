@@ -333,6 +333,34 @@ export const assetLibrary: GardenAsset[] = [
     surfaces: ['tent', 'indoor', 'greenhouse', 'warehouse'],
     description: 'Recirculating deep-water culture bucket with net-pot lid, manifold & air stone.',
   },
+  {
+    slug: 'shrimp-raceway', label: 'Biofloc Shrimp Raceway', category: 'equipment',
+    defaultWM: 4, defaultHM: 1.5, colorHex: '#1A5276', pattern: 'stripes',
+    emoji: '🦐', plantable: false,
+    surfaces: ['warehouse', 'indoor', 'greenhouse', 'outdoor'],
+    description: 'Insulated oblong RAS/biofloc aquaculture raceway with center baffle & airlifts.',
+  },
+  {
+    slug: 'drum-filter', label: 'Drum Filter + MBBR Biofilter', category: 'equipment',
+    defaultWM: 1.25, defaultHM: 0.75, colorHex: '#5D6D7E', pattern: 'cross',
+    emoji: '⚙️', plantable: false,
+    surfaces: ['warehouse', 'indoor', 'greenhouse', 'outdoor'],
+    description: 'Rotary micro-screen solids filter paired with moving-bed nitrification biofilter.',
+  },
+  {
+    slug: 'air-blower', label: 'Regenerative Air Blower', category: 'equipment',
+    defaultWM: 0.75, defaultHM: 0.5, colorHex: '#424949', pattern: 'dots',
+    emoji: '💨', plantable: false,
+    surfaces: ['warehouse', 'indoor', 'greenhouse', 'outdoor'],
+    description: 'Continuous-duty regenerative ring blower feeding tank & raceway diffuser manifolds.',
+  },
+  {
+    slug: 'paddlewheel-aerator', label: 'Pond Paddlewheel Aerator', category: 'equipment',
+    defaultWM: 1.5, defaultHM: 0.75, colorHex: '#D4AC0D', pattern: 'stripes',
+    emoji: '🌊', plantable: false,
+    surfaces: ['outdoor'],
+    description: 'Floating twin-pontoon surface aerator maintaining pond DO and circulation.',
+  },
 ];
 
 export const assetBySlug = (slug: string): GardenAsset | undefined =>

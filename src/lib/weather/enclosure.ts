@@ -67,12 +67,14 @@ const SEALED_ARCHETYPES: ReadonlySet<ArchetypeId> = new Set([
   'grow-room',
   'warehouse-vertical',
   'container-farm',
+  'shrimp-ras',
 ]);
 
 const GLAZED_ARCHETYPES: ReadonlySet<ArchetypeId> = new Set([
   'greenhouse-glass',
   'hoophouse',
   'cold-frame',
+  'aquaponics-house',
 ]);
 
 export function resolveArchetypeId(surface: PlanSurface, archetype?: ArchetypeId | null): ArchetypeId {

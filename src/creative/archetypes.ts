@@ -120,6 +120,43 @@ export const planningProfiles: Record<PlanningProfileId, PlanningProfile> = {
     warningRules: ['floor-area-vs-tier-area', 'narrow-aisles', 'service-space', 'missing-equipment'],
     tierPlanningAvailable: true,
   },
+  'shrimp-ras': {
+    id: 'shrimp-ras',
+    label: 'Indoor Shrimp RAS Hall',
+    supportedSystems: ['hydro', 'containers'],
+    allowOutsideBeds: false,
+    compatibleTemplates: ['shrimp-ras-raceways'],
+    accessDefaults: [{ edge: 'south', offsetM: 6.25, widthM: 1.5 }],
+    reservationDefaults: [
+      { id: 'service-aisle', kind: 'aisle', x: 6.25, y: 0, widthM: 1.5, depthM: 8, edge: 'south', offsetM: 6.25 },
+    ],
+    warningRules: ['missing-equipment', 'access'],
+    tierPlanningAvailable: false,
+  },
+  aquaponics: {
+    id: 'aquaponics',
+    label: 'Aquaponics Raft House',
+    supportedSystems: ['hydro', 'soil-beds', 'containers'],
+    allowOutsideBeds: false,
+    compatibleTemplates: ['aquaponics-raft-house'],
+    accessDefaults: [{ edge: 'south', offsetM: 4.5, widthM: 1.0 }],
+    reservationDefaults: [
+      { id: 'door-aisle', kind: 'aisle', x: 4.5, y: 0, widthM: 1.0, depthM: 1.0, edge: 'south', offsetM: 4.5 },
+    ],
+    warningRules: ['access', 'missing-equipment'],
+    tierPlanningAvailable: false,
+  },
+  'aquaculture-pond': {
+    id: 'aquaculture-pond',
+    label: 'Outdoor Aquaculture Pond',
+    supportedSystems: ['hydro', 'soil-beds'],
+    allowOutsideBeds: true,
+    compatibleTemplates: ['aquaculture-pond-layout'],
+    accessDefaults: [],
+    reservationDefaults: [],
+    warningRules: ['seasonal-suitability'],
+    tierPlanningAvailable: false,
+  },
 };
 
 export const archetypes: Record<ArchetypeId, EnvironmentArchetype> = {
@@ -208,6 +245,34 @@ export const archetypes: Record<ArchetypeId, EnvironmentArchetype> = {
     bg: { dark: '#191b1f', light: '#2a2d33' }, planningProfile: 'container', palette: [...ALL_PALETTES], tierPlanningAvailable: true,
     setpoints: { heatC: 21, coolC: 24, rhMaxPct: 85, photoperiodH: 18 },
   },
+  'shrimp-ras': {
+    id: 'shrimp-ras', label: 'Indoor Shrimp RAS Hall', purpose: 'Insulated aquaculture hall for biofloc shrimp raceways, drum filters & blowers.',
+    previewAssetId: 'env-warehouse', kind: 'sealed', defaultFootprint: { wM: 14, hM: 8 },
+    defaultUsableHeightM: 3.6,
+    coverTransmission: 0, uValueWm2K: 1.2, achInfiltration: 0.25, achVented: 12,
+    volumePerM2: 3.6, thermalMassKJm2K: 980, etFactor: 0.7, plantScale: 0.5, maxDliMol: 20,
+    rainEnters: false, dliMode: 'supplement-only', floorTile: 'floor-concrete', shell: 'shrimp-ras',
+    bg: { dark: '#14222b', light: '#d6e4eb' }, planningProfile: 'shrimp-ras', palette: [...ALL_PALETTES], tierPlanningAvailable: false,
+    setpoints: { heatC: 27, coolC: 30, rhMaxPct: 82, photoperiodH: 12 },
+  },
+  'aquaponics-house': {
+    id: 'aquaponics-house', label: 'Aquaponics Raft House', purpose: 'Coupled fish/prawn tanks and DWC plant rafts buffered by warm water thermal mass.',
+    previewAssetId: 'env-greenhouse', kind: 'protected', defaultFootprint: { wM: 10, hM: 6 },
+    defaultUsableHeightM: 3.0,
+    coverTransmission: 0.72, uValueWm2K: 3.6, achInfiltration: 0.9, achVented: 22,
+    volumePerM2: 3.0, thermalMassKJm2K: 920, etFactor: 0.85, plantScale: 0.9, maxDliMol: 45,
+    rainEnters: false, dliMode: 'natural+supplement', floorTile: 'floor-greenhouse', shell: 'aquaponics-house',
+    bg: { dark: '#193033', light: '#dfeceb' }, planningProfile: 'aquaponics', palette: [...ALL_PALETTES], tierPlanningAvailable: false,
+    setpoints: { heatC: 18, coolC: 28, rhMaxPct: 84, photoperiodH: 16 },
+  },
+  'aquaculture-pond': {
+    id: 'aquaculture-pond', label: 'Outdoor Aquaculture Pond', purpose: 'Solar-coupled lined aquaculture ponds, raceways & paddlewheel aerators.',
+    previewAssetId: 'three-sisters-field', kind: 'open', defaultFootprint: { wM: 16, hM: 10 },
+    coverTransmission: 1, uValueWm2K: 0, achInfiltration: 100, achVented: 100,
+    volumePerM2: 0, thermalMassKJm2K: 850, etFactor: 1, plantScale: 1, maxDliMol: 60,
+    rainEnters: true, dliMode: 'natural', floorTile: null, shell: 'none',
+    bg: { dark: '#172930', light: '#dce9ee' }, planningProfile: 'aquaculture-pond', palette: [...ALL_PALETTES], tierPlanningAvailable: false,
+  },
 };
 
 export const ARCHETYPE_FOR_SURFACE: Record<PlanSurface, ArchetypeId> = {
@@ -229,4 +294,7 @@ export const LEGACY_SURFACE_FOR_ARCHETYPE: Record<ArchetypeId, PlanSurface> = {
   'grow-room': 'indoor',
   'warehouse-vertical': 'warehouse',
   'container-farm': 'warehouse',
+  'shrimp-ras': 'warehouse',
+  'aquaponics-house': 'greenhouse',
+  'aquaculture-pond': 'outdoor',
 };

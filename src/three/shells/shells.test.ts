@@ -4,11 +4,13 @@ import * as THREE from 'three';
 import type { ArchetypeId, PlanState } from '@/types';
 import { buildShell, releaseShellCache, updateShellCutaway } from '@/three/shell';
 import {
+  makeArchAquaponicsHouseShell,
   makeArchColdFrameShell,
   makeArchContainerShell,
   makeArchGreenhouseShell,
   makeArchHoophouseShell,
   makeArchIndoorShell,
+  makeArchShrimpRasShell,
   makeArchTentShell,
   makeArchWarehouseShell,
   type ShellCutaway,
@@ -30,6 +32,8 @@ const ARCH_CASES: Array<{
   { archetype: 'warehouse-vertical', maker: makeArchWarehouseShell, widthM: 12, depthM: 10, heightM: 4.0 },
   { archetype: 'container-farm', maker: makeArchContainerShell, widthM: 11.5, depthM: 2.25, heightM: 2.35 },
   { archetype: 'cold-frame', maker: makeArchColdFrameShell, widthM: 2.0, depthM: 1.5, heightM: 0.55 },
+  { archetype: 'shrimp-ras', maker: makeArchShrimpRasShell, widthM: 14, depthM: 8, heightM: 3.6 },
+  { archetype: 'aquaponics-house', maker: makeArchAquaponicsHouseShell, widthM: 10, depthM: 6, heightM: 3.0 },
 ];
 
 const basePlan: PlanState = {

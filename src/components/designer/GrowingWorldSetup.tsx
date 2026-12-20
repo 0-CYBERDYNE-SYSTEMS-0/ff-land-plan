@@ -15,6 +15,7 @@ import type { ArchetypeId, CreateEnvironmentInput, SiteEdge } from '@/types';
 const ARCHETYPE_ORDER: ArchetypeId[] = [
   'open-field', 'garden-beds', 'greenhouse-glass', 'hoophouse', 'cold-frame',
   'grow-tent', 'grow-room', 'warehouse-vertical', 'container-farm',
+  'shrimp-ras', 'aquaponics-house', 'aquaculture-pond',
 ];
 
 const ICONS: Record<ArchetypeId, string> = {
@@ -27,6 +28,9 @@ const ICONS: Record<ArchetypeId, string> = {
   'grow-room': '🌿',
   'warehouse-vertical': '🏭',
   'container-farm': '🚚',
+  'shrimp-ras': '🦐',
+  'aquaponics-house': '🐟',
+  'aquaculture-pond': '🌊',
 };
 
 function templateMinimum(tpl: GardenTemplate): { widthM: number; heightM: number } {

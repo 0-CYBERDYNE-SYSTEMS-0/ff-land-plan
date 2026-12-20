@@ -56,6 +56,10 @@ const CONTROLLABLE_DEVICE_SLUGS = new Set([
   'nutrient-reservoir',
   'fish-tank',
   'sensor-node',
+  'shrimp-raceway',
+  'drum-filter',
+  'air-blower',
+  'paddlewheel-aerator',
 ]);
 
 const VESSEL_OR_BED_SLUGS = new Set([

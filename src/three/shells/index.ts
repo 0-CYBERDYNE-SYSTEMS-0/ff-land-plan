@@ -18,3 +18,5 @@ export { makeArchIndoorShell } from './indoor';
 export { makeArchWarehouseShell } from './warehouse';
 export { makeArchContainerShell } from './container';
 export { makeArchColdFrameShell } from './coldframe';
+export { makeArchShrimpRasShell } from './shrimpRas';
+export { makeArchAquaponicsHouseShell } from './aquaponicsHouse';
