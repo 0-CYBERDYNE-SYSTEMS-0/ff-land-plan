@@ -19,7 +19,7 @@ import type { PlanState, PlanSurface } from '@/types';
 import type { SkyState } from '@/three/sky';
 import type { CanonicalWeatherState } from '@/lib/weather/canonical';
 import { parseKey } from '@/lib/plan';
-import { CLOUD_SHADOW_GLSL_PARS, attachCloudShadows } from '@/three/materials';
+import { CLOUD_SHADOW_GLSL_PARS, WORLD_SHADER_UNIFORMS, attachCloudShadows } from '@/three/materials';
 import {
   WEATHER_RIPPLE_SPARKLE_GLSL,
   WEATHER_SNOW_FIELD_GLSL,
@@ -290,7 +290,8 @@ function buildCountrysideTerrain(
         tmpColor.lerp(hayGold, hayMask * patchFade * 0.34 * (1 - tRing * 0.42));
         tmpColor.lerp(cloverLush, cloverMask * patchFade * 0.26 * (1 - tRing * 0.48));
         tmpColor.lerp(hedgerowDark, hedgeMask * 0.28);
-        tmpColor.lerp(woodlandMist, Math.min(0.76, Math.pow(tRing, 1.38) * 0.62 + elev01 * 0.16));
+        // Halved pre-baked mist so valley hills stay crisp under live exponential aerial fog
+        tmpColor.lerp(woodlandMist, Math.min(0.42, Math.pow(tRing, 1.45) * 0.28 + elev01 * 0.10));
       }
       colors.push(tmpColor.r, tmpColor.g, tmpColor.b);
     }
@@ -320,10 +321,10 @@ function buildCountrysideTerrain(
     vertexColors: true,
     map: grassTex.map,
     normalMap: grassTex.normalMap,
-    normalScale: new THREE.Vector2(0.78, 0.78),
-    roughness: 0.94,
+    normalScale: new THREE.Vector2(0.95, 0.95),
+    roughness: 0.92,
     metalness: 0.0,
-    envMapIntensity: 0.24,
+    envMapIntensity: 0.30,
   });
   if (hasGrassMap) {
     // Use photographed grass_ground purely as micro-luminance detail over our
@@ -331,9 +332,11 @@ function buildCountrysideTerrain(
     // channels (wetness, puddles, ripples, snow drifts/normals, frost, ice glaze,
     // drought sun-baking, and Gauntlet debug masks) so the farm plot NEVER looks
     // like a rectangular weather island inside green valley hills!
-    mat.customProgramCacheKey = () => 'ff-countryside-pasture-v2';
+    mat.customProgramCacheKey = () => 'ff-countryside-pasture-v3';
     mat.onBeforeCompile = (shader) => {
       bindWeatherSurfaceUniforms(shader);
+      shader.uniforms.uCloudCover3 = WORLD_SHADER_UNIFORMS.uCloudCover3;
+      shader.uniforms.uConvective01 = WORLD_SHADER_UNIFORMS.uConvective01;
       shader.vertexShader = shader.vertexShader
         .replace(
           'void main() {',
@@ -373,6 +376,8 @@ uniform float uIceGlaze;
 uniform float uDroughtDust;
 uniform vec3 uSunDir;
 uniform vec3 uSunColor;
+uniform vec3 uCloudCover3;
+uniform float uConvective01;
 uniform vec3 uSkyHorizonColor;
 uniform vec3 uSkyTopColor;
 uniform vec4 uExclusionRect;
@@ -390,7 +395,8 @@ void main() {`,
           `#ifdef USE_MAP
   vec3 rawP = texture2D(map, vMapUv).rgb;
   float pLum = dot(rawP, vec3(0.30, 0.58, 0.12));
-  float pDet = clamp(0.62 + pLum * 3.6, 0.48, 1.42);
+  // Matches realGround.ts grassDetail curve verbatim for an invisible farm-border seam
+  float pDet = clamp(0.60 + pLum * 3.8, 0.45, 1.42);
   diffuseColor.rgb *= pDet;
 #endif`,
         )
@@ -399,30 +405,30 @@ void main() {`,
           `#include <color_fragment>
   float ffOutV = ffOutsideExcl(vCloudXZ, uExclusionRect, uHasExclusion);
   float ffUpV = clamp(vWNormV.y, 0.0, 1.0);
-  // Standing valley puddles ONLY form on near-flat valley floor depressions (strict slope mask -> ZERO milky hillside blotches!)
+  // Standing valley puddles only in slight depressions (suppressed on slopes & open pasture)
   float ffPudNoiseV = ffWFbm3(vCloudXZ * 0.22 + vec2(4.1, -3.7));
-  float ffFlatMaskV = smoothstep(0.992, 0.9995, ffUpV);
-  float ffPuddleV = smoothstep(0.55, 0.63, ffPudNoiseV) * ffFlatMaskV * uPuddleFill * ffOutV;
-  float ffPuddleRimV = smoothstep(0.50, 0.56, ffPudNoiseV) * (1.0 - ffPuddleV) * ffFlatMaskV * uPuddleFill * ffOutV;
+  float ffFlatMaskV = smoothstep(0.994, 0.9996, ffUpV);
+  float ffPuddleV = smoothstep(0.64, 0.72, ffPudNoiseV) * ffFlatMaskV * uPuddleFill * ffOutV;
+  float ffPuddleRimV = smoothstep(0.58, 0.65, ffPudNoiseV) * (1.0 - ffPuddleV) * ffFlatMaskV * uPuddleFill * ffOutV;
   // Parched golden-ochre summer drought meadow matching Farm 4 heatwave cleanly
   vec3 ffDryV = mix(diffuseColor.rgb * vec3(1.38, 1.08, 0.58) + vec3(0.05, 0.032, 0.008), vec3(0.46, 0.36, 0.18), 0.45);
   diffuseColor.rgb = mix(diffuseColor.rgb, ffDryV, uDroughtDust * ffOutV * 0.78);
-  // Porous rain darkening + dark wet puddle rim + saturated clearcoat black-ice darkening (matches plot seamlessly!)
-  diffuseColor.rgb *= (1.0 - min(0.65, (0.36 * uWetness + 0.32 * ffPuddleV + 0.16 * ffPuddleRimV + 0.34 * uIceGlaze) * ffUpV * ffOutV));
+  // Porous rain darkening + deep wet puddle absorption + clearcoat black-ice darkening
+  diffuseColor.rgb *= (1.0 - min(0.70, (0.36 * uWetness + 0.52 * ffPuddleV + 0.20 * ffPuddleRimV + 0.34 * uIceGlaze) * ffUpV * ffOutV));
   // Crisp dawn hoarfrost & seamless single-source drifted snow blanket
   float ffFrostMicroV = ffWNoise2(vCloudXZ * 7.5 + 3.1);
   float ffFrostMaskV = smoothstep(0.42, 0.88, ffUpV) * (0.42 + 0.58 * ffFrostMicroV) * uFrostRime * ffOutV;
   float ffSnowMaskV = ffSnowMaskAt(vCloudXZ, uSnowCoverage) * smoothstep(0.45, 0.84, ffUpV) * ffOutV;
   diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.84, 0.91, 0.97), ffFrostMaskV * 0.62);
-  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.89, 0.93, 0.98), ffSnowMaskV * 0.95);`,
+  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.92, 0.95, 0.99), ffSnowMaskV * 0.96);`,
         )
         .replace(
           '#include <roughnessmap_fragment>',
           `#include <roughnessmap_fragment>
   roughnessFactor = clamp(roughnessFactor + uDroughtDust * 0.06 - (0.38 * uWetness + 0.08 * uDewSheen) * ffUpV * ffOutV, 0.14, 0.98);
-  roughnessFactor = mix(roughnessFactor, 0.045, ffPuddleV * 0.95);
-  roughnessFactor = mix(roughnessFactor, 0.045, uIceGlaze * ffUpV * ffOutV * 0.92);
-  roughnessFactor = mix(roughnessFactor, 0.82, ffSnowMaskV);`,
+  roughnessFactor = mix(roughnessFactor, 0.04, ffPuddleV * 0.96);
+  roughnessFactor = mix(roughnessFactor, 0.055, uIceGlaze * ffUpV * ffOutV * 0.90);
+  roughnessFactor = mix(roughnessFactor, 0.80, ffSnowMaskV);`,
         )
         .replace(
           '#include <normal_fragment_maps>',
@@ -448,32 +454,26 @@ void main() {`,
   reflectedLight.directDiffuse *= ffCloudV;
   reflectedLight.directSpecular *= ffCloudV;
   vec3 ffViewV = normalize(cameraPosition - vWPosV);
-  // Pure Fresnel sky-mirror reflection in flat valley puddles + crisp micro-facet ice glaze (ZERO milky flat wash!)
+  float ffSunVisV = smoothstep(0.02, 0.25, uSunDir.y) * max(0.0, 1.0 - max(uCloudCover3.x, uCloudCover3.y * 0.8) * 0.85) * (1.0 - uConvective01 * 0.85);
+  float ffSunGateV = ffCloudV * ffSunVisV;
+  // Energy-conserving puddle optics (single dynamic PMREM sky reflection via roughness 0.04)
   if (ffPuddleV > 0.02 && ffSnowMaskV < 0.5) {
-    vec3 ffReflNV = normalize(vec3(-ffRipGradV.x * 1.9, 1.0, -ffRipGradV.y * 1.9));
-    float ffNdotVV = clamp(dot(ffReflNV, ffViewV), 0.0, 1.0);
-    float ffFresV = 0.04 + 0.96 * pow(1.0 - ffNdotVV, 3.6);
-    vec3 ffSkyReflV = mix(uSkyHorizonColor, uSkyTopColor, clamp(ffNdotVV * 0.78, 0.0, 1.0));
-    float ffRipGlintV = length(ffRipGradV) * 3.8;
-    reflectedLight.indirectDiffuse *= (1.0 - ffPuddleV * 0.40);
-    reflectedLight.indirectSpecular += ffSkyReflV * (ffFresV * 1.05 + ffRipGlintV) * ffPuddleV * (1.0 - ffSnowMaskV);
+    reflectedLight.indirectDiffuse *= (1.0 - ffPuddleV * 0.58);
+    float ffRipGlintV = min(0.24, length(ffRipGradV) * 1.0) * ffSunGateV;
+    reflectedLight.directSpecular += uSunColor * ffRipGlintV * ffPuddleV * (1.0 - ffSnowMaskV);
   }
   float ffIceMaskV = uIceGlaze * ffUpV * ffOutV;
   if (ffIceMaskV > 0.02 && ffSnowMaskV < 0.5) {
     float ffIceM1V = ffWNoise2(vCloudXZ * 3.8 + vec2(1.4, -2.7));
     float ffIceM2V = ffWNoise2(vCloudXZ * 11.5 - vec2(4.2, 3.1));
-    vec3 ffIceNV = normalize(vec3((ffIceM1V - 0.5) * 0.24 + (ffIceM2V - 0.5) * 0.14, 1.0, (ffIceM2V - 0.5) * 0.24));
-    float ffNdotVIV = clamp(dot(ffIceNV, ffViewV), 0.0, 1.0);
-    float ffFresIV = 0.03 + 0.97 * pow(1.0 - ffNdotVIV, 4.4);
+    vec3 ffIceNV = normalize(vec3((ffIceM1V - 0.5) * 0.22 + (ffIceM2V - 0.5) * 0.12, 1.0, (ffIceM2V - 0.5) * 0.22));
     vec3 ffHalfIV = normalize(normalize(uSunDir) + ffViewV);
-    float ffSpecGlintV = pow(clamp(dot(ffIceNV, ffHalfIV), 0.0, 1.0), 84.0);
-    float ffIceSheetV = smoothstep(0.28, 0.78, ffIceM1V);
-    vec3 ffSkyIceV = mix(uSkyHorizonColor, uSkyTopColor, 0.50) * vec3(0.88, 0.96, 1.10);
-    reflectedLight.indirectSpecular += ffSkyIceV * ffFresIV * (0.35 + 0.95 * ffIceSheetV) * ffIceMaskV + uSunColor * ffSpecGlintV * 1.55 * ffIceMaskV;
+    float ffSpecGlintV = pow(clamp(dot(ffIceNV, ffHalfIV), 0.0, 1.0), 92.0) * smoothstep(0.28, 0.78, ffIceM1V);
+    reflectedLight.directSpecular += uSunColor * ffSpecGlintV * 1.25 * ffIceMaskV * ffSunGateV;
   }
   if (ffSnowMaskV > 0.15) {
     float ffSpkV = ffSnowSparkle(vWPosV, ffSnowWV, ffViewV, normalize(uSunDir));
-    reflectedLight.directSpecular += uSunColor * ffSpkV * ffSnowMaskV * 0.85;
+    reflectedLight.directSpecular += uSunColor * ffSpkV * ffSnowMaskV * 0.85 * ffSunGateV;
   }`,
         )
         .replace(
@@ -560,9 +560,9 @@ function buildTreeTrunkGeometry(): THREE.BufferGeometry {
  */
 function buildTreeCrownGeometry(hasLeafCard: boolean): THREE.BufferGeometry {
   const crownCenter = new THREE.Vector3(0, 3.05, 0);
-  const innerCol = new THREE.Color('#5c7349');
-  const midCol = new THREE.Color('#9ab67c');
-  const outerCol = new THREE.Color('#edf4d8');
+  const innerCol = new THREE.Color('#435c36');
+  const midCol = new THREE.Color('#7ca05d');
+  const outerCol = new THREE.Color('#c4d9a2');
   const tmpCol = new THREE.Color();
   const tmpPos = new THREE.Vector3();
   const tmpNorm = new THREE.Vector3();
@@ -677,7 +677,7 @@ function buildCountrysideTrees(
   seed: number,
   disposables: { geos: THREE.BufferGeometry[]; mats: THREE.Material[] },
   terrainField: TerrainElevationField,
-): THREE.Group {
+): { group: THREE.Group; shadowMat: THREE.MeshBasicMaterial | null } {
   const rand = mulberry32(seed ^ 0x51a7f3);
   interface TreePlacement {
     x: number;
@@ -692,14 +692,15 @@ function buildCountrysideTrees(
   const leafTex = getLeafCardTexture('orchard');
   const hasLeafCard = Boolean(leafTex);
 
+  // Richer deeper deciduous foliage prevents crowns from washing pale beige at golden hour
   const palette = hasLeafCard
     ? [
-        new THREE.Color('#cde3b4'),
-        new THREE.Color('#b6d49b'),
-        new THREE.Color('#dce8b2'),
-        new THREE.Color('#a4c890'),
-        new THREE.Color('#c2dca8'),
-        new THREE.Color('#d2dfa4'),
+        new THREE.Color('#8eb970'),
+        new THREE.Color('#7aa860'),
+        new THREE.Color('#9ec173'),
+        new THREE.Color('#6f9e5b'),
+        new THREE.Color('#83b068'),
+        new THREE.Color('#93b66b'),
       ]
     : [
         new THREE.Color('#3f6e33'),
@@ -834,7 +835,7 @@ function buildCountrysideTrees(
 
   const group = new THREE.Group();
   group.name = 'CountrysideTrees';
-  if (placements.length === 0) return group;
+  if (placements.length === 0) return { group, shadowMat: null };
 
   const barkTex = getPbrTextureSet('bark', 1, 2);
   const trunkGeo = buildTreeTrunkGeometry();
@@ -901,7 +902,7 @@ function buildCountrysideTrees(
     crowns.setMatrixAt(i, dummy.matrix);
     crowns.setColorAt(i, p.tint);
 
-    dummy.position.set(p.x, p.y + 0.22, p.z);
+    dummy.position.set(p.x, p.y + 0.17, p.z);
     dummy.rotation.set(0, 0, 0);
     dummy.scale.set(p.sx, 1, p.sx);
     dummy.updateMatrix();
@@ -913,7 +914,7 @@ function buildCountrysideTrees(
   if (crowns.instanceColor) crowns.instanceColor.needsUpdate = true;
 
   group.add(shadows, trunks, crowns);
-  return group;
+  return { group, shadowMat };
 }
 
 /**
@@ -947,11 +948,11 @@ function buildInteriorLighting(
     const lightDist = Math.max(5.5, Math.max(plan.widthM, plan.heightM) * 2.6);
     const spot = new THREE.SpotLight(
       '#fff6ea',
-      9.4,
+      12.8,
       lightDist,
       Math.PI * 0.48,
       0.86,
-      1.35,
+      1.30,
     );
     spot.position.set(0, lightY, 0.04);
     spot.target.position.set(0, 0, -0.06);
@@ -982,7 +983,7 @@ function buildInteriorLighting(
     // Commercial cleanroom 5000K LED worklights distributed evenly along the long aisle
     const spotY = Math.max(1.5, ceilingM - 0.36);
     const spotDist = Math.max(12, runM * 0.92);
-    const spotIntensity = Math.max(9.0, Math.min(17.5, runM * 0.68));
+    const spotIntensity = Math.max(13.0, Math.min(23.0, runM * 0.90));
     const spotSpecs: ReadonlyArray<{ frac: number; color: string }> = [
       { frac: -0.24, color: '#f7fbff' },
       { frac: 0.24, color: '#fff8f0' },
@@ -1089,7 +1090,7 @@ function buildInteriorLighting(
     blending: THREE.AdditiveBlending,
     uniforms: {
       uColor: { value: poolColor },
-      uOpacity: { value: 0.082 },
+      uOpacity: { value: 0.125 },
     },
     vertexShader: /* glsl */ `
       varying vec2 vUv;
@@ -1147,7 +1148,7 @@ function buildInteriorLighting(
   const highBayDist = Math.max(14, runM * 0.58);
   for (const frac of [-0.30, 0, 0.30]) {
     const [fx, fz] = aisleCoord(frac);
-    const highBay = new THREE.PointLight('#f4f8ff', 2.4, highBayDist, 1.15);
+    const highBay = new THREE.PointLight('#f4f8ff', 4.4, highBayDist, 1.25);
     highBay.position.set(fx, highBayY, fz);
     highBay.castShadow = false;
     group.add(highBay);
@@ -1159,7 +1160,7 @@ function buildInteriorLighting(
   const rackMidY = Math.min(1.6, Math.max(0.9, ceilingM * 0.45));
   for (const frac of [-0.32, 0, 0.32]) {
     const [fx, fz] = aisleCoord(frac);
-    const rackGlow = new THREE.PointLight('#ffe6d8', 2.1, 10, 1.1);
+    const rackGlow = new THREE.PointLight('#ffdfd0', 3.9, 11.5, 1.25);
     rackGlow.position.set(fx, rackMidY, fz);
     rackGlow.castShadow = false;
     group.add(rackGlow);
@@ -1370,13 +1371,17 @@ export function buildAtmosphere(
   const halfH = Math.max(1, plan.heightM / 2);
 
   let lanternRig: DuskLanternRig | null = null;
+  let treeShadowMat: THREE.MeshBasicMaterial | null = null;
+  const summerShadowCol = new THREE.Color('#152311');
+  const winterShadowCol = new THREE.Color('#6f8099');
 
   if (!sealed) {
     // Living pastoral valley + deciduous/orchard hillside trees for open & glazed worlds
     const gradeY = surface === 'outdoor' ? outdoorGradeY(plan.cellM) : outdoorGradeY(0.25);
     const valley = buildCountrysideTerrain(halfW, halfH, gradeY, disposables, terrainField);
-    const trees = buildCountrysideTrees(halfW, halfH, gradeY, plan.farmId * 9973 + Math.round(plan.widthM * 31), disposables, terrainField);
-    root.add(valley, trees);
+    const builtTrees = buildCountrysideTrees(halfW, halfH, gradeY, plan.farmId * 9973 + Math.round(plan.widthM * 31), disposables, terrainField);
+    treeShadowMat = builtTrees.shadowMat;
+    root.add(valley, builtTrees.group);
 
     if (surface === 'outdoor') {
       lanternRig = buildDuskLanterns(plan, disposables, terrainField);
@@ -1398,6 +1403,19 @@ export function buildAtmosphere(
     const sunY = sky.sunDirection.y;
     // Smooth dusk/night factor: 0 in full day, ramps through golden hour -> 1 at night
     const nightWeight = isSealed ? 0 : Math.max(0, Math.min(1, (0.18 - sunY) / 0.22));
+    // Wake dusk lanterns earlier on overcast/dim twilight so barns/coops glow warmly at golden hour
+    const dimBoost = sky.sunIntensity < 1.25 ? Math.max(0, Math.min(1, (1.25 - sky.sunIntensity) / 0.95)) : 0;
+    const lanternWeight = isSealed
+      ? 0
+      : Math.max(Math.max(0, Math.min(1, (0.25 - sunY) / 0.26)), sunY < 0.38 ? dimBoost * 0.80 : 0);
+
+    if (treeShadowMat) {
+      const snow01 = weather?.snowCoverage01 ?? 0;
+      const cloud01 = weather?.cloudTotal01 ?? 0;
+      const dayVis = Math.max(0, Math.min(1, (sunY + 0.04) / 0.30));
+      treeShadowMat.opacity = 0.26 * (1 - snow01 * 0.82) * (1 - cloud01 * 0.45) * dayVis;
+      treeShadowMat.color.copy(summerShadowCol).lerp(winterShadowCol, Math.min(1, snow01 * 1.1));
+    }
 
     // Gate outdoor fireflies/pollen off in cold (<10°C), frost, snow, rain, dense fog, or strong wind!
     const outdoorParticlesSuppressed =
@@ -1417,8 +1435,8 @@ export function buildAtmosphere(
 
     if (lanternRig) {
       lanternRig.haloMat.uniforms.uTime!.value = time;
-      lanternRig.haloMat.uniforms.uIntensity!.value = nightWeight;
-      const lightPower = nightWeight * 5.2;
+      lanternRig.haloMat.uniforms.uIntensity!.value = lanternWeight;
+      const lightPower = lanternWeight * 6.2;
       for (let i = 0; i < lanternRig.lights.length; i++) {
         lanternRig.lights[i]!.intensity = lightPower;
       }

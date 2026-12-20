@@ -52,11 +52,12 @@ type CreatureKind = 'hen' | 'rooster' | 'cow' | 'pig' | 'sheep' | 'duck' | 'bee'
 export interface Creature {
   kind: CreatureKind;
   obj: THREE.Object3D;
-  tick: (obj: THREE.Object3D, t: number) => void;
+  tick: (obj: THREE.Object3D, t: number, gait?: number, weight?: number) => void;
   anchor: THREE.Vector3;
   // Wander state (ground creatures)
   wanderTarget: THREE.Vector3;
   wanderTimer: number;
+  gait: number;
   // Orbit state (bees/butterflies)
   phase: number;
   speed: number;
@@ -74,7 +75,7 @@ const KIND_BUILDERS: Record<CreatureKind, (variant: number) => THREE.Group> = {
   butterfly: buildRealButterfly,
 };
 
-const KIND_TICKS: Record<CreatureKind, (obj: THREE.Object3D, t: number) => void> = {
+const KIND_TICKS: Record<CreatureKind, Creature['tick']> = {
   hen: tickRealHen,
   rooster: tickRealRooster,
   cow: tickRealCow,
@@ -125,6 +126,7 @@ function makeCreature(kind: CreatureKind, variant: number): Creature {
     anchor: new THREE.Vector3(),
     wanderTarget: new THREE.Vector3(),
     wanderTimer: 0,
+    gait: 0,
     phase: 0,
     speed: 0,
     radius: 0,
@@ -267,7 +269,7 @@ export function updateAnimals(system: AnimalSystem, dt: number): void {
 
   for (const c of system.creatures) {
     // Per-part idle animation offset by each creature's phase so flocks move naturally.
-    c.tick(c.obj, t + c.phase);
+    if (c.kind === 'bee' || c.kind === 'butterfly') c.tick(c.obj, t + c.phase);
 
     if (c.kind === 'bee') {
       // Orbit the hive like a swarm member.
@@ -299,17 +301,24 @@ export function updateAnimals(system: AnimalSystem, dt: number): void {
         c.anchor.z + (system.rand() - 0.5) * 0.8,
       );
       c.wanderTimer = 2 + system.rand() * 3;
-      const dx = c.wanderTarget.x - c.obj.position.x;
-      const dz = c.wanderTarget.z - c.obj.position.z;
-      if (dx * dx + dz * dz > 1e-6) c.obj.rotation.y = Math.atan2(dx, dz);
     }
     const dx = c.wanderTarget.x - c.obj.position.x;
     const dz = c.wanderTarget.z - c.obj.position.z;
-    c.obj.position.x += dx * dt * 0.5;
-    c.obj.position.z += dz * dt * 0.5;
+    const distance = Math.hypot(dx, dz);
+    if (distance > 0.001) {
+      const delta = Math.atan2(dx, dz) - c.obj.rotation.y;
+      c.obj.rotation.y += Math.atan2(Math.sin(delta), Math.cos(delta)) * (1 - Math.exp(-6 * dt));
+    }
+    const fraction = 1 - Math.exp(-0.5 * dt);
+    c.obj.position.x += dx * fraction;
+    c.obj.position.z += dz * fraction;
     if (system.terrainField?.isSloped && c.kind !== 'duck') {
       c.obj.position.y = (system.baseGroundY ?? 0) + system.terrainField.offsetAt(c.obj.position.x, c.obj.position.z);
     }
+    const travel = distance * fraction;
+    c.gait += travel * 2 * Math.PI / (KIND_HEIGHT_M[c.kind] * 0.65);
+    const weight = THREE.MathUtils.smoothstep(dt > 0 ? travel / dt : 0, 0.005, 0.09);
+    c.tick(c.obj, t + c.phase, c.gait, weight);
   }
 }
 

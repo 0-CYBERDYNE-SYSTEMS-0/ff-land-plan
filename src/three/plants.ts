@@ -62,6 +62,8 @@ import type { TerrainElevationField } from '@/three/terrainField';
  *  instances while promoting nearby plants within NEAR_HERO_RADIUS_M to full
  *  handcrafted hero geometry + shadows. */
 const HIGH_DENSITY_LOD_THRESHOLD = 300;
+// Bound the simplified shadow pass to one Market Field per stage.
+const MAX_SHADOW_INSTANCES = 4096;
 const NEAR_HERO_RADIUS_M = 11;
 const NEAR_HERO_RADIUS_SQ = NEAR_HERO_RADIUS_M * NEAR_HERO_RADIUS_M;
 const NEAR_HERO_BUDGET = 120;
@@ -140,13 +142,15 @@ void main() {`,
   float ffPhase = uFoliageTime * (1.7 + ffWLen * 0.14) - dot(ffInstXZ, ffWDir * 0.56);
   float ffGust = sin(ffPhase) + 0.42 * sin(ffPhase * 2.13 + dot(ffInstXZ, ffWPerp * 0.78));
   vec2 ffDisplaceXZ = ffWDir * (ffGust * 0.72 + 0.28) * ffBend + ffWPerp * cos(ffPhase * 0.87 + ffInstXZ.x * 0.41) * ffBend * 0.38;
-  transformed.x += ffDisplaceXZ.x;
-  transformed.z += ffDisplaceXZ.y;
+
   transformed.y -= abs(ffBend) * 0.14;
   vec4 ffWPos = vec4(transformed, 1.0);
   #ifdef USE_INSTANCING
     ffWPos = instanceMatrix * ffWPos;
+    // Move in plot space after yaw, preserving growth scale and hidden zero slots.
+    ffDisplaceXZ *= length(instanceMatrix[0].xyz);
   #endif
+  ffWPos.xz += ffDisplaceXZ;
   ffWPos = modelMatrix * ffWPos;
   vFoliageWorldPos = ffWPos.xyz;
   vCloudXZ = ffWPos.xz;
@@ -158,10 +162,19 @@ void main() {`,
   vCanopyHeight = clamp(transformed.y / uTemplateH, 0.0, 1.0);`,
       );
 
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <worldpos_vertex>', 'vec4 worldPosition = ffWPos;')
+      .replace(
+        '#include <project_vertex>',
+        `vec4 mvPosition = viewMatrix * ffWPos;
+  gl_Position = projectionMatrix * mvPosition;`,
+      );
+
     shader.fragmentShader = shader.fragmentShader
       .replace(
         'void main() {',
-        `uniform vec3 uSunDir;
+        `#include <shadowmask_pars_fragment>
+uniform vec3 uSunDir;
 uniform vec3 uSunColor;
 uniform float uSunTranslucency;
 uniform float uWetness;
@@ -253,7 +266,12 @@ void main() {`,
   float ffTop = smoothstep(0.08, 0.92, vCanopyHeight);
   float ffSunUp = smoothstep(-0.02, 0.25, uSunDir.y);
   float ffSssWeight = vBotanicalUv.x < 1.5 ? 1.0 : (vBotanicalUv.x < 2.5 ? 0.30 : (vBotanicalUv.x < 3.5 ? 0.0 : 1.35));
-  outgoingLight += diffuseColor.rgb * uSunColor * (ffBack * 0.55 + 0.09) * ffTop * ffSunUp * uSunTranslucency * ffCloudMod * ffSssWeight;
+  vec3 ffFacing = normalize(vFoliageWorldNormal) * (gl_FrontFacing ? 1.0 : -1.0);
+  float ffThrough = max(dot(-ffFacing, uSunDir), 0.0) * ffTop * ffSunUp * ffSssWeight;
+  if (ffThrough > 0.0) {
+    outgoingLight += diffuseColor.rgb * vec3(1.12, 1.08, 0.72) * uSunColor
+      * (0.24 + 0.65 * ffBack) * ffThrough * uSunTranslucency * ffCloudMod * getShadowMask();
+  }
   #include <opaque_fragment>`,
       )
       .replace(
@@ -308,6 +326,7 @@ interface StageMesh {
   /** Hero template geometry kept for camera-distance near-ring promotion on
    *  high-density chunky-LOD stages (undefined on non-LOD stages). */
   heroGeometry?: THREE.BufferGeometry;
+  lodGeometry?: THREE.BufferGeometry;
   /** Lazily allocated InstancedMesh holding up to NEAR_HERO_BUDGET close-up
    *  hero plants with full detail + shadows when camera approaches the field. */
   nearMesh?: THREE.InstancedMesh;
@@ -860,6 +879,24 @@ function createBatch(
   return batch;
 }
 
+function restoreStageInstances(batch: PlantBatch, smKey: string, sm: StageMesh): void {
+  if (sm.nearMesh && sm.nearKeys && sm.nearKeys.length > 0) {
+    for (let i = 0; i < sm.nearKeys.length; i++) {
+      const key = sm.nearKeys[i];
+      if (!key) continue;
+      const cell = batch.cells.get(key);
+      if (cell && stageKey(cell.stage, cell.state) === smKey && cell.nearSlot !== undefined && cell.nearSlot >= 0) {
+        cell.nearSlot = -1;
+        writeCellMatrix(sm, cell);
+      }
+    }
+    sm.nearKeys.length = 0;
+    sm.nearMesh.count = 0;
+    sm.nearMesh.visible = false;
+    sm.mesh.instanceMatrix.needsUpdate = true;
+  }
+}
+
 /** Allocate (or grow) the InstancedMesh for a stage, instancing a cached template. */
 function ensureStageMesh(
   batch: PlantBatch,
@@ -879,15 +916,8 @@ function ensureStageMesh(
     let geometry: THREE.BufferGeometry;
     let material: THREE.Material;
     let ownsGeometry = false;
-    const highDensity = needed > HIGH_DENSITY_LOD_THRESHOLD;
-    let heroGeometry: THREE.BufferGeometry | undefined;
     if (tpl) {
-      if (highDensity) {
-        geometry = tpl.lodGeometry;
-        if (tpl.lodGeometry !== tpl.geometry) heroGeometry = tpl.geometry;
-      } else {
-        geometry = tpl.geometry;
-      }
+      geometry = tpl.geometry;
       material = tpl.material;
     } else {
       // Rare: the asset exists but produced no mergeable static geometry for
@@ -899,7 +929,6 @@ function ensureStageMesh(
     }
     const mesh = new THREE.InstancedMesh(geometry, material, capacity);
     mesh.name = `plants-inst:${crop.name}:s${stage}`;
-    mesh.castShadow = !highDensity;
     mesh.receiveShadow = true;
     mesh.count = 0;
     mesh.frustumCulled = false; // instances span the whole plan
@@ -910,33 +939,16 @@ function ensureStageMesh(
       count: 0,
       slotKeys: new Array<string | undefined>(capacity),
       ...(ownsGeometry ? { ownsGeometry } : {}),
-      ...(heroGeometry ? { heroGeometry, lodDirty: true } : {}),
+      ...(tpl && tpl.lodGeometry !== geometry ? { lodGeometry: tpl.lodGeometry } : {}),
     };
     batch.stages.set(stageKey(stage, state), sm);
     return sm;
   }
 
   if (sm.capacity < needed) {
-    // Grow: new InstancedMesh sharing the SAME cached geometry/material, copy
-    // live instances, free only the old instance buffers. Upgrade to chunky LOD
-    // automatically if a batch grows past HIGH_DENSITY_LOD_THRESHOLD.
     const newCap = Math.max(needed, Math.ceil(sm.capacity * 1.5));
-    const highDensity = newCap > HIGH_DENSITY_LOD_THRESHOLD;
-    let nextGeo = sm.mesh.geometry;
-    if (highDensity && !sm.ownsGeometry) {
-      const templateHeight = state ? batch.fullHeight : batch.fullHeight * templateScaleT(stage);
-      const tpl = getVoxelTemplate(crop, stage, templateHeight, state);
-      if (tpl) {
-        nextGeo = tpl.lodGeometry;
-        if (tpl.lodGeometry !== tpl.geometry) {
-          sm.heroGeometry = tpl.geometry;
-          sm.lodDirty = true;
-        }
-      }
-    }
-    const mesh = new THREE.InstancedMesh(nextGeo, sm.mesh.material, newCap);
+    const mesh = new THREE.InstancedMesh(sm.mesh.geometry, sm.mesh.material, newCap);
     mesh.name = sm.mesh.name;
-    mesh.castShadow = !highDensity;
     mesh.receiveShadow = true;
     mesh.count = sm.count;
     mesh.frustumCulled = false;
@@ -1233,7 +1245,17 @@ function reconcileVoxelBatch(
 
   // Pass 4 — sync draw counts. needsUpdate unconditionally: removals swap
   // matrices (removeInstance) without touching flags themselves.
-  for (const sm of batch.stages.values()) {
+  for (const [smKey, sm] of batch.stages) {
+    // Only final occupancy matters, including crossings within spare capacity.
+    if (sm.count > HIGH_DENSITY_LOD_THRESHOLD && sm.lodGeometry && !sm.heroGeometry) {
+      sm.heroGeometry = sm.mesh.geometry;
+      sm.mesh.geometry = sm.lodGeometry;
+    } else if (sm.count <= HIGH_DENSITY_LOD_THRESHOLD && sm.heroGeometry) {
+      restoreStageInstances(batch, smKey, sm);
+      sm.mesh.geometry = sm.heroGeometry;
+      sm.heroGeometry = undefined;
+    }
+    sm.mesh.castShadow = sm.count <= MAX_SHADOW_INSTANCES;
     sm.mesh.count = sm.count;
     sm.mesh.instanceMatrix.needsUpdate = true;
     if (sm.heroGeometry) sm.lodDirty = true;
@@ -1657,7 +1679,7 @@ export function swayPlants(
 ): void {
   const indoor = env?.indoor === true;
   FOLIAGE_UNIFORMS.uFoliageTime.value = time;
-  FOLIAGE_UNIFORMS.uFoliageWind.value = indoor ? 0 : Math.min(2.2, Math.max(0.15, windStrength));
+  FOLIAGE_UNIFORMS.uFoliageWind.value = indoor ? 0 : Math.min(2.2, Math.max(0, windStrength));
   if (env?.sunDirection) FOLIAGE_UNIFORMS.uSunDir.value.copy(env.sunDirection);
   if (env?.sunColor) FOLIAGE_UNIFORMS.uSunColor.value.copy(env.sunColor);
   if (env?.sunIntensity !== undefined) {
@@ -1733,21 +1755,7 @@ export function updatePlantLOD(
 
       // Overview fast path: nothing close enough for hero promotion.
       if (lodCandidates.length === 0) {
-        if (sm.nearMesh && sm.nearKeys && sm.nearKeys.length > 0) {
-          for (let i = 0; i < sm.nearKeys.length; i++) {
-            const key = sm.nearKeys[i];
-            if (!key) continue;
-            const cell = batch.cells.get(key);
-            if (cell && stageKey(cell.stage, cell.state) === smKey && cell.nearSlot !== undefined && cell.nearSlot >= 0) {
-              cell.nearSlot = -1;
-              writeCellMatrix(sm, cell);
-            }
-          }
-          sm.nearKeys.length = 0;
-          sm.nearMesh.count = 0;
-          sm.nearMesh.visible = false;
-          sm.mesh.instanceMatrix.needsUpdate = true;
-        }
+        restoreStageInstances(batch, smKey, sm);
         continue;
       }
 

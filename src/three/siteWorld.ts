@@ -1,3 +1,4 @@
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import * as THREE from 'three';
 import type { ArchetypeId, Environment } from '@/types';
 import { extractMovableStructures } from '@/lib/spatialMutations';
@@ -221,19 +222,26 @@ export function buildSiteCampusScene(
       profile.lineTo(w / 2, 0);
       profile.closePath();
       const shell = new THREE.ExtrudeGeometry(profile, { depth: d, bevelEnabled: false });
-      shell.translate(0, 0, -d / 2);
+      const gauge = Math.min(0.055, w * 0.04, h * 0.06, d * 0.05);
+      // Recess the skin by half a rib to avoid coplanar faces.
+      shell.translate(0, 0, -d / 2).scale(1 - gauge / w, 1 - gauge / (2 * h), 1 - gauge / d);
       building.add(new THREE.Mesh(shell, new THREE.MeshStandardMaterial({
         color: hall ? 0xb98254 : 0xa7e4eb, transparent: glazed, opacity: hall ? 1 : 0.48,
         depthWrite: hall, side: THREE.DoubleSide,
       })));
-      const rib = new THREE.BufferGeometry().setFromPoints(profile.getPoints());
-      const trim = new THREE.LineBasicMaterial({ color: hall ? steel : 0xe2f6f8 });
+      // Trace the open section back along its inset edge, leaving the floor clear.
+      const outline = profile.getPoints().slice(0, -1);
+      const inset = outline.map(p => new THREE.Vector2(p.x * (1 - 2 * gauge / w), p.y * (1 - gauge / h)));
+      const section = new THREE.Shape([...outline, ...inset.reverse()]);
+      const rib = new THREE.ExtrudeGeometry(section, { depth: gauge, bevelEnabled: false });
       const bays = THREE.MathUtils.clamp(Math.ceil(d / 1.6), 2, 16);
-      for (let i = 0; i <= bays; i++) {
-        const line = new THREE.LineLoop(rib, trim);
-        line.position.z = d * (i / bays - 0.5);
-        building.add(line);
-      }
+      const ribs = Array.from({ length: bays + 1 }, (_, i) =>
+        rib.clone().translate(0, 0, (d - gauge) * i / bays - d / 2));
+      building.add(new THREE.Mesh(mergeGeometries(ribs), new THREE.MeshStandardMaterial({
+        color: hall ? steel : 0xe2f6f8, metalness: 0.58, roughness: 0.32,
+      })));
+      rib.dispose();
+      ribs.forEach(g => g.dispose());
       if (hall) {
         for (const sign of [-1, 1]) {
           const slope = Math.atan2(0.23 * h, w / 2);

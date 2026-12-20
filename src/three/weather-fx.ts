@@ -147,6 +147,7 @@ const rainVertexShader = /* glsl */ `
   varying vec2 vUv;
   varying float vAlpha;
   varying vec2 vRainXZ;
+  varying vec3 vViewDir;
 
   void main() {
     vUv = uv;
@@ -169,18 +170,19 @@ const rainVertexShader = /* glsl */ `
     float farFade = 1.0 - smoothstep(vol.x * (uHasExclusion > 0.5 ? 0.50 : 0.36), vol.x * (uHasExclusion > 0.5 ? 0.62 : 0.52), camDist);
     float vis = (1.0 - inExcl) * aboveGround * nearFade * farFade;
 
-    // Velocity-aligned cylindrical billboard with angular-width cap so streaks stay razor-thin at all depths
+    // Velocity-aligned cylindrical billboard with razor-thin angular cap
     vec3 vAxis = normalize(-vel);
     vec3 toCam = normalize(uCameraPos - pos);
     vec3 side = normalize(cross(vAxis, toCam) + vec3(1e-4, 0.0, 0.0));
-    float baseW = uStreakWidth * (0.68 + 0.52 * aRand);
-    float angCap = uHasExclusion > 0.5 ? 0.0024 : 0.00165;
+    float baseW = uStreakWidth * (0.65 + 0.50 * aRand);
+    float angCap = uHasExclusion > 0.5 ? 0.00155 : 0.00105;
     float w = min(baseW, camDist * angCap) * vis;
     float h = min(uStreakLen * (0.65 + 0.72 * aRand), camDist * 0.11) * vis;
     vec3 world = pos + side * (position.x * w) + vAxis * (position.y * h);
 
     vRainXZ = world.xz;
-    vAlpha = vis * (0.52 + 0.48 * aRand);
+    vViewDir = toCam;
+    vAlpha = vis * (0.48 + 0.46 * aRand);
     gl_Position = projectionMatrix * viewMatrix * vec4(world, 1.0);
   }
 `;
@@ -188,9 +190,11 @@ const rainVertexShader = /* glsl */ `
 const rainFragmentShader = /* glsl */ `
   uniform float uOpacity;
   uniform vec3 uColor;
+  uniform vec3 uSunDir;
   uniform float uLightningFlash;
   varying vec2 vUv;
   varying float vAlpha;
+  varying vec3 vViewDir;
 
   uniform float uHasExclusion;
   uniform vec4 uExclusionRect;
@@ -203,13 +207,15 @@ const rainFragmentShader = /* glsl */ `
     if (vAlpha <= 0.005 || uOpacity <= 0.004) discard;
     // Uneven tapered capsule drop streak (brighter head near bottom, soft motion-blurred tail upward)
     float dx = abs(vUv.x - 0.5) * 2.0;
-    float core = smoothstep(1.0, 0.08, dx);
+    float core = smoothstep(1.0, 0.10, dx);
     float taper = smoothstep(0.0, 0.14, vUv.y) * smoothstep(1.0, 0.22, vUv.y);
-    float headBoost = 1.0 + 0.55 * smoothstep(0.35, 0.08, vUv.y);
-    float a = core * taper * vAlpha * uOpacity;
+    float headBoost = 1.0 + 0.48 * smoothstep(0.35, 0.08, vUv.y);
+    // Subtle sun forward-scattering shimmer when backlit rain aligns with sun direction
+    float scatter = pow(max(dot(-vViewDir, normalize(uSunDir)), 0.0), 6.0) * smoothstep(0.0, 0.25, uSunDir.y);
+    float a = core * taper * vAlpha * uOpacity * (0.90 + 0.35 * scatter);
     if (a <= 0.004) discard;
-    vec3 col = uColor * headBoost + vec3(0.55, 0.68, 0.95) * uLightningFlash * 0.85;
-    gl_FragColor = vec4(col, clamp(a, 0.0, 0.65));
+    vec3 col = uColor * (headBoost + 0.45 * scatter) + vec3(0.55, 0.68, 0.95) * uLightningFlash * 0.85;
+    gl_FragColor = vec4(col, clamp(a, 0.0, 0.56));
   }
 `;
 
@@ -371,18 +377,22 @@ const splashVertexShader = /* glsl */ `
   uniform float uRainRate;
   attribute vec3 aAnchor;
   attribute float aPhase;
+  attribute float aHardness;
   varying vec2 vUv;
   varying float vLife;
+  varying float vHardness;
 
   void main() {
     vUv = uv;
-    float speed = 2.6 + fract(aPhase * 13.7) * 1.4;
+    vHardness = aHardness;
+    float speed = 2.8 + fract(aPhase * 13.7) * 1.4;
     float life = fract(uWorldTime * speed * (0.7 + 0.5 * uRainRate) + aPhase);
     vLife = life;
 
-    float scale = (0.14 + 0.32 * life) * step(0.02, uRainRate);
-    // Horizontal ring lying flush on upward surface (+ slight crown lift)
-    vec3 world = aAnchor + vec3(position.x * scale, 0.024 + sin(life * 3.14159) * 0.038, position.y * scale);
+    // Realistic 3.5..10 cm splash micro-rings (slightly smaller on absorbent turf/soil)
+    float surfScale = mix(0.72, 1.05, aHardness);
+    float scale = (0.035 + 0.065 * life) * surfScale * step(0.02, uRainRate);
+    vec3 world = aAnchor + vec3(position.x * scale, 0.012 + sin(life * 3.14159) * 0.018 * surfScale, position.y * scale);
     gl_Position = projectionMatrix * viewMatrix * vec4(world, 1.0);
   }
 `;
@@ -392,20 +402,21 @@ const splashFragmentShader = /* glsl */ `
   uniform vec3 uColor;
   varying vec2 vUv;
   varying float vLife;
+  varying float vHardness;
 
   void main() {
     if (uRainRate <= 0.02) discard;
     vec2 p = (vUv - 0.5) * 2.0;
     float r = length(p);
-    float ringR = 0.20 + vLife * 0.74;
-    float ring = exp(-pow((r - ringR) * 5.2, 2.0));
-    // Subtle 6-lobe crown splash breakup early in life
+    float ringR = 0.22 + vLife * 0.72;
+    float ring = exp(-pow((r - ringR) * 5.8, 2.0));
     float ang = atan(p.y, p.x);
     float crown = mix(0.72 + 0.28 * sin(ang * 6.0), 1.0, vLife);
     float fade = (1.0 - vLife) * smoothstep(0.0, 0.08, vLife);
-    float a = ring * crown * fade * clamp(uRainRate * 0.92, 0.0, 0.88);
+    float surfAlpha = mix(0.32, 0.85, vHardness);
+    float a = ring * crown * fade * clamp(uRainRate * surfAlpha, 0.0, 0.72);
     if (a <= 0.005) discard;
-    gl_FragColor = vec4(uColor * 1.28, a);
+    gl_FragColor = vec4(uColor * 1.12, a);
   }
 `;
 
@@ -438,7 +449,7 @@ const mistVertexShader = /* glsl */ `
     vec3 horizRight = normalize(cross(vec3(0.0, 1.0, 0.0), vec3(toCam.x, 0.0, toCam.z) + vec3(1e-4, 0.0, 0.0)));
     float w = aBank.w * 2.6;
     float h = aBank.w * (0.34 + 0.30 * fract(aPhase * 7.3));
-    vec3 world = center + horizRight * (position.x * w) + vec3(0.0, (position.y + 0.5) * h - 0.35, 0.0);
+    vec3 world = center + horizRight * (position.x * w) + vec3(0.0, (position.y + 0.5) * h + 0.12, 0.0);
 
     // Smooth camera-proximity dissolve so walking into mist never clips hard card edges
     vFade = smoothstep(4.0, 13.0, dist);
@@ -474,13 +485,13 @@ const mistFragmentShader = /* glsl */ `
 
   void main() {
     if (uMistDensity <= 0.01 || vFade <= 0.005) discard;
-    // Exponential vertical altitude decay + soft circular wispy envelope -> zero hard top edge!
-    float radialX = smoothstep(0.50, 0.06, abs(vUv.x - 0.5));
-    float baseFade = smoothstep(0.0, 0.14, vUv.y);
-    float altDecay = exp(-vUv.y * 4.2) * smoothstep(1.0, 0.18, vUv.y);
+    // Soft radial + vertical height-envelope fade eliminates hard billow cuts against hillside ridges
+    float radialX = smoothstep(0.50, 0.08, abs(vUv.x - 0.5));
+    float baseFade = smoothstep(0.0, 0.28, vUv.y);
+    float altDecay = exp(-vUv.y * 4.4) * smoothstep(1.0, 0.22, vUv.y);
     float wispy = mNoise(vUv * vec2(3.2, 2.4) + vec2(vPhase * 7.1, 2.3)) * 0.65
                 + mNoise(vUv * vec2(6.8, 4.8) - vec2(vPhase * 3.2, 1.7)) * 0.35;
-    float a = radialX * baseFade * altDecay * smoothstep(0.24, 0.82, wispy) * vFade * uMistDensity * 0.34;
+    float a = radialX * baseFade * altDecay * smoothstep(0.24, 0.82, wispy) * vFade * uMistDensity * 0.28;
     if (a <= 0.004) discard;
     vec3 col = mix(uMistColor, uSunColor * 0.86 + uMistColor * 0.24, vUv.y * 0.30)
              + vec3(0.55, 0.68, 0.95) * uLightningFlash * 0.45;
@@ -570,6 +581,7 @@ export function createWeatherFX(scene: THREE.Scene): WeatherFX {
       uHasExclusion: WORLD_SHADER_UNIFORMS.uHasExclusion,
       uOpacity: { value: 0 },
       uColor: { value: new THREE.Color('#c8daf0') },
+      uSunDir: WORLD_SHADER_UNIFORMS.uSunDir,
       uLightningFlash: WORLD_SHADER_UNIFORMS.uLightningFlash,
     },
     transparent: true,
@@ -592,16 +604,20 @@ export function createWeatherFX(scene: THREE.Scene): WeatherFX {
   splashGeo.setIndex([0, 1, 2, 0, 2, 3]);
   const splashAnchors = new Float32Array(MAX_SPLASHES * 3);
   const splashPhases = new Float32Array(MAX_SPLASHES);
+  const splashHardness = new Float32Array(MAX_SPLASHES);
   const defaultSplashRng = mulberry32(0x90210abc);
   for (let i = 0; i < MAX_SPLASHES; i++) {
     splashAnchors[i * 3 + 0] = (defaultSplashRng() - 0.5) * 16;
     splashAnchors[i * 3 + 1] = 0.12;
     splashAnchors[i * 3 + 2] = (defaultSplashRng() - 0.5) * 12;
     splashPhases[i] = defaultSplashRng();
+    splashHardness[i] = 0.5;
   }
   const splashAnchorAttr = new THREE.InstancedBufferAttribute(splashAnchors, 3);
+  const splashHardnessAttr = new THREE.InstancedBufferAttribute(splashHardness, 1);
   splashGeo.setAttribute('aAnchor', splashAnchorAttr);
   splashGeo.setAttribute('aPhase', new THREE.InstancedBufferAttribute(splashPhases, 1));
+  splashGeo.setAttribute('aHardness', splashHardnessAttr);
   splashGeo.instanceCount = 0;
   let validSplashCount = MAX_SPLASHES;
 
@@ -780,7 +796,8 @@ export function createWeatherFX(scene: THREE.Scene): WeatherFX {
     const rows = Math.max(1, Math.round(plan.heightM / plan.cellM));
     const offsetX = -plan.widthM / 2;
     const offsetZ = -plan.heightM / 2;
-    const openCells: Array<{ x: number; y: number; z: number }> = [];
+    const openCells: Array<{ x: number; y: number; z: number; hardness: number }> = [];
+    const hardSurfaceSlugs = new Set(['path-gravel', 'path-stone', 'path-woodchip', 'concrete']);
 
     for (let cx = 0; cx < cols; cx++) {
       for (let cz = 0; cz < rows; cz++) {
@@ -792,6 +809,7 @@ export function createWeatherFX(scene: THREE.Scene): WeatherFX {
           x: (cx + 0.5) * plan.cellM + offsetX,
           y: outdoorCellSurfaceY(slug, plan.cellM),
           z: (cz + 0.5) * plan.cellM + offsetZ,
+          hardness: slug && hardSurfaceSlugs.has(slug) ? 1.0 : 0.25,
         });
       }
     }
@@ -804,6 +822,7 @@ export function createWeatherFX(scene: THREE.Scene): WeatherFX {
           x: (cx + 0.5) * plan.cellM + offsetX,
           y: outdoorCellSurfaceY(slug, plan.cellM),
           z: (cz + 0.5) * plan.cellM + offsetZ,
+          hardness: hardSurfaceSlugs.has(slug) ? 1.0 : 0.25,
         });
       }
     }
@@ -818,9 +837,11 @@ export function createWeatherFX(scene: THREE.Scene): WeatherFX {
       splashAnchors[i * 3 + 0] = ax;
       splashAnchors[i * 3 + 1] = cell.y + tOff + 0.008;
       splashAnchors[i * 3 + 2] = az;
+      splashHardness[i] = cell.hardness;
     }
     validSplashCount = count;
     splashAnchorAttr.needsUpdate = true;
+    splashHardnessAttr.needsUpdate = true;
   }
 
   function updateFromWeather(args: {
@@ -880,14 +901,14 @@ export function createWeatherFX(scene: THREE.Scene): WeatherFX {
       // excluded shell footprint so heavy exterior rain sheets visibly pour outside every window!
       if (!interior.precipAllowed) {
         (rainMat.uniforms.uVolume!.value as THREE.Vector3).set(40, 15, 40);
-        rainMat.uniforms.uStreakWidth!.value = 0.019;
-        rainMat.uniforms.uStreakLen!.value = 0.78;
-        rainMat.uniforms.uOpacity!.value = 0.80;
+        rainMat.uniforms.uStreakWidth!.value = 0.012;
+        rainMat.uniforms.uStreakLen!.value = 0.72;
+        rainMat.uniforms.uOpacity!.value = 0.72;
       } else {
         (rainMat.uniforms.uVolume!.value as THREE.Vector3).set(26, 15, 26);
-        rainMat.uniforms.uStreakWidth!.value = isDrizzle ? 0.007 : 0.009 + w.precipIntensity01 * 0.004;
-        rainMat.uniforms.uStreakLen!.value = isDrizzle ? 0.26 : 0.48 + w.precipIntensity01 * 0.36;
-        rainMat.uniforms.uOpacity!.value = (isDrizzle ? 0.28 : 0.38 + w.precipIntensity01 * 0.30);
+        rainMat.uniforms.uStreakWidth!.value = isDrizzle ? 0.0046 : 0.0058 + w.precipIntensity01 * 0.0026;
+        rainMat.uniforms.uStreakLen!.value = isDrizzle ? 0.24 : 0.44 + w.precipIntensity01 * 0.34;
+        rainMat.uniforms.uOpacity!.value = (isDrizzle ? 0.24 : 0.34 + w.precipIntensity01 * 0.28);
       }
       rainMat.uniforms.uFallSpeed!.value = isDrizzle ? 6.2 : 11.5 + w.precipIntensity01 * 5.0;
       (rainMat.uniforms.uColor!.value as THREE.Color).setRGB(0.78 * litLuma, 0.86 * litLuma, 0.96 * litLuma);

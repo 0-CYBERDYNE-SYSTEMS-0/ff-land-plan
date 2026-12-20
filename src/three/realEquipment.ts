@@ -161,8 +161,18 @@ export function getRealEquipmentMaterials(): Record<EquipMaterialKey, THREE.Mate
   });
 
   // Full-spectrum 4000K/660nm HDR horticultural diode strip (selective bloom)
+  // One repeating diffuser cell. Mipmaps average the diode gaps at aisle distance.
+  const diode = new THREE.DataTexture(new Uint8Array(
+    [255, 255, 248, 216, 216, 248, 255, 255].flatMap(v => [v, v, v, 255]),
+  ), 8, 1);
+  diode.wrapS = THREE.RepeatWrapping;
+  diode.magFilter = THREE.LinearFilter;
+  diode.minFilter = THREE.LinearMipmapLinearFilter;
+  diode.generateMipmaps = true;
+  diode.needsUpdate = true;
   const ledWarmHdr = new THREE.MeshBasicMaterial({
-    color: new THREE.Color(1.42, 1.34, 1.22),
+    map: diode,
+    color: new THREE.Color(1.64, 1.55, 1.42),
     toneMapped: false,
     vertexColors: true,
   });
@@ -364,6 +374,8 @@ class EquipBuilder {
       rx?: number;
       ry?: number;
       rz?: number;
+      bevel?: number;
+      spill?: number;
       segX?: number;
       segY?: number;
       segZ?: number;
@@ -373,9 +385,21 @@ class EquipBuilder {
     } = {},
   ): void {
     if (w <= 1e-4 || h <= 1e-4 || d <= 1e-4) return;
-    const raw = new THREE.BoxGeometry(w, h, d, opts.segX ?? 1, opts.segY ?? 1, opts.segZ ?? 1);
+    const raw = new THREE.BoxGeometry(w, h, d, opts.segX ?? 1, opts.bevel ? 2 : opts.segY ?? 1, opts.segZ ?? 1);
     const nonIdx = raw.toNonIndexed();
     raw.dispose();
+    if (opts.bevel) {
+      // A single chamfer around the exposed lip keeps long channels inexpensive.
+      const pos = nonIdx.getAttribute('position');
+      for (let i = 0; i < pos.count; i++) {
+        if (pos.getY(i) === 0) pos.setY(i, h / 2 - opts.bevel);
+        else if (pos.getY(i) > 0) {
+          pos.setX(i, pos.getX(i) * (1 - 2 * opts.bevel / w));
+          pos.setZ(i, pos.getZ(i) * (1 - 2 * opts.bevel / d));
+        }
+      }
+      nonIdx.computeVertexNormals();
+    }
     applyBoxUVs(nonIdx, opts.uvScale ?? 0.14, opts.rotateUV);
     if (opts.rx || opts.ry || opts.rz) {
       const m = new THREE.Matrix4().makeRotationFromEuler(
@@ -386,6 +410,15 @@ class EquipBuilder {
     nonIdx.translate(cx, cy, cz);
     const ao = opts.groundAO ?? !NON_SHADOW_MATS.has(matKey);
     const out = normalizeGeo(nonIdx, colorHex, ao);
+    if (opts.spill) {
+      // Warm bounce along the lower edge closest to the diffuser.
+      const color = out.getAttribute('color');
+      const position = out.getAttribute('position');
+      for (let i = 0; i < color.count; i++) {
+        const glow = opts.spill * (0.5 + (cy - position.getY(i)) / h);
+        color.setXYZ(i, color.getX(i) + glow, color.getY(i) + glow * 0.86, color.getZ(i) + glow * 0.65);
+      }
+    }
     nonIdx.dispose();
     this.push(matKey, out);
   }
@@ -842,14 +875,14 @@ export function makeRealGrowBench(): THREE.Group {
     b.box('stainlessSteel', 0.24, 0.22, D - 0.45, bx, 5.68, 0, COL.stainlessMid);
   }
 
-  // Extruded anodized-aluminum perimeter bench frame (4 cm crisp lip rising to y = 6.42 → 0.642 m)
+  // Powder-coated aluminum perimeter bench frame (4 cm crisp lip rising to y = 6.42 → 0.642 m)
   const frameT = 0.22;
   const frameH = 0.72; // y = 5.70 .. 6.42
   const frameY = 5.70 + frameH * 0.5;
-  b.box('stainlessSteel', W, frameH, frameT, 0, frameY, -halfD + frameT * 0.5, COL.stainlessBright);
-  b.box('stainlessSteel', W, frameH, frameT, 0, frameY, halfD - frameT * 0.5, COL.stainlessBright);
-  b.box('stainlessSteel', frameT, frameH, D - frameT * 2, -halfW + frameT * 0.5, frameY, 0, COL.stainlessMid);
-  b.box('stainlessSteel', frameT, frameH, D - frameT * 2, halfW - frameT * 0.5, frameY, 0, COL.stainlessMid);
+  b.box('charcoalTray', W, frameH, frameT, 0, frameY, -halfD + frameT * 0.5, 0x647180, { bevel: 0.035 });
+  b.box('charcoalTray', W, frameH, frameT, 0, frameY, halfD - frameT * 0.5, 0x647180, { bevel: 0.035 });
+  b.box('charcoalTray', frameT, frameH, D - frameT * 2, -halfW + frameT * 0.5, frameY, 0, 0x566270, { bevel: 0.035 });
+  b.box('charcoalTray', frameT, frameH, D - frameT * 2, halfW - frameT * 0.5, frameY, 0, 0x566270, { bevel: 0.035 });
 
   // Corner dark anodized cast-aluminum joiner caps
   for (const cx of [-halfW + 0.16, halfW - 0.16]) {
@@ -863,17 +896,17 @@ export function makeRealGrowBench(): THREE.Group {
   // → > 500 full-width vertices within ±0.05 m of 0.60 m!
   const trayW = W - frameT * 2;
   const trayD = D - frameT * 2;
-  b.box('charcoalTray', trayW, 0.16, trayD, 0, 5.88, 0, COL.trayPoly);
+  b.box('charcoalTray', trayW, 0.16, trayD, 0, 5.88, 0, 0x505b68);
 
   const ribCount = 8;
   const innerSpanZ = trayD - 0.50;
   for (let r = 0; r < ribCount; r++) {
     const rz = -innerSpanZ * 0.5 + (r / (ribCount - 1)) * innerSpanZ;
-    b.box('charcoalTray', trayW - 0.35, 0.10, 0.22, 0, 6.01, rz, COL.trayRib);
+    b.box('charcoalTray', trayW - 0.35, 0.10, 0.22, 0, 6.01, rz, 0x677584, { bevel: 0.025 });
   }
   // Transverse drainage trough dividers
   for (const dx of [-3.6, 3.6]) {
-    b.box('charcoalTray', 0.18, 0.08, trayD - 0.20, dx, 6.00, 0, COL.trayPoly);
+    b.box('charcoalTray', 0.18, 0.08, trayD - 0.20, dx, 6.00, 0, 0x505b68);
   }
 
   // Recessed ebb-and-flow flood/drain screen + under-tray brass bulkhead & black drain stub
@@ -1134,10 +1167,10 @@ export function makeRealGrowLightTierMount(): THREE.Group {
 
   // 2 outer dark-anodized extruded side perimeter rails + 2 end crossbars
   for (const rz of [-halfD + 0.16, halfD - 0.16]) {
-    b.box('darkAnodized', W - 0.12, 0.20, 0.24, 0, barY + 0.04, rz, COL.anodizedCharcoal, { groundAO: false });
+    b.box('darkAnodized', W - 0.12, 0.20, 0.24, 0, barY + 0.04, rz, COL.anodizedCharcoal, { groundAO: false, spill: 0.055 });
   }
   for (const rx of [-halfW + 0.14, halfW - 0.14]) {
-    b.box('darkAnodized', 0.24, 0.22, D - 0.12, rx, barY + 0.04, 0, COL.anodizedDark, { groundAO: false });
+    b.box('darkAnodized', 0.24, 0.22, D - 0.12, rx, barY + 0.04, 0, COL.anodizedDark, { groundAO: false, spill: 0.055 });
   }
 
   // Central slim extruded aluminum MeanWell-style LED driver block + silver fin ribs
@@ -1149,10 +1182,10 @@ export function makeRealGrowLightTierMount(): THREE.Group {
   const barLen = W - 0.44;
   for (const bz of barZs) {
     // Slim dark-anodized aluminum extrusion body + top heat-sink spine
-    b.box('darkAnodized', barLen, 0.16, 0.32, 0, barY + 0.02, bz, COL.anodizedCharcoal, { groundAO: false });
+    b.box('darkAnodized', barLen, 0.16, 0.32, 0, barY + 0.02, bz, COL.anodizedCharcoal, { groundAO: false, spill: 0.055 });
     b.box('stainlessSteel', barLen - 0.20, 0.06, 0.14, 0, barY + 0.13, bz, COL.galvShadow, { groundAO: false });
     // Glowing HDR diode diffuser lens strip flush underneath & proud for eye-level read
-    b.box('ledWarmHdr', barLen - 0.08, 0.11, 0.30, 0, barY - 0.105, bz, COL.ledWhite, { groundAO: false });
+    b.box('ledWarmHdr', barLen - 0.08, 0.11, 0.30, 0, barY - 0.105, bz, COL.ledWhite, { groundAO: false, uvScale: 4 });
   }
 
   // 4 sleek stainless aircraft-cable V-hanger wires rising to 2 ceiling/shelf clip rings
@@ -1197,12 +1230,12 @@ export function makeRealGrowLight(): THREE.Group {
 
   // Overhead 4-bar architectural full-spectrum LED fixture (y = 7.02 .. 7.80)
   for (const rz of [-halfD + 0.20, halfD - 0.20]) {
-    b.box('darkAnodized', W - 0.16, 0.22, 0.22, 0, fixtureY + 0.06, rz, COL.anodizedCharcoal);
+    b.box('darkAnodized', W - 0.16, 0.22, 0.22, 0, fixtureY + 0.06, rz, COL.anodizedCharcoal, { spill: 0.055 });
   }
   const barZs = [-1.02, -0.34, 0.34, 1.02];
   for (const bz of barZs) {
-    b.box('darkAnodized', W - 0.48, 0.18, 0.24, 0, fixtureY + 0.04, bz, COL.anodizedCharcoal);
-    b.box('ledWarmHdr', W - 0.58, 0.10, 0.20, 0, fixtureY - 0.08, bz, COL.ledWhite, { groundAO: false });
+    b.box('darkAnodized', W - 0.48, 0.18, 0.24, 0, fixtureY + 0.04, bz, COL.anodizedCharcoal, { spill: 0.055 });
+    b.box('ledWarmHdr', W - 0.58, 0.10, 0.20, 0, fixtureY - 0.08, bz, COL.ledWhite, { groundAO: false, uvScale: 4 });
   }
   // Top MeanWell driver enclosure + stainless cooling fins
   b.box('darkAnodized', 1.85, 0.30, 0.78, 0, fixtureY + 0.30, 0, COL.anodizedSlate);
@@ -1655,7 +1688,7 @@ export function makeRealHeaterUnit(): THREE.Group {
 
   // Recessed glowing heating element cavity + 6 horizontal adjustable discharge louvers
   b.box('darkAnodized', 4.65, 3.1, 0.35, 0, 2.35, 2.22, COL.anodizedDark, { groundAO: false });
-  b.box('ledWarmHdr', 4.1, 2.4, 0.08, 0, 2.35, 2.15, COL.ledRedChip, { groundAO: false });
+  b.box('ledWarmHdr', 4.1, 2.4, 0.08, 0, 2.35, 2.15, COL.ledRedChip, { groundAO: false, uvScale: 0 });
   for (let i = 0; i < 6; i++) {
     const ly = 1.05 + i * 0.52;
     b.box('stainlessSteel', 4.55, 0.10, 0.52, 0, ly, 2.42, COL.stainlessBright, { rx: 0.36, groundAO: false });

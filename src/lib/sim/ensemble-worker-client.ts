@@ -1,3 +1,4 @@
+import { areSimMutationsPaused, simWorkerGeneration } from './pendingWork';
 import type { SeasonEnsembles } from '@/lib/ensembles';
 import { ensembleCacheKey, ensembleResultCache, ensembleUnavailableReason, selectedEnsembleYears } from './ensemble';
 import type { RunConfig, RunEnsembleResult } from './types';
@@ -30,7 +31,7 @@ export function runEnsembleInWorker(
   ensembles: SeasonEnsembles,
   options: RunEnsembleWorkerOptions = {},
 ): Promise<CachedEnsembleResult> {
-  if (options.signal?.aborted) return Promise.reject(abortError());
+  if (areSimMutationsPaused() || options.signal?.aborted) return Promise.reject(abortError());
   const key = ensembleCacheKey(config, ensembles, options.maxYears, options.ctx);
   const unavailableReason = ensembleUnavailableReason(config, ensembles, options.maxYears, options.persistedConfig);
   if (unavailableReason) return Promise.resolve({ key, result: null, unavailableReason });
@@ -41,18 +42,23 @@ export function runEnsembleInWorker(
   }
 
   return new Promise((resolve, reject) => {
+    const epoch = simWorkerGeneration.getInvalidationEpoch();
     const worker = new Worker(new URL('./ensemble.worker.ts', import.meta.url), { type: 'module' });
+    simWorkerGeneration.nextGeneration();
     let settled = false;
     const finish = (callback: () => void) => {
       if (settled) return;
       settled = true;
+      unsubscribe();
       options.signal?.removeEventListener('abort', onAbort);
       worker.terminate();
       callback();
     };
     const onAbort = () => finish(() => reject(abortError()));
+    const unsubscribe = simWorkerGeneration.onInvalidate(onAbort);
     options.signal?.addEventListener('abort', onAbort, { once: true });
     worker.onmessage = ({ data }: MessageEvent<WorkerResponse>) => {
+      if (settled || areSimMutationsPaused() || !simWorkerGeneration.isEpochCurrent(epoch)) return onAbort();
       if (data.type === 'progress') {
         options.onProgress?.(data.completed, data.total);
       } else if (data.type === 'result') {
@@ -63,13 +69,17 @@ export function runEnsembleInWorker(
       }
     };
     worker.onerror = (event) => finish(() => reject(new Error(event.message || 'Ensemble worker failed.')));
-    worker.postMessage({
-      type: 'run',
-      config,
-      ensembles,
-      maxYears: options.maxYears,
-      ctx: options.ctx,
-      persistedConfig: options.persistedConfig,
-    });
+    try {
+      worker.postMessage({
+        type: 'run',
+        config,
+        ensembles,
+        maxYears: options.maxYears,
+        ctx: options.ctx,
+        persistedConfig: options.persistedConfig,
+      });
+    } catch (error) {
+      finish(() => reject(error));
+    }
   });
 }

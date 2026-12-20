@@ -220,7 +220,7 @@ export function makeArchGreenhouseShell(spec: ShellSpec): THREE.Group {
       transparent: true,
       opacity: 0.22,
       roughness: 0.06,
-      metalness: 0.16,
+      metalness: 0.0,
       envMapIntensity: 1.72,
       depthWrite: false,
       side: THREE.DoubleSide,
@@ -520,32 +520,56 @@ export function makeArchGreenhouseShell(spec: ShellSpec): THREE.Group {
       const midS = bayCs + side * (slopeHalfW / 2);
       const midY = eaveH + actualRise / 2;
       const paneGroup = new THREE.Group();
-      if (alongX) {
-        paneGroup.position.set(0, midY, midS);
-        paneGroup.rotation.x = side * slopeAngle;
-        addPlane(paneGroup, runM, slopeLen, 0, 0, 0, glassMat, { rotX: -Math.PI / 2 });
-        for (let i = 1; i < roofBarCount; i++) {
-          const bx = -halfRun + i * roofBarStep;
-          addBox(paneGroup, 0.026, 0.026, slopeLen, bx, 0.01, 0, aluMat);
-        }
-      } else {
-        paneGroup.position.set(midS, midY, 0);
-        paneGroup.rotation.z = -side * slopeAngle;
-        addPlane(paneGroup, slopeLen, runM, 0, 0, 0, glassMat, { rotX: -Math.PI / 2 });
-        for (let i = 1; i < roofBarCount; i++) {
-          const bz = -halfRun + i * roofBarStep;
-          addBox(paneGroup, slopeLen, 0.026, 0.026, 0, 0.01, bz, aluMat);
-        }
-      }
-      roof.add(paneGroup);
-
       // Alternating hinged open ridge vents propped up on slender galvanized stays
       const ventCount = Math.max(1, Math.min(5, Math.floor(runM / 3.4)));
       const ventLen = Math.min(1.35, runM * 0.28);
       const ventDepth = Math.min(0.62, slopeLen * 0.42);
+      const openings: number[] = [];
       for (let v = 0; v < ventCount; v++) {
         if ((v + b + (side > 0 ? 1 : 0)) % 2 !== 0 && ventCount > 1) continue;
-        const vr = ((v + 0.5) / ventCount - 0.5) * (runM - 1.2);
+        openings.push(((v + 0.5) / ventCount - 0.5) * (runM - 1.2));
+      }
+
+      // Trace the ridge with notches under the sashes. One sheet per slope.
+      const outline = new THREE.Shape();
+      const ridge = -side * slopeLen / 2;
+      const sill = ridge + side * ventDepth;
+      const edge = (r: number, across: number) =>
+        outline.lineTo(alongX ? r : across, alongX ? -across : -r);
+      outline.moveTo(alongX ? -halfRun : ridge, alongX ? -ridge : halfRun);
+      for (const vr of openings) {
+        edge(vr - ventLen / 2, ridge);
+        edge(vr - ventLen / 2, sill);
+        edge(vr + ventLen / 2, sill);
+        edge(vr + ventLen / 2, ridge);
+      }
+      edge(halfRun, ridge);
+      edge(halfRun, -ridge);
+      edge(-halfRun, -ridge);
+      const pane = new THREE.Mesh(new THREE.ShapeGeometry(outline), glassMat);
+      pane.rotation.x = -Math.PI / 2;
+      paneGroup.add(pane);
+      const barInset = (r: number) => openings.some(vr => Math.abs(vr - r) < ventLen / 2) ? ventDepth : 0;
+      if (alongX) {
+        paneGroup.position.set(0, midY, midS);
+        paneGroup.rotation.x = side * slopeAngle;
+        for (let i = 1; i < roofBarCount; i++) {
+          const bx = -halfRun + i * roofBarStep;
+          const inset = barInset(bx);
+          addBox(paneGroup, 0.026, 0.026, slopeLen - inset, bx, 0.01, side * inset / 2, aluMat);
+        }
+      } else {
+        paneGroup.position.set(midS, midY, 0);
+        paneGroup.rotation.z = -side * slopeAngle;
+        for (let i = 1; i < roofBarCount; i++) {
+          const bz = -halfRun + i * roofBarStep;
+          const inset = barInset(bz);
+          addBox(paneGroup, slopeLen - inset, 0.026, 0.026, side * inset / 2, 0.01, bz, aluMat);
+        }
+      }
+      roof.add(paneGroup);
+
+      for (const vr of openings) {
         const ventPivot = new THREE.Group();
         const vs = side * (ventDepth / 2);
         if (alongX) {

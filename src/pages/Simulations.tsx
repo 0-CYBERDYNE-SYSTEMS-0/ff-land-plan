@@ -21,6 +21,7 @@ import { archetypes, LEGACY_SURFACE_FOR_ARCHETYPE } from '@/creative/archetypes'
 import { useFarm } from '@/hooks/useFarms';
 import { useNavigation } from '@/hooks/useNavigation';
 import { SCENARIOS } from '@/lib/scenario-params';
+import { compareRunsWithContext } from '@/lib/sim/timeline';
 import { isoDayNumber, isoFromDayNumber, runSummaryHasAvailableEstimates } from '@/lib/sim';
 import { yieldMassUnit } from '@/lib/sim';
 import { growingTargetKey } from '@/lib/growingTargets';
@@ -377,6 +378,9 @@ function ComparePanel({ runs }: { runs: RunRecord[] }) {
   const unavailableRuns = runs.filter((run) => !runSummaryHasAvailableEstimates(run.summary));
   const yieldBases = new Set(runs.map((run) => run.summary.yieldBasis ?? 'fresh-matter'));
   const yieldBasisCompatible = yieldBases.size === 1;
+  const warnings = [...new Set(runs.slice(1).flatMap(run => compareRunsWithContext(baseline, run).warnings))]
+    .filter(warning => (yieldBasisCompatible || warning !== 'Fresh and dry harvest mass cannot be compared.')
+      && (!unavailableRuns.length || warning !== 'Unavailable estimates.'));
   const yieldUnit = yieldBasisCompatible && baseline.summary.yieldBasis === 'dry-matter' ? 'kg DM' : 'kg';
   return (
     <Card className="border-primary/30 bg-primary/5" data-testid="compare-panel">
@@ -413,6 +417,11 @@ function ComparePanel({ runs }: { runs: RunRecord[] }) {
           <p role="status" className="mb-2 text-[10px] text-muted-foreground">
             Yield values use different mass bases and are not compared.
           </p>
+        )}
+        {warnings.length > 0 && (
+          <ul data-testid="compare-context-warnings" role="status" className="mb-2 list-disc pl-4 text-xs text-muted-foreground">
+            {warnings.map(warning => <li key={warning}>{warning}</li>)}
+          </ul>
         )}
         <table className="w-full text-left text-xs">
           <thead className="text-muted-foreground">

@@ -78,9 +78,9 @@ export function makeArchTentShell(spec: ShellSpec): THREE.Group {
     bumpMap: tex.mylar.bumpMap,
     bumpScale: 0.018,
     roughnessMap: tex.mylar.roughnessMap,
-    metalness: 0.58,
-    roughness: 0.42,
-    envMapIntensity: 0.85,
+    metalness: 0.76,
+    roughness: 0.36,
+    envMapIntensity: 1.24,
   });
   const pipingMat = new THREE.MeshStandardMaterial({
     color: '#2f855a',

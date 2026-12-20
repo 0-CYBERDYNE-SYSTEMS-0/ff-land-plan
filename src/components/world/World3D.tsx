@@ -77,6 +77,7 @@ import { isoDayNumber, isoFromDayNumber } from '@/lib/sim/environment';
 import { projectPlant, stageCountFor, type PlantViewParams } from '@/lib/sim/view';
 import { envToWeatherCurrent } from '@/lib/sim/runWeather';
 import { archetypes, ARCHETYPE_FOR_SURFACE, LEGACY_SURFACE_FOR_ARCHETYPE } from '@/creative/archetypes';
+import { registerPendingSimWorkProvider, simWorkerGeneration } from '@/lib/sim/pendingWork';
 import { resolvePlaybackScene } from '@/lib/sim/frozenScene';
 import type { DailyEnvironment } from '@/lib/sim/types';
 import type { CellState } from '@/lib/sim/types';
@@ -981,9 +982,9 @@ function runPlantScale(record: RunRecord): number {
 const SEALED_INTERIOR_SURFACES: ReadonlySet<PlanSurface> = new Set(['tent', 'indoor', 'warehouse']);
 const STUDIO_INTERIOR_BG = new THREE.Color('#10151e');
 // Decoupled 24/7 full-spectrum indoor grow illumination (unaffected by outdoor midnight)
-const SEALED_AMBIENT_COLOR = new THREE.Color('#dde4ef');
-const SEALED_HEMI_SKY = new THREE.Color('#fff7e8');
-const SEALED_HEMI_GROUND = new THREE.Color('#50565f');
+const SEALED_AMBIENT_COLOR = new THREE.Color('#cbd6e6');
+const SEALED_HEMI_SKY = new THREE.Color('#f7f0e4');
+const SEALED_HEMI_GROUND = new THREE.Color('#303640');
 
 /** Ambient-light multiplier per surface — enclosed interiors read dimmer; the
  * shells' own glow reads (unlit strips in the creative shells) provide the
@@ -1846,6 +1847,24 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
   const runGhostVersion = simRun?.ghostVersion ?? 0;
   const simRunRef = useRef(simRun);
   simRunRef.current = simRun;
+  const runUnsaved = simRun?.unsavedChanges ?? false;
+  useEffect(() => {
+    if (!runRecord) return;
+    const { config, id } = runRecord;
+    return registerPendingSimWorkProvider(() => ({
+      revision: config.interventions.length,
+      durableRevision: runUnsaved ? 0 : config.interventions.length,
+      containsUnsavedChanges: runUnsaved,
+      pendingForks: runUnsaved ? [{ parentId: id, interventions: config.interventions }] : [],
+      pendingEvents: [], pendingDrafts: [],
+      targetIdentities: [...new Set(['floor', ...Object.keys(config.basePlan.targets ?? {})])]
+        .map(key => [config.farmId, config.environment?.id ?? 'legacy', key].join('/')),
+      modelVersions: [config.cropModelVersion ?? 'crop-model-v1', config.climateModel, config.modelInputs?.model,
+        config.assetPhysics?.model].filter((version): version is NonNullable<typeof version> => !!version),
+      activeWorkerGeneration: simWorkerGeneration.activeGeneration,
+      hasIncompleteAsyncRun: runRecord.status === 'running' || simWorkerGeneration.activeGeneration > 0,
+    }));
+  }, [runRecord, runUnsaved]);
   const runActiveRef = useRef(runActive);
   runActiveRef.current = runActive;
 
@@ -3192,54 +3211,65 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
       if (sealedInterior) {
         if (engine.scene.background !== STUDIO_INTERIOR_BG) engine.scene.background = STUDIO_INTERIOR_BG;
         if (engine.scene.fog !== null) engine.scene.fog = null;
-        moodOpts.environmentIntensity = 0.24;
-        moodOpts.exposure = 1.0;
-        moodOpts.bloomStrength = 0.09;
-        moodOpts.bloomThreshold = 1.22;
+        moodOpts.environmentIntensity = 0.28;
+        moodOpts.exposure = 1.04;
+        moodOpts.bloomStrength = 0.18;
+        moodOpts.bloomThreshold = 1.02;
         moodOpts.bloomEnabled = weatherOverrides.veilFlags.bloom;
         moodOpts.gradeEnabled = weatherOverrides.veilFlags.grade;
-        moodOpts.vignetteStrength = 0.15;
-        moodOpts.aoIntensity = 0.56;
+        moodOpts.vignetteStrength = 0.14;
+        moodOpts.aoIntensity = 0.60;
       } else {
         if (engine.scene.background !== null) engine.scene.background = null;
         if (weatherOverrides.veilFlags.fog) {
           if (engine.scene.fog !== outdoorFog) engine.scene.fog = outdoorFog;
           outdoorFog.color.copy(sky.state.horizonColor);
-          // Crisp clear air (0.0022) -> heatwave crystal dry (0.0018) -> rain haze (0.011) -> dense 120 m fog (0.030)
-          const visFog = Math.min(0.030, 3.1 / Math.max(95, canonical.visibilityM));
+          // Crisp clear air (0.0014) -> heatwave crystal dry (0.0011) -> rain haze (0.009) -> dense fog (0.028),
+          // scaled down gracefully on large multi-acre sloped parcels and inside glazed enclosures.
+          const visFog = Math.min(0.028, 3.0 / Math.max(95, canonical.visibilityM));
           const maxSpanM = livePlan ? Math.max(livePlan.widthM, livePlan.heightM) : 0;
           const fogDistScale = maxSpanM > 48 ? 1 / Math.pow(Math.max(1, maxSpanM / 48), 0.88) : 1;
-          const clearFloor = (canonical.droughtDust01 > 0.3 ? 0.0018 : 0.0026) * fogDistScale;
+          const clearFloor = (canonical.droughtDust01 > 0.3 ? 0.0011 : 0.0014) * fogDistScale;
           const scaledVisFog = visFog * THREE.MathUtils.lerp(fogDistScale, Math.min(1, fogDistScale * 2.2), canonical.fogDensity01);
-          outdoorFog.density = Math.max(clearFloor, scaledVisFog * (0.42 + 0.58 * canonical.fogDensity01));
+          const glazedFogScale = surface === 'greenhouse' || surface === 'hoophouse' ? 0.35 : 1.0;
+          outdoorFog.density = Math.max(clearFloor, scaledVisFog * (0.42 + 0.58 * canonical.fogDensity01)) * glazedFogScale;
         } else if (engine.scene.fog !== null) {
           engine.scene.fog = null;
         }
         const day01 = Math.max(0, Math.min(1, (sky.state.sunDirection.y + 0.04) / 0.45));
         const heavyRainDim = Math.max(0, (canonical.cloudTotal01 - 0.80) / 0.20) * (1 - canonical.snowCoverage01 * 0.58) * (1 - canonical.fogDensity01 * 0.65);
         const stormDim = Math.max(0.28, 1 - canonical.convective01 * 0.48 - heavyRainDim * 0.38);
-        const moonEnvFloor = (1 - day01) * (0.09 + 0.14 * canonical.celestial.moonPhaseFrac);
-        // Keep clear-day IBL slightly tighter (0.34) so directional sun casts crisp rich ground shadows!
-        moodOpts.environmentIntensity = Math.max(moonEnvFloor, (0.06 + day01 * 0.32) * stormDim) + fxRes.lightningFlash * 0.65;
-        moodOpts.exposure = 1.12 - canonical.snowCoverage01 * 0.08 - canonical.convective01 * 0.10 - heavyRainDim * 0.06 + fxRes.lightningFlash * 0.22;
-        moodOpts.bloomStrength = 0.09 + (1 - day01) * 0.18 + fxRes.lightningFlash * 0.28;
-        moodOpts.bloomThreshold = 1.38;
+        const overcastDim = Math.max(0, canonical.cloudTotal01 - 0.35) / 0.65;
+        const twilightLift = (1 - day01) * (0.34 + 0.44 * overcastDim) * Math.max(0.25, 1 - canonical.convective01 * 0.35);
+        const moonEnvFloor = (1 - day01) * (0.08 + 0.14 * canonical.celestial.moonPhaseFrac);
+        // Tight clear-day IBL (0.27) gives crisp directional sun-to-shadow punch; smooth eye-adaptation
+        // lifts dim twilight/overcast dusk and snow albedo so neither crushes dark or turns slush grey.
+        moodOpts.environmentIntensity = Math.max(moonEnvFloor, (0.05 + day01 * 0.22) * stormDim) + fxRes.lightningFlash * 0.65;
+        moodOpts.exposure =
+          1.08 +
+          twilightLift +
+          canonical.snowCoverage01 * 0.14 +
+          heavyRainDim * 0.08 -
+          canonical.convective01 * 0.08 +
+          fxRes.lightningFlash * 0.20;
+        moodOpts.bloomStrength = 0.12 + (1 - day01) * 0.18 + fxRes.lightningFlash * 0.26;
+        moodOpts.bloomThreshold = 1.18;
         moodOpts.bloomEnabled = weatherOverrides.veilFlags.bloom;
         moodOpts.gradeEnabled = weatherOverrides.veilFlags.grade;
-        moodOpts.vignetteStrength = 0.08 + (1 - day01) * 0.08 + canonical.convective01 * 0.06;
-        moodOpts.aoIntensity = 0.44;
+        moodOpts.vignetteStrength = 0.07 + (1 - day01) * 0.07 + canonical.convective01 * 0.05;
+        moodOpts.aoIntensity = 0.54;
       }
       engine.setVisualMood(moodOpts);
 
       if (sealedInterior) {
         if (ambientLight) {
           ambientLight.color.copy(SEALED_AMBIENT_COLOR);
-          ambientLight.intensity = 0.22;
+          ambientLight.intensity = 0.06;
         }
         if (hemiLight) {
           hemiLight.color.copy(SEALED_HEMI_SKY);
           hemiLight.groundColor.copy(SEALED_HEMI_GROUND);
-          hemiLight.intensity = 0.32;
+          hemiLight.intensity = 0.14;
         }
       } else {
         if (ambientLight) {
@@ -3272,10 +3302,15 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
 
       // 3-layer meteorological clouds & throttled sun-stripped dynamic PMREM IBL
       clouds.updateFromWeather(canonical, sky.state, !sealedInterior, fxRes.lightningFlash, weatherOverrides.veilFlags.cloudHaze);
-      engine.syncDynamicSkyIBL(sky.material, clouds.layers[2]?.material ?? null, sky.state.pmremSignature);
+      engine.syncDynamicSkyIBL(
+        sky.material,
+        clouds.layers[2]?.material ?? null,
+        sky.state.pmremSignature,
+        clouds.layers[1]?.material ?? null,
+      );
 
       // Water planes (live sky reflection + rain ripples + wind chop + winter ice)
-      updateWaterPlanes(waterPlanesRef.current, t, sky.state);
+      updateWaterPlanes(waterPlanesRef.current, t, sky.state, engine.scene.fog instanceof THREE.FogExp2 ? engine.scene.fog.density : 0);
 
       // Living atmosphere (dusk lanterns + weather-gated pollen/fireflies/dust motes)
       atmosphereRef.current?.update(t, sky.state, surface, canonical);
@@ -5169,7 +5204,7 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
         onSelectRow={setSelectedRowKey}
         showMoisture={showMoisture}
         onToggleMoisture={runActive ? setShowMoisture : undefined}
-        runUnsaved={simRun?.unsavedChanges ?? false}
+        runUnsaved={runUnsaved}
         onSaveFork={onSaveFork}
         forkSaving={forkSaving}
         runComparison={simRun?.record && simRun.ghostRecord ? compareRunSummaries(simRun.record, simRun.ghostRecord) : undefined}

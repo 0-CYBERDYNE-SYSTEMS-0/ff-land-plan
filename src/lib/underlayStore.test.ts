@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { IDBFactory } from 'fake-indexeddb';
+import { IDBFactory, IDBObjectStore as FakeIDBObjectStore } from 'fake-indexeddb';
 
 class MemoryStorage implements Storage {
   private readonly values = new Map<string, string>();
@@ -224,5 +224,37 @@ describe('underlayStore media persistence and workspace backup/restore', () => {
       naturalHeight: 10,
     });
     expect(underlayStatus).toEqual({ persisted: false, storage: 'memory' });
+  });
+
+  it('keeps open-DB put-failure fallback records readable until deleted', async () => {
+    vi.stubGlobal('indexedDB', new IDBFactory());
+    const store = await import('./underlayStore');
+    const persisted = await store.saveCapturedPhoto(12, {
+      id: 'photo:idb',
+      createdAt: '2026-06-01T08:00:00.000Z',
+      filename: 'ok.png',
+      blob: new Blob(['ok'], { type: 'image/png' }),
+    });
+    expect(persisted.persisted).toBe(true);
+
+    const origPut = FakeIDBObjectStore.prototype.put;
+    vi.spyOn(FakeIDBObjectStore.prototype, 'put').mockImplementation(function (this: IDBObjectStore, value: unknown, key?: IDBValidKey) {
+      if (this.name === 'photos') throw new DOMException('Quota exceeded', 'QuotaExceededError');
+      return origPut.call(this, value, key);
+    });
+
+    const fallback = await store.saveCapturedPhoto(12, {
+      id: 'photo:quota',
+      createdAt: '2026-06-02T08:00:00.000Z',
+      filename: 'full.png',
+      blob: new Blob(['full'], { type: 'image/png' }),
+    });
+    expect(fallback.persisted).toBe(false);
+    expect(fallback.storage).toBe('memory');
+    expect((await store.listCapturedPhotos(12)).map((p) => p.id)).toEqual(['photo:quota', 'photo:idb']);
+    expect((await store.countLocalMedia()).photos).toBe(2);
+
+    await store.deleteCapturedPhoto('photo:quota');
+    expect((await store.listCapturedPhotos(12)).map((p) => p.id)).toEqual(['photo:idb']);
   });
 });
