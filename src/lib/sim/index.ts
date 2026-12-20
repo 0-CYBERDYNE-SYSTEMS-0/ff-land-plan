@@ -20,3 +20,5 @@ export * from './observations';
 export * from './calibration';
 export * from './scorecard';
 export * from './twin';
+export * from './canopyShade';
+export * from './windowSolar';

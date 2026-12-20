@@ -34,6 +34,12 @@ import {
   makeArchColdFrameShell,
   makeArchShrimpRasShell,
   makeArchAquaponicsHouseShell,
+  makeArchGarageShell,
+  makeArchMushroomHouseShell,
+  makeArchShadeHouseShell,
+  makeArchPassiveSolarGreenhouseShell,
+  makeArchUrbanTerraceShell,
+  makeArchHouseplantZoneShell,
   updateShellCutaway,
   type ShellSpec,
 } from '@/three/shells';
@@ -65,6 +71,12 @@ const SHELL_MAKERS: Partial<Record<EnvironmentArchetype['shell'], (spec: ShellSp
   container: makeArchContainerShell,
   'shrimp-ras': makeArchShrimpRasShell,
   'aquaponics-house': makeArchAquaponicsHouseShell,
+  garage: makeArchGarageShell,
+  'mushroom-house': makeArchMushroomHouseShell,
+  'shade-house': makeArchShadeHouseShell,
+  'passive-solar-greenhouse': makeArchPassiveSolarGreenhouseShell,
+  'urban-terrace': makeArchUrbanTerraceShell,
+  'houseplant-zone': makeArchHouseplantZoneShell,
 };
 
 // --- module-scope cache (single entry) ----------------------------------------

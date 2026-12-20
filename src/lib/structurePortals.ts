@@ -65,6 +65,30 @@ export const ENTERABLE_STRUCTURE_SPECS: Readonly<Record<string, EnterableStructu
     defaultUsableHeightM: 2.6,
     approxExteriorHeightM: 2.65,
   },
+  'garage-building': {
+    archetype: 'garage',
+    labelPrefix: 'Garage Lung Room',
+    defaultUsableHeightM: 2.8,
+    approxExteriorHeightM: 2.9,
+  },
+  'mushroom-chamber': {
+    archetype: 'mushroom-house',
+    labelPrefix: 'Mushroom House',
+    defaultUsableHeightM: 3.0,
+    approxExteriorHeightM: 3.0,
+  },
+  'shade-house': {
+    archetype: 'shade-house',
+    labelPrefix: 'Shade House',
+    defaultUsableHeightM: 2.8,
+    approxExteriorHeightM: 2.8,
+  },
+  'houseplant-cabinet': {
+    archetype: 'houseplant-zone',
+    labelPrefix: 'Houseplant Cabinet',
+    defaultUsableHeightM: 2.0,
+    approxExteriorHeightM: 1.9,
+  },
 };
 
 export interface StructurePortalCandidate {

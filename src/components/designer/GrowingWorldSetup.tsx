@@ -16,6 +16,8 @@ const ARCHETYPE_ORDER: ArchetypeId[] = [
   'open-field', 'garden-beds', 'greenhouse-glass', 'hoophouse', 'cold-frame',
   'grow-tent', 'grow-room', 'warehouse-vertical', 'container-farm',
   'shrimp-ras', 'aquaponics-house', 'aquaculture-pond',
+  'garage', 'mushroom-house', 'shade-house', 'passive-solar-greenhouse',
+  'urban-terrace', 'orchard-food-forest', 'houseplant-zone',
 ];
 
 const ICONS: Record<ArchetypeId, string> = {
@@ -31,6 +33,13 @@ const ICONS: Record<ArchetypeId, string> = {
   'shrimp-ras': '🦐',
   'aquaponics-house': '🐟',
   'aquaculture-pond': '🌊',
+  garage: '🚗',
+  'mushroom-house': '🍄',
+  'shade-house': '⛱️',
+  'passive-solar-greenhouse': '☀️',
+  'urban-terrace': '🏙️',
+  'orchard-food-forest': '🌳',
+  'houseplant-zone': '🪴',
 };
 
 function templateMinimum(tpl: GardenTemplate): { widthM: number; heightM: number } {

@@ -103,6 +103,10 @@ const SLUG_MAP: Record<string, SlugMapping> = {
   beehive:         { entryId: 'beehive' },
   'grow-tent':     { entryId: 'grow-tent' },
   'container-farm':{ entryId: 'container-farm' },
+  'garage-building': { entryId: 'garage-building' },
+  'mushroom-chamber': { entryId: 'mushroom-chamber' },
+  'shade-house':   { entryId: 'shade-house' },
+  'houseplant-cabinet': { entryId: 'houseplant-cabinet' },
   'fruit-tree':    { entryId: 'fruit-tree' },
   // Equipment — light bars & NFT channels are linear so rows tile; racks,
   // benches, fans and HVAC are one instance per contiguous region.
@@ -317,8 +321,18 @@ function getInstancedParts(tpl: Template, slug: string): InstancedTemplatePart[]
 
 const templateCache = new Map<string, Template>();
 
-/** Standalone photoreal utility props that also appear inside indoor environments. */
-const ENV_REAL_PROP_SLUGS = new Set(['crate-stack', 'water-tap', 'ibc-tote', 'signpost']);
+/** Standalone photoreal utility props & enterable building modules that also appear inside indoor environments. */
+const ENV_REAL_PROP_SLUGS = new Set([
+  'crate-stack',
+  'water-tap',
+  'ibc-tote',
+  'signpost',
+  'container-farm',
+  'garage-building',
+  'mushroom-chamber',
+  'shade-house',
+  'houseplant-cabinet',
+]);
 
 /**
  * Planner variants that bypass the registry's showcase makers. The registry
@@ -336,7 +350,8 @@ interface TemplateVariant {
 }
 
 function buildRealPropTemplate(slug: string): THREE.Object3D | null {
-  const parts = getRealStructureParts(slug, 1, 1);
+  const asset = assetBySlug(slug);
+  const parts = getRealStructureParts(slug, asset?.defaultWM ?? 1, asset?.defaultHM ?? 1);
   if (!parts || parts.length === 0) return null;
   const inner = new THREE.Group();
   inner.name = `real-prop:${slug}`;

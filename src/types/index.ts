@@ -301,7 +301,14 @@ export type ArchetypeId =
   | 'container-farm'
   | 'shrimp-ras'
   | 'aquaponics-house'
-  | 'aquaculture-pond';
+  | 'aquaculture-pond'
+  | 'garage'
+  | 'mushroom-house'
+  | 'shade-house'
+  | 'passive-solar-greenhouse'
+  | 'urban-terrace'
+  | 'orchard-food-forest'
+  | 'houseplant-zone';
 export type EnvKind = 'open' | 'protected' | 'sealed';
 export type PlanningProfileId =
   | 'field'
@@ -315,7 +322,14 @@ export type PlanningProfileId =
   | 'container'
   | 'shrimp-ras'
   | 'aquaponics'
-  | 'aquaculture-pond';
+  | 'aquaculture-pond'
+  | 'garage'
+  | 'mushroom-house'
+  | 'shade-house'
+  | 'passive-solar'
+  | 'urban-terrace'
+  | 'orchard'
+  | 'houseplant-zone';
 export type GrowingSystem = 'soil-beds' | 'containers' | 'hydro' | 'racks';
 export type SiteEdge = 'north' | 'east' | 'south' | 'west';
 
@@ -360,7 +374,23 @@ export interface EnvironmentArchetype {
   rainEnters: boolean;
   dliMode: 'natural' | 'natural+supplement' | 'supplement-only';
   floorTile: string | null;
-  shell: 'none' | 'greenhouse' | 'hoophouse' | 'cold-frame' | 'tent' | 'room' | 'warehouse' | 'container' | 'shrimp-ras' | 'aquaponics-house';
+  shell:
+    | 'none'
+    | 'greenhouse'
+    | 'hoophouse'
+    | 'cold-frame'
+    | 'tent'
+    | 'room'
+    | 'warehouse'
+    | 'container'
+    | 'shrimp-ras'
+    | 'aquaponics-house'
+    | 'garage'
+    | 'mushroom-house'
+    | 'shade-house'
+    | 'passive-solar-greenhouse'
+    | 'urban-terrace'
+    | 'houseplant-zone';
   bg: { dark: string; light: string };
   planningProfile: PlanningProfileId;
   palette: AssetCategory[];

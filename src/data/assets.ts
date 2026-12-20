@@ -361,6 +361,34 @@ export const assetLibrary: GardenAsset[] = [
     surfaces: ['outdoor'],
     description: 'Floating twin-pontoon surface aerator maintaining pond DO and circulation.',
   },
+  {
+    slug: 'garage-building', label: 'Garage / Lung Room', category: 'infrastructure',
+    defaultWM: 6, defaultHM: 5, colorHex: '#566573', pattern: 'solid',
+    emoji: '🚗', plantable: false,
+    surfaces: ['outdoor'],
+    description: 'Concrete-slab garage lung room; enter to stage nested grow tents and racks.',
+  },
+  {
+    slug: 'mushroom-chamber', label: 'Mushroom Fruiting Chamber', category: 'growing',
+    defaultWM: 4, defaultHM: 3, colorHex: '#ABB2B9', pattern: 'cross',
+    emoji: '🍄', plantable: false,
+    surfaces: ['outdoor', 'warehouse', 'indoor'],
+    description: 'Insulated high-RH mushroom fruiting room; enter to lay out Dutch racks and fogger.',
+  },
+  {
+    slug: 'shade-house', label: 'Shade / Lath House', category: 'growing',
+    defaultWM: 6, defaultHM: 4, colorHex: '#5D6D5B', pattern: 'cross',
+    emoji: '⛱️', plantable: true,
+    surfaces: ['outdoor'],
+    description: 'Open-air 50% shade-cloth nursery frame reducing summer heat & ET.',
+  },
+  {
+    slug: 'houseplant-cabinet', label: 'Glass Houseplant Cabinet', category: 'growing',
+    defaultWM: 1, defaultHM: 0.5, colorHex: '#2E4053', pattern: 'cross',
+    emoji: '🪴', plantable: true,
+    surfaces: ['outdoor', 'indoor', 'warehouse', 'tent', 'greenhouse'],
+    description: 'Illuminated glass display cabinet / shelf for tropical aroids and orchids.',
+  },
 ];
 
 export const assetBySlug = (slug: string): GardenAsset | undefined =>

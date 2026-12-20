@@ -8,7 +8,7 @@ export function buildMedicalTentDemo(farmId: number): { hostRoom: Environment; m
   const prefix = `demo:v5:${farmId}`;
   const size = TENT_SIZE_PRESETS.find((entry) => entry.id === 'tent-4x4')!;
   const hostRoom = makeEnvironment(farmId, {
-    archetype: 'grow-room', label: 'Lung Room', widthM: 5, heightM: 4, cellM: 0.25,
+    archetype: 'garage', label: 'Lung Room', widthM: 5, heightM: 4, cellM: 0.25,
   }, `${prefix}:room`);
   hostRoom.instances = [{
     id: `${prefix}:shell`, slug: 'grow-tent', x: 1, y: 1,

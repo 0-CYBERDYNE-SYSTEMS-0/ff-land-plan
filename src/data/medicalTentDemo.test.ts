@@ -14,7 +14,7 @@ it('links an audited grow tent to the matching room instance', () => {
     expect(env.farmId).toBe(17);
     expect(auditEnvironmentGeometry(env).filter((issue) => issue.severity === 'error')).toEqual([]);
   }
-  expect(hostRoom).toMatchObject({ archetype: 'grow-room', widthM: 5, heightM: 4 });
+  expect(hostRoom).toMatchObject({ archetype: 'garage', widthM: 5, heightM: 4 });
   expect(medicalTent).toMatchObject({
     archetype: 'grow-tent', widthM: 1.25, heightM: 1.25, parentEnvironmentId: hostRoom.id,
     parentAnchor: { instanceId: hostRoom.instances![0]!.id, sourceKind: 'instance' },
