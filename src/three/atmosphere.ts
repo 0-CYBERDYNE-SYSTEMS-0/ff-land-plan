@@ -190,9 +190,9 @@ function buildCountrysideTerrain(
   const isSloped = terrainField.isSloped;
   const segsAround = isSloped ? 256 : 96;
   const maxFarmHalf = Math.max(halfW, halfH);
-  // Keep outer horizon ridge cleanly inside the scaled volumetric cloud canopy
+  // Keep outer horizon ridge sweeping to the horizon inside the scaled volumetric cloud canopy
   const outerOffset = isSloped
-    ? Math.max(136, maxFarmHalf * 1.15)
+    ? Math.max(220, maxFarmHalf * 3.0)
     : Math.max(136, 166 - maxFarmHalf);
   // Ring 0 tucks cleanly beneath the farm's beveled apron; Ring 1 meets farm grade smoothly
   const nearOffsets = isSloped

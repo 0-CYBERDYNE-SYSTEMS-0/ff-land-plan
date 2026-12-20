@@ -617,7 +617,7 @@ function resolveWorldFraming(
   }
   const horizonR = slopedOutdoor
     ? Math.hypot(plan.widthM, plan.heightM) * 0.5
-      + Math.max(136, Math.max(plan.widthM, plan.heightM) * 0.575)
+      + Math.max(220, Math.max(plan.widthM, plan.heightM) * 1.5)
       + reliefM
     : 0;
   return {
@@ -644,7 +644,7 @@ function syncWorldScale(
   const reliefM = terrainField?.isSloped ? Math.max(0, terrainField.maxRelM - terrainField.minRelM) : 0;
   const maxDim = Math.max(plan.widthM, plan.heightM);
   const horizonR = Math.hypot(plan.widthM, plan.heightM) * 0.5
-    + Math.max(136, maxDim * 0.575)
+    + Math.max(220, maxDim * 1.5)
     + reliefM;
   const skyScale = (maxDim <= 60 && (!terrainField?.isSloped || reliefM <= 15))
     ? 1

@@ -1,6 +1,6 @@
 # SPEC: FarmFriend Land Studio v1 (Interactive Map Picker, Real 3D Sloped Terrain, Landscape Features & Storm/Earthwork Simulation)
 
-- **Status:** Approved & In Progress (2026-12-20)
+- **Status:** Implemented & Verified (2026-12-20)
 - **Baseline:** `land-sims` @ `ff613cb` (`restore-point/pre-land-studio-20261220`)
 - **License:** `AGPL-3.0-only` (clean-room TypeScript from published algorithms and public APIs — zero copied code from third-party repos).
 - **New npm dependencies:** **0** (zero-dep Esri/OSM slippy map, zero-dep TIFF/UTM/hydrology/Green-Ampt storm solver, zero-dep canvas canopy detector).
