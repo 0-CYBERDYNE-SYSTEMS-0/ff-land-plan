@@ -384,7 +384,7 @@ export const archetypes: Record<ArchetypeId, EnvironmentArchetype> = {
   },
   'shade-house': {
     id: 'shade-house', label: 'Shade / Lath House', purpose: 'Open-air 50% shade-cloth nursery reducing summer heat and ET peaks while rain and wind pass freely.',
-    previewAssetId: 'env-hoophouse', kind: 'protected', defaultFootprint: { wM: 10, hM: 6 },
+    previewAssetId: 'env-hoophouse', kind: 'open', defaultFootprint: { wM: 10, hM: 6 },
     defaultUsableHeightM: 2.8,
     coverTransmission: 0.52, uValueWm2K: 20, achInfiltration: 100, achVented: 100,
     volumePerM2: 2.8, thermalMassKJm2K: 80, etFactor: 0.72, plantScale: 0.9, maxDliMol: 32,
@@ -420,7 +420,7 @@ export const archetypes: Record<ArchetypeId, EnvironmentArchetype> = {
   },
   'houseplant-zone': {
     id: 'houseplant-zone', label: 'Houseplant Shelf / Cabinet', purpose: 'Sunlit corner, illuminated wire shelf, or glass humidity cabinet for tropical aroids and orchids.',
-    previewAssetId: 'env-grow-tent', kind: 'sealed', defaultFootprint: { wM: 2.5, hM: 1.5 },
+    previewAssetId: 'env-grow-tent', kind: 'protected', defaultFootprint: { wM: 2.5, hM: 1.5 },
     defaultUsableHeightM: 2.2,
     coverTransmission: 0.35, uValueWm2K: 2.6, achInfiltration: 0.5, achVented: 8,
     volumePerM2: 2.2, thermalMassKJm2K: 110, etFactor: 0.65, plantScale: 0.55, maxDliMol: 22,
@@ -454,7 +454,7 @@ export const LEGACY_SURFACE_FOR_ARCHETYPE: Record<ArchetypeId, PlanSurface> = {
   'aquaculture-pond': 'outdoor',
   garage: 'indoor',
   'mushroom-house': 'indoor',
-  'shade-house': 'hoophouse',
+  'shade-house': 'outdoor',
   'passive-solar-greenhouse': 'greenhouse',
   'urban-terrace': 'outdoor',
   'orchard-food-forest': 'outdoor',

@@ -14,6 +14,7 @@ import {
   Upload,
 } from 'lucide-react';
 
+import { checkAquaponicSalinityCompatibility } from '@/data/aquacultureSpecies';
 import { assetBySlug } from '@/data/assets';
 import {
   hardwareVariantById,
@@ -55,7 +56,14 @@ const CLIMATE_DEVICE_SLUGS = new Set([
 ]);
 
 const EXHAUST_ROUTING_SLUGS = new Set(['exhaust-fan', 'clip-fan', 'hvac-unit']);
-const HYDRO_DEVICE_SLUGS = new Set(['nutrient-reservoir', 'fish-tank']);
+const HYDRO_DEVICE_SLUGS = new Set([
+  'nutrient-reservoir',
+  'fish-tank',
+  'shrimp-raceway',
+  'drum-filter',
+  'air-blower',
+  'paddlewheel-aerator',
+]);
 const PHOTOPERIOD_PRESETS: ReadonlyArray<{ label: string; hours: number }> = [
   { label: '24/0', hours: 24 },
   { label: '18/6', hours: 18 },
@@ -94,6 +102,10 @@ const SPEC_FIELDS_BY_SLUG: Readonly<Record<string, readonly SpecFieldKey[]>> = {
   'co2-tank': ['watts', 'heatingKw'],
   'nutrient-reservoir': ['watts', 'reservoirL'],
   'fish-tank': ['watts', 'reservoirL'],
+  'shrimp-raceway': ['watts', 'reservoirL'],
+  'drum-filter': ['watts'],
+  'air-blower': ['watts', 'cfm'],
+  'paddlewheel-aerator': ['watts'],
 };
 
 const SELECT_CLS =
@@ -491,7 +503,7 @@ export function DeviceControlCard({
               }
             />
           </div>
-          {slug === 'fish-tank' && (
+          {(slug === 'fish-tank' || slug === 'shrimp-raceway') && (
             <>
               <div className="flex flex-col gap-1">
                 <label htmlFor="inspector-salinity" className={LABEL_CLS}>Salinity (ppt)</label>
@@ -535,6 +547,33 @@ export function DeviceControlCard({
                   }
                 />
               </div>
+              {typeof mergedConfig.salinityPpt === 'number' && Number.isFinite(mergedConfig.salinityPpt) && (() => {
+                const standardCheck = checkAquaponicSalinityCompatibility(mergedConfig.salinityPpt, 'lettuce');
+                const halophyteCheck = checkAquaponicSalinityCompatibility(mergedConfig.salinityPpt, 'salicornia');
+                const badgeClass =
+                  standardCheck.severity === 'ok'
+                    ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                    : standardCheck.severity === 'warning'
+                      ? 'border-amber-500/40 bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                      : 'border-red-500/40 bg-red-500/15 text-red-700 dark:text-red-300';
+                const badgeText =
+                  standardCheck.severity === 'ok'
+                    ? 'Freshwater aquaponics OK'
+                    : standardCheck.severity === 'warning'
+                      ? 'Brackish caution (halophytes preferred)'
+                      : halophyteCheck.compatible
+                        ? 'Marine (>2 ppt) — non-halophytes blocked; halophytes OK'
+                        : 'Extreme salinity — non-halophytes & halophytes blocked';
+                return (
+                  <div
+                    data-testid="device-salinity-guardrail"
+                    title={`${standardCheck.message} ${halophyteCheck.message}`}
+                    className={`col-span-2 rounded-md border px-2 py-1 text-[10px] font-semibold ${badgeClass}`}
+                  >
+                    {badgeText}
+                  </div>
+                );
+              })()}
             </>
           )}
         </div>

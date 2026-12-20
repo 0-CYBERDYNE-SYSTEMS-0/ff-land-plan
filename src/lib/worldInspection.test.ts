@@ -5,7 +5,12 @@ import { makeEnvironment } from '@/lib/environment-model';
 import { growingTargetKey } from '@/lib/growingTargets';
 import { extractMovableStructures } from '@/lib/spatialMutations';
 import { extractStructurePortals } from '@/lib/structurePortals';
-import { computeLeafVpdKPa, estimateLedPpfdAndDli, resolveInspectedTarget } from '@/lib/worldInspection';
+import {
+  computeLeafVpdKPa,
+  defaultDeviceConfigForSlug,
+  estimateLedPpfdAndDli,
+  resolveInspectedTarget,
+} from '@/lib/worldInspection';
 
 const hit = { cell: { x: 1, y: 2, key: '1,2' }, elevationM: 0, hitPoint: new Vector3() };
 
@@ -62,4 +67,31 @@ it('reads the shelf crop and medium independently of the floor', () => {
   expect(resolveInspectedTarget({
     ...hit, kind: 'growing-level', target, elevationM: 1, spaceLabel: 'Rack', levelLabel: 'Top',
   }, env.plan, env)).toMatchObject({ kind: 'level', elevationM: 1, cropId: 7, vesselConfig: { medium: 'rockwool' } });
+});
+
+it('resolves aquaculture equipment instances as controllable devices with default configs', () => {
+  const aquaSlugs = ['shrimp-raceway', 'drum-filter', 'air-blower', 'paddlewheel-aerator'] as const;
+  const env = makeEnvironment(1, { archetype: 'shrimp-ras' }, 'shrimp-hall');
+  env.instances = aquaSlugs.map((slug, idx) => ({
+    id: `inst-${slug}`,
+    slug,
+    x: idx * 2,
+    y: 0,
+    widthM: 1.5,
+    depthM: 1.0,
+    mount: { kind: 'floor' },
+  }));
+  const structures = extractMovableStructures(env.plan, env);
+  for (const slug of aquaSlugs) {
+    const structure = structures.find((s) => s.slug === slug)!;
+    const target = resolveInspectedTarget({ ...hit, kind: 'structure', structure }, env.plan, env);
+    expect(target, `${slug} target`).toMatchObject({
+      kind: 'structure',
+      isDevice: true,
+      instance: { slug },
+    });
+    const defaults = defaultDeviceConfigForSlug(slug, env.setpoints);
+    expect(defaults, `${slug} defaultDeviceConfigForSlug`).toBeTypeOf('object');
+    expect(defaults).not.toBeNull();
+  }
 });

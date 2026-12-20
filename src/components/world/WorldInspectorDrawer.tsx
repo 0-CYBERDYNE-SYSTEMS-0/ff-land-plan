@@ -20,6 +20,7 @@ import {
 } from '@/lib/worldInspection';
 import type { StructurePortalCandidate } from '@/lib/structurePortals';
 import type {
+  ArchetypeId,
   Crop,
   Environment,
   EquipmentInstanceConfig,
@@ -29,6 +30,17 @@ import type {
   PlantTrainingMethod,
   VesselConfig,
 } from '@/types';
+
+const WORLD_PHYSICS_BANNERS: Partial<Record<ArchetypeId, string>> = {
+  'orchard-food-forest': 'Food Forest · Canopy-shade understory attenuation active',
+  'houseplant-zone': 'Houseplant Zone · Cardinal window solar attenuation active',
+  'shrimp-ras': 'Shrimp RAS · Biofloc N-cycle & DO blower monitoring',
+  'aquaponics-house': 'Aquaponics · Closed TAN→NO₃⁻ loop with salinity guardrail',
+  'aquaculture-pond': 'Aquaculture Pond · Surface aeration & thermal buffering',
+  'shade-house': 'Shade House · Rain-permeable 50% knitted shade cloth',
+  'passive-solar-greenhouse': 'Passive Solar · North thermal mass wall & winter gain',
+  'mushroom-house': 'Mushroom House · High-RH fruiting & HEPA fresh-air exchange',
+};
 
 export interface WorldInspectorDrawerProps {
   target: Inspected3DTarget | null;
@@ -127,6 +139,7 @@ export function WorldInspectorDrawer({
     : null;
 
   const deviceInstance = showDevice && target.kind === 'structure' ? target.instance : null;
+  const worldPhysicsBanner = environment ? WORLD_PHYSICS_BANNERS[environment.archetype] ?? null : null;
 
   return (
     <aside
@@ -157,6 +170,14 @@ export function WorldInspectorDrawer({
       </div>
 
       <div className="flex flex-1 flex-col gap-3 overflow-y-auto p-3">
+        {worldPhysicsBanner && (
+          <div
+            data-testid="world-inspector-physics-banner"
+            className="rounded-lg border border-sky-500/30 bg-sky-500/10 px-2.5 py-1.5 text-[10px] font-medium text-sky-900 dark:text-sky-200"
+          >
+            {worldPhysicsBanner}
+          </div>
+        )}
         {portal && (
           <section className="rounded-lg border border-sky-500/35 bg-sky-500/10 p-2.5">
             <div className="flex items-center gap-1.5 text-[11px] font-semibold text-sky-900 dark:text-sky-200">

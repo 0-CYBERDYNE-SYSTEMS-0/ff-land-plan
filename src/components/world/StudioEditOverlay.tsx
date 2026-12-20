@@ -29,6 +29,7 @@ import {
 
 import type { PlanEditor, Tool } from '@/components/designer/usePlanEditor';
 import { assetLibrary } from '@/data/assets';
+import { buildMasterHomesteadCompound } from '@/data/nestedCompoundDemo';
 import type { EnvironmentIssue } from '@/lib/environmentPhysics';
 import { growingTargetKey } from '@/lib/growingTargets';
 import type { MovableStructure } from '@/lib/spatialMutations';
@@ -789,6 +790,10 @@ export function StudioEditOverlay({
           activeEnvironmentId={editor.environment?.id ?? null}
           onSelectEnvironment={(environmentId) => {
             onSelectAncestor(environmentId);
+            onToggleWorldTree?.();
+          }}
+          onLoadMasterCompound={() => {
+            void editor.loadSitePreset(buildMasterHomesteadCompound);
             onToggleWorldTree?.();
           }}
           onClose={() => onToggleWorldTree?.()}

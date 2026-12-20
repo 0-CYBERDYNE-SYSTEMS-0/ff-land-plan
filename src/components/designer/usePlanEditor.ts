@@ -2044,6 +2044,24 @@ export function usePlanEditor(farmId: number) {
     return additions.length;
   }, [commitSite, farmId]);
 
+  const loadSitePreset = useCallback(async (
+    siteOrBuilder: SitePlan | ((farmId: number) => SitePlan),
+    label = 'Master Homestead & CEA Compound',
+  ) => {
+    if (!ENV_RECORDS_ENABLED) return null;
+    try {
+      const nextSite = typeof siteOrBuilder === 'function' ? siteOrBuilder(farmId) : siteOrBuilder;
+      const saved = await commitSite({ ...nextSite, farmId }, true);
+      const rootId = saved.environments[0]?.id ?? null;
+      if (rootId) selectEnvironment(rootId);
+      toast.success(`Loaded ${label} (${saved.environments.length} linked worlds).`);
+      return saved;
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Could not load compound preset.');
+      return null;
+    }
+  }, [commitSite, farmId, selectEnvironment]);
+
   const moveWorld = useCallback(async (environmentId: string, x: number, y: number) => {
     const site = siteRef.current;
     if (!site) return;
@@ -3792,6 +3810,7 @@ export function usePlanEditor(farmId: number) {
     commitExternalEnvironmentMutation,
     createWorld,
     loadUpdatedDemoWorlds,
+    loadSitePreset,
     moveWorld,
     saveWorld,
     duplicateWorld,

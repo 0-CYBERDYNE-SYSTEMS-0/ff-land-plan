@@ -5,7 +5,7 @@ import { cropLibrary } from '@/data/crops';
 import { growingTargetKey, parseTargetCellKey, targetCellKey } from '@/lib/growingTargets';
 import { runAssetPhysicsSnapshot } from '@/lib/localApi';
 import { effectivePlantingArea } from '@/lib/plan';
-import type { Environment, EnvironmentAssetInstance, GrowingTargetRef, Observation, PlanState } from '@/types';
+import type { Environment, EnvironmentAssetInstance, ExhaustRouting, GrowingTargetRef, Observation, PlanState } from '@/types';
 import { buildNeighborCache } from './ecosystem';
 import { createRun, stepDay, type SimRunCtx } from './engine';
 import { isoDayNumber, isoFromDayNumber } from './environment';
@@ -13,6 +13,7 @@ import type { ClimateEquipmentInput } from './environment-climate';
 import { freezeRunModelInputs, inspectRunModelSupport } from './model-inputs';
 import { canonicalizeObservations } from './observations';
 import { computeDailyResourceDemand, stepResourceLedger, type WorldResourceAllocation } from './resources';
+import { computeTreeCoupledDailyEnvironments } from './siteTreeBridge';
 import { bucketCapacityMm, soilWaterParams } from './soil-water';
 import type { DailyEnvironment, Intervention, RunConfig, RunRecord, RunSummary, SimState } from './types';
 
@@ -84,8 +85,10 @@ type Supply = { waterL?: number; dailyWaterInflowL?: number; electricityKwh?: nu
 export interface SiteRunConfig {
   siteId: string; startDate: string; dayCount: number; allocationPolicy: Policy;
   priorityOrder?: string[]; sharedSupplies?: Supply; signal?: AbortSignal;
+  coupleNestedClimates?: boolean;
   worlds: Array<{
     worldId: string; environment: Environment; config: RunConfig; envSeries: DailyEnvironment[];
+    exhaustRouting?: ExhaustRouting;
     connectedToShared?: { water?: boolean; electricity?: boolean; co2?: boolean };
     ctx?: SimRunCtx; observations?: Observation[]; events?: DatedExperimentEvent[];
   }>;
@@ -475,6 +478,7 @@ export function simulateSiteRun(input: SiteRunConfig, signal = input.signal) {
     let waterL = amount(supply.waterL ?? 0);
     const totals = { waterL: 0, electricityKwh: 0, co2Kg: 0, plantCount: 0, cellCount: 0 };
     const days = [];
+    let previousTreeClimate: ReturnType<typeof computeTreeCoupledDailyEnvironments>['solvedByWorldId'] | undefined;
     for (let i = 0; i < input.dayCount; i++) {
       signal?.throwIfAborted();
       const date = worlds[0]!.envSeries[i]!.date;
@@ -491,6 +495,14 @@ export function simulateSiteRun(input: SiteRunConfig, signal = input.signal) {
       const water = share('water', 'waterL', waterL);
       const electricity = share('electricity', 'electricityKwh', supply.electricityKwh ?? 0);
       const co2 = share('co2', 'co2Kg', supply.co2Kg ?? 0);
+      const tree = input.coupleNestedClimates === true
+        ? computeTreeCoupledDailyEnvironments(worlds.map(w => ({
+          worldId: w.worldId, environment: w.environment, day: w.envSeries[i]!, exhaustRouting: w.exhaustRouting,
+          equipment: w.config.environmentModelInputs?.climateEquipment ?? w.config.climateEquipment
+            ?? w.config.assetPhysics?.room ?? runAssetPhysicsSnapshot(w.environment, w.config.basePlan).room,
+        })), i, previousTreeClimate)
+        : undefined;
+      previousTreeClimate = tree?.solvedByWorldId;
       const allocations = worlds.map((w, j) => {
         const id = w.worldId;
         failedWorldId = id;
@@ -506,7 +518,7 @@ export function simulateSiteRun(input: SiteRunConfig, signal = input.signal) {
         totals.electricityKwh += ledger.electricity.suppliedKwh;
         totals.co2Kg += ledger.co2.usedKg;
         const dayConfig = constrained(w, d, a);
-        advance(w, w.envSeries[i]!, dayConfig);
+        advance(w, tree?.adjustedEnvByWorldId[id] ?? w.envSeries[i]!, dayConfig);
         return { ...a, ledger };
       });
       const withdrawnL = [...water.values()].reduce((sum, value) => sum + value, 0);
@@ -514,7 +526,7 @@ export function simulateSiteRun(input: SiteRunConfig, signal = input.signal) {
       const inflowL = supply.dailyWaterInflowL ?? 0;
       const residualL = startL + inflowL - withdrawnL - waterL;
       if (Math.abs(residualL) > 1e-12) throw new Error('Shared water balance failed');
-      days.push({ date, startL, inflowL, withdrawnL, endL: waterL, residualL, allocations });
+      days.push({ date, startL, inflowL, withdrawnL, endL: waterL, residualL, allocations, ...(tree && { treeClimate: tree.solvedByWorldId }) });
     }
     let yieldKg = 0;
     const bases = new Set<string>();

@@ -1,4 +1,5 @@
-import { AlertTriangle, ArrowUpRight, FolderTree, X } from 'lucide-react';
+import { useState } from 'react';
+import { AlertTriangle, ArrowUpRight, FolderTree, Layers, X } from 'lucide-react';
 
 import { archetypes } from '@/creative/archetypes';
 import type { EnvironmentTreeNode } from '@/types';
@@ -10,6 +11,7 @@ export interface WorldTreeDrawerProps {
   onSelectEnvironment: (environmentId: string) => void;
   onClose: () => void;
   studioMode?: boolean;
+  onLoadMasterCompound?: () => void;
 }
 
 function fmtM(v: number): string {
@@ -31,6 +33,17 @@ function hasZeroBasedDepth(nodes: readonly EnvironmentTreeNode[]): boolean {
     if (hasZeroBasedDepth(node.children)) return true;
   }
   return false;
+}
+
+function maxTreeDepth(nodes: readonly EnvironmentTreeNode[], zeroBasedDepth: boolean): number {
+  let max = 0;
+  for (const node of nodes) {
+    const d = Math.max(1, Math.min(4, zeroBasedDepth ? node.depth + 1 : node.depth));
+    if (d > max) max = d;
+    const childMax = maxTreeDepth(node.children, zeroBasedDepth);
+    if (childMax > max) max = childMax;
+  }
+  return max;
 }
 
 interface TreeBranchProps {
@@ -149,11 +162,15 @@ export function WorldTreeDrawer({
   onSelectEnvironment,
   onClose,
   studioMode = false,
+  onLoadMasterCompound,
 }: WorldTreeDrawerProps) {
+  const [confirmLoad, setConfirmLoad] = useState(false);
+
   if (!open) return null;
 
   const totalCount = countTreeNodes(nodes);
   const zeroBasedDepth = hasZeroBasedDepth(nodes);
+  const maxDepth = maxTreeDepth(nodes, zeroBasedDepth);
 
   return (
     <aside
@@ -170,6 +187,11 @@ export function WorldTreeDrawer({
           <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-muted-foreground">
             {totalCount}
           </span>
+          {totalCount > 0 && (
+            <span className="shrink-0 rounded bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-sky-800 dark:text-sky-200">
+              Max L{maxDepth}/4
+            </span>
+          )}
         </div>
         <button
           type="button"
@@ -200,6 +222,47 @@ export function WorldTreeDrawer({
           </ul>
         )}
       </div>
+
+      {onLoadMasterCompound && (
+        <div className="border-t border-border/70 bg-muted/20 p-2.5">
+          {!confirmLoad ? (
+            <button
+              type="button"
+              data-testid="world-tree-load-compound"
+              onClick={() => setConfirmLoad(true)}
+              className="flex h-8 w-full items-center justify-center gap-1.5 rounded-md border border-primary/40 bg-primary/10 px-2.5 text-[11px] font-semibold text-foreground transition-colors hover:bg-primary/20"
+            >
+              <Layers className="h-3.5 w-3.5 text-primary" />
+              <span>Load 3-Level Master Compound</span>
+            </button>
+          ) : (
+            <div className="flex flex-col gap-1.5">
+              <p className="text-[10px] font-medium text-amber-800 dark:text-amber-200">
+                Replace current farm worlds with the 3-level showcase compound?
+              </p>
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setConfirmLoad(false)}
+                  className="h-7 rounded-md border border-border/80 bg-background text-[11px] font-medium text-muted-foreground hover:text-foreground"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setConfirmLoad(false);
+                    onLoadMasterCompound();
+                  }}
+                  className="h-7 rounded-md bg-primary text-[11px] font-semibold text-primary-foreground hover:bg-primary/90"
+                >
+                  Confirm Replace
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
     </aside>
   );
 }

@@ -22,3 +22,4 @@ export * from './scorecard';
 export * from './twin';
 export * from './canopyShade';
 export * from './windowSolar';
+export * from './siteTreeBridge';
