@@ -30,7 +30,9 @@ import { createAchievementSystem } from '@/lib/achievements';
 import { useQuery } from '@tanstack/react-query';
 import { applySiteWeatherBiasToLive } from '@/lib/weather/assimilation';
 import { buildForecastTimeline, resolveForecastCanonical } from '@/lib/weather/forecastPlayback';
-import { createAgronomicLensOverlay, type AgronomicLensMode } from '@/three/agronomicLens';
+import { createAgronomicLensOverlay, isTerrainLensMode, type AgronomicLensMode } from '@/three/agronomicLens';
+import { computeHydrology } from '@/lib/geo/hydrology';
+import { loadTerrain, TERRAIN_UPDATED_EVENT, type StoredTerrain } from '@/lib/geo/terrainStore';
 import { apiFetch } from '@/lib/api';
 import { fetchClimateNormals } from '@/lib/climate';
 import { DEFAULT_BASELINE_TEMP_C, growthProgress, scenarioGrowthMod, stageForScale, SURFACE_PLANT_SCALE, type GrowthModCtx } from '@/lib/scenario-params';
@@ -669,12 +671,67 @@ function ensureWeatherProbe(): HTMLElement {
   return weatherProbeEl;
 }
 
-const LENSES = {
+const LENSES: Record<Exclude<AgronomicLensMode, 'off'>, { name: string; low: string; high: string; colors: string; terrain?: true }> = {
   moisture: { name: 'Moisture', low: 'Dry 0%', high: '100% wet', colors: '#b54e34, #f2ae42 30%, #12b47a 60%, #1946bc' },
   vpd: { name: 'VPD', low: '0.4', high: '2.5+ kPa', colors: '#59d8ed, #10b981 30%, #f6ae32 68%, #c91d48' },
   frost: { name: 'Frost', low: 'Low risk', high: 'High risk', colors: '#c5f5ff, #56a7ff, #6337cb' },
   snowpack: { name: 'Snow', low: '0', high: '30+ cm', colors: '#23498b, #55bfe4 27%, #f1fcff' },
+  slope: { name: 'Slope', low: '0°', high: '30°+', colors: '#16a34a, #84cc16 17%, #f59e0b 50%, #dc2626', terrain: true },
+  flow: { name: 'Flow', low: 'Low', high: 'Channel', colors: '#67e8f9, #06b6d4 35%, #2563eb 65%, #1e3a8a', terrain: true },
+  wetness: { name: 'Wetness', low: 'Dry', high: 'Wet TWI', colors: '#d6c39b, #8ecae6 35%, #14b8a6 70%, #1d4ed8', terrain: true },
+  ponding: { name: 'Ponding', low: '0', high: '50+ cm', colors: '#bae6fd, #38bdf8 30%, #2563eb 70%, #3730a3', terrain: true },
 };
+
+/** Deterministic DEV-only tilted bowl DEM for offline CDP lens verification. */
+function buildDemoTerrain(farmId: number): StoredTerrain {
+  const width = 40;
+  const height = 24;
+  const heights = new Float32Array(width * height);
+  let minElevationM = Infinity;
+  let maxElevationM = -Infinity;
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const nx = (x + 0.5) / width - 0.5;
+      const ny = (y + 0.5) / height - 0.5;
+      const tilt = 120 - nx * 4.5 + ny * 2.0;
+      const swale = Math.abs(ny + 0.25 * nx) * 3.0;
+      const d2 = (nx * 1.1) * (nx * 1.1) + ny * ny;
+      const bowl = Math.pow(Math.max(0, 1 - d2 / (0.28 * 0.28)), 2) * 1.35;
+      const z = tilt + swale - bowl;
+      heights[y * width + x] = z;
+      if (z < minElevationM) minElevationM = z;
+      if (z > maxElevationM) maxElevationM = z;
+    }
+  }
+  const hydrology = computeHydrology(heights, width, height, 1, 1);
+  return {
+    version: 1,
+    farmId,
+    source: 'usgs-3dep',
+    fetchedAt: 'demo',
+    georef: {
+      epsg: 32610,
+      utmZone: 10,
+      hemisphere: 'N',
+      originLat: 45.5101,
+      originLng: -122.6901,
+      originEasting: 524180,
+      originNorthing: 5039660,
+      widthM: width,
+      heightM: height,
+      xStepM: 1,
+      yStepM: 1,
+    },
+    width,
+    height,
+    heights,
+    minElevationM,
+    maxElevationM,
+    nodataCount: 0,
+    resolutionWarning: null,
+    hydrology,
+  };
+}
 
 const WEATHER_SANDBOX_OPTIONS: ReadonlyArray<{ id: 'live' | WeatherGauntletPresetId; label: string }> = [
   { id: 'live', label: 'Live Weather' },
@@ -1117,6 +1174,59 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
   lensRef.current = lens;
   const lensOverlayRef = useRef<ReturnType<typeof createAgronomicLensOverlay> | null>(null);
   const lensViewsRef = useRef<Map<string, PlantViewParams> | undefined>(undefined);
+  const isDemoTerrain = import.meta.env.DEV && readLaunchParams().get('ffterrain') === 'demo';
+  const [terrain, setTerrain] = useState<StoredTerrain | null>(null);
+  const [terrainLoaded, setTerrainLoaded] = useState(false);
+  const terrainKey = terrain
+    ? `${terrain.farmId}|${terrain.fetchedAt}|${terrain.width}x${terrain.height}|${terrain.minElevationM.toFixed(3)}`
+    : '';
+  const terrainLensAvailable = activeSurface === 'outdoor' && terrain !== null;
+
+  useEffect(() => {
+    if (farmId === undefined) {
+      setTerrain(null);
+      setTerrainLoaded(true);
+      return;
+    }
+    if (isDemoTerrain) {
+      setTerrain(buildDemoTerrain(farmId));
+      setTerrainLoaded(true);
+      return;
+    }
+    let cancelled = false;
+    setTerrainLoaded(false);
+    const refresh = () => {
+      void loadTerrain(farmId)
+        .then((record) => {
+          if (!cancelled) {
+            setTerrain(record);
+            setTerrainLoaded(true);
+          }
+        })
+        .catch(() => {
+          if (!cancelled) {
+            setTerrain(null);
+            setTerrainLoaded(true);
+          }
+        });
+    };
+    refresh();
+    const onTerrainUpdated = (event: Event) => {
+      const detail = (event as CustomEvent<{ farmId?: number }>).detail;
+      if (detail?.farmId === farmId) refresh();
+    };
+    window.addEventListener(TERRAIN_UPDATED_EVENT, onTerrainUpdated);
+    return () => {
+      cancelled = true;
+      window.removeEventListener(TERRAIN_UPDATED_EVENT, onTerrainUpdated);
+    };
+  }, [farmId, isDemoTerrain]);
+
+  useEffect(() => {
+    if (isTerrainLensMode(lens) && (activeSurface !== 'outdoor' || (terrainLoaded && !terrain))) {
+      setLens('off');
+    }
+  }, [lens, activeSurface, terrainLoaded, terrain]);
   // User unit preference for the dock/drawer temperature formatting.
   const { units } = useUnits();
   // State mirror of weatherRef.tempC so memoized growth rows recompute when
@@ -3188,10 +3298,13 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
       ? { tempC: (climate.tMinC + climate.tMaxC) / 2, rhPct: climate.rhPct } : undefined);
     lensOverlayRef.current ??= createAgronomicLensOverlay(engine.scene);
     lensOverlayRef.current.update(lens, planWithSurface(plan, surface), {
-      canonical, interior, viewByCell: runActive ? lensViewsRef.current : undefined,
+      canonical,
+      interior,
+      viewByCell: runActive ? lensViewsRef.current : undefined,
+      terrain: terrain ? { key: terrainKey, width: terrain.width, height: terrain.height, hydrology: terrain.hydrology } : null,
     });
   }, [lens, sceneReady, farmId, editor.planVersion, editor.archetype, activeSurface, weatherPreset, calibratedWeather,
-    forecastCanonical, runRecord, runDayIndex, runTickVersion, timeOfDay, scrubDate]);
+    forecastCanonical, runRecord, runDayIndex, runTickVersion, timeOfDay, scrubDate, terrain, terrainKey]);
 
   // DEV-only (ffvis=stress|lifecycle|drought): deterministic synthetic cell
   // states over the live plan → REAL projectPlant → viewByCell
@@ -3902,7 +4015,19 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
           <select aria-label="Agronomic lens" className="cursor-pointer bg-transparent text-foreground"
             value={lens} onChange={e => setLens(e.target.value as AgronomicLensMode)}>
             <option value="off">Off</option>
-            {Object.entries(LENSES).map(([mode, info]) => <option key={mode} value={mode}>{info.name}</option>)}
+            {Object.entries(LENSES).map(([mode, info]) => {
+              const disabled = Boolean(info.terrain) && !terrainLensAvailable;
+              return (
+                <option
+                  key={mode}
+                  value={mode}
+                  disabled={disabled}
+                  title={disabled ? 'Fetch US terrain in Blueprint (outdoor) first' : undefined}
+                >
+                  {info.name}
+                </option>
+              );
+            })}
           </select>
         </label>
         {lens !== 'off' && (
@@ -4330,6 +4455,34 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
             {achievementToast}
           </div>
         </div>
+      )}
+
+      {import.meta.env.DEV && (
+        <span
+          id="ff-terrain-probe"
+          style={{ display: 'none' }}
+          data-source={terrain?.source ?? 'none'}
+          data-w={terrain?.width ?? 0}
+          data-h={terrain?.height ?? 0}
+          data-min-elev={terrain ? terrain.minElevationM.toFixed(2) : ''}
+          data-max-elev={terrain ? terrain.maxElevationM.toFixed(2) : ''}
+          data-max-slope={terrain ? terrain.hydrology.maxSlopeDeg.toFixed(2) : ''}
+          data-max-ponding={terrain ? terrain.hydrology.maxPondingM.toFixed(3) : ''}
+          data-warning={terrain?.resolutionWarning ?? ''}
+          data-lens={lens}
+        >
+          {[
+            terrain?.source ?? 'none',
+            terrain?.width ?? 0,
+            terrain?.height ?? 0,
+            terrain ? terrain.minElevationM.toFixed(2) : '',
+            terrain ? terrain.maxElevationM.toFixed(2) : '',
+            terrain ? terrain.hydrology.maxSlopeDeg.toFixed(2) : '',
+            terrain ? terrain.hydrology.maxPondingM.toFixed(3) : '',
+            terrain?.resolutionWarning ?? '',
+            lens,
+          ].join(',')}
+        </span>
       )}
     </div>
     </World3DErrorBoundary>
