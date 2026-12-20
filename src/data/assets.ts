@@ -60,7 +60,7 @@ export const assetLibrary: GardenAsset[] = [
     slug: 'container-farm', label: 'Container Farm', category: 'growing',
     defaultWM: 12, defaultHM: 2.5, colorHex: '#3B6778', pattern: 'stripes',
     emoji: '📦', plantable: false,
-    surfaces: ['outdoor'],
+    surfaces: ['outdoor', 'warehouse', 'indoor'],
     description: 'Insulated 40 ft hydroponic shipping container; enter to plan interior racks.',
   },
   // --- Equipment (indoor canvases: tent / warehouse / greenhouse / hoophouse) ---

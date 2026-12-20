@@ -8,6 +8,7 @@ import {
   DoorOpen,
   Eraser,
   Eye,
+  FolderTree,
   Layers,
   Minus,
   MousePointer2,
@@ -31,8 +32,11 @@ import { assetLibrary } from '@/data/assets';
 import type { EnvironmentIssue } from '@/lib/environmentPhysics';
 import { growingTargetKey } from '@/lib/growingTargets';
 import type { MovableStructure } from '@/lib/spatialMutations';
-import type { StructurePortalCandidate } from '@/lib/structurePortals';
+import { MAX_ENVIRONMENT_NESTING_DEPTH, type StructurePortalCandidate } from '@/lib/structurePortals';
+import type { Inspected3DTarget } from '@/lib/worldInspection';
 import type { Environment, GrowingSpace } from '@/types';
+import { WorldInspectorDrawer } from './WorldInspectorDrawer';
+import { WorldTreeDrawer } from './WorldTreeDrawer';
 
 export interface StudioEditOverlayProps {
   editor: PlanEditor;
@@ -44,12 +48,16 @@ export interface StudioEditOverlayProps {
   selectedStructure: MovableStructure | null;
   selectedPortal: StructurePortalCandidate | null;
   inspectedSpace: GrowingSpace | null;
+  inspectedTarget?: Inspected3DTarget | null;
+  worldTreeOpen?: boolean;
   dragDimensionsLabel: string | null;
   liveAuditIssues: EnvironmentIssue[];
   onEnterPortal: (portal: StructurePortalCandidate) => void;
   onSelectAncestor: (environmentId: string) => void;
   onExitToParent: () => void;
   onClearSelection: () => void;
+  onClearInspected?: () => void;
+  onToggleWorldTree?: () => void;
   onRotateSelected: () => void;
   onNudgeSizeSelected: (deltaWM: number, deltaHM: number) => void;
   onDeleteSelected: () => void;
@@ -85,12 +93,16 @@ export function StudioEditOverlay({
   selectedStructure,
   selectedPortal,
   inspectedSpace,
+  inspectedTarget = null,
+  worldTreeOpen = false,
   dragDimensionsLabel,
   liveAuditIssues,
   onEnterPortal,
   onSelectAncestor,
   onExitToParent,
   onClearSelection,
+  onClearInspected,
+  onToggleWorldTree,
   onRotateSelected,
   onNudgeSizeSelected,
   onDeleteSelected,
@@ -249,11 +261,28 @@ export function StudioEditOverlay({
         >
           <Eye className="h-3.5 w-3.5 text-emerald-600" />
           <span className="font-mono text-[11px] font-medium text-foreground">Read-only 3D</span>
+          {onToggleWorldTree && editor.environmentTree.length > 0 && (
+            <button
+              type="button"
+              data-testid="world-tree-toggle"
+              aria-pressed={worldTreeOpen}
+              onClick={onToggleWorldTree}
+              title="Toggle Russian-doll World Tree"
+              className={`ml-0.5 flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[10.5px] font-semibold transition-colors ${
+                worldTreeOpen
+                  ? 'bg-primary text-primary-foreground'
+                  : 'bg-muted/70 text-foreground hover:bg-accent'
+              }`}
+            >
+              <FolderTree className="h-3 w-3" />
+              <span>Tree</span>
+            </button>
+          )}
           {onEnterStudio && (
             <button
               type="button"
               onClick={onEnterStudio}
-              className="ml-1 rounded bg-primary/12 px-1.5 py-0.5 font-mono text-[10.5px] font-semibold text-primary transition-colors hover:bg-primary hover:text-primary-foreground"
+              className="ml-0.5 rounded bg-primary/12 px-1.5 py-0.5 font-mono text-[10.5px] font-semibold text-primary transition-colors hover:bg-primary hover:text-primary-foreground"
             >
               Edit
             </button>
@@ -476,6 +505,23 @@ export function StudioEditOverlay({
                 </span>
               </div>
             )}
+            {onToggleWorldTree && editor.environmentTree.length > 0 && (
+              <button
+                type="button"
+                data-testid="world-tree-toggle"
+                aria-pressed={worldTreeOpen}
+                onClick={onToggleWorldTree}
+                title="Toggle Russian-doll World Tree"
+                className={`flex items-center gap-1 rounded-lg border border-border/80 px-2 py-1.5 font-mono text-[11px] font-semibold shadow-md backdrop-blur-md transition-colors ${
+                  worldTreeOpen
+                    ? 'bg-primary text-primary-foreground'
+                    : 'bg-background/95 text-foreground hover:bg-accent'
+                }`}
+              >
+                <FolderTree className="h-3.5 w-3.5" />
+                <span>Tree</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={onExitStudio}
@@ -694,6 +740,60 @@ export function StudioEditOverlay({
             <X className="h-3.5 w-3.5" />
           </button>
         </div>
+      )}
+
+      {/* Contextual In-3D Inspector Drawer (Beds, Patches, Vessels, Hardware Faceplate, Nested Portals) */}
+      {inspectedTarget && !inspectedSpace && !dimmed && (
+        <WorldInspectorDrawer
+          target={inspectedTarget}
+          crops={editor.crops}
+          environment={editor.environment}
+          nestingDepth={Math.max(1, ancestry.length)}
+          maxNestingDepth={MAX_ENVIRONMENT_NESTING_DEPTH}
+          studioMode={studioMode}
+          onClose={() => {
+            onClearInspected?.();
+            onClearSelection();
+          }}
+          onEnterPortal={onEnterPortal}
+          onInspectSpace={(space) => onInspectSpace(space)}
+          onUpdateVesselConfig={(target, patch) => {
+            if (target.kind === 'level') {
+              void editor.updateVesselConfig({ spaceId: target.space.id }, patch);
+            } else if (target.kind === 'structure') {
+              void editor.updateVesselConfig(
+                { spaceId: target.space?.id ?? null, vesselKey: target.vesselKey },
+                patch,
+              );
+            } else {
+              void editor.updateVesselConfig({ vesselKey: target.vesselKey }, patch);
+            }
+          }}
+          onUpdateDeviceConfig={(instanceId, patch) => {
+            void editor.updateEquipmentInstanceConfig(instanceId, patch);
+          }}
+          onUpdateEnvironmentSetpoints={(patch) => {
+            void editor.updateEnvironmentSetpoints(patch);
+          }}
+          onPlantCrop={(cellKey, cropId, targetRef) => {
+            void editor.plantCropAtCell(cellKey, cropId, targetRef);
+          }}
+        />
+      )}
+
+      {/* Collapsible Russian-Doll World Tree Drawer */}
+      {!dimmed && (
+        <WorldTreeDrawer
+          open={worldTreeOpen}
+          nodes={editor.environmentTree}
+          activeEnvironmentId={editor.environment?.id ?? null}
+          onSelectEnvironment={(environmentId) => {
+            onSelectAncestor(environmentId);
+            onToggleWorldTree?.();
+          }}
+          onClose={() => onToggleWorldTree?.()}
+          studioMode={studioMode}
+        />
       )}
     </>
   );

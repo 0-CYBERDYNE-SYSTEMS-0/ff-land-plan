@@ -193,4 +193,35 @@ describe('localStorage compaction and quota resilience', () => {
     expect(storage.getItem('ff-pro:units')).toBe('imperial');
     expect(JSON.parse(storage.getItem('ff-pro:v1')!).farms[0].name).toBe('Quota Survivor');
   });
+
+  it('preserves vesselConfigs-only edits across compaction and reload losslessly', async () => {
+    vi.stubEnv('VITE_FF_ENV_RECORDS', 'true');
+    installStorage();
+    const [{ state, persistNow }, { localApi }] = await Promise.all([
+      import('@/lib/store'),
+      import('@/lib/localApi'),
+    ]);
+
+    const farm1Env = structuredClone(state.sites[1]!.environments[0]!);
+    farm1Env.plan.vesselConfigs = {
+      'raised-bed@3,5': { medium: 'living-soil', volumeL: 45, training: 'trellis', drybackPct: 8 },
+    };
+    await localApi.saveEnvironment(farm1Env);
+    expect(persistNow()).toBe(true);
+
+    vi.resetModules();
+    const reloaded = await import('@/lib/store');
+    expect(reloaded.state.sites[1]?.environments[0]?.plan.vesselConfigs?.['raised-bed@3,5']).toEqual({
+      medium: 'living-soil',
+      volumeL: 45,
+      training: 'trellis',
+      drybackPct: 8,
+    });
+    expect(reloaded.state.plans[1]?.vesselConfigs?.['raised-bed@3,5']).toEqual({
+      medium: 'living-soil',
+      volumeL: 45,
+      training: 'trellis',
+      drybackPct: 8,
+    });
+  });
 });

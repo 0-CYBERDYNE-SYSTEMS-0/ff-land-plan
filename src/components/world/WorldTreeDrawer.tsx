@@ -1,0 +1,205 @@
+import { AlertTriangle, ArrowUpRight, FolderTree, X } from 'lucide-react';
+
+import { archetypes } from '@/creative/archetypes';
+import type { EnvironmentTreeNode } from '@/types';
+
+export interface WorldTreeDrawerProps {
+  open: boolean;
+  nodes: EnvironmentTreeNode[];
+  activeEnvironmentId: string | null;
+  onSelectEnvironment: (environmentId: string) => void;
+  onClose: () => void;
+  studioMode?: boolean;
+}
+
+function fmtM(v: number): string {
+  const r = Math.round(v * 100) / 100;
+  return Number.isInteger(r) ? `${r}` : r.toFixed(2).replace(/0$/, '');
+}
+
+function countTreeNodes(nodes: readonly EnvironmentTreeNode[]): number {
+  let total = 0;
+  for (const node of nodes) {
+    total += 1 + countTreeNodes(node.children);
+  }
+  return total;
+}
+
+function hasZeroBasedDepth(nodes: readonly EnvironmentTreeNode[]): boolean {
+  for (const node of nodes) {
+    if (node.depth === 0) return true;
+    if (hasZeroBasedDepth(node.children)) return true;
+  }
+  return false;
+}
+
+interface TreeBranchProps {
+  node: EnvironmentTreeNode;
+  zeroBasedDepth: boolean;
+  activeEnvironmentId: string | null;
+  onSelectEnvironment: (environmentId: string) => void;
+}
+
+function TreeBranch({
+  node,
+  zeroBasedDepth,
+  activeEnvironmentId,
+  onSelectEnvironment,
+}: TreeBranchProps) {
+  const { environment, plantedCount, equipmentCount, alerts, children } = node;
+  const displayDepth = Math.max(1, Math.min(4, zeroBasedDepth ? node.depth + 1 : node.depth));
+  const isActive = activeEnvironmentId === environment.id;
+  const archetypeLabel = archetypes[environment.archetype]?.label ?? environment.archetype;
+  const errorCount = alerts.filter((a) => a.severity === 'error').length;
+  const warningCount = alerts.filter((a) => a.severity === 'warning').length;
+
+  return (
+    <li className="flex flex-col gap-1">
+      <div
+        className={`group rounded-lg border px-2 py-1.5 transition-colors ${
+          isActive
+            ? 'border-primary/70 bg-primary/10'
+            : 'border-border/60 bg-background/75 hover:border-border hover:bg-accent/50'
+        }`}
+      >
+        <div className="flex items-start justify-between gap-1.5">
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-1.5">
+              <span className="shrink-0 rounded bg-muted px-1 py-0.5 font-mono text-[9px] font-semibold text-muted-foreground">
+                L{displayDepth}
+              </span>
+              <span className="truncate text-[11px] font-semibold text-foreground">
+                {environment.label}
+              </span>
+            </div>
+            <div className="mt-1 flex flex-wrap items-center gap-1 text-[10px] text-muted-foreground">
+              <span className="rounded-full border border-border/70 bg-muted/60 px-1.5 py-0.25 text-[9px] font-medium text-foreground/85">
+                {archetypeLabel}
+              </span>
+              <span className="tabular-nums">
+                {fmtM(environment.widthM)}×{fmtM(environment.heightM)} m
+              </span>
+              <span className="tabular-nums">· {plantedCount} planted</span>
+              {equipmentCount > 0 && (
+                <span className="tabular-nums">· {equipmentCount} gear</span>
+              )}
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => onSelectEnvironment(environment.id)}
+            aria-label={`Jump to ${environment.label}`}
+            className={`flex shrink-0 items-center gap-0.5 rounded-md border px-1.5 py-1 text-[10px] font-medium transition-colors ${
+              isActive
+                ? 'border-primary/50 bg-primary/15 text-primary'
+                : 'border-border/70 bg-background text-foreground hover:bg-accent'
+            }`}
+          >
+            <span>{isActive ? 'Here' : 'Jump'}</span>
+            <ArrowUpRight className="h-3 w-3" />
+          </button>
+        </div>
+
+        {(errorCount > 0 || warningCount > 0) && (
+          <div className="mt-1.5 flex flex-wrap items-center gap-1">
+            {errorCount > 0 && (
+              <span
+                title={alerts.filter((a) => a.severity === 'error').map((a) => a.label).join(', ')}
+                className="inline-flex items-center gap-1 rounded border border-red-500/40 bg-red-500/15 px-1.5 py-0.5 text-[9px] font-semibold text-red-700 dark:text-red-300"
+              >
+                <AlertTriangle className="h-2.5 w-2.5" />
+                {errorCount} {errorCount === 1 ? 'error' : 'errors'}
+              </span>
+            )}
+            {warningCount > 0 && (
+              <span
+                title={alerts.filter((a) => a.severity === 'warning').map((a) => a.label).join(', ')}
+                className="inline-flex items-center gap-1 rounded border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 text-[9px] font-semibold text-amber-700 dark:text-amber-300"
+              >
+                <AlertTriangle className="h-2.5 w-2.5" />
+                {warningCount} {warningCount === 1 ? 'warning' : 'warnings'}
+              </span>
+            )}
+          </div>
+        )}
+      </div>
+
+      {children.length > 0 && (
+        <ul className="ml-2.5 flex flex-col gap-1 border-l border-border/60 pl-2">
+          {children.map((child) => (
+            <TreeBranch
+              key={child.environment.id}
+              node={child}
+              zeroBasedDepth={zeroBasedDepth}
+              activeEnvironmentId={activeEnvironmentId}
+              onSelectEnvironment={onSelectEnvironment}
+            />
+          ))}
+        </ul>
+      )}
+    </li>
+  );
+}
+
+export function WorldTreeDrawer({
+  open,
+  nodes,
+  activeEnvironmentId,
+  onSelectEnvironment,
+  onClose,
+  studioMode = false,
+}: WorldTreeDrawerProps) {
+  if (!open) return null;
+
+  const totalCount = countTreeNodes(nodes);
+  const zeroBasedDepth = hasZeroBasedDepth(nodes);
+
+  return (
+    <aside
+      data-testid="world-tree-drawer"
+      aria-label="World hierarchy tree"
+      className={`pointer-events-auto absolute top-24 z-20 flex max-h-[calc(100%-11rem)] w-72 flex-col overflow-hidden rounded-xl border border-border/80 bg-background/95 text-xs shadow-2xl backdrop-blur-md ${
+        studioMode ? 'left-24' : 'left-3'
+      }`}
+    >
+      <div className="flex items-center justify-between gap-2 border-b border-border/70 px-3 py-2.5">
+        <div className="flex min-w-0 items-center gap-1.5">
+          <FolderTree className="h-3.5 w-3.5 shrink-0 text-primary" />
+          <h2 className="truncate text-sm font-semibold text-foreground">World Tree</h2>
+          <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-muted-foreground">
+            {totalCount}
+          </span>
+        </div>
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Close world tree"
+          className="rounded-md p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+        >
+          <X className="h-3.5 w-3.5" />
+        </button>
+      </div>
+
+      <div className="flex-1 overflow-y-auto p-2.5">
+        {nodes.length === 0 ? (
+          <p className="py-4 text-center text-[11px] text-muted-foreground">
+            No worlds found in this farm yet.
+          </p>
+        ) : (
+          <ul className="flex flex-col gap-1.5">
+            {nodes.map((node) => (
+              <TreeBranch
+                key={node.environment.id}
+                node={node}
+                zeroBasedDepth={zeroBasedDepth}
+                activeEnvironmentId={activeEnvironmentId}
+                onSelectEnvironment={onSelectEnvironment}
+              />
+            ))}
+          </ul>
+        )}
+      </div>
+    </aside>
+  );
+}

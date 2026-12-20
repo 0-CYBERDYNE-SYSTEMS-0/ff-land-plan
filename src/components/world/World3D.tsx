@@ -100,6 +100,7 @@ import type { SpatialPickResult } from '@/three/spatialEditor';
 import type { StructurePortalCandidate } from '@/lib/structurePortals';
 import type { MovableStructure } from '@/lib/spatialMutations';
 import type { EnvironmentIssue } from '@/lib/environmentPhysics';
+import { resolveInspectedTarget } from '@/lib/worldInspection';
 import { StudioEditOverlay } from './StudioEditOverlay';
 import { BrainstormPanel, type BrainstormSketchTool } from './BrainstormPanel';
 import type { GhostArchitectProposal } from '@/lib/brainstorm';
@@ -924,6 +925,8 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
   const portalCardHoveredRef = useRef(false);
   const hoveredPickRef = useRef<SpatialPickResult | null>(null);
   const [selectedStructureId, setSelectedStructureId] = useState<string | null>(null);
+  const [inspectedPick, setInspectedPick] = useState<SpatialPickResult | null>(null);
+  const [worldTreeOpen, setWorldTreeOpen] = useState(false);
   const [dragDimensionsLabel, setDragDimensionsLabel] = useState<string | null>(null);
   const [dragAuditIssues, setDragAuditIssues] = useState<EnvironmentIssue[] | null>(null);
   const [brainstormOpen, setBrainstormOpen] = useState(false);
@@ -1437,9 +1440,17 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
   }, [editor.movableStructures, selectedStructureId]);
 
   const selectedPortal: StructurePortalCandidate | null = useMemo(() => {
-    if (!selectedStructure || !selectedStructure.regionKey) return null;
-    return editor.structurePortals.find((p) => p.regionKey === selectedStructure.regionKey) ?? null;
+    if (!selectedStructure) return null;
+    return editor.structurePortals.find((p) =>
+      (selectedStructure.instanceId && p.instanceId === selectedStructure.instanceId) ||
+      (selectedStructure.regionKey && p.regionKey === selectedStructure.regionKey),
+    ) ?? null;
   }, [editor.structurePortals, selectedStructure]);
+
+  const inspectedTarget = useMemo(() => {
+    const plan = editor.canonicalPlanRef.current ?? editor.planRef.current;
+    return resolveInspectedTarget(inspectedPick, plan, editor.environment, editor.structurePortals);
+  }, [editor.canonicalPlanRef, editor.environment, editor.planRef, editor.planVersion, editor.structurePortals, inspectedPick]);
 
   const inspectedSpace: GrowingSpace | null = useMemo(() => {
     if (!inspectedSpaceId) return null;
@@ -1732,6 +1743,10 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
     onSelectStructure: (structure) => {
       setSelectedStructureId(structure?.id ?? null);
     },
+    onSelectPick: (pick) => {
+      setInspectedPick(pick);
+      if (pick) setBrainstormOpen(false);
+    },
     onEnterPortal: handleEnterPortal,
     onDragStructurePreview: (preview) => {
       studioGizmoRef.current?.setDragPreview(preview?.rect ?? null, activeBaseY(), preview?.valid ?? true);
@@ -1964,9 +1979,11 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
         editor.exitToParentEnvironment();
         return;
       }
-      if (e.key === 'Escape' && selectedStructureId) {
+      if (e.key === 'Escape' && (selectedStructureId || inspectedPick || worldTreeOpen)) {
         e.stopImmediatePropagation();
         setSelectedStructureId(null);
+        setInspectedPick(null);
+        setWorldTreeOpen(false);
         return;
       }
       if (editor.tool === 'select') {
@@ -2016,6 +2033,8 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
     selectedPortal,
     selectedStructure,
     selectedStructureId,
+    inspectedPick,
+    worldTreeOpen,
   ]);
 
   // Painting tools claim left-drag/one-finger for strokes; orbit stays enabled
@@ -4260,12 +4279,25 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
         selectedStructure={selectedStructure}
         selectedPortal={selectedPortal}
         inspectedSpace={inspectedSpace}
+        inspectedTarget={brainstormOpen ? null : inspectedTarget}
+        worldTreeOpen={worldTreeOpen}
         dragDimensionsLabel={dragDimensionsLabel}
         liveAuditIssues={dragAuditIssues ?? editor.environmentIssues}
-        onEnterPortal={handleEnterPortal}
-        onSelectAncestor={editor.selectEnvironment}
-        onExitToParent={editor.exitToParentEnvironment}
+        onEnterPortal={(portal) => {
+          setInspectedPick(null);
+          handleEnterPortal(portal);
+        }}
+        onSelectAncestor={(id) => {
+          setInspectedPick(null);
+          editor.selectEnvironment(id);
+        }}
+        onExitToParent={() => {
+          setInspectedPick(null);
+          editor.exitToParentEnvironment();
+        }}
         onClearSelection={() => setSelectedStructureId(null)}
+        onClearInspected={() => setInspectedPick(null)}
+        onToggleWorldTree={() => setWorldTreeOpen((v) => !v)}
         onRotateSelected={handleRotateSelected}
         onNudgeSizeSelected={handleNudgeSizeSelected}
         onDeleteSelected={handleDeleteSelected}

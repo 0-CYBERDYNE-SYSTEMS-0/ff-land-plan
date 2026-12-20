@@ -780,7 +780,8 @@ export const localApi: Api = {
     const environments = [...site.environments];
     environments[index] = normalized;
     state.sites[environment.farmId] = siteForEnvironments(environment.farmId, environments, site);
-    if (environments.length === 1) state.plans[environment.farmId] = legacyPlanForEnvironment(normalized);
+    const singleRoot = index === 0 && environments.every((e, i) => i === 0 || Boolean(e.parentEnvironmentId));
+    if (singleRoot) state.plans[environment.farmId] = legacyPlanForEnvironment(normalized);
     await persistWithAck();
     return structuredClone(normalized);
   },
@@ -853,7 +854,9 @@ export const localApi: Api = {
     }
     const environment = environmentId
       ? site.environments.find((entry) => entry.id === environmentId)
-      : site.environments.length === 1 ? site.environments[0] : undefined;
+      : site.environments.length === 1 || (site.environments.length > 0 && site.environments.every((entry, idx) => idx === 0 || Boolean(entry.parentEnvironmentId)))
+        ? site.environments[0]
+        : undefined;
     return environment ? legacyPlanForEnvironment(environment) : null;
   },
   savePlan: async (plan, environmentId) => {
@@ -901,7 +904,9 @@ export const localApi: Api = {
     }
     const environment = environmentId
       ? site.environments.find((entry) => entry.id === environmentId)
-      : site.environments.length === 1 ? site.environments[0] : undefined;
+      : site.environments.length === 1 || (site.environments.length > 0 && site.environments.every((entry, idx) => idx === 0 || Boolean(entry.parentEnvironmentId)))
+        ? site.environments[0]
+        : undefined;
     if (!environment) {
       throw new Error(site.environments.length > 1
         ? 'Choose a growing world before saving this plan.'

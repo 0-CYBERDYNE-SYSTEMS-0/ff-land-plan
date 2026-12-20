@@ -3,8 +3,11 @@ import type {
   CreateEnvironmentInput,
   Environment,
   EnvironmentParentAnchor,
+  EnvironmentTreeNode,
   PlanState,
 } from '@/types';
+import { archetypes } from '@/creative/archetypes';
+import { auditEnvironmentGeometry } from '@/lib/environmentPhysics';
 import { parseKey } from '@/lib/plan';
 
 export interface EnterableStructureSpec {
@@ -83,6 +86,8 @@ export interface StructurePortalCandidate {
   cells: string[];
   linkedEnvironmentId: string | null;
   linkedPlantedCount: number;
+  sourceKind?: 'ground' | 'instance';
+  instanceId?: string;
 }
 
 export function isEnterableStructureSlug(slug: string): boolean {
@@ -142,13 +147,17 @@ export function countEnvironmentPlantedCells(environment: Environment): number {
  */
 export function findLinkedPortalEnvironment(
   parentEnvironmentId: string | null | undefined,
-  candidate: Pick<StructurePortalCandidate, 'regionKey' | 'slug' | 'xM' | 'yM' | 'widthM' | 'heightM'>,
+  candidate: Pick<StructurePortalCandidate, 'instanceId' | 'regionKey' | 'slug' | 'xM' | 'yM' | 'widthM' | 'heightM'>,
   environments: readonly Environment[] = [],
 ): Environment | null {
   if (!parentEnvironmentId) return null;
   const children = environments.filter(
     (env) => env.parentEnvironmentId === parentEnvironmentId && env.parentAnchor,
   );
+  if (candidate.instanceId) {
+    const instance = children.find((env) => env.parentAnchor?.instanceId === candidate.instanceId);
+    if (instance) return instance;
+  }
   const exact = children.find((env) => env.parentAnchor?.regionKey === candidate.regionKey);
   if (exact) return exact;
 
@@ -179,6 +188,7 @@ export function extractStructurePortals(
   plan: PlanState,
   parentEnvironmentId?: string | null,
   allEnvironments: readonly Environment[] = [],
+  parentEnvironment?: Environment | null,
 ): StructurePortalCandidate[] {
   const bySlug = new Map<string, string[]>();
   for (const [key, slug] of Object.entries(plan.ground)) {
@@ -244,6 +254,32 @@ export function extractStructurePortals(
     }
   }
 
+  for (const inst of parentEnvironment?.instances ?? []) {
+    const { slug, id: instanceId, x: xM, y: yM, widthM, depthM: heightM } = inst;
+    if (!isEnterableStructureSlug(slug)) continue;
+    const spec = ENTERABLE_STRUCTURE_SPECS[slug]!;
+    const regionKey = `instance:${instanceId}`;
+    const bounds = { regionKey, instanceId, slug, xM, yM, widthM, heightM };
+    const linked = findLinkedPortalEnvironment(parentEnvironmentId ?? parentEnvironment?.id, bounds, allEnvironments);
+    const minCx = Math.max(0, Math.round(xM / cellM));
+    const minCz = Math.max(0, Math.round(yM / cellM));
+    portals.push({
+      ...bounds,
+      sourceKind: 'instance',
+      archetype: linked?.archetype ?? spec.archetype,
+      label: linked?.label ?? `${spec.labelPrefix} (${formatMetersCompact(widthM)}×${formatMetersCompact(heightM)} m)`,
+      minCx,
+      minCz,
+      maxCx: minCx + Math.max(1, Math.round(widthM / cellM)) - 1,
+      maxCz: minCz + Math.max(1, Math.round(heightM / cellM)) - 1,
+      worldCenterX: xM + widthM / 2 + offsetX,
+      worldCenterZ: yM + heightM / 2 + offsetZ,
+      approxHeightM: spec.approxExteriorHeightM,
+      cells: [],
+      linkedEnvironmentId: linked?.id ?? null,
+      linkedPlantedCount: linked ? countEnvironmentPlantedCells(linked) : 0,
+    });
+  }
   return portals;
 }
 
@@ -263,7 +299,7 @@ export function portalDimensionsForEnvironment(widthM: number, heightM: number, 
 
 export function buildPortalAnchor(candidate: Pick<
   StructurePortalCandidate,
-  'slug' | 'xM' | 'yM' | 'widthM' | 'heightM' | 'regionKey'
+  'slug' | 'xM' | 'yM' | 'widthM' | 'heightM' | 'regionKey' | 'sourceKind' | 'instanceId'
 >): EnvironmentParentAnchor {
   return {
     slug: candidate.slug,
@@ -272,6 +308,8 @@ export function buildPortalAnchor(candidate: Pick<
     widthM: candidate.widthM,
     heightM: candidate.heightM,
     regionKey: candidate.regionKey,
+    ...(candidate.sourceKind && { sourceKind: candidate.sourceKind }),
+    ...(candidate.instanceId && { instanceId: candidate.instanceId }),
   };
 }
 
@@ -320,4 +358,55 @@ export function resolveEnvironmentAncestry(
   }
   chain.reverse();
   return chain;
+}
+
+export const MAX_ENVIRONMENT_NESTING_DEPTH = 4;
+
+export function environmentNestingDepth(env: Environment, allEnvironments: readonly Environment[]): number {
+  return resolveEnvironmentAncestry(env, allEnvironments).length;
+}
+
+export function canNestInEnvironment(env: Environment, allEnvironments: readonly Environment[]): boolean {
+  return environmentNestingDepth(env, allEnvironments) < MAX_ENVIRONMENT_NESTING_DEPTH;
+}
+
+const CLIMATE_SLUGS = new Set(['hvac-unit', 'heater-unit', 'humidifier', 'dehumidifier', 'clip-fan', 'exhaust-fan']);
+
+export function buildEnvironmentTree(environments: readonly Environment[]): EnvironmentTreeNode[] {
+  const ordered = [...environments].sort((a, b) => a.id.localeCompare(b.id));
+  const nodes = new Map<string, EnvironmentTreeNode>();
+  for (const environment of ordered) {
+    const instances = environment.instances ?? [];
+    const alerts: EnvironmentTreeNode['alerts'] = [];
+    const errors = auditEnvironmentGeometry(environment).filter((issue) => issue.severity === 'error');
+    if (errors.length) alerts.push({ severity: 'error', label: `Layout errors: ${errors.length}` });
+    if (archetypes[environment.archetype].kind === 'sealed') {
+      if (!instances.some((i) => i.slug === 'grow-light')) alerts.push({ severity: 'warning', label: 'No grow lights' });
+      if (!instances.some((i) => CLIMATE_SLUGS.has(i.slug))) alerts.push({ severity: 'warning', label: 'No climate equipment' });
+    }
+    nodes.set(environment.id, {
+      environment, depth: 1, plantedCount: countEnvironmentPlantedCells(environment),
+      equipmentCount: instances.length, alerts, children: [],
+    });
+  }
+
+  const roots: EnvironmentTreeNode[] = [];
+  for (const node of nodes.values()) {
+    const parentId = node.environment.parentEnvironmentId;
+    const parent = parentId ? nodes.get(parentId) : undefined;
+    const chain = resolveEnvironmentAncestry(node.environment, ordered);
+    // Break only the smallest ID's parent edge in each cycle.
+    const cycleRoot = chain[0]?.parentEnvironmentId === node.environment.id &&
+      chain.every((env) => env.id.localeCompare(node.environment.id) >= 0);
+    if (parent && !cycleRoot) parent.children.push(node);
+    else roots.push(node);
+  }
+  const queue = [...roots];
+  for (const node of queue) {
+    for (const child of node.children) {
+      child.depth = node.depth + 1;
+      queue.push(child);
+    }
+  }
+  return roots;
 }

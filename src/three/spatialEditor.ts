@@ -4,6 +4,8 @@ import { growingTargetElevationM } from '@/lib/growingTargets';
 import { cellKey, planCols, planRows } from '@/lib/plan';
 import type { MovableStructure } from '@/lib/spatialMutations';
 
+const ENCLOSING_SPACE_SLUGS = new Set(['plant-rack', 'grow-bench', 'hydro-channel', 'hydro-raft']);
+
 export type SpatialPickResult = {
   cell: { x: number; y: number; key: string };
   elevationM: number;
@@ -60,6 +62,7 @@ export function pickSpatialTarget(
 
   let best: SpatialPickResult | null = null;
   let bestLevelSpace: { x: number; y: number; widthM: number; depthM: number } | null = null;
+  let bestLevelElevationM = -Infinity;
   let nearest = Infinity;
   for (const space of environment?.layout?.growingSpaces ?? []) {
     for (const level of space.levels) {
@@ -73,6 +76,7 @@ export function pickSpatialTarget(
       if (!cell || distance >= nearest) continue;
       nearest = distance;
       bestLevelSpace = space;
+      bestLevelElevationM = elevationM;
       best = {
         kind: 'growing-level', cell, elevationM, hitPoint: point.clone(),
         target: { kind: 'growing-level', growingSpaceId: space.id, levelId: level.id },
@@ -85,24 +89,35 @@ export function pickSpatialTarget(
     const box = new THREE.Box3();
     for (const structure of structures) {
       // Keep growing-level priority over its own enclosing rack/bench footprint,
-      // while allowing genuinely nearer foreground structures to beat distant racks.
-      if (
-        bestLevelSpace &&
+      // while allowing nearer foreground structures or elevated fixtures above
+      // the picked deck (e.g. overhead LED bars, wall HVAC) to be selected.
+      const overlapsBestLevelSpace =
+        bestLevelSpace !== null &&
         structure.xM < bestLevelSpace.x + bestLevelSpace.widthM &&
         structure.xM + structure.widthM > bestLevelSpace.x &&
         structure.yM < bestLevelSpace.y + bestLevelSpace.depthM &&
-        structure.yM + structure.heightM > bestLevelSpace.y
-      ) {
+        structure.yM + structure.heightM > bestLevelSpace.y;
+      const isAboveBestLevel =
+        structure.kind === 'equipment-instance' &&
+        !ENCLOSING_SPACE_SLUGS.has(structure.slug) &&
+        structure.elevationM > bestLevelElevationM + 0.01;
+      if (overlapsBestLevelSpace && !isAboveBestLevel) {
         continue;
       }
       const { elevationM, bounds } = structure;
       if (!ray.intersectBox(structureBox(box, structure, baseY + elevationM), point)) continue;
       const distance = point.distanceToSquared(ray.origin);
-      const cell = cellAtHit();
-      if (!cell || distance >= nearest) continue;
-      // A hit on the east/south face belongs to the last occupied cell.
-      const x = THREE.MathUtils.clamp(Math.min(cell.x, bounds.maxCx), 0, cols - 1);
-      const y = THREE.MathUtils.clamp(Math.min(cell.y, bounds.maxCz), 0, rows - 1);
+      if (distance >= nearest) continue;
+      const hitU = point.x + plan.widthM / 2;
+      const hitV = point.z + plan.heightM / 2;
+      if (hitU < -1e-4 || hitV < -1e-4 || hitU > plan.widthM + 1e-4 || hitV > plan.heightM + 1e-4) continue;
+      // Clamp boundary hits (including east/south faces and float epsilons) to occupied cells.
+      const minCx = THREE.MathUtils.clamp(bounds.minCx, 0, cols - 1);
+      const maxCx = THREE.MathUtils.clamp(bounds.maxCx, minCx, cols - 1);
+      const minCz = THREE.MathUtils.clamp(bounds.minCz, 0, rows - 1);
+      const maxCz = THREE.MathUtils.clamp(bounds.maxCz, minCz, rows - 1);
+      const x = THREE.MathUtils.clamp(Math.floor(hitU / plan.cellM), minCx, maxCx);
+      const y = THREE.MathUtils.clamp(Math.floor(hitV / plan.cellM), minCz, maxCz);
       nearest = distance;
       best = {
         kind: 'structure', structure, elevationM, hitPoint: point.clone(),
@@ -113,5 +128,5 @@ export function pickSpatialTarget(
   if (best) return best;
   const elevationM = growingTargetElevationM(environment, activeTarget) ?? 0;
   const cell = atHeight(elevationM) && cellAtHit();
-  return cell ? { kind: 'floor', cell, elevationM, hitPoint: point } : null;
+  return cell ? { kind: 'floor', cell, elevationM, hitPoint: point.clone() } : null;
 }
