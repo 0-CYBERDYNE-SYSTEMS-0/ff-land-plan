@@ -63,6 +63,20 @@ export function SoilProfileCard({ lat, lng }: { lat: number; lng: number }) {
   if (!p) return null; // no ground-truth data available — hide the card entirely
 
   const t = p.texture;
+  const modeled = p.propertiesSource === 'soilgrids-wcs';
+  const metrics = [
+    ['Hydrologic group', p.hydrologicGroup],
+    ['Drainage class', p.drainageClass],
+    ['Flooding frequency', p.floodingFrequency],
+    ['Hydric soils (%)', p.hydricPct],
+    ['Minimum bedrock depth (cm)', p.bedrockDepthMinCm],
+    ['Water table minimum · annual (cm)', p.waterTableDepthAnnMinCm],
+    ['Water table minimum · Apr–Jun (cm)', p.waterTableDepthAprJunMinCm],
+    ['Surface Ksat (mm/hr)', p.ksatUmPerS == null ? null : +(p.ksatUmPerS * 3.6).toPrecision(4)],
+    ['AWS · 0–150 cm (cm)', p.aws0150Cm],
+    ['Organic carbon (g/kg)', p.organicCarbonGkg?.toFixed(1)],
+  ] as const;
+  const available = metrics.filter(([, value]) => value != null);
 
   return (
     <Card>
@@ -99,11 +113,11 @@ export function SoilProfileCard({ lat, lng }: { lat: number; lng: number }) {
           </div>
         ) : (
           <div className="text-xs text-muted-foreground">
-            No texture data for this unit — classification name only.
+            No texture data for this unit.
           </div>
         )}
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-          <SoilStat label="pH (1:1 H₂O)" value={p.ph === null ? '—' : p.ph.toFixed(1)} />
+          <SoilStat label={modeled ? 'pH (H₂O)' : 'pH (1:1 H₂O)'} value={p.ph === null ? '—' : p.ph.toFixed(1)} />
           <SoilStat
             label="Organic matter"
             value={p.organicMatterPct === null ? '—' : `${p.organicMatterPct.toFixed(1)}%`}
@@ -117,7 +131,44 @@ export function SoilProfileCard({ lat, lng }: { lat: number; lng: number }) {
             value={p.awcMmPerCm === null ? '—' : p.awcMmPerCm.toFixed(2)}
           />
         </div>
-        <div className="text-xs text-muted-foreground">Source: {SOURCE_LABEL[p.source]}</div>
+        {available.length > 0 && (
+          <section className="space-y-2 border-t pt-3">
+            <h4 className="text-sm font-medium">Hydrology &amp; depth</h4>
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+              {available.map(([label, value]) => <SoilStat key={label} label={label} value={String(value)} />)}
+            </div>
+          </section>
+        )}
+        {p.horizons && p.horizons.length > 0 && (
+          <details className="min-w-0 border-t pt-3">
+            <summary className="cursor-pointer text-sm font-medium">Soil horizons ({p.horizons.length})</summary>
+            <div className="overflow-x-auto">
+              <table className="mt-2 w-full text-left text-xs tabular-nums">
+                <thead className="text-muted-foreground">
+                  <tr>{['Depth (cm)', 'Sand / silt / clay (%)', 'AWC (mm/cm)', 'Ksat (mm/hr)', 'pH', 'OM (%)'].map(title => (
+                    <th key={title} className="py-2 pr-3 font-medium">{title}</th>
+                  ))}</tr>
+                </thead>
+                <tbody>
+                  {p.horizons.map((h, i) => (
+                    <tr key={i} className="border-t whitespace-nowrap [&>td]:py-2 [&>td]:pr-3">
+                      <td>{h.topCm}–{h.bottomCm}</td>
+                      <td>{[h.sandPct, h.siltPct, h.clayPct].map(v => v ?? '—').join(' / ')}</td>
+                      <td>{h.awcMmPerCm ?? '—'}</td>
+                      <td>{h.ksatUmPerS == null ? '—' : +(h.ksatUmPerS * 3.6).toPrecision(4)}</td>
+                      <td>{h.ph ?? '—'}</td>
+                      <td>{h.organicMatterPct ?? '—'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </details>
+        )}
+        <div className="text-xs text-muted-foreground">
+          Source: {SOURCE_LABEL[p.source]}{modeled && ' (250 m modeled, 0–5 cm) · CC-BY 4.0'}
+          {p.propertiesSource === 'soilgrids-class-only' && ' · Classification only'}
+        </div>
       </CardContent>
     </Card>
   );

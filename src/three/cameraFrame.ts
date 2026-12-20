@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { PlanSurface } from '@/types';
+import type { TerrainElevationField } from '@/three/terrainField';
 
 const HOME_AZIMUTH = Math.PI / 4;
 const HOME_POLAR = Math.PI / 3.5;
@@ -224,10 +225,45 @@ export function interiorBounds(
  * the exterior fit, so zooming out frames the whole environment and never
  * pulls the camera out into the void beyond it.
  */
+export function pickDownhillAzimuth(
+  terrainField: TerrainElevationField,
+  widthM: number,
+  heightM: number,
+): number {
+  const fallback = Math.PI / 4.2;
+  if (!terrainField.isSloped) return fallback;
+  const hx = widthM * 0.42;
+  const hz = heightM * 0.42;
+  const corners: ReadonlyArray<[number, number]> = [
+    [-hx, -hz],
+    [hx, -hz],
+    [-hx, hz],
+    [hx, hz],
+  ];
+  let minElev = Infinity;
+  let maxElev = -Infinity;
+  let lowX = hx;
+  let lowZ = hz;
+  for (const [cx, cz] of corners) {
+    const elev = terrainField.offsetAt(cx, cz);
+    if (elev < minElev) {
+      minElev = elev;
+      lowX = cx;
+      lowZ = cz;
+    }
+    if (elev > maxElev) {
+      maxElev = elev;
+    }
+  }
+  if (maxElev - minElev < 0.25) return fallback;
+  return Math.atan2(lowX, lowZ);
+}
+
 export function cameraLimits(
   surface: PlanSurface | null | undefined,
   homeDistanceM: number,
   exteriorDistanceM: number,
+  worldExtentM = 0,
 ): CameraLimits {
   if (isEnclosedSurface(surface)) {
     return {
@@ -238,11 +274,20 @@ export function cameraLimits(
       maxPolarAngle: THREE.MathUtils.degToRad(88),
     };
   }
+  if (homeDistanceM <= 85 && worldExtentM <= 80) {
+    return {
+      near: 0.1,
+      far: 500,
+      minDistance: 2,
+      maxDistance: homeDistanceM * 4,
+      maxPolarAngle: THREE.MathUtils.degToRad(82),
+    };
+  }
   return {
-    near: 0.1,
-    far: 500,
+    near: homeDistanceM > 140 ? 0.5 : 0.15,
+    far: Math.max(500, homeDistanceM * 6.5, worldExtentM * 6.0),
     minDistance: 2,
-    maxDistance: homeDistanceM * 4,
+    maxDistance: Math.min(homeDistanceM * 3.0, Math.max(homeDistanceM * 2.2, worldExtentM * 2.5)),
     maxPolarAngle: THREE.MathUtils.degToRad(82),
   };
 }

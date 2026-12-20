@@ -146,10 +146,10 @@ export function getRealStructureMaterials(): Record<RealMaterialKey, THREE.Mater
     repeatX: 1,
     repeatY: 1,
     color: 0xffffff,
-    roughness: 0.44,
+    roughness: 0.36,
     metalness: 0.58,
     normalScale: 1.05,
-    envMapIntensity: 0.95,
+    envMapIntensity: 1.12,
   });
   roof.vertexColors = true;
 
@@ -210,17 +210,14 @@ export function getRealStructureMaterials(): Record<RealMaterialKey, THREE.Mater
     vertexColors: true,
   });
 
-  const glass = new THREE.MeshPhysicalMaterial({
-    color: 0xdff2f8,
+  const glass = new THREE.MeshStandardMaterial({
+    color: 0xdcf2fd,
     roughness: 0.06,
-    metalness: 0.12,
-    reflectivity: 0.9,
-    clearcoat: 0.55,
-    clearcoatRoughness: 0.06,
+    metalness: 0,
     transparent: true,
-    opacity: 0.28,
+    opacity: 0.22,
     depthWrite: false,
-    envMapIntensity: 1.8,
+    envMapIntensity: 1.72,
     side: THREE.DoubleSide,
     vertexColors: true,
   });
@@ -283,15 +280,15 @@ export function getRealStructureMaterials(): Record<RealMaterialKey, THREE.Mater
 // ---------------------------------------------------------------------------
 
 const COL = {
-  cedarWarm: 0xe6cda9,
-  cedarMid: 0xc9a982,
-  cedarDark: 0x8f7154,
+  cedarWarm: 0xf3dfbf,
+  cedarMid: 0xddc49f,
+  cedarDark: 0xa58b6b,
   cedarTrim: 0x6f5741,
   barnRed: 0xa2342a,
   paintCream: 0xf0eadb,
   paintIvory: 0xe9dfc8,
   paintWhite: 0xf4f1e8,
-  roofGalv: 0xdce2e6,
+  roofGalv: 0xf2f6f8,
   roofZinc: 0xbac3c9,
   stoneBase: 0xc2beb6,
   stoneDark: 0x98948d,
@@ -437,7 +434,12 @@ class ArchBuilder {
     opts: { rx?: number; ry?: number; rz?: number; uvScale?: number; rotateUV?: boolean; groundAO?: boolean } = {},
   ): void {
     if (w <= 1e-4 || h <= 1e-4 || d <= 1e-4) return;
-    const raw = new THREE.BoxGeometry(w, h, d);
+    // Glazing has one optical interface. The shortest axis specifies its normal.
+    const thin = Math.min(w, h, d);
+    const raw = matKey !== 'glass' ? new THREE.BoxGeometry(w, h, d)
+      : thin === h ? new THREE.PlaneGeometry(w, d).rotateX(-Math.PI / 2)
+      : thin === w ? new THREE.PlaneGeometry(d, h).rotateY(Math.PI / 2)
+      : new THREE.PlaneGeometry(w, h);
     const nonIdx = raw.toNonIndexed();
     raw.dispose();
     const uvScale = opts.uvScale ?? (matKey === 'roof' ? 1.25 : matKey === 'stone' ? 1.3 : 0.9);
@@ -567,8 +569,9 @@ class ArchBuilder {
       shape.lineTo(pts[i]![0], pts[i]![1]);
     }
     shape.closePath();
-    const raw = new THREE.ExtrudeGeometry(shape, { depth: thick, bevelEnabled: false, curveSegments: 1 });
-    raw.translate(0, 0, zPos - thick * 0.5);
+    const raw = matKey === 'glass' ? new THREE.ShapeGeometry(shape)
+      : new THREE.ExtrudeGeometry(shape, { depth: thick, bevelEnabled: false, curveSegments: 1 });
+    raw.translate(0, 0, matKey === 'glass' ? zPos : zPos - thick * 0.5);
     const out = normalizeAndColor(raw, colorHex, {
       boxUVScale: opts.uvScale ?? 0.9,
       rotateUV: opts.rotateUV,
@@ -1216,6 +1219,8 @@ function buildShed(widthM: number, depthM: number): RealStructurePart[] {
   for (const sx of [-1, 1]) {
     for (const sz of [-1, 1]) {
       const ch = (sz > 0 ? frontH : rearH) - baseH + 0.04;
+      // Recessed shadow reveal just beyond each edge of the corner board.
+      b.box('cedar', 0.13, ch, 0.13, sx * (halfW - 0.062), baseH + ch * 0.5, sz * (halfD - 0.062), COL.cedarTrim);
       b.box('cedar', 0.095, ch, 0.095, sx * (halfW - 0.01), baseH + ch * 0.5, sz * (halfD - 0.01), COL.cedarDark);
     }
   }
@@ -1358,6 +1363,12 @@ function buildChickenCoop(widthM: number, depthM: number): RealStructurePart[] {
     const out = normalizeAndColor(raw, COL.cedarWarm, { boxUVScale: 0.9, rotateUV: true, groundAO: false });
     raw.dispose();
     b.raw('cedar', out);
+  }
+  // Narrow shaded returns at the four wall joints, merged into the cedar batch.
+  for (const sx of [-1, 1]) {
+    for (const [z, height] of [[coopZ0 + 0.04, coopRearH], [coopZ1 - 0.04, coopFrontH]] as const) {
+      b.box('cedar', 0.064, height - deckY, 0.064, sx * (halfW - 0.04), (height + deckY) / 2, z, COL.cedarMid);
+    }
   }
   // Dark recessed chicken pop-hole doorway on front coop wall
   b.box('accent', 0.34, 0.42, 0.05, 0, deckY + 0.24, coopZ1 - 0.01, COL.hdpeBlack, { groundAO: false });
@@ -1759,8 +1770,8 @@ function buildOrchardFruitTree(seed = 202607): RealStructurePart[] {
   const leafCol: number[] = [];
 
   const crownCenter = new THREE.Vector3(0, 2.20, 0);
-  const shadeGreen = new THREE.Color(0x5a8440);
-  const sunGreen = new THREE.Color(0xc2de7c);
+  const shadeGreen = new THREE.Color(0x739852);
+  const sunGreen = new THREE.Color(0xd0e891);
   const cardCol = new THREE.Color();
 
   // Deterministically thin only if anchors exceed 180 (up to ~350 lush orchard sprays)

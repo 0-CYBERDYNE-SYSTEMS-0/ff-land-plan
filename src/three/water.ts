@@ -12,13 +12,14 @@
 import * as THREE from 'three';
 import type { PlanState } from '@/types';
 import type { SkyState } from '@/three/sky';
-import { parseKey } from '@/lib/plan';
+import { parseKey, planCols, planRows } from '@/lib/plan';
 import { WORLD_SHADER_UNIFORMS } from '@/three/materials';
 import { WEATHER_RIPPLE_SPARKLE_GLSL, WEATHER_SNOW_FIELD_GLSL } from '@/three/weatherSurface';
 
 export interface WaterPlane {
   mesh: THREE.InstancedMesh;
   material: THREE.ShaderMaterial;
+  ownedTextures?: THREE.Texture[];
 }
 
 const WATER_SLUGS = new Set(['pond']);
@@ -66,13 +67,18 @@ const waterFragmentShader = /* glsl */ `
   uniform vec3 uSunDir;
   uniform vec3 uSunColor;
   uniform vec3 uSkyColor;
+  uniform vec3 uSkyTopColor;
   uniform float uSunIntensity;
   uniform vec2 uWindVec;
+  uniform vec2 uCloudOffset;
   uniform float uRainRate;
   uniform float uPondIce;
   uniform float uSnowCoverage;
   uniform vec3 uCloudCover3;
   uniform float uLightningFlash;
+  uniform float uFogDensity;
+  uniform sampler2D uPondSdf;
+  uniform vec2 uPlanSize;
   varying vec2 vUv;
   varying float vWave;
   varying vec3 vWorldPos;
@@ -80,6 +86,29 @@ const waterFragmentShader = /* glsl */ `
 
   ${WEATHER_SNOW_FIELD_GLSL}
   ${WEATHER_RIPPLE_SPARKLE_GLSL}
+
+  // Animated cellular Voronoi caustic network (organic web filaments, zero sin*cos checkerboard)
+  float ffVoronoiCaustic(vec2 p, float t) {
+    vec2 n = floor(p);
+    vec2 f = fract(p);
+    float d1 = 8.0;
+    float d2 = 8.0;
+    for (int j = -1; j <= 1; j++) {
+      for (int i = -1; i <= 1; i++) {
+        vec2 g = vec2(float(i), float(j));
+        vec2 rnd = ffWHash22(n + g);
+        vec2 pt = g + 0.5 + 0.42 * sin(t * (0.9 + 0.5 * rnd.x) + rnd * 6.2831853) - f;
+        float d = length(pt);
+        if (d < d1) {
+          d2 = d1;
+          d1 = d;
+        } else if (d < d2) {
+          d2 = d;
+        }
+      }
+    }
+    return pow(clamp(1.0 - (d2 - d1) * 1.45, 0.0, 1.0), 3.4);
+  }
 
   void main() {
     vec2 p = vWorldPos.xz;
@@ -95,17 +124,17 @@ const waterFragmentShader = /* glsl */ `
     float ph4 = dot(p, -windDir * 16.4 - wPerp * 13.8) + uTime * 3.30;
 
     vec2 grad = (
-      (windDir * 5.4 + wPerp * 1.8) * (cos(ph1) * 0.0115) +
-      (-windDir * 3.8 + wPerp * 6.4) * (cos(ph2) * 0.0085) +
-      (windDir * 11.2 - wPerp * 8.6) * (cos(ph3) * 0.0042) +
-      (-windDir * 16.4 - wPerp * 13.8) * (cos(ph4) * 0.0022)
+      (windDir * 5.4 + wPerp * 1.8) * (cos(ph1) * 0.0110) +
+      (-windDir * 3.8 + wPerp * 6.4) * (cos(ph2) * 0.0082) +
+      (windDir * 11.2 - wPerp * 8.6) * (cos(ph3) * 0.0040) +
+      (-windDir * 16.4 - wPerp * 13.8) * (cos(ph4) * 0.0020)
     ) * chop;
 
     // Coupled raindrop impact ripples directly on the open water surface
     vec2 ringGrad = vec2(0.0);
     if (uRainRate > 0.01 && uPondIce < 0.85) {
       ringGrad = ffRainRippleGrad(p, uTime, uRainRate) * (1.0 - uPondIce);
-      grad += ringGrad * 1.85;
+      grad += ringGrad * 1.65;
     }
 
     vec3 N = normalize(vec3(-grad.x, 1.0, -grad.y));
@@ -115,72 +144,146 @@ const waterFragmentShader = /* glsl */ `
     float dayPower = max(uSunIntensity, 0.08);
     float cloudCov = clamp(max(uCloudCover3.x, uCloudCover3.y * 0.75), 0.0, 1.0);
 
-    // Soft organic shoreline proximity along exposed outer pond banks
-    float edgeNoise = (ffWNoise2(p * 4.5 + vec2(uTime * 0.12, -uTime * 0.10)) - 0.5) * 0.08;
-    float edgeL = vEdgeMask.x * (1.0 - smoothstep(0.0, 0.24 + edgeNoise, vUv.x));
-    float edgeR = vEdgeMask.y * (1.0 - smoothstep(0.0, 0.24 - edgeNoise, 1.0 - vUv.x));
-    float edgeB = vEdgeMask.z * (1.0 - smoothstep(0.0, 0.24 + edgeNoise, vUv.y));
-    float edgeT = vEdgeMask.w * (1.0 - smoothstep(0.0, 0.24 - edgeNoise, 1.0 - vUv.y));
-    float shore = clamp(max(max(edgeL, edgeR), max(edgeB, edgeT)), 0.0, 1.0);
+    // Smooth organic per-pond SDF/depth lookup (replaces boxy 25 cm per-cell border bands!)
+    vec2 sdfUv = clamp((p + uPlanSize * 0.5) / max(uPlanSize, vec2(0.01)), 0.0, 1.0);
+    float sdfNorm = texture2D(uPondSdf, sdfUv).r;
+    float edgeWobble = (ffWNoise2(p * 3.8 + vec2(1.7, -2.9)) - 0.5) * 0.14;
+    float depth01 = clamp(smoothstep(0.0, 0.92, sdfNorm + edgeWobble), 0.0, 1.0);
+    float shore = 1.0 - depth01;
 
-    // Beer-Lambert shallow garden-pond absorption
-    float depth01 = clamp(1.0 - shore * 0.85, 0.0, 1.0);
-    vec3 shallowTint = vec3(0.09, 0.22, 0.18);
-    vec3 deepTint = vec3(0.035, 0.145, 0.195);
-    vec3 waterBody = mix(shallowTint, deepTint, smoothstep(0.05, 0.95, depth01));
+    // Beer-Lambert shallow emerald-olive -> deep garden-pond teal absorption
+    vec3 shallowTint = vec3(0.075, 0.225, 0.165);
+    vec3 deepTint = vec3(0.024, 0.115, 0.165);
+    vec3 waterBody = mix(shallowTint, deepTint, smoothstep(0.08, 0.92, depth01));
 
-    // Refracted underwater caustic filaments (attenuated by overcast clouds & ice crust)
-    float cA = sin(p.x * 13.5 + p.y * 8.2 + uTime * 1.9);
-    float cB = cos(p.x * 9.8 - p.y * 14.1 - uTime * 1.6);
-    float caustic = pow(clamp(0.5 + 0.5 * cA * cB, 0.0, 1.0), 4.0);
-    waterBody *= (0.35 + 0.72 * clamp(dayPower * 0.55, 0.18, 1.15));
-    waterBody += uSunColor * vec3(0.55, 0.82, 0.72) * caustic * 0.12 * sunVis * (1.0 - cloudCov * 0.8) * (1.0 - uPondIce);
+    // Dual-layer refracted Voronoi caustics glowing in sunlit shallow margins
+    vec2 cUv = p * 2.9 + grad * 0.45;
+    float causticA = ffVoronoiCaustic(cUv, uTime * 0.85);
+    float causticB = ffVoronoiCaustic(cUv * 1.45 + vec2(3.7, -2.1), -uTime * 0.65);
+    float caustic = min(1.0, causticA * 0.68 + causticB * 0.52);
+    float shallowGlow = smoothstep(0.0, 0.22, depth01) * (1.0 - smoothstep(0.55, 1.0, depth01) * 0.55);
+    waterBody *= (0.36 + 0.70 * clamp(dayPower * 0.48, 0.18, 1.12));
+    waterBody += uSunColor * vec3(0.58, 0.88, 0.76) * caustic * shallowGlow * 0.20 * sunVis * (1.0 - cloudCov * 0.82) * (1.0 - uPondIce);
 
-    // Physically-motivated Schlick Fresnel
+    // Physical dielectric water Schlick Fresnel (F0 = 0.02 — crystal clear when viewed from above!)
     float cosTheta = max(dot(N, V), 0.0);
-    float fresnel = 0.10 + 0.90 * pow(1.0 - cosTheta, 4.2);
+    float fresnel = 0.02 + 0.98 * pow(1.0 - cosTheta, 5.0);
 
-    // Reflected sky zenith-to-horizon gradient + live cloud cover + storm flash reflection
+    // Live zenith-to-horizon reflection synced with clouds.ts uCloudOffset
     vec3 R = reflect(-V, N);
     float refElev = clamp(R.y, 0.0, 1.0);
-    vec3 zenithRef = uSkyColor * mix(vec3(0.46, 0.68, 1.06), vec3(0.72, 0.78, 0.84), cloudCov * 0.8);
-    vec3 skyRef = mix(uSkyColor * 0.96, zenithRef, pow(refElev, 0.58));
-    vec2 cloudUv = (R.xz / (refElev + 0.28)) * 0.65 + windDir * uTime * 0.018;
-    float cloudMask = smoothstep(mix(0.68, 0.26, cloudCov), mix(0.88, 0.58, cloudCov), ffWNoise2(cloudUv) * 0.65 + ffWNoise2(cloudUv * 2.2 + 3.1) * 0.35);
-    vec3 cloudCol = mix(uSkyColor * 1.08, vec3(1.0, 0.98, 0.94), sunVis * (1.0 - cloudCov * 0.55) * 0.72);
-    skyRef = mix(skyRef, cloudCol, cloudMask * (0.28 + 0.48 * cloudCov) * smoothstep(0.06, 0.35, refElev));
+    vec3 skyRef = mix(uSkyColor, uSkyTopColor, pow(refElev, 0.52));
+    vec2 cloudUv = (R.xz / (refElev + 0.26)) * 0.82 + uCloudOffset * 0.62;
+    float cloudMask = smoothstep(mix(0.68, 0.26, cloudCov), mix(0.88, 0.58, cloudCov), ffWNoise2(cloudUv) * 0.65 + ffWNoise2(cloudUv * 2.15 + 3.1) * 0.35);
+    vec3 cloudCol = mix(uSkyColor * 1.04, vec3(0.96, 0.95, 0.92), sunVis * (1.0 - cloudCov * 0.58) * 0.74);
+    skyRef = mix(skyRef, cloudCol, cloudMask * (0.28 + 0.48 * cloudCov) * smoothstep(0.05, 0.32, refElev));
     skyRef += vec3(0.75, 0.86, 1.15) * uLightningFlash * 0.65;
 
-    vec3 col = mix(waterBody, skyRef, clamp(fresnel * 0.92 + 0.05, 0.0, 0.94));
+    vec3 col = mix(waterBody, skyRef, clamp(fresnel, 0.02, 0.96));
 
-    // Dual-lobe GGX-like sun specular glints (attenuated by overcast clouds)
+    // Energy-conserving GGX solar microfacet sparkle (attenuated by overcast clouds)
     vec3 H = normalize(L + V);
     float ndh = max(dot(N, H), 0.0);
-    col += skyRef * min(0.32, length(ringGrad) * 1.8);
-    float specSharp = pow(ndh, mix(280.0, 90.0, uPondIce)) * 1.95;
-    float specBroad = pow(ndh, 36.0) * 0.16;
-    col += uSunColor * (specSharp + specBroad) * max(uSunIntensity, 0.0) * sunVis * (1.0 - cloudCov * 0.75);
+    float ndl = max(dot(N, L), 0.0);
+    float rough = mix(0.048, 0.28, uPondIce);
+    float a = rough * rough;
+    float a2 = a * a;
+    float denom = ndh * ndh * (a2 - 1.0) + 1.0;
+    float ggxD = a2 / max(1e-5, 3.14159265 * denom * denom);
+    float specAmt = min(4.2, ggxD * 0.026 * ndl);
+    col += skyRef * min(0.24, length(ringGrad) * 1.1) * (1.0 - uPondIce);
+    col += uSunColor * specAmt * max(uSunIntensity * 0.35, 0.0) * sunVis * (1.0 - cloudCov * 0.82);
 
     // Translucent frosted winter pond-ice crust & bank snow rim
     if (uPondIce > 0.01) {
       float iceNoise = ffWFbm3(p * 2.4 + vec2(3.1, -5.2));
       float crack = 1.0 - smoothstep(0.004, 0.026, abs(ffWNoise2(p * 1.8 + iceNoise * 0.45) - 0.5));
       float iceMask = clamp(uPondIce * (0.65 + 0.35 * shore + 0.25 * iceNoise), 0.0, 1.0);
-      vec3 iceCol = mix(vec3(0.58, 0.72, 0.84), vec3(0.86, 0.92, 0.98), clamp(iceNoise * 0.6 + (1.0 - crack) * 0.35 + uSnowCoverage * shore * 0.65, 0.0, 1.0));
-      iceCol *= (0.42 + 0.68 * clamp(dayPower * 0.52, 0.22, 1.0));
+      vec3 iceCol = mix(vec3(0.58, 0.72, 0.84), vec3(0.88, 0.94, 0.99), clamp(iceNoise * 0.6 + (1.0 - crack) * 0.35 + uSnowCoverage * shore * 0.65, 0.0, 1.0));
+      iceCol *= (0.45 + 0.65 * clamp(dayPower * 0.46, 0.22, 1.0));
       col = mix(col, iceCol, iceMask * (0.85 - 0.21 * crack));
     }
 
-    // Subtle bank contact shadow & capillary meniscus
-    float bankShadow = smoothstep(0.32, 0.98, shore);
-    col *= (1.0 - bankShadow * 0.42);
-    float meniscus = smoothstep(0.74, 0.92, shore) * (1.0 - smoothstep(0.92, 1.0, shore));
-    col += uSkyColor * meniscus * 0.10 * (0.35 + 0.65 * sunVis);
+    // Subtle organic wet bank contact shadow & capillary meniscus
+    float bankShadow = smoothstep(0.58, 0.99, shore);
+    col *= (1.0 - bankShadow * 0.30);
+    float meniscus = smoothstep(0.84, 0.94, shore) * (1.0 - smoothstep(0.94, 1.0, shore));
+    col += uSkyColor * meniscus * 0.08 * (0.35 + 0.65 * sunVis);
 
-    float alpha = clamp(0.48 + depth01 * 0.14 + fresnel * 0.38 - shore * 0.10 + uPondIce * 0.26, 0.36, 0.96);
+    // Blend cleanly with scene exponential aerial fog so pond matches horizon in mist/rain
+    if (uFogDensity > 0.0001) {
+      float dist = length(cameraPosition - vWorldPos);
+      float fogFactor = 1.0 - exp(-uFogDensity * uFogDensity * dist * dist);
+      col = mix(col, uSkyColor, clamp(fogFactor, 0.0, 1.0));
+    }
+
+    // Steep-angle alpha 0.20..0.52 reveals submerged river cobbles; rises to 0.92 at grazing Fresnel
+    float alpha = clamp(0.20 + depth01 * 0.28 + fresnel * 0.48 + uPondIce * 0.34, 0.20, 0.94);
     gl_FragColor = vec4(col, alpha);
   }
 `;
+
+/** Build a smooth bilinear-sampled 2D pond SDF/depth DataTexture (Node-safe). */
+function buildPondSdfTexture(plan: PlanState, waterSet: Set<string>): THREE.DataTexture {
+  const cols = Math.max(1, planCols(plan));
+  const rows = Math.max(1, planRows(plan));
+  const total = cols * rows;
+  const BIG = 999;
+  const dist = new Float32Array(total);
+  for (let z = 0; z < rows; z++) {
+    for (let x = 0; x < cols; x++) {
+      const idx = z * cols + x;
+      dist[idx] = waterSet.has(`${x},${z}`) ? BIG : 0;
+    }
+  }
+  for (let z = 0; z < rows; z++) {
+    for (let x = 0; x < cols; x++) {
+      const idx = z * cols + x;
+      let v = dist[idx]!;
+      if (x > 0) v = Math.min(v, dist[idx - 1]! + 1);
+      if (z > 0) v = Math.min(v, dist[idx - cols]! + 1);
+      if (x > 0 && z > 0) v = Math.min(v, dist[idx - cols - 1]! + 1.414);
+      if (x + 1 < cols && z > 0) v = Math.min(v, dist[idx - cols + 1]! + 1.414);
+      dist[idx] = v;
+    }
+  }
+  for (let z = rows - 1; z >= 0; z--) {
+    for (let x = cols - 1; x >= 0; x--) {
+      const idx = z * cols + x;
+      let v = dist[idx]!;
+      if (x + 1 < cols) v = Math.min(v, dist[idx + 1]! + 1);
+      if (z + 1 < rows) v = Math.min(v, dist[idx + cols]! + 1);
+      if (x + 1 < cols && z + 1 < rows) v = Math.min(v, dist[idx + cols + 1]! + 1.414);
+      if (x > 0 && z + 1 < rows) v = Math.min(v, dist[idx + cols - 1]! + 1.414);
+      dist[idx] = v;
+    }
+  }
+
+  const bytes = new Uint8Array(total * 4);
+  for (let z = 0; z < rows; z++) {
+    for (let x = 0; x < cols; x++) {
+      const idx = z * cols + x;
+      const edgeMargin = Math.min(x + 1, z + 1, cols - x, rows - z);
+      const d = waterSet.has(`${x},${z}`) ? Math.max(0, Math.min(dist[idx]!, edgeMargin) - 0.35) : 0;
+      const v = Math.round(Math.max(0, Math.min(1, d / 2.2)) * 255);
+      const o = idx * 4;
+      bytes[o + 0] = v;
+      bytes[o + 1] = v;
+      bytes[o + 2] = v;
+      bytes[o + 3] = 255;
+    }
+  }
+
+  const tex = new THREE.DataTexture(bytes, cols, rows, THREE.RGBAFormat);
+  tex.colorSpace = THREE.NoColorSpace;
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.minFilter = THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.generateMipmaps = false;
+  tex.needsUpdate = true;
+  return tex;
+}
 
 /** Create ONE instanced animated water layer covering all pond cells. */
 export function buildWaterPlanes(plan: PlanState, scene: THREE.Scene): WaterPlane[] {
@@ -211,6 +314,7 @@ export function buildWaterPlanes(plan: PlanState, scene: THREE.Scene): WaterPlan
   geo.setAttribute('aEdgeMask', new THREE.InstancedBufferAttribute(edgeData, 4));
 
   const { baseY, maxWaveAmp } = waterSurfaceLayout(plan.cellM);
+  const sdfTex = buildPondSdfTexture(plan, waterSet);
   const mat = new THREE.ShaderMaterial({
     vertexShader: waterVertexShader,
     fragmentShader: waterFragmentShader,
@@ -219,14 +323,19 @@ export function buildWaterPlanes(plan: PlanState, scene: THREE.Scene): WaterPlan
       uWaveAmp: { value: maxWaveAmp },
       uSunDir: { value: new THREE.Vector3(0.5, 0.7, 0.3) },
       uSunColor: { value: new THREE.Color('#fff8e3') },
-      uSkyColor: { value: new THREE.Color('#8bc4f2') },
+      uSkyColor: { value: new THREE.Color('#c6e2fa') },
+      uSkyTopColor: { value: new THREE.Color('#3c7fd8') },
       uSunIntensity: { value: 1.2 },
       uWindVec: WORLD_SHADER_UNIFORMS.uWindVec,
+      uCloudOffset: WORLD_SHADER_UNIFORMS.uCloudOffset,
       uRainRate: WORLD_SHADER_UNIFORMS.uRainRate,
       uPondIce: WORLD_SHADER_UNIFORMS.uPondIce,
       uSnowCoverage: WORLD_SHADER_UNIFORMS.uSnowCoverage,
       uCloudCover3: WORLD_SHADER_UNIFORMS.uCloudCover3,
       uLightningFlash: WORLD_SHADER_UNIFORMS.uLightningFlash,
+      uFogDensity: { value: 0.0014 },
+      uPondSdf: { value: sdfTex },
+      uPlanSize: { value: new THREE.Vector2(plan.widthM, plan.heightM) },
     },
     transparent: true,
     depthWrite: false,
@@ -250,11 +359,11 @@ export function buildWaterPlanes(plan: PlanState, scene: THREE.Scene): WaterPlan
   mesh.instanceMatrix.needsUpdate = true;
 
   scene.add(mesh);
-  return [{ mesh, material: mat }];
+  return [{ mesh, material: mat, ownedTextures: [sdfTex] }];
 }
 
 /** Update GPU wave & live sky-reflection uniforms — zero CPU vertex mutation, zero allocations. */
-export function updateWaterPlanes(planes: WaterPlane[], time: number, sky?: SkyState): void {
+export function updateWaterPlanes(planes: WaterPlane[], time: number, sky?: SkyState, fogDensity = 0): void {
   for (const plane of planes) {
     const u = plane.material.uniforms;
     u.uTime!.value = time;
@@ -262,8 +371,10 @@ export function updateWaterPlanes(planes: WaterPlane[], time: number, sky?: SkyS
       (u.uSunDir!.value as THREE.Vector3).copy(sky.sunDirection);
       (u.uSunColor!.value as THREE.Color).copy(sky.sunColor);
       (u.uSkyColor!.value as THREE.Color).copy(sky.horizonColor);
+      (u.uSkyTopColor!.value as THREE.Color).copy(sky.hemiSkyColor);
       u.uSunIntensity!.value = sky.sunIntensity;
     }
+    if (u.uFogDensity) u.uFogDensity.value = fogDensity;
   }
 }
 
@@ -272,6 +383,9 @@ export function disposeWaterPlanes(planes: WaterPlane[]): void {
     plane.mesh.removeFromParent();
     plane.mesh.geometry.dispose();
     plane.material.dispose();
+    if (plane.ownedTextures) {
+      for (const tex of plane.ownedTextures) tex.dispose();
+    }
     plane.mesh.dispose();
   }
 }

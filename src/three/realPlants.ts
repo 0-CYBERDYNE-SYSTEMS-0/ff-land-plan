@@ -2942,6 +2942,7 @@ function resolveMaxSpreadRatio(nameLower: string, archetype: ArchetypeId | undef
 function buildLodGeometry(
   H: number,
   profile: LodProfile,
+  archetype: ArchetypeId | undefined,
   sm: StateMod,
   rnd: () => number,
   maxSpread?: number,
@@ -2950,7 +2951,12 @@ function buildLodGeometry(
   const spread = H * profile.spreadRatio;
   const yawOff = rnd() * Math.PI * 2;
 
-  if (profile.hasTallStem) {
+  const upright = archetype === 'corn' || archetype === 'wheat' || archetype === 'legume-trellis';
+  const vine = archetype === 'cucurbit-vine';
+  const rosette = archetype === 'leafy-head' || archetype === 'greens-open' ||
+    archetype === 'brassica' || archetype === 'strawberry';
+  const stem = profile.hasTallStem || upright;
+  if (stem) {
     lod.addStem([[0, 0, 0], [0, H * 0.92, 0]], H * 0.022, H * 0.012, 3, 0x526e2e, 0x6e8a42, UV_WOODY_X);
   }
 
@@ -2958,14 +2964,19 @@ function buildLodGeometry(
   const blades = 4;
   for (let i = 0; i < blades; i++) {
     const yaw = yawOff + (i / blades) * Math.PI * 2;
+    const tier = i % 2;
+    const insertion = upright ? 0.22 + i * 0.14 : vine ? 0.03 : rosette ? 0.04 + tier * 0.03
+      : stem ? 0.24 + tier * 0.26 : 0.09 + tier * 0.08;
+    const pitch = upright ? 0.94 + tier * 0.18 : vine ? 0.24 + tier * 0.15
+      : rosette ? 0.44 + tier * 0.42 : 0.48 + tier * 0.23;
     lod.addLeaf({
       ox: 0,
-      oy: H * (profile.hasTallStem ? 0.24 + (i % 2) * 0.26 : 0.06),
+      oy: H * insertion,
       oz: 0,
       yaw,
-      pitch: profile.hasTallStem ? 0.45 : 0.62,
+      pitch,
       len: Math.max(spread * 1.15, H * 0.72),
-      wid: spread * 0.56,
+      wid: spread * (upright ? 0.31 : vine ? 0.69 : rosette ? 0.78 : 0.54),
       arch: 0.36,
       cup: 0.16,
       colorBase: profile.leafBase,
@@ -3197,7 +3208,7 @@ export function buildPhotorealCrop(
   const geometry = b.toGeometry(effectiveHeight, effectiveHeight * resolveMaxSpreadRatio(nameLower, archetype));
   const lodProfile = resolveLodProfile(nameLower, archetype, colorHex, normStage);
   const lodRnd = mulberry32(fnv1a(`photoreal-lod:${nameLower}|s${stage}|${state ?? 'alive'}`));
-  const lodGeometry = buildLodGeometry(effectiveHeight, lodProfile, sm, lodRnd, effectiveHeight * resolveMaxSpreadRatio(nameLower, archetype));
+  const lodGeometry = buildLodGeometry(effectiveHeight, lodProfile, archetype, sm, lodRnd, effectiveHeight * resolveMaxSpreadRatio(nameLower, archetype));
 
   const stagePadScale = 0.72 + 0.28 * (normStage / 5);
   const isSprawler =

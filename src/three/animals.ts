@@ -24,6 +24,7 @@ import { parseKey } from '@/lib/plan';
 import { rng } from '@/creative/voxel';
 import { INGROUND_BED_SOIL_LIFT_M, outdoorGradeY, RAISED_BED_SOIL_LIFT_M } from '@/three/pbrAssets';
 import { waterSurfaceLayout } from '@/three/water';
+import { FLAT_TERRAIN_FIELD, type TerrainElevationField } from '@/three/terrainField';
 import {
   buildRealHen, tickRealHen,
   buildRealRooster, tickRealRooster,
@@ -40,6 +41,10 @@ export interface AnimalSystem {
   creatures: Creature[];
   /** Running animation clock in seconds. */
   t: number;
+  /** Optional sloped outdoor terrain field for ground-clamped wandering. */
+  terrainField?: TerrainElevationField;
+  /** Base outdoor grade elevation used when clamping wandering creatures. */
+  baseGroundY?: number;
 }
 
 type CreatureKind = 'hen' | 'rooster' | 'cow' | 'pig' | 'sheep' | 'duck' | 'bee' | 'butterfly';
@@ -47,11 +52,12 @@ type CreatureKind = 'hen' | 'rooster' | 'cow' | 'pig' | 'sheep' | 'duck' | 'bee'
 export interface Creature {
   kind: CreatureKind;
   obj: THREE.Object3D;
-  tick: (obj: THREE.Object3D, t: number) => void;
+  tick: (obj: THREE.Object3D, t: number, gait?: number, weight?: number) => void;
   anchor: THREE.Vector3;
   // Wander state (ground creatures)
   wanderTarget: THREE.Vector3;
   wanderTimer: number;
+  gait: number;
   // Orbit state (bees/butterflies)
   phase: number;
   speed: number;
@@ -69,7 +75,7 @@ const KIND_BUILDERS: Record<CreatureKind, (variant: number) => THREE.Group> = {
   butterfly: buildRealButterfly,
 };
 
-const KIND_TICKS: Record<CreatureKind, (obj: THREE.Object3D, t: number) => void> = {
+const KIND_TICKS: Record<CreatureKind, Creature['tick']> = {
   hen: tickRealHen,
   rooster: tickRealRooster,
   cow: tickRealCow,
@@ -120,6 +126,7 @@ function makeCreature(kind: CreatureKind, variant: number): Creature {
     anchor: new THREE.Vector3(),
     wanderTarget: new THREE.Vector3(),
     wanderTimer: 0,
+    gait: 0,
     phase: 0,
     speed: 0,
     radius: 0,
@@ -153,14 +160,25 @@ function spawn(
 // Build / update / dispose
 // ---------------------------------------------------------------------------
 
-export function buildAnimals(plan: PlanState, scene: THREE.Scene): AnimalSystem {
+export function buildAnimals(
+  plan: PlanState,
+  scene: THREE.Scene,
+  terrainField: TerrainElevationField = FLAT_TERRAIN_FIELD,
+): AnimalSystem {
   const rand = rng(20260824); // deterministic spawns and wandering
-  const system: AnimalSystem = { creatures: [], t: 0, rand };
-  const offsetX = -(plan.widthM / 2);
-  const offsetZ = -(plan.heightM / 2);
   const isOutdoor = (plan.surface ?? 'outdoor') === 'outdoor';
+  const isSloped = isOutdoor && terrainField.isSloped;
   const groundY = isOutdoor ? outdoorGradeY(plan.cellM) : 0;
   const duckY = isOutdoor ? waterSurfaceLayout(plan.cellM).baseY : 0.02;
+  const terrainOffAt = (x: number, z: number): number => (isSloped ? terrainField.offsetAt(x, z) : 0);
+  const system: AnimalSystem = {
+    creatures: [],
+    t: 0,
+    rand,
+    ...(isSloped ? { terrainField, baseGroundY: groundY } : {}),
+  };
+  const offsetX = -(plan.widthM / 2);
+  const offsetZ = -(plan.heightM / 2);
   const jitter = (amount: number): number => (rand() - 0.5) * amount;
   const cellCenter = (key: string): [number, number] => {
     const [cx, cz] = parseKey(key);
@@ -172,9 +190,13 @@ export function buildAnimals(plan: PlanState, scene: THREE.Scene): AnimalSystem 
   for (const [key, slug] of Object.entries(plan.ground)) {
     if (slug !== 'chicken-coop') continue;
     const [wx, wz] = cellCenter(key);
-    spawn(system, 'rooster', wx + 0.15, groundY, wz - 0.1, scene, rand);
+    const rx = wx + 0.15;
+    const rz = wz - 0.1;
+    spawn(system, 'rooster', rx, groundY + terrainOffAt(rx, rz), rz, scene, rand);
     for (let i = 0; i < 3; i++) {
-      spawn(system, 'hen', wx + jitter(0.5), groundY, wz + jitter(0.5), scene, rand, henIdx++);
+      const hx = wx + jitter(0.5);
+      const hz = wz + jitter(0.5);
+      spawn(system, 'hen', hx, groundY + terrainOffAt(hx, hz), hz, scene, rand, henIdx++);
     }
   }
 
@@ -183,7 +205,9 @@ export function buildAnimals(plan: PlanState, scene: THREE.Scene): AnimalSystem 
     if (slug !== 'beehive') continue;
     const [wx, wz] = cellCenter(key);
     for (let i = 0; i < 3; i++) {
-      spawn(system, 'bee', wx + jitter(0.4), groundY + 0.25 + rand() * 0.25, wz + jitter(0.4), scene, rand);
+      const bx = wx + jitter(0.4);
+      const bz = wz + jitter(0.4);
+      spawn(system, 'bee', bx, groundY + terrainOffAt(bx, bz) + 0.25 + rand() * 0.25, bz, scene, rand);
     }
   }
 
@@ -195,8 +219,9 @@ export function buildAnimals(plan: PlanState, scene: THREE.Scene): AnimalSystem 
     .sort(); // stable order regardless of key insertion order
   if (pondKeys.length > 0) {
     const [px, pz] = cellCenter(pondKeys[Math.floor(pondKeys.length / 2)]);
-    spawn(system, 'duck', px + 0.1, duckY, pz, scene, rand, 0);
-    spawn(system, 'duck', px - 0.12, duckY, pz + 0.08, scene, rand, 1);
+    const dOff = terrainOffAt(px, pz);
+    spawn(system, 'duck', px + 0.1, duckY + dOff, pz, scene, rand, 0);
+    spawn(system, 'duck', px - 0.12, duckY + dOff, pz + 0.08, scene, rand, 1);
   }
 
   // Livestock around barns.
@@ -205,9 +230,15 @@ export function buildAnimals(plan: PlanState, scene: THREE.Scene): AnimalSystem 
     if (slug !== 'barn' || barnSeen) continue;
     barnSeen = true;
     const [wx, wz] = cellCenter(key);
-    spawn(system, 'cow', wx + jitter(0.6), groundY, wz + 0.3, scene, rand);
-    spawn(system, 'pig', wx - 0.3, groundY, wz - 0.2, scene, rand);
-    spawn(system, 'sheep', wx + 0.2, groundY, wz - 0.4, scene, rand);
+    const cx = wx + jitter(0.6);
+    const cz = wz + 0.3;
+    spawn(system, 'cow', cx, groundY + terrainOffAt(cx, cz), cz, scene, rand);
+    const px = wx - 0.3;
+    const pz = wz - 0.2;
+    spawn(system, 'pig', px, groundY + terrainOffAt(px, pz), pz, scene, rand);
+    const sx = wx + 0.2;
+    const sz = wz - 0.4;
+    spawn(system, 'sheep', sx, groundY + terrainOffAt(sx, sz), sz, scene, rand);
   }
 
   // Butterflies over planted cells.
@@ -225,7 +256,7 @@ export function buildAnimals(plan: PlanState, scene: THREE.Scene): AnimalSystem 
           : cellSlug === 'inground-bed'
             ? INGROUND_BED_SOIL_LIFT_M
             : 0;
-      spawn(system, 'butterfly', bx, groundY + bedLift + 0.35 + rand() * 0.3, bz, scene, rand, i);
+      spawn(system, 'butterfly', bx, groundY + terrainOffAt(bx, bz) + bedLift + 0.35 + rand() * 0.3, bz, scene, rand, i);
     }
   }
 
@@ -238,7 +269,7 @@ export function updateAnimals(system: AnimalSystem, dt: number): void {
 
   for (const c of system.creatures) {
     // Per-part idle animation offset by each creature's phase so flocks move naturally.
-    c.tick(c.obj, t + c.phase);
+    if (c.kind === 'bee' || c.kind === 'butterfly') c.tick(c.obj, t + c.phase);
 
     if (c.kind === 'bee') {
       // Orbit the hive like a swarm member.
@@ -270,14 +301,24 @@ export function updateAnimals(system: AnimalSystem, dt: number): void {
         c.anchor.z + (system.rand() - 0.5) * 0.8,
       );
       c.wanderTimer = 2 + system.rand() * 3;
-      const dx = c.wanderTarget.x - c.obj.position.x;
-      const dz = c.wanderTarget.z - c.obj.position.z;
-      if (dx * dx + dz * dz > 1e-6) c.obj.rotation.y = Math.atan2(dx, dz);
     }
     const dx = c.wanderTarget.x - c.obj.position.x;
     const dz = c.wanderTarget.z - c.obj.position.z;
-    c.obj.position.x += dx * dt * 0.5;
-    c.obj.position.z += dz * dt * 0.5;
+    const distance = Math.hypot(dx, dz);
+    if (distance > 0.001) {
+      const delta = Math.atan2(dx, dz) - c.obj.rotation.y;
+      c.obj.rotation.y += Math.atan2(Math.sin(delta), Math.cos(delta)) * (1 - Math.exp(-6 * dt));
+    }
+    const fraction = 1 - Math.exp(-0.5 * dt);
+    c.obj.position.x += dx * fraction;
+    c.obj.position.z += dz * fraction;
+    if (system.terrainField?.isSloped && c.kind !== 'duck') {
+      c.obj.position.y = (system.baseGroundY ?? 0) + system.terrainField.offsetAt(c.obj.position.x, c.obj.position.z);
+    }
+    const travel = distance * fraction;
+    c.gait += travel * 2 * Math.PI / (KIND_HEIGHT_M[c.kind] * 0.65);
+    const weight = THREE.MathUtils.smoothstep(dt > 0 ? travel / dt : 0, 0.005, 0.09);
+    c.tick(c.obj, t + c.phase, c.gait, weight);
   }
 }
 

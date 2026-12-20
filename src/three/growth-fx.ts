@@ -98,6 +98,7 @@ export function createGrowthFX(scene: THREE.Scene): GrowthFX {
       meshes[i].removeFromParent();
       materials[i].dispose();
     }
+    geometry.dispose();
     meshes.length = 0;
     materials.length = 0;
     particles.length = 0;

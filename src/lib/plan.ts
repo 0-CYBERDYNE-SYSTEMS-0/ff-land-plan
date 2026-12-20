@@ -3,7 +3,7 @@
 // (regions are invisible to the math); companion checks compare crop-pair cell
 // sets within a 1 m radius.
 
-import type { Crop, GardenAsset, PlanState } from '@/types';
+import type { Crop, GardenAsset, PlanState, PlanSurface } from '@/types';
 import { assetBySlug } from '@/data/assets';
 // Catalog import is intentional and pure data: companionSetsFor has a fixed
 // two-argument signature, so slug->id resolution mirrors findPairings using the
@@ -13,6 +13,29 @@ import { cropLibrary } from '@/data/crops';
 export const CELL_M = 0.25;
 export const CELL_AREA_M2 = CELL_M * CELL_M;
 export const MAX_DIM_M = 60;
+export const MAX_OUTDOOR_DIM_M = 400;
+export const MAX_ENCLOSED_DIM_M = 100;
+
+export function maxDimForSurface(surface?: PlanSurface | null): number {
+  return !surface || surface === 'outdoor' ? MAX_OUTDOOR_DIM_M : MAX_ENCLOSED_DIM_M;
+}
+
+/**
+ * Recommended cell size (m) keeping outdoor parcel grids at or below 240×240
+ * cells for smooth 2D/3D frame rates across up to 400×400 m (~40 acre) plots.
+ */
+export function recommendedCellM(
+  widthM: number,
+  heightM: number,
+  surface?: PlanSurface | null,
+): number {
+  if (surface && surface !== 'outdoor') return CELL_M;
+  const maxDim = Math.max(widthM, heightM);
+  if (maxDim <= 60) return 0.25;
+  if (maxDim <= 120) return 0.5;
+  if (maxDim <= 240) return 1.0;
+  return 2.0;
+}
 
 export const cellKey = (x: number, y: number) => `${x},${y}`;
 export const parseKey = (key: string): [number, number] => {

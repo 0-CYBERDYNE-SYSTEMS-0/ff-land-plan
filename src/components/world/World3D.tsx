@@ -10,6 +10,7 @@ import {
   Layers,
   Maximize2,
   Moon,
+  Mountain,
   Pause,
   PenTool,
   Plane,
@@ -30,7 +31,40 @@ import { createAchievementSystem } from '@/lib/achievements';
 import { useQuery } from '@tanstack/react-query';
 import { applySiteWeatherBiasToLive } from '@/lib/weather/assimilation';
 import { buildForecastTimeline, resolveForecastCanonical } from '@/lib/weather/forecastPlayback';
-import { createAgronomicLensOverlay, type AgronomicLensMode } from '@/three/agronomicLens';
+import { createAgronomicLensOverlay, isTerrainLensMode, type AgronomicLensMode } from '@/three/agronomicLens';
+import { computeHydrology } from '@/lib/geo/hydrology';
+import { loadTerrain, saveTerrain, saveTerrainEarthworks, TERRAIN_UPDATED_EVENT, type StoredTerrain } from '@/lib/geo/terrainStore';
+import { loadUnderlayBlob } from '@/lib/underlayStore';
+import {
+  computeEffectiveTerrainState,
+  emptyEarthworks,
+  pushEarthworkStroke,
+  redoEarthwork,
+  undoEarthwork,
+} from '@/lib/geo/earthworks';
+import { compareStormRuns, getStormPreset, runStormSimulation } from '@/lib/geo/stormSim';
+import { buildLandAdvisorSuggestions, formatLandBriefForLlm } from '@/lib/geo/landAdvisor';
+import type {
+  EarthworkPlanState,
+  EarthworkStroke,
+  EarthworkTool,
+  LandAdvisorSuggestion,
+  LandViewMode,
+  StormComparison,
+  StormPresetId,
+  StormSimResult,
+  TerrainSurfaceMode,
+} from '@/lib/geo/landTypes';
+import { DEFAULT_BYOK_MODELS, getByokConfig } from '@/lib/contextCapture';
+import type { SoilProfile } from '@/lib/soil';
+import { createTerrainElevationField, FLAT_TERRAIN_FIELD, type TerrainElevationField } from '@/three/terrainField';
+import {
+  buildLandscapeFeaturesLayer,
+  buildStormWaterOverlay,
+  type LandscapeFeaturesLayer,
+  type StormWaterOverlay,
+} from '@/three/landscapeFeatures';
+import { LandStudioPanel } from './LandStudioPanel';
 import { apiFetch } from '@/lib/api';
 import { fetchClimateNormals } from '@/lib/climate';
 import { DEFAULT_BASELINE_TEMP_C, growthProgress, scenarioGrowthMod, stageForScale, SURFACE_PLANT_SCALE, type GrowthModCtx } from '@/lib/scenario-params';
@@ -75,6 +109,7 @@ import {
   interiorFrame,
   interiorFramingAvailable,
   isEnclosedSurface,
+  pickDownhillAzimuth,
   worldFrameBounds,
   type CameraFrame,
   type CameraLimits,
@@ -86,7 +121,7 @@ import { buildGround, disposeGround, releaseGroundCache, updateGround, type Grou
 import { optimizeVoxelGeometry } from '@/three/voxelOptimize';
 import { buildShell, disposeShell, releaseShellCache, updateShellCutaway, type ShellGroup } from '@/three/shell';
 import { World3DErrorBoundary } from './World3DErrorBoundary';
-import { createSky } from '@/three/sky';
+import { createSky, type Sky } from '@/three/sky';
 import { buildStructures, buildEnvironmentAssets, disposeStructures, type StructureGroup } from '@/three/structures';
 import { outdoorGradeY } from '@/three/pbrAssets';
 import {
@@ -540,23 +575,39 @@ function resolveWorldFraming(
   interiorHeightM: number,
   aspect: number,
   environmentId?: string | null,
+  terrainField?: TerrainElevationField,
 ): WorldFraming {
   const envPrefix = environmentId ? `${environmentId}|` : '';
   const surface = shell?.surface ?? plan.surface ?? 'outdoor';
   const bounds = worldFrameBounds(plan.widthM, plan.heightM, shell?.root ?? null);
+  const slopedOutdoor = surface === 'outdoor' && Boolean(terrainField?.isSloped);
+  const reliefM = slopedOutdoor && terrainField
+    ? Math.max(0, terrainField.maxRelM - terrainField.minRelM)
+    : 0;
+  if (slopedOutdoor && terrainField) {
+    bounds.min.y = Math.min(bounds.min.y, terrainField.minRelM);
+    bounds.max.y = Math.max(bounds.max.y, terrainField.maxRelM + 4);
+  }
   const interiorEligible = isEnclosedSurface(surface)
     && interiorFramingAvailable(plan.widthM, plan.heightM, interiorHeightM);
   const compactTent = surface === 'tent' && plan.widthM < 4 && !interiorEligible;
   const exterior = compactTent
     ? fitCompactTentFrame(bounds, aspect, 56)
-    : surface === 'outdoor'
+    : slopedOutdoor && terrainField
       ? fitCameraToBounds(bounds, aspect, {
-          azimuth: Math.PI / 4.2,
-          polar: Math.PI / 2.24,
-          margin: 0.88,
-          targetYRatio: 0.48,
+          azimuth: pickDownhillAzimuth(terrainField, plan.widthM, plan.heightM),
+          polar: Math.PI / 3.25,
+          margin: 0.85,
+          targetYRatio: 0.42,
         })
-      : fitCameraToBounds(bounds, aspect);
+      : surface === 'outdoor'
+        ? fitCameraToBounds(bounds, aspect, {
+            azimuth: Math.PI / 4.2,
+            polar: Math.PI / 2.24,
+            margin: 0.88,
+            targetYRatio: 0.48,
+          })
+        : fitCameraToBounds(bounds, aspect);
   if (interiorEligible) {
     const frame = interiorFrame(plan.widthM, plan.heightM, interiorHeightM);
     return {
@@ -566,12 +617,43 @@ function resolveWorldFraming(
       key: `${envPrefix}interior|${surface}|${plan.widthM}x${plan.heightM}x${interiorHeightM}`,
     };
   }
+  const horizonR = slopedOutdoor
+    ? Math.hypot(plan.widthM, plan.heightM) * 0.5
+      + Math.max(220, Math.max(plan.widthM, plan.heightM) * 1.5)
+      + reliefM
+    : 0;
   return {
     frame: exterior,
-    limits: cameraLimits(surface, exterior.distance, compactTent ? Math.max(exterior.distance * 1.45, 5) : exterior.distance),
+    limits: cameraLimits(
+      surface,
+      exterior.distance,
+      compactTent ? Math.max(exterior.distance * 1.45, 5) : exterior.distance,
+      horizonR,
+    ),
     interior: false,
-    key: `${envPrefix}exterior|${surface}|${plan.widthM}x${plan.heightM}`,
+    key: `${envPrefix}exterior|${surface}|${plan.widthM}x${plan.heightM}${slopedOutdoor ? '|sloped' : ''}`,
   };
+}
+
+function syncWorldScale(
+  engine: Engine,
+  sky: Sky | null,
+  clouds: Clouds | null,
+  plan: { widthM: number; heightM: number },
+  terrainField: TerrainElevationField | undefined,
+  limits: CameraLimits,
+): void {
+  const reliefM = terrainField?.isSloped ? Math.max(0, terrainField.maxRelM - terrainField.minRelM) : 0;
+  const maxDim = Math.max(plan.widthM, plan.heightM);
+  const horizonR = Math.hypot(plan.widthM, plan.heightM) * 0.5
+    + Math.max(220, maxDim * 1.5)
+    + reliefM;
+  const skyScale = (maxDim <= 60 && (!terrainField?.isSloped || reliefM <= 15))
+    ? 1
+    : Math.max(1, (Math.max(horizonR, limits.maxDistance) + reliefM * 1.6 + 200) / 168);
+  sky?.setWorldScale(skyScale);
+  clouds?.setWorldScale(skyScale);
+  engine.setClip({ near: limits.near, far: Math.max(limits.far, skyScale * 200 * 1.75) });
 }
 
 /** Orbit-target clamp and flight/walk volume for the world being viewed. */
@@ -671,12 +753,107 @@ function ensureWeatherProbe(): HTMLElement {
   return weatherProbeEl;
 }
 
-const LENSES = {
+const LENSES: Record<Exclude<AgronomicLensMode, 'off'>, { name: string; low: string; high: string; colors: string; terrain?: true }> = {
   moisture: { name: 'Moisture', low: 'Dry 0%', high: '100% wet', colors: '#b54e34, #f2ae42 30%, #12b47a 60%, #1946bc' },
   vpd: { name: 'VPD', low: '0.4', high: '2.5+ kPa', colors: '#59d8ed, #10b981 30%, #f6ae32 68%, #c91d48' },
   frost: { name: 'Frost', low: 'Low risk', high: 'High risk', colors: '#c5f5ff, #56a7ff, #6337cb' },
   snowpack: { name: 'Snow', low: '0', high: '30+ cm', colors: '#23498b, #55bfe4 27%, #f1fcff' },
+  slope: { name: 'Slope', low: '0°', high: '30°+', colors: '#16a34a, #84cc16 17%, #f59e0b 50%, #dc2626', terrain: true },
+  flow: { name: 'Flow', low: 'Low', high: 'Channel', colors: '#67e8f9, #06b6d4 35%, #2563eb 65%, #1e3a8a', terrain: true },
+  wetness: { name: 'Wetness', low: 'Dry', high: 'Wet TWI', colors: '#d6c39b, #8ecae6 35%, #14b8a6 70%, #1d4ed8', terrain: true },
+  ponding: { name: 'Ponding', low: '0', high: '50+ cm', colors: '#bae6fd, #38bdf8 30%, #2563eb 70%, #3730a3', terrain: true },
+  diff: { name: 'Cut/Fill', low: '-1 m cut', high: '+1 m fill', colors: '#1d4ed8, #60a5fa 35%, #e5e7eb 50%, #e09b72 65%, #b45309', terrain: true },
+  'storm-ponding': { name: 'Storm Pool', low: '0', high: '50+ cm', colors: '#bae6fd, #38bdf8 30%, #2563eb 70%, #1e3a8a', terrain: true },
+  'storm-runoff': { name: 'Storm Flow', low: 'Low', high: 'Peak', colors: '#fde68a, #f59e0b 35%, #ec4899 70%, #9d174d', terrain: true },
 };
+
+/** Deterministic tilted valley + central basin DEM for offline demo / CDP verification. */
+function buildDemoTerrain(
+  farmId: number,
+  opts?: { widthM?: number; heightM?: number; lat?: number; lng?: number; source?: StoredTerrain['source'] },
+): StoredTerrain {
+  const widthM = Math.max(8, opts?.widthM ?? 40);
+  const heightM = Math.max(8, opts?.heightM ?? 24);
+  const width = Math.max(16, Math.min(64, Math.round(widthM)));
+  const height = Math.max(16, Math.min(64, Math.round(heightM)));
+  const xStepM = widthM / width;
+  const yStepM = heightM / height;
+  const heights = new Float32Array(width * height);
+  let minElevationM = Infinity;
+  let maxElevationM = -Infinity;
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const nx = (x + 0.5) / width - 0.5;
+      const ny = (y + 0.5) / height - 0.5;
+      const tilt = 120 - nx * 4.5 + ny * 2.0;
+      const swale = Math.abs(ny + 0.25 * nx) * 3.0;
+      const d2 = (nx * 1.1) * (nx * 1.1) + ny * ny;
+      const bowl = Math.pow(Math.max(0, 1 - d2 / (0.28 * 0.28)), 2) * 1.35;
+      const z = tilt + swale - bowl;
+      heights[y * width + x] = z;
+      if (z < minElevationM) minElevationM = z;
+      if (z > maxElevationM) maxElevationM = z;
+    }
+  }
+  const hydrology = computeHydrology(heights, width, height, xStepM, yStepM);
+  const halfW = widthM * 0.5;
+  const halfH = heightM * 0.5;
+  const sx = halfW / 20;
+  const sz = halfH / 12;
+  return {
+    version: 1,
+    farmId,
+    source: opts?.source ?? 'usgs-3dep',
+    fetchedAt: opts?.source === 'synthetic-demo' ? new Date().toISOString() : 'demo',
+    georef: {
+      epsg: 32610,
+      utmZone: 10,
+      hemisphere: 'N',
+      originLat: opts?.lat ?? 45.5101,
+      originLng: opts?.lng ?? -122.6901,
+      originEasting: 524180,
+      originNorthing: 5039660,
+      widthM,
+      heightM,
+      xStepM,
+      yStepM,
+    },
+    width,
+    height,
+    heights,
+    minElevationM,
+    maxElevationM,
+    nodataCount: 0,
+    resolutionWarning: null,
+    features: {
+      version: 1,
+      detectedAt: opts?.source === 'synthetic-demo' ? new Date().toISOString() : 'demo',
+      provenance: ['satellite-canopy'],
+      treeClusters: [
+        { id: 'demo-n1', xM: -12 * sx, zM: -9 * sz, radiusM: 3.8 * Math.min(sx, sz), heightM: 8.5, canopyDensity: 0.85, kind: 'conifer', source: 'satellite-canopy' },
+        { id: 'demo-n2', xM: -5 * sx, zM: -10 * sz, radiusM: 3.4 * Math.min(sx, sz), heightM: 7.5, canopyDensity: 0.8, kind: 'mixed', source: 'satellite-canopy' },
+        { id: 'demo-n3', xM: 4 * sx, zM: -9.5 * sz, radiusM: 3.6 * Math.min(sx, sz), heightM: 8.0, canopyDensity: 0.78, kind: 'broadleaf', source: 'satellite-canopy' },
+        { id: 'demo-w1', xM: -16 * sx, zM: -2 * sz, radiusM: 3.2 * Math.min(sx, sz), heightM: 7.8, canopyDensity: 0.82, kind: 'conifer', source: 'satellite-canopy' },
+        { id: 'demo-w2', xM: -15.5 * sx, zM: 5 * sz, radiusM: 3.0 * Math.min(sx, sz), heightM: 7.2, canopyDensity: 0.76, kind: 'broadleaf', source: 'satellite-canopy' },
+      ],
+      roads: [
+        { id: 'demo-road-s', name: 'South Farm Lane', kind: 'track', points: [[-19 * sx, 10 * sz], [-4 * sx, 9.6 * sz], [8 * sx, 9.2 * sz], [19 * sx, 9.5 * sz]], widthM: Math.max(1.8, 3.0 * Math.min(sx, sz)), source: 'osm-overpass' },
+      ],
+      waterways: [
+        { id: 'demo-stream', name: 'Seasonal Draw', kind: 'stream', points: [[-18 * sx, -3.5 * sz], [-4 * sx, 0.5 * sz], [10 * sx, 3.8 * sz], [18 * sx, 6.2 * sz]], widthM: Math.max(0.9, 1.4 * Math.min(sx, sz)), source: 'osm-overpass' },
+      ],
+      buildings: [],
+      waypoints: [
+        { id: 'demo-wp-edge', label: 'North Forest Edge', kind: 'forest-edge', xM: -5 * sx, zM: -9.5 * sz },
+        { id: 'demo-wp-road', label: 'South Gate Access', kind: 'road-access', xM: 0, zM: 9.5 * sz },
+        { id: 'demo-wp-hi', label: 'West Ridge High Point', kind: 'high-point', xM: -14 * sx, zM: 2 * sz },
+        { id: 'demo-wp-lo', label: 'Central Basin Low Spot', kind: 'low-spot', xM: 1 * sx, zM: 1 * sz },
+      ],
+      hasForestEdge: true,
+    },
+    hydrology,
+  };
+}
 
 const WEATHER_SANDBOX_OPTIONS: ReadonlyArray<{ id: 'live' | WeatherGauntletPresetId; label: string }> = [
   { id: 'live', label: 'Live Weather' },
@@ -806,9 +983,9 @@ function runPlantScale(record: RunRecord): number {
 const SEALED_INTERIOR_SURFACES: ReadonlySet<PlanSurface> = new Set(['tent', 'indoor', 'warehouse']);
 const STUDIO_INTERIOR_BG = new THREE.Color('#10151e');
 // Decoupled 24/7 full-spectrum indoor grow illumination (unaffected by outdoor midnight)
-const SEALED_AMBIENT_COLOR = new THREE.Color('#dde4ef');
-const SEALED_HEMI_SKY = new THREE.Color('#fff7e8');
-const SEALED_HEMI_GROUND = new THREE.Color('#50565f');
+const SEALED_AMBIENT_COLOR = new THREE.Color('#cbd6e6');
+const SEALED_HEMI_SKY = new THREE.Color('#f7f0e4');
+const SEALED_HEMI_GROUND = new THREE.Color('#303640');
 
 /** Ambient-light multiplier per surface — enclosed interiors read dimmer; the
  * shells' own glow reads (unlit strips in the creative shells) provide the
@@ -896,6 +1073,7 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
   const ghostRunBatchesRef = useRef<GhostRunBatch[]>([]);
 
   // Systems
+  const skyRef = useRef<Sky | null>(null);
   const cloudsRef = useRef<Clouds | null>(null);
   const weatherFXRef = useRef<WeatherFX | null>(null);
   const animalsRef = useRef<AnimalSystem | null>(null);
@@ -1024,7 +1202,7 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
       currentDate,
       targetScenario,
       growthContext,
-      { ...floorOptions, plantScale: archetypePlantScale(sceneArchetype), elevationM: 0 },
+      { ...floorOptions, plantScale: archetypePlantScale(sceneArchetype), elevationM: 0, terrainField: terrainFieldRef.current },
     );
 
     const liveKeys = new Set<string>();
@@ -1121,6 +1299,470 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
   lensRef.current = lens;
   const lensOverlayRef = useRef<ReturnType<typeof createAgronomicLensOverlay> | null>(null);
   const lensViewsRef = useRef<Map<string, PlantViewParams> | undefined>(undefined);
+  const isDemoTerrain = import.meta.env.DEV && readLaunchParams().get('ffterrain') === 'demo';
+  const [terrain, setTerrain] = useState<StoredTerrain | null>(null);
+  const [terrainLoaded, setTerrainLoaded] = useState(false);
+
+  // Land Studio state (terrain surface drape, earthworks sculpting, storm sim, advisor)
+  const [landStudioOpen, setLandStudioOpen] = useState(() =>
+    Boolean(import.meta.env.DEV && readLaunchParams().get('fflandstudio') === '1'),
+  );
+  const [surfaceMode, setSurfaceMode] = useState<TerrainSurfaceMode>(() => {
+    const raw = import.meta.env.DEV ? readLaunchParams().get('ffsurface') : null;
+    return raw === 'satellite' || raw === 'hybrid' || raw === 'pbr' ? raw : 'pbr';
+  });
+  const [reliefExaggeration, setReliefExaggeration] = useState<1 | 2>(1);
+  const [showDetectedTrees, setShowDetectedTrees] = useState(true);
+  const [showDetectedRoads, setShowDetectedRoads] = useState(true);
+  const [showWaypoints, setShowWaypoints] = useState(true);
+  const [viewMode, setViewMode] = useState<LandViewMode>('planned');
+  const [activeEarthworkTool, setActiveEarthworkTool] = useState<EarthworkTool | null>(null);
+  const [brushRadiusM, setBrushRadiusM] = useState(4);
+  const [brushDepthM, setBrushDepthM] = useState(0.8);
+  const [earthworks, setEarthworks] = useState<EarthworkPlanState>(() => emptyEarthworks());
+  const [activeStorm, setActiveStorm] = useState<StormSimResult | null>(null);
+  const [stormComparison, setStormComparison] = useState<StormComparison | null>(null);
+  const [runningStormPreset, setRunningStormPreset] = useState<StormPresetId | null>(null);
+  const [aiAnswer, setAiAnswer] = useState<string | null>(null);
+  const [aiLoading, setAiLoading] = useState(false);
+  const [satelliteTexture, setSatelliteTexture] = useState<THREE.Texture | null>(null);
+
+  const terrainFieldRef = useRef<TerrainElevationField>(FLAT_TERRAIN_FIELD);
+  const surfaceModeRef = useRef<TerrainSurfaceMode>(surfaceMode);
+  surfaceModeRef.current = surfaceMode;
+  const satelliteTextureRef = useRef<THREE.Texture | null>(null);
+  satelliteTextureRef.current = satelliteTexture;
+  const landStudioOpenRef = useRef(landStudioOpen);
+  landStudioOpenRef.current = landStudioOpen;
+  const activeEarthworkToolRef = useRef<EarthworkTool | null>(activeEarthworkTool);
+  activeEarthworkToolRef.current = activeEarthworkTool;
+  const brushRadiusRef = useRef(brushRadiusM);
+  brushRadiusRef.current = brushRadiusM;
+  const brushDepthRef = useRef(brushDepthM);
+  brushDepthRef.current = brushDepthM;
+  const landscapeFeaturesRef = useRef<LandscapeFeaturesLayer | null>(null);
+  const stormWaterRef = useRef<StormWaterOverlay | null>(null);
+  const earthworkRingRef = useRef<THREE.Mesh | null>(null);
+  const earthworkDragRef = useRef<{
+    active: boolean;
+    points: Array<[number, number]>;
+    tool: EarthworkTool;
+  } | null>(null);
+  const prevTerrainRebuildSigRef = useRef<string | null>(null);
+  const demoStormTriggeredRef = useRef(false);
+  const stormClockRef = useRef(0);
+
+  // Load aerial satellite blob from IndexedDB underlay store and decode into THREE.Texture.
+  // Dispose previous textures only after React commits the replacement (or on unmount)
+  // so WebGL never binds a disposed texture during a transition frame.
+  useEffect(() => {
+    if (farmId === undefined || typeof URL === 'undefined' || typeof Image === 'undefined') {
+      setSatelliteTexture(null);
+      return;
+    }
+    let cancelled = false;
+    let activeUrl: string | null = null;
+
+    const loadAerial = () => {
+      void loadUnderlayBlob(farmId)
+        .then((stored) => {
+          if (cancelled) return;
+          if (!stored?.blob) {
+            if (activeUrl) URL.revokeObjectURL(activeUrl);
+            activeUrl = null;
+            setSatelliteTexture(null);
+            return;
+          }
+          const url = URL.createObjectURL(stored.blob);
+          const img = new Image();
+          img.onload = () => {
+            if (cancelled) {
+              URL.revokeObjectURL(url);
+              return;
+            }
+            const tex = new THREE.Texture(img);
+            tex.colorSpace = THREE.SRGBColorSpace;
+            tex.wrapS = THREE.ClampToEdgeWrapping;
+            tex.wrapT = THREE.ClampToEdgeWrapping;
+            tex.needsUpdate = true;
+            if (activeUrl) URL.revokeObjectURL(activeUrl);
+            activeUrl = url;
+            setSatelliteTexture(tex);
+          };
+          img.onerror = () => {
+            URL.revokeObjectURL(url);
+          };
+          img.src = url;
+        })
+        .catch(() => {
+          if (!cancelled) setSatelliteTexture(null);
+        });
+    };
+    loadAerial();
+    const onUpdated = (event: Event) => {
+      const detail = (event as CustomEvent<{ farmId?: number }>).detail;
+      if (detail?.farmId === farmId) loadAerial();
+    };
+    window.addEventListener(TERRAIN_UPDATED_EVENT, onUpdated);
+    return () => {
+      cancelled = true;
+      window.removeEventListener(TERRAIN_UPDATED_EVENT, onUpdated);
+      if (activeUrl) URL.revokeObjectURL(activeUrl);
+    };
+  }, [farmId]);
+
+  useEffect(() => {
+    const tex = satelliteTexture;
+    return () => {
+      tex?.dispose();
+    };
+  }, [satelliteTexture]);
+
+  // Keep earthworks synchronized when terrain record changes for this farm.
+  const terrainEarthworkStamp = terrain?.earthworks?.updatedAt ?? '';
+  useEffect(() => {
+    if (!terrain) {
+      setEarthworks(emptyEarthworks());
+      return;
+    }
+    setEarthworks(terrain.earthworks ?? emptyEarthworks());
+  }, [terrain?.farmId, terrain?.fetchedAt, terrainEarthworkStamp]);
+
+  const effectiveTerrain = useMemo(() => {
+    if (!terrain) return null;
+    return computeEffectiveTerrainState(terrain, earthworks.strokes);
+  }, [terrain, earthworks.strokes]);
+
+  const cachedFarmSoil = useMemo<SoilProfile | null>(() => {
+    const farm = editor.farm;
+    if (!farm) return null;
+    try {
+      if (typeof localStorage !== 'undefined') {
+        const raw = localStorage.getItem(`ff-pro:soil:${farm.lat.toFixed(2)},${farm.lng.toFixed(2)}`);
+        const parsed = raw ? JSON.parse(raw) : null;
+        if (parsed?.v === 2 && parsed.p) return parsed.p as SoilProfile;
+      }
+    } catch {
+      // Fallback below
+    }
+    if (farm.soilType) {
+      const normalized = farm.soilType === 'sandy' || farm.soilType === 'clay' || farm.soilType === 'silt' || farm.soilType === 'loam'
+        ? farm.soilType
+        : 'loam';
+      return {
+        name: farm.soilType,
+        soilType: normalized,
+        texture: null,
+        ph: null,
+        drainageClass: null,
+        organicMatterPct: null,
+        awcMmPerCm: null,
+        cecCmolKg: null,
+        ksatUmPerS: null,
+        bedrockDepthMinCm: null,
+        waterTableDepthAnnMinCm: null,
+        source: 'usda-sda',
+      };
+    }
+    return null;
+  }, [editor.farm]);
+
+  const terrainField = useMemo<TerrainElevationField>(() => {
+    if (activeSurface !== 'outdoor' || !terrain || !effectiveTerrain) {
+      return FLAT_TERRAIN_FIELD;
+    }
+    const heights = viewMode === 'baseline' ? terrain.heights : effectiveTerrain.effectiveHeights;
+    const key = [
+      terrain.farmId,
+      terrain.fetchedAt,
+      `${terrain.width}x${terrain.height}`,
+      viewMode,
+      reliefExaggeration,
+      earthworks.strokes.length,
+      effectiveTerrain.cutVolumeM3.toFixed(2),
+      effectiveTerrain.fillVolumeM3.toFixed(2),
+    ].join('|');
+    return createTerrainElevationField({
+      heights,
+      width: terrain.width,
+      height: terrain.height,
+      widthM: terrain.georef.widthM,
+      heightM: terrain.georef.heightM,
+      baseElevationM: terrain.minElevationM,
+      exaggeration: reliefExaggeration,
+      key,
+    });
+  }, [activeSurface, terrain, effectiveTerrain, viewMode, reliefExaggeration, earthworks.strokes.length]);
+  terrainFieldRef.current = terrainField;
+
+  const landSuggestions = useMemo<LandAdvisorSuggestion[]>(() => {
+    if (!terrain || !effectiveTerrain || activeSurface !== 'outdoor') return [];
+    return buildLandAdvisorSuggestions({
+      terrain,
+      effectiveHeights: effectiveTerrain.effectiveHeights,
+      hydrology: effectiveTerrain.hydrology,
+      soil: cachedFarmSoil,
+      features: terrain.features,
+      widthM: terrain.georef.widthM,
+      heightM: terrain.georef.heightM,
+    });
+  }, [terrain, effectiveTerrain, cachedFarmSoil, activeSurface]);
+
+  const terrainKey = terrain
+    ? `${terrain.farmId}|${terrain.fetchedAt}|${terrain.width}x${terrain.height}|${terrain.minElevationM.toFixed(3)}|${viewMode}|${earthworks.strokes.length}`
+    : '';
+  const terrainLensAvailable = activeSurface === 'outdoor' && terrain !== null;
+
+  useEffect(() => {
+    if (farmId === undefined) {
+      setTerrain(null);
+      setTerrainLoaded(true);
+      return;
+    }
+    if (isDemoTerrain) {
+      setTerrain(buildDemoTerrain(farmId));
+      setTerrainLoaded(true);
+      return;
+    }
+    let cancelled = false;
+    setTerrainLoaded(false);
+    const refresh = () => {
+      void loadTerrain(farmId)
+        .then((record) => {
+          if (!cancelled) {
+            setTerrain(record);
+            setTerrainLoaded(true);
+          }
+        })
+        .catch(() => {
+          if (!cancelled) {
+            setTerrain(null);
+            setTerrainLoaded(true);
+          }
+        });
+    };
+    refresh();
+    const onTerrainUpdated = (event: Event) => {
+      const detail = (event as CustomEvent<{ farmId?: number }>).detail;
+      if (detail?.farmId === farmId) refresh();
+    };
+    window.addEventListener(TERRAIN_UPDATED_EVENT, onTerrainUpdated);
+    return () => {
+      cancelled = true;
+      window.removeEventListener(TERRAIN_UPDATED_EVENT, onTerrainUpdated);
+    };
+  }, [farmId, isDemoTerrain]);
+
+  useEffect(() => {
+    if (isTerrainLensMode(lens) && (activeSurface !== 'outdoor' || (terrainLoaded && !terrain))) {
+      setLens('off');
+    }
+  }, [lens, activeSurface, terrainLoaded, terrain]);
+
+  const runStormPreset = useCallback((
+    presetId: StormPresetId,
+    strokesOverride?: readonly EarthworkStroke[],
+  ) => {
+    if (!terrain) return;
+    setRunningStormPreset(presetId);
+    const input = getStormPreset(presetId);
+    const strokes = strokesOverride ?? earthworks.strokes;
+    const eff = computeEffectiveTerrainState(terrain, strokes);
+    const plannedHeights = viewMode === 'baseline' ? terrain.heights : eff.effectiveHeights;
+    const plannedHydro = viewMode === 'baseline' ? terrain.hydrology : eff.hydrology;
+    const planned = runStormSimulation({
+      heights: plannedHeights,
+      hydrology: plannedHydro,
+      width: terrain.width,
+      height: terrain.height,
+      xStepM: terrain.georef.xStepM,
+      yStepM: terrain.georef.yStepM,
+      input,
+      soil: cachedFarmSoil,
+    });
+    if (strokes.length > 0 && viewMode !== 'baseline') {
+      const base = runStormSimulation({
+        heights: terrain.heights,
+        hydrology: terrain.hydrology,
+        width: terrain.width,
+        height: terrain.height,
+        xStepM: terrain.georef.xStepM,
+        yStepM: terrain.georef.yStepM,
+        input,
+        soil: cachedFarmSoil,
+      });
+      setStormComparison(compareStormRuns(base, planned));
+    } else {
+      setStormComparison(null);
+    }
+    setActiveStorm(planned);
+    setLens('storm-ponding');
+    setRunningStormPreset(null);
+  }, [terrain, earthworks.strokes, viewMode, cachedFarmSoil]);
+
+  const persistEarthworks = useCallback((next: EarthworkPlanState) => {
+    setEarthworks(next);
+    if (farmId !== undefined && !isDemoTerrain) {
+      void saveTerrainEarthworks(farmId, next);
+    }
+    if (activeStorm) {
+      runStormPreset(activeStorm.input.preset, next.strokes);
+    }
+  }, [farmId, isDemoTerrain, activeStorm, runStormPreset]);
+
+  const commitEarthworkStroke = useCallback((stroke: EarthworkStroke) => {
+    const next = pushEarthworkStroke(earthworks, stroke);
+    persistEarthworks(next);
+  }, [earthworks, persistEarthworks]);
+  const commitEarthworkStrokeRef = useRef(commitEarthworkStroke);
+  commitEarthworkStrokeRef.current = commitEarthworkStroke;
+
+  const handleUndoEarthwork = useCallback(() => {
+    const next = undoEarthwork(earthworks);
+    if (next !== earthworks) persistEarthworks(next);
+  }, [earthworks, persistEarthworks]);
+
+  const handleRedoEarthwork = useCallback(() => {
+    const next = redoEarthwork(earthworks);
+    if (next !== earthworks) persistEarthworks(next);
+  }, [earthworks, persistEarthworks]);
+
+  const handleResetEarthworks = useCallback(() => {
+    persistEarthworks(emptyEarthworks());
+  }, [persistEarthworks]);
+
+  const handleViewModeChange = useCallback((next: LandViewMode) => {
+    setViewMode(next);
+    if (next === 'difference') {
+      setLens('diff');
+    } else if (lens === 'diff') {
+      setLens('off');
+    }
+  }, [lens]);
+
+  const handleApplySuggestion = useCallback((suggestion: LandAdvisorSuggestion) => {
+    commitEarthworkStroke(suggestion.proposedStroke);
+    setAchievementToast(`Applied ${suggestion.title}`);
+  }, [commitEarthworkStroke]);
+
+  const handleLoadDemoHills = useCallback(() => {
+    if (farmId === undefined) return;
+    const plan = scenePlanRef.current;
+    const demo = buildDemoTerrain(farmId, {
+      widthM: plan?.widthM,
+      heightM: plan?.heightM,
+      lat: editor.farm?.lat,
+      lng: editor.farm?.lng,
+      source: 'synthetic-demo',
+    });
+    setTerrain(demo);
+    setTerrainLoaded(true);
+    setEarthworks(emptyEarthworks());
+    void saveTerrain(demo);
+    setAchievementToast('Loaded demo sloped hills — ready to sculpt & run storms!');
+  }, [farmId, editor.farm?.lat, editor.farm?.lng]);
+
+  const handleFocusLandPoint = useCallback((xM: number, zM: number) => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    const baseY = surfaceRef.current === 'outdoor' ? outdoorGradeY(editor.planRef.current?.cellM ?? 0.5) : 0;
+    const ty = baseY + terrainFieldRef.current.offsetAt(xM, zM);
+    const dist = Math.max(14, Math.min(34, (terrain?.georef.widthM ?? 30) * 0.45));
+    engine.controls.setLookAt(xM + dist * 0.65, ty + dist * 0.55, zM + dist * 0.65, xM, ty, zM, true);
+  }, [editor.planRef, terrain?.georef.widthM]);
+
+  const handleAskLandAi = useCallback(async (question: string) => {
+    if (!terrain || !effectiveTerrain) return;
+    setAiLoading(true);
+    const brief = formatLandBriefForLlm({
+      farmName: editor.farm?.name,
+      terrain,
+      hydrology: effectiveTerrain.hydrology,
+      soil: cachedFarmSoil,
+      features: terrain.features,
+      storm: activeStorm,
+      earthworks: effectiveTerrain,
+    });
+    const config = getByokConfig();
+    if (!config || (config.provider !== 'ollama' && !config.apiKey.trim())) {
+      setAiAnswer(`${brief}\n\n(Add an optional AI key or Ollama endpoint in Quick Capture to unlock conversational site advice.)`);
+      setAiLoading(false);
+      return;
+    }
+    try {
+      const prompt = `You are a concise agricultural civil engineer. Answer in 2-4 sentences grounded strictly in this site data.\n\n${brief}\n\nQuestion: ${question}`;
+      let answer = '';
+      if (config.provider === 'gemini') {
+        const model = config.model || DEFAULT_BYOK_MODELS.gemini;
+        const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-goog-api-key': config.apiKey.trim() },
+          body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] }),
+        });
+        if (!res.ok) throw new Error(`Gemini ${res.status}`);
+        const json = (await res.json()) as { candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }> };
+        answer = json.candidates?.[0]?.content?.parts?.[0]?.text ?? '';
+      } else if (config.provider === 'anthropic') {
+        const res = await fetch('https://api.anthropic.com/v1/messages', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-api-key': config.apiKey.trim(),
+            'anthropic-version': '2023-06-01',
+            'anthropic-dangerous-direct-browser-access': 'true',
+          },
+          body: JSON.stringify({
+            model: config.model || DEFAULT_BYOK_MODELS.anthropic,
+            max_tokens: 300,
+            messages: [{ role: 'user', content: prompt }],
+          }),
+        });
+        if (!res.ok) throw new Error(`Anthropic ${res.status}`);
+        const json = (await res.json()) as { content?: Array<{ text?: string }> };
+        answer = json.content?.map((p) => p.text ?? '').join('') ?? '';
+      } else {
+        const endpoint = config.provider === 'openrouter'
+          ? 'https://openrouter.ai/api/v1/chat/completions'
+          : config.provider === 'ollama'
+            ? `${(config.baseUrl || 'http://localhost:11434').replace(/\/+$/, '')}/v1/chat/completions`
+            : `${(config.baseUrl || 'https://api.openai.com').replace(/\/+$/, '')}/v1/chat/completions`;
+        const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+        if (config.apiKey.trim()) headers.Authorization = `Bearer ${config.apiKey.trim()}`;
+        const res = await fetch(endpoint, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            model: config.model || DEFAULT_BYOK_MODELS[config.provider],
+            messages: [{ role: 'user', content: prompt }],
+          }),
+        });
+        if (!res.ok) throw new Error(`${config.provider} ${res.status}`);
+        const json = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
+        answer = json.choices?.[0]?.message?.content ?? '';
+      }
+      setAiAnswer(answer.trim() || brief);
+    } catch {
+      setAiAnswer(`${brief}\n\n(Could not reach the configured AI provider; showing local site brief instead.)`);
+    } finally {
+      setAiLoading(false);
+    }
+  }, [terrain, effectiveTerrain, editor.farm?.name, cachedFarmSoil, activeStorm]);
+
+  // DEV launch hook: ?ffstorm=heavy-storm auto-runs once terrain finishes loading.
+  useEffect(() => {
+    if (!import.meta.env.DEV || demoStormTriggeredRef.current || !terrain) return;
+    const raw = readLaunchParams().get('ffstorm');
+    if (
+      raw === 'gentle-rain' ||
+      raw === 'heavy-storm' ||
+      raw === 'extreme-storm' ||
+      raw === 'spring-snowmelt' ||
+      raw === 'live-forecast'
+    ) {
+      demoStormTriggeredRef.current = true;
+      runStormPreset(raw);
+    }
+  }, [terrain, runStormPreset]);
   // User unit preference for the dock/drawer temperature formatting.
   const { units } = useUnits();
   // State mirror of weatherRef.tempC so memoized growth rows recompute when
@@ -1292,7 +1934,7 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
       runDate,
       undefined,
       growthCtxRef.current,
-      { viewByCell: viewsByTarget.get(floor.key), plantScale: runPlantScale(record), elevationM: 0 },
+      { viewByCell: viewsByTarget.get(floor.key), plantScale: runPlantScale(record), elevationM: 0, terrainField: terrainFieldRef.current },
     );
 
     const liveLevelKeys = new Set<string>();
@@ -1644,11 +2286,13 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
         : 0;
       const elevationM = pick ? pick.elevationM : fallbackElev;
       const baseY = surfaceRef.current === 'outdoor' ? outdoorGradeY(plan.cellM) : 0;
-      mesh.position.set(
-        cell.x * plan.cellM + plan.cellM / 2 - plan.widthM / 2,
-        baseY + elevationM + 0.035,
-        cell.y * plan.cellM + plan.cellM / 2 - plan.heightM / 2,
-      );
+      const hx = cell.x * plan.cellM + plan.cellM / 2 - plan.widthM / 2;
+      const hz = cell.y * plan.cellM + plan.cellM / 2 - plan.heightM / 2;
+      const terrainLift = surfaceRef.current === 'outdoor' && terrainFieldRef.current.isSloped
+        ? terrainFieldRef.current.offsetAt(hx, hz)
+        : 0;
+      const placedY = pick?.kind === 'floor' ? baseY + terrainLift + 0.035 : baseY + elevationM + 0.035;
+      mesh.position.set(hx, placedY, hz);
       mesh.scale.set(plan.cellM * 0.98, 1, plan.cellM * 0.98);
       mesh.visible = true;
     }
@@ -1708,6 +2352,7 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
     handlePointerLeave,
   } = use3DEditor(editor, onHoverCell, {
     getBaseY: activeBaseY,
+    terrainFieldRef,
     onHoverPick: (pick) => {
       hoveredPickRef.current = pick;
     },
@@ -2184,6 +2829,7 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
     const sky = createSky(engine.scene, {
       shadowMapSize: engine.isSoftwareRenderer ? 1024 : 2048,
     });
+    skyRef.current = sky;
 
     // Subtle atmospheric horizon fog for open / glazed worlds (sealed interiors clear it)
     const outdoorFog = new THREE.FogExp2(0xcbe4fa, 0.0056);
@@ -2211,11 +2857,15 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
 
     // Weather FX (GPU precipitation, sky-occluded splashes, ground mist, lightning)
     const weatherFX = createWeatherFX(engine.scene);
-    weatherFX.setPlanContext(plan, isEnclosedSurface(plan.surface ?? surfaceRef.current));
+    weatherFX.setPlanContext(plan, isEnclosedSurface(plan.surface ?? surfaceRef.current), terrainFieldRef.current);
     weatherFXRef.current = weatherFX;
 
-    // 3D voxel ground blocks (replaces flat texture plane)
-    groundBatchesRef.current = buildGround(plan, engine.scene, sceneArchetype);
+    // 3D continuous photoreal ground (displaced on sloped DEMs + optional satellite drape)
+    groundBatchesRef.current = buildGround(plan, engine.scene, sceneArchetype, {
+      terrainField: terrainFieldRef.current,
+      surfaceMode: surfaceModeRef.current,
+      satelliteTexture: satelliteTextureRef.current,
+    });
 
     // Enclosure shell for non-outdoor surfaces (tent / warehouse / greenhouse).
     // A shell failure must not take the whole view down — log + go shell-less.
@@ -2232,24 +2882,41 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
 
     // Structures, plants, water
     structureBatchesRef.current = [
-      ...buildStructures(plan, engine.scene),
+      ...buildStructures(plan, engine.scene, terrainFieldRef.current),
       ...(sceneEnvironment ? buildEnvironmentAssets(sceneEnvironment, plan, engine.scene) : []),
     ];
     reconcileAllPlantTargets(plan, new Date(scrubDateRef.current), scenarioRef.current, growthCtxForBuilders());
     waterPlanesRef.current = buildWaterPlanes(plan, engine.scene);
 
     // Animals
-    animalsRef.current = buildAnimals(plan, engine.scene);
+    animalsRef.current = buildAnimals(plan, engine.scene, terrainFieldRef.current);
 
     // Auto-dressing props (static tools near shed/tap/barrel/bed anchors)
-    dressingRef.current = buildDressing(plan, engine.scene);
+    dressingRef.current = buildDressing(plan, engine.scene, terrainFieldRef.current);
 
     // Living atmosphere: countryside valley + trees (open/glazed), overhead
     // full-spectrum PBR point lights (sealed interiors), dusk lanterns, particles
     const initSurface = shellRef.current?.surface ?? surfaceRef.current;
     const initSealed = SEALED_INTERIOR_SURFACES.has(initSurface);
     const initCeilingM = shellInteriorHeightM(plan, shellRef.current, sceneArchetype, sceneEnvironment) ?? 3.2;
-    atmosphereRef.current = buildAtmosphere(plan, engine.scene, initCeilingM, initSurface);
+    atmosphereRef.current = buildAtmosphere(plan, engine.scene, initCeilingM, initSurface, terrainFieldRef.current);
+
+    // Reusable 3D earthwork sculpting brush ring indicator
+    const ringGeo = new THREE.RingGeometry(0.92, 1.0, 48).rotateX(-Math.PI / 2);
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0.85,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const ringMesh = new THREE.Mesh(ringGeo, ringMat);
+    ringMesh.name = 'EarthworkBrushRing';
+    ringMesh.visible = false;
+    ringMesh.renderOrder = 6;
+    engine.scene.add(ringMesh);
+    earthworkRingRef.current = ringMesh;
+    prevTerrainRebuildSigRef.current = `${terrainFieldRef.current.key}|${surfaceModeRef.current}|${satelliteTextureRef.current?.uuid ?? ''}`;
     // Ensure sealed interiors hide outdoor sky/clouds/fog before frame 0 renders
     sky.mesh.visible = !initSealed;
     sky.sunLight.castShadow = !initSealed;
@@ -2273,7 +2940,7 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
     // framing's limits own clip planes + zoom range, so CameraControls' wheel,
     // drag and Reset interactions stay aligned with it.
     const interiorHeightM = shellInteriorHeightM(plan, shellRef.current, sceneArchetype, sceneEnvironment);
-    const framing = resolveWorldFraming(plan, shellRef.current, interiorHeightM, engine.camera.aspect, sceneEnvironment?.id);
+    const framing = resolveWorldFraming(plan, shellRef.current, interiorHeightM, engine.camera.aspect, sceneEnvironment?.id, terrainFieldRef.current);
     framingKeyRef.current = framing.key;
     const nav = worldNavBounds(plan, shellRef.current, interiorHeightM);
     engine.setTargetBounds(launchCamera ? null : nav.target);
@@ -2304,6 +2971,9 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
       maxDistance: framing.limits.maxDistance,
       maxPolarAngle: framing.limits.maxPolarAngle,
     });
+    if (!isEnclosedSurface(initSurface)) {
+      syncWorldScale(engine, sky, clouds, plan, terrainFieldRef.current, framing.limits);
+    }
     if (launchCamera) {
       const [px, py, pz, tx, ty, tz] = launchCamera;
       engine.controls.setLookAt(px, py, pz, tx, ty, tz, false);
@@ -2548,56 +3218,77 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
       sky.sunLight.castShadow = !sealedInterior;
       if (!sealedInterior && sky.sunLight.castShadow && livePlan) {
         engine.controls.getTarget(shadowTarget, false);
-        sky.syncShadowToCamera(engine.camera.position, shadowTarget, livePlan.widthM, livePlan.heightM, isEnclosedSurface(surface));
+        sky.syncShadowToCamera(
+          engine.camera.position,
+          shadowTarget,
+          livePlan.widthM,
+          livePlan.heightM,
+          isEnclosedSurface(surface),
+          terrainFieldRef.current.isSloped ? terrainFieldRef.current.maxRelM : 0,
+        );
       }
       if (sealedInterior) {
         if (engine.scene.background !== STUDIO_INTERIOR_BG) engine.scene.background = STUDIO_INTERIOR_BG;
         if (engine.scene.fog !== null) engine.scene.fog = null;
-        moodOpts.environmentIntensity = 0.24;
-        moodOpts.exposure = 1.0;
-        moodOpts.bloomStrength = 0.09;
-        moodOpts.bloomThreshold = 1.22;
+        moodOpts.environmentIntensity = 0.28;
+        moodOpts.exposure = 1.04;
+        moodOpts.bloomStrength = 0.18;
+        moodOpts.bloomThreshold = 1.02;
         moodOpts.bloomEnabled = weatherOverrides.veilFlags.bloom;
         moodOpts.gradeEnabled = weatherOverrides.veilFlags.grade;
-        moodOpts.vignetteStrength = 0.15;
-        moodOpts.aoIntensity = 0.56;
+        moodOpts.vignetteStrength = 0.14;
+        moodOpts.aoIntensity = 0.60;
       } else {
         if (engine.scene.background !== null) engine.scene.background = null;
         if (weatherOverrides.veilFlags.fog) {
           if (engine.scene.fog !== outdoorFog) engine.scene.fog = outdoorFog;
           outdoorFog.color.copy(sky.state.horizonColor);
-          // Crisp clear air (0.0022) -> heatwave crystal dry (0.0018) -> rain haze (0.011) -> dense 120 m fog (0.030)
-          const visFog = Math.min(0.030, 3.1 / Math.max(95, canonical.visibilityM));
-          const clearFloor = canonical.droughtDust01 > 0.3 ? 0.0018 : 0.0026;
-          outdoorFog.density = Math.max(clearFloor, visFog * (0.42 + 0.58 * canonical.fogDensity01));
+          // Crisp clear air (0.0014) -> heatwave crystal dry (0.0011) -> rain haze (0.009) -> dense fog (0.028),
+          // scaled down gracefully on large multi-acre sloped parcels and inside glazed enclosures.
+          const visFog = Math.min(0.028, 3.0 / Math.max(95, canonical.visibilityM));
+          const maxSpanM = livePlan ? Math.max(livePlan.widthM, livePlan.heightM) : 0;
+          const fogDistScale = maxSpanM > 48 ? 1 / Math.pow(Math.max(1, maxSpanM / 48), 0.88) : 1;
+          const clearFloor = (canonical.droughtDust01 > 0.3 ? 0.0011 : 0.0014) * fogDistScale;
+          const scaledVisFog = visFog * THREE.MathUtils.lerp(fogDistScale, Math.min(1, fogDistScale * 2.2), canonical.fogDensity01);
+          const glazedFogScale = surface === 'greenhouse' || surface === 'hoophouse' ? 0.35 : 1.0;
+          outdoorFog.density = Math.max(clearFloor, scaledVisFog * (0.42 + 0.58 * canonical.fogDensity01)) * glazedFogScale;
         } else if (engine.scene.fog !== null) {
           engine.scene.fog = null;
         }
         const day01 = Math.max(0, Math.min(1, (sky.state.sunDirection.y + 0.04) / 0.45));
         const heavyRainDim = Math.max(0, (canonical.cloudTotal01 - 0.80) / 0.20) * (1 - canonical.snowCoverage01 * 0.58) * (1 - canonical.fogDensity01 * 0.65);
         const stormDim = Math.max(0.28, 1 - canonical.convective01 * 0.48 - heavyRainDim * 0.38);
-        const moonEnvFloor = (1 - day01) * (0.09 + 0.14 * canonical.celestial.moonPhaseFrac);
-        // Keep clear-day IBL slightly tighter (0.34) so directional sun casts crisp rich ground shadows!
-        moodOpts.environmentIntensity = Math.max(moonEnvFloor, (0.06 + day01 * 0.32) * stormDim) + fxRes.lightningFlash * 0.65;
-        moodOpts.exposure = 1.12 - canonical.snowCoverage01 * 0.08 - canonical.convective01 * 0.10 - heavyRainDim * 0.06 + fxRes.lightningFlash * 0.22;
-        moodOpts.bloomStrength = 0.09 + (1 - day01) * 0.18 + fxRes.lightningFlash * 0.28;
-        moodOpts.bloomThreshold = 1.38;
+        const overcastDim = Math.max(0, canonical.cloudTotal01 - 0.35) / 0.65;
+        const twilightLift = (1 - day01) * (0.34 + 0.44 * overcastDim) * Math.max(0.25, 1 - canonical.convective01 * 0.35);
+        const moonEnvFloor = (1 - day01) * (0.08 + 0.14 * canonical.celestial.moonPhaseFrac);
+        // Tight clear-day IBL (0.27) gives crisp directional sun-to-shadow punch; smooth eye-adaptation
+        // lifts dim twilight/overcast dusk and snow albedo so neither crushes dark or turns slush grey.
+        moodOpts.environmentIntensity = Math.max(moonEnvFloor, (0.05 + day01 * 0.22) * stormDim) + fxRes.lightningFlash * 0.65;
+        moodOpts.exposure =
+          1.08 +
+          twilightLift +
+          canonical.snowCoverage01 * 0.14 +
+          heavyRainDim * 0.08 -
+          canonical.convective01 * 0.08 +
+          fxRes.lightningFlash * 0.20;
+        moodOpts.bloomStrength = 0.12 + (1 - day01) * 0.18 + fxRes.lightningFlash * 0.26;
+        moodOpts.bloomThreshold = 1.18;
         moodOpts.bloomEnabled = weatherOverrides.veilFlags.bloom;
         moodOpts.gradeEnabled = weatherOverrides.veilFlags.grade;
-        moodOpts.vignetteStrength = 0.08 + (1 - day01) * 0.08 + canonical.convective01 * 0.06;
-        moodOpts.aoIntensity = 0.44;
+        moodOpts.vignetteStrength = 0.07 + (1 - day01) * 0.07 + canonical.convective01 * 0.05;
+        moodOpts.aoIntensity = 0.54;
       }
       engine.setVisualMood(moodOpts);
 
       if (sealedInterior) {
         if (ambientLight) {
           ambientLight.color.copy(SEALED_AMBIENT_COLOR);
-          ambientLight.intensity = 0.22;
+          ambientLight.intensity = 0.06;
         }
         if (hemiLight) {
           hemiLight.color.copy(SEALED_HEMI_SKY);
           hemiLight.groundColor.copy(SEALED_HEMI_GROUND);
-          hemiLight.intensity = 0.32;
+          hemiLight.intensity = 0.14;
         }
       } else {
         if (ambientLight) {
@@ -2630,10 +3321,15 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
 
       // 3-layer meteorological clouds & throttled sun-stripped dynamic PMREM IBL
       clouds.updateFromWeather(canonical, sky.state, !sealedInterior, fxRes.lightningFlash, weatherOverrides.veilFlags.cloudHaze);
-      engine.syncDynamicSkyIBL(sky.material, clouds.layers[2]?.material ?? null, sky.state.pmremSignature);
+      engine.syncDynamicSkyIBL(
+        sky.material,
+        clouds.layers[2]?.material ?? null,
+        sky.state.pmremSignature,
+        clouds.layers[1]?.material ?? null,
+      );
 
       // Water planes (live sky reflection + rain ripples + wind chop + winter ice)
-      updateWaterPlanes(waterPlanesRef.current, t, sky.state);
+      updateWaterPlanes(waterPlanesRef.current, t, sky.state, engine.scene.fog instanceof THREE.FogExp2 ? engine.scene.fog.density : 0);
 
       // Living atmosphere (dusk lanterns + weather-gated pollen/fireflies/dust motes)
       atmosphereRef.current?.update(t, sky.state, surface, canonical);
@@ -2698,6 +3394,10 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
       // Perf HUD
       perfHUDRef.current?.update(engine.renderer, dt);
 
+      // Animate storm-water surface shimmer
+      stormClockRef.current += dt;
+      stormWaterRef.current?.update(stormClockRef.current);
+
       // Surface-aware procedural weather audio + distance-delayed thunder
       if (audioOnRef.current && audioRef.current) {
         audioRef.current.updateParams({
@@ -2732,17 +3432,96 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
       };
     };
 
+    const sculptRaycaster = new THREE.Raycaster();
+    const sculptNdc = new THREE.Vector2();
+    const hitEarthworkTerrain = (ndcX: number, ndcY: number) => {
+      const p = scenePlanRef.current;
+      if (!p || surfaceRef.current !== 'outdoor') return null;
+      const baseY = outdoorGradeY(p.cellM);
+      sculptRaycaster.setFromCamera(sculptNdc.set(ndcX, ndcY), engine.camera);
+      return terrainFieldRef.current.raycastTerrain(sculptRaycaster.ray, baseY);
+    };
+
     const onPointerDown = (e: PointerEvent) => {
       if (e.button !== 0) return;
       const ndc = getNDC(e);
+      if (
+        landStudioOpenRef.current &&
+        activeEarthworkToolRef.current !== null &&
+        surfaceRef.current === 'outdoor' &&
+        !e.shiftKey &&
+        !e.ctrlKey &&
+        !e.metaKey
+      ) {
+        const hit = hitEarthworkTerrain(ndc.x, ndc.y);
+        if (hit) {
+          earthworkDragRef.current = {
+            active: true,
+            points: [[hit.wx, hit.wz]],
+            tool: activeEarthworkToolRef.current,
+          };
+          setEngineOrbitEnabled(engine, false);
+          const ring = earthworkRingRef.current;
+          if (ring) {
+            ring.position.set(hit.wx, hit.wy + 0.08, hit.wz);
+            ring.scale.setScalar(brushRadiusRef.current);
+            ring.visible = true;
+          }
+          canvas.setPointerCapture(e.pointerId);
+          return;
+        }
+      }
       handlersRef.current.down(engine.camera, engine.scene, ndc.x, ndc.y, e.clientX, e.clientY);
       canvas.setPointerCapture(e.pointerId);
     };
     const onPointerMove = (e: PointerEvent) => {
       const ndc = getNDC(e);
+      if (landStudioOpenRef.current && activeEarthworkToolRef.current !== null && surfaceRef.current === 'outdoor') {
+        const hit = hitEarthworkTerrain(ndc.x, ndc.y);
+        const ring = earthworkRingRef.current;
+        if (ring) {
+          if (hit) {
+            ring.position.set(hit.wx, hit.wy + 0.08, hit.wz);
+            ring.scale.setScalar(brushRadiusRef.current);
+            ring.visible = true;
+          } else {
+            ring.visible = false;
+          }
+        }
+        const drag = earthworkDragRef.current;
+        if (drag?.active && hit) {
+          const last = drag.points[drag.points.length - 1]!;
+          const minStep = Math.max(0.75, brushRadiusRef.current * 0.28);
+          if (Math.hypot(hit.wx - last[0], hit.wz - last[1]) >= minStep) {
+            drag.points.push([hit.wx, hit.wz]);
+          }
+          return;
+        }
+      } else if (earthworkRingRef.current?.visible) {
+        earthworkRingRef.current.visible = false;
+      }
       handlersRef.current.move(engine.camera, engine.scene, ndc.x, ndc.y);
     };
     const onPointerUp = (e: PointerEvent) => {
+      const drag = earthworkDragRef.current;
+      if (drag?.active) {
+        earthworkDragRef.current = null;
+        setEngineOrbitEnabled(engine, toolRef.current === 'select' && !orbitPausedRef.current);
+        if (canvas.hasPointerCapture(e.pointerId)) {
+          canvas.releasePointerCapture(e.pointerId);
+        }
+        const stroke: EarthworkStroke = {
+          id: `ew-${Date.now()}-${Math.round(drag.points[0]![0] * 10)}_${Math.round(drag.points[0]![1] * 10)}`,
+          tool: drag.tool,
+          points: drag.points,
+          radiusM: brushRadiusRef.current,
+          depthOrHeightM: brushDepthRef.current,
+          createdAt: new Date().toISOString(),
+          label: `${drag.tool} stroke`,
+        };
+        commitEarthworkStrokeRef.current(stroke);
+        return;
+      }
       const ndc = getNDC(e);
       handlersRef.current.up(engine.camera, engine.scene, ndc.x, ndc.y, e.clientX, e.clientY);
       if (canvas.hasPointerCapture(e.pointerId)) {
@@ -2750,6 +3529,10 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
       }
     };
     const onPointerCancel = (e: PointerEvent) => {
+      if (earthworkDragRef.current?.active) {
+        earthworkDragRef.current = null;
+        setEngineOrbitEnabled(engine, toolRef.current === 'select' && !orbitPausedRef.current);
+      }
       handlersRef.current.cancel();
       if (canvas.hasPointerCapture(e.pointerId)) {
         canvas.releasePointerCapture(e.pointerId);
@@ -2821,6 +3604,16 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
       hoverMesh.geometry.dispose();
       (hoverMesh.material as THREE.Material).dispose();
       hoverMeshRef.current = null;
+      if (earthworkRingRef.current) {
+        earthworkRingRef.current.removeFromParent();
+        earthworkRingRef.current.geometry.dispose();
+        (earthworkRingRef.current.material as THREE.Material).dispose();
+        earthworkRingRef.current = null;
+      }
+      landscapeFeaturesRef.current?.dispose();
+      landscapeFeaturesRef.current = null;
+      stormWaterRef.current?.dispose();
+      stormWaterRef.current = null;
       disposeGround(groundBatchesRef.current);
       releaseGroundCache();
       disposeStructures(structureBatchesRef.current);
@@ -2841,6 +3634,7 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
         atmosphereRef.current = null;
       }
       sky.dispose();
+      skyRef.current = null;
       clouds.dispose();
       weatherFX.dispose();
       growthFXRef.current?.dispose();
@@ -2994,7 +3788,11 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
     // Rebuild 3D ground blocks + enclosure shell (surface / dims may have
     // changed). buildShell is idempotent on a cache hit — no pre-dispose, so
     // brush dabs don't detach/reattach the cached shell.
-    groundBatchesRef.current = updateGround(groundBatchesRef.current, plan, engine.scene, sceneArchetype);
+    groundBatchesRef.current = updateGround(groundBatchesRef.current, plan, engine.scene, sceneArchetype, {
+      terrainField: terrainFieldRef.current,
+      surfaceMode: surfaceModeRef.current,
+      satelliteTexture: satelliteTextureRef.current,
+    });
     try {
       shellRef.current = buildShell(plan, engine.scene, sceneArchetype, {
         usableHeightM: sceneEnvironment?.layout?.usableHeightM,
@@ -3014,9 +3812,9 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
     // the interior/exterior load-in frame and its clip/zoom limits. A brush
     // dab leaves the key unchanged, so the user's camera is never yanked.
     const currentSurface = shellRef.current?.surface ?? surfaceRef.current;
-    weatherFXRef.current?.setPlanContext(plan, isEnclosedSurface(currentSurface));
+    weatherFXRef.current?.setPlanContext(plan, isEnclosedSurface(currentSurface), terrainFieldRef.current);
     engine.setFov(isEnclosedSurface(currentSurface) ? 56 : 45);
-    const framing = resolveWorldFraming(plan, shellRef.current, interiorHeightM, engine.camera.aspect, sceneEnvironment?.id);
+    const framing = resolveWorldFraming(plan, shellRef.current, interiorHeightM, engine.camera.aspect, sceneEnvironment?.id, terrainFieldRef.current);
     if (framingKeyRef.current !== null && framingKeyRef.current !== framing.key) {
       framingKeyRef.current = framing.key;
       publishFramingProbe({
@@ -3045,12 +3843,15 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
       );
       engine.controls.update(0);
     }
+    if (!isEnclosedSurface(currentSurface)) {
+      syncWorldScale(engine, skyRef.current, cloudsRef.current, plan, terrainFieldRef.current, framing.limits);
+    }
     updateShellCutaway(shellRef.current, engine.camera.position, { forceRoofOpen: xrayModeRef.current });
 
     // Structures & plants
     disposeStructures(structureBatchesRef.current);
     structureBatchesRef.current = [
-      ...buildStructures(plan, engine.scene),
+      ...buildStructures(plan, engine.scene, terrainFieldRef.current),
       ...(sceneEnvironment ? buildEnvironmentAssets(sceneEnvironment, plan, engine.scene) : []),
     ];
     if (runActiveRef.current) {
@@ -3068,14 +3869,14 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
     // Animals
     if (animalsRef.current) {
       disposeAnimals(animalsRef.current);
-      animalsRef.current = buildAnimals(plan, engine.scene);
+      animalsRef.current = buildAnimals(plan, engine.scene, terrainFieldRef.current);
     }
 
     // Auto-dressing props & living atmosphere rebuild on plan/surface changes
     if (dressingRef.current) disposeDressing(dressingRef.current);
-    dressingRef.current = buildDressing(plan, engine.scene);
+    dressingRef.current = buildDressing(plan, engine.scene, terrainFieldRef.current);
     if (atmosphereRef.current) atmosphereRef.current.dispose();
-    atmosphereRef.current = buildAtmosphere(plan, engine.scene, interiorHeightM ?? 3.2, currentSurface);
+    atmosphereRef.current = buildAtmosphere(plan, engine.scene, interiorHeightM ?? 3.2, currentSurface, terrainFieldRef.current);
 
     // Ghosts
     disposeGhostPlants(undoGhostsRef.current);
@@ -3225,11 +4026,163 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
     const { interior } = partitionEnclosureWeather(canonical, surface, sceneArchetype, climate
       ? { tempC: (climate.tMinC + climate.tMaxC) / 2, rhPct: climate.rhPct } : undefined);
     lensOverlayRef.current ??= createAgronomicLensOverlay(engine.scene);
+    const activeHydrology = viewMode === 'baseline'
+      ? terrain?.hydrology
+      : (effectiveTerrain?.hydrology ?? terrain?.hydrology);
     lensOverlayRef.current.update(lens, planWithSurface(plan, surface), {
-      canonical, interior, viewByCell: runActive ? lensViewsRef.current : undefined,
+      canonical,
+      interior,
+      viewByCell: runActive ? lensViewsRef.current : undefined,
+      terrain: terrain && activeHydrology ? { key: terrainKey, width: terrain.width, height: terrain.height, hydrology: activeHydrology } : null,
+      terrainField,
+      earthworkDeltaM: effectiveTerrain?.deltaM ?? null,
+      earthworkWidth: terrain?.width,
+      earthworkHeight: terrain?.height,
+      storm: activeStorm,
     });
   }, [lens, sceneReady, farmId, editor.planVersion, editor.archetype, activeSurface, weatherPreset, calibratedWeather,
-    forecastCanonical, runRecord, runDayIndex, runTickVersion, timeOfDay, scrubDate]);
+    forecastCanonical, runRecord, runDayIndex, runTickVersion, timeOfDay, scrubDate, terrain, terrainKey,
+    terrainField, effectiveTerrain, viewMode, activeStorm]);
+
+  // Rebuild outdoor terrain/structures/plants/atmosphere/animals/dressing cleanly
+  // whenever terrainField, surfaceMode, or satelliteTexture changes (mount-once engine stays alive).
+  useEffect(() => {
+    const engine = engineRef.current;
+    const plan = scenePlan;
+    if (!sceneReady || !engine || !plan || activeSurface !== 'outdoor') return;
+    const sig = `${terrainField.key}|${surfaceMode}|${satelliteTexture?.uuid ?? ''}`;
+    if (prevTerrainRebuildSigRef.current === sig) return;
+    prevTerrainRebuildSigRef.current = sig;
+
+    groundBatchesRef.current = updateGround(groundBatchesRef.current, plan, engine.scene, sceneArchetype, {
+      terrainField,
+      surfaceMode,
+      satelliteTexture,
+    });
+    disposeStructures(structureBatchesRef.current);
+    structureBatchesRef.current = [
+      ...buildStructures(plan, engine.scene, terrainField),
+      ...(sceneEnvironment ? buildEnvironmentAssets(sceneEnvironment, plan, engine.scene) : []),
+    ];
+    if (runActiveRef.current) {
+      applyRunGrowth();
+    } else {
+      reconcileAllPlantTargets(plan, new Date(scrubDateRef.current), scenarioRef.current, growthCtxForBuilders());
+    }
+    if (animalsRef.current) {
+      disposeAnimals(animalsRef.current);
+      animalsRef.current = buildAnimals(plan, engine.scene, terrainField);
+    }
+    if (dressingRef.current) disposeDressing(dressingRef.current);
+    dressingRef.current = buildDressing(plan, engine.scene, terrainField);
+    if (atmosphereRef.current) atmosphereRef.current.dispose();
+    atmosphereRef.current = buildAtmosphere(plan, engine.scene, 3.2, activeSurface, terrainField);
+    weatherFXRef.current?.setPlanContext(plan, false, terrainField);
+
+    const framing = resolveWorldFraming(plan, shellRef.current, 3.2, engine.camera.aspect, sceneEnvironment?.id, terrainField);
+    const nav = worldNavBounds(plan, shellRef.current, 3.2);
+    if (framingKeyRef.current !== null && framingKeyRef.current !== framing.key) {
+      framingKeyRef.current = framing.key;
+      publishFramingProbe({
+        framing: framing.interior ? 'interior' : 'exterior',
+        surface: shellRef.current?.surface ?? plan.surface ?? 'outdoor',
+        position: framing.frame.position,
+        target: framing.frame.target,
+        distance: framing.frame.distance,
+        inside: Math.abs(framing.frame.position.x) <= plan.widthM / 2
+          && Math.abs(framing.frame.position.z) <= plan.heightM / 2,
+        eyeM: nav.eyeM,
+        ceilingM: nav.ceilingM,
+        near: framing.limits.near,
+        maxDistance: framing.limits.maxDistance,
+      });
+      engine.setBounds({
+        minDistance: framing.limits.minDistance,
+        maxDistance: framing.limits.maxDistance,
+        maxPolarAngle: framing.limits.maxPolarAngle,
+      });
+      if (!launchCamera) {
+        engine.controls.setLookAt(
+          framing.frame.position.x, framing.frame.position.y, framing.frame.position.z,
+          framing.frame.target.x, framing.frame.target.y, framing.frame.target.z,
+          false,
+        );
+        engine.controls.update(0);
+      }
+    }
+    syncWorldScale(engine, skyRef.current, cloudsRef.current, plan, terrainField, framing.limits);
+  }, [sceneReady, terrainField.key, surfaceMode, satelliteTexture, activeSurface]);
+
+  // Render detected landscape features (trees, roads, waterways, waypoints, advisor pins)
+  useEffect(() => {
+    const engine = engineRef.current;
+    const plan = scenePlan;
+    landscapeFeaturesRef.current?.dispose();
+    landscapeFeaturesRef.current = null;
+    if (!sceneReady || !engine || !plan || activeSurface !== 'outdoor' || !terrain?.features) return;
+    landscapeFeaturesRef.current = buildLandscapeFeaturesLayer(
+      {
+        features: terrain.features,
+        terrainField,
+        plan,
+        showTrees: showDetectedTrees,
+        showRoads: showDetectedRoads,
+        showWaypoints,
+        clearedZones: effectiveTerrain?.clearedZones ?? [],
+        plantedTrees: effectiveTerrain?.plantedTrees ?? [],
+        advisorPins: landStudioOpen
+          ? landSuggestions.map((s) => ({
+              id: s.id,
+              label: s.title,
+              kind: 'advisor' as const,
+              xM: s.xM,
+              zM: s.zM,
+              detail: s.metrics,
+            }))
+          : [],
+      },
+      engine.scene,
+    );
+    return () => {
+      landscapeFeaturesRef.current?.dispose();
+      landscapeFeaturesRef.current = null;
+    };
+  }, [
+    sceneReady,
+    activeSurface,
+    terrain?.features,
+    terrainField,
+    showDetectedTrees,
+    showDetectedRoads,
+    showWaypoints,
+    effectiveTerrain?.clearedZones,
+    effectiveTerrain?.plantedTrees,
+    landStudioOpen,
+    landSuggestions,
+  ]);
+
+  // Render animated reflective storm-water surface over ponded depressions
+  useEffect(() => {
+    const engine = engineRef.current;
+    const plan = scenePlan;
+    stormWaterRef.current?.dispose();
+    stormWaterRef.current = null;
+    if (!sceneReady || !engine || !plan || activeSurface !== 'outdoor' || !activeStorm || activeStorm.maxPondedDepthM <= 0.02) {
+      return;
+    }
+    stormWaterRef.current = buildStormWaterOverlay(
+      {
+        storm: activeStorm,
+        terrainField,
+        plan,
+      },
+      engine.scene,
+    );
+    return () => {
+      stormWaterRef.current?.dispose();
+      stormWaterRef.current = null;
+    };
+  }, [sceneReady, activeSurface, activeStorm, terrainField]);
 
   // DEV-only (ffvis=stress|lifecycle|drought): deterministic synthetic cell
   // states over the live plan → REAL projectPlant → viewByCell
@@ -3741,7 +4694,7 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
     const plan = scenePlan;
     if (!engine || !plan) return;
     const interiorHeightM = shellInteriorHeightM(plan, shellRef.current, sceneArchetype, sceneEnvironment);
-    const framing = resolveWorldFraming(plan, shellRef.current, interiorHeightM, engine.camera.aspect, sceneEnvironment?.id);
+    const framing = resolveWorldFraming(plan, shellRef.current, interiorHeightM, engine.camera.aspect, sceneEnvironment?.id, terrainFieldRef.current);
     framingKeyRef.current = framing.key;
     const nav = worldNavBounds(plan, shellRef.current, interiorHeightM);
     publishFramingProbe({
@@ -3765,6 +4718,9 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
       maxDistance: framing.limits.maxDistance,
       maxPolarAngle: framing.limits.maxPolarAngle,
     });
+    if (!isEnclosedSurface(resetSurface)) {
+      syncWorldScale(engine, skyRef.current, cloudsRef.current, plan, terrainFieldRef.current, framing.limits);
+    }
     engine.setTargetBounds(nav.target);
     engine.controls.setLookAt(
       framing.frame.position.x, framing.frame.position.y, framing.frame.position.z,
@@ -3864,6 +4820,19 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
           <Sparkles className="h-3.5 w-3.5 shrink-0" />
           <span className="hidden md:inline">Brainstorm</span>
         </button>
+        {activeSurface === 'outdoor' && (
+          <button
+            type="button"
+            data-testid="world-land-studio-toggle"
+            onClick={() => setLandStudioOpen((v) => !v)}
+            aria-pressed={landStudioOpen}
+            title="Land Studio — 3D sloped terrain, satellite drape, earthwork sculpting, storm runoff & advisor"
+            className={`pointer-events-auto flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs font-medium whitespace-nowrap transition-colors ${landStudioOpen ? 'bg-emerald-600 text-white' : 'text-muted-foreground hover:bg-accent hover:text-foreground'}`}
+          >
+            <Mountain className="h-3.5 w-3.5 shrink-0" />
+            <span className="hidden md:inline">Land Studio</span>
+          </button>
+        )}
         {multiTierSpaces.length > 0 && (
           <button
             type="button"
@@ -3940,7 +4909,19 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
           <select aria-label="Agronomic lens" className="cursor-pointer bg-transparent text-foreground"
             value={lens} onChange={e => setLens(e.target.value as AgronomicLensMode)}>
             <option value="off">Off</option>
-            {Object.entries(LENSES).map(([mode, info]) => <option key={mode} value={mode}>{info.name}</option>)}
+            {Object.entries(LENSES).map(([mode, info]) => {
+              const disabled = Boolean(info.terrain) && !terrainLensAvailable;
+              return (
+                <option
+                  key={mode}
+                  value={mode}
+                  disabled={disabled}
+                  title={disabled ? 'Fetch US terrain in Blueprint (outdoor) first' : undefined}
+                >
+                  {info.name}
+                </option>
+              );
+            })}
           </select>
         </label>
         {lens !== 'off' && (
@@ -4315,6 +5296,64 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
         onExitStudio={() => onToggleStudioMode?.()}
       />
 
+      {/* Land Studio Panel (Sloped 3D Terrain, Satellite Drape, Earthworks, Storm Sim & Smart Site Advisor) */}
+      {landStudioOpen && !dimmed && activeSurface === 'outdoor' && (
+        <LandStudioPanel
+          terrain={terrain}
+          surfaceMode={surfaceMode}
+          onSurfaceModeChange={setSurfaceMode}
+          hasSatellite={satelliteTexture !== null}
+          reliefExaggeration={reliefExaggeration}
+          onReliefChange={setReliefExaggeration}
+          showDetectedTrees={showDetectedTrees}
+          onToggleDetectedTrees={() => setShowDetectedTrees((v) => !v)}
+          showDetectedRoads={showDetectedRoads}
+          onToggleDetectedRoads={() => setShowDetectedRoads((v) => !v)}
+          showWaypoints={showWaypoints}
+          onToggleWaypoints={() => setShowWaypoints((v) => !v)}
+          viewMode={viewMode}
+          onViewModeChange={handleViewModeChange}
+          activeTool={activeEarthworkTool}
+          onSelectTool={setActiveEarthworkTool}
+          brushRadiusM={brushRadiusM}
+          onBrushRadiusChange={setBrushRadiusM}
+          brushDepthM={brushDepthM}
+          onBrushDepthChange={setBrushDepthM}
+          canUndo={earthworks.strokes.length > 0}
+          canRedo={earthworks.redoStack.length > 0}
+          onUndo={handleUndoEarthwork}
+          onRedo={handleRedoEarthwork}
+          onResetEarthworks={handleResetEarthworks}
+          cutVolumeM3={effectiveTerrain?.cutVolumeM3 ?? 0}
+          fillVolumeM3={effectiveTerrain?.fillVolumeM3 ?? 0}
+          affectedAreaM2={effectiveTerrain?.affectedAreaM2 ?? 0}
+          strokeCount={earthworks.strokes.length}
+          activeStorm={activeStorm}
+          stormComparison={stormComparison}
+          runningStormPreset={runningStormPreset}
+          onRunStorm={(preset) => runStormPreset(preset)}
+          onClearStorm={() => {
+            setActiveStorm(null);
+            setStormComparison(null);
+            if (lens === 'storm-ponding' || lens === 'storm-runoff') setLens('off');
+          }}
+          suggestions={landSuggestions}
+          onApplySuggestion={handleApplySuggestion}
+          onFocusPoint={handleFocusLandPoint}
+          onFetchTerrain={editor.fetchSiteTerrainAndAerial ? () => void editor.fetchSiteTerrainAndAerial() : undefined}
+          onLoadDemoHills={farmId !== undefined ? handleLoadDemoHills : undefined}
+          fetchingTerrain={editor.terrainLoading}
+          onImportFeaturesToBlueprint={editor.importDetectedFeaturesToBlueprint ? () => { editor.importDetectedFeaturesToBlueprint(); } : undefined}
+          onClose={() => {
+            setLandStudioOpen(false);
+            setActiveEarthworkTool(null);
+          }}
+          aiAnswer={aiAnswer}
+          aiLoading={aiLoading}
+          onAskLandAi={(q) => void handleAskLandAi(q)}
+        />
+      )}
+
       {/* Non-Destructive 3D Brainstorm Overlay (Pins, Chalk, Auras, Solstice, A/B Wipe, Ghost Architect, Coupled Physics) */}
       <BrainstormPanel
         editor={editor}
@@ -4381,6 +5420,65 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
             {achievementToast}
           </div>
         </div>
+      )}
+
+      {import.meta.env.DEV && (
+        <>
+          <span
+            id="ff-terrain-probe"
+            style={{ display: 'none' }}
+            data-source={terrain?.source ?? 'none'}
+            data-w={terrain?.width ?? 0}
+            data-h={terrain?.height ?? 0}
+            data-min-elev={terrain ? terrain.minElevationM.toFixed(2) : ''}
+            data-max-elev={terrain ? terrain.maxElevationM.toFixed(2) : ''}
+            data-max-slope={terrain ? terrain.hydrology.maxSlopeDeg.toFixed(2) : ''}
+            data-max-ponding={terrain ? terrain.hydrology.maxPondingM.toFixed(3) : ''}
+            data-warning={terrain?.resolutionWarning ?? ''}
+            data-lens={lens}
+          >
+            {[
+              terrain?.source ?? 'none',
+              terrain?.width ?? 0,
+              terrain?.height ?? 0,
+              terrain ? terrain.minElevationM.toFixed(2) : '',
+              terrain ? terrain.maxElevationM.toFixed(2) : '',
+              terrain ? terrain.hydrology.maxSlopeDeg.toFixed(2) : '',
+              terrain ? terrain.hydrology.maxPondingM.toFixed(3) : '',
+              terrain?.resolutionWarning ?? '',
+              lens,
+            ].join(',')}
+          </span>
+          <span
+            id="ff-land-probe"
+            style={{ display: 'none' }}
+            data-sloped={String(terrainField.isSloped)}
+            data-relief={String(reliefExaggeration)}
+            data-surface={surfaceMode}
+            data-view-mode={viewMode}
+            data-strokes={String(earthworks.strokes.length)}
+            data-cut-m3={(effectiveTerrain?.cutVolumeM3 ?? 0).toFixed(2)}
+            data-fill-m3={(effectiveTerrain?.fillVolumeM3 ?? 0).toFixed(2)}
+            data-storm-preset={activeStorm?.input.preset ?? ''}
+            data-ponded-m3={(activeStorm?.pondedCaptureM3 ?? 0).toFixed(2)}
+            data-trees={String((terrain?.features?.treeClusters.length ?? 0) + (effectiveTerrain?.plantedTrees.length ?? 0))}
+            data-roads={String(terrain?.features?.roads.length ?? 0)}
+          >
+            {[
+              terrainField.isSloped,
+              reliefExaggeration,
+              surfaceMode,
+              viewMode,
+              earthworks.strokes.length,
+              (effectiveTerrain?.cutVolumeM3 ?? 0).toFixed(2),
+              (effectiveTerrain?.fillVolumeM3 ?? 0).toFixed(2),
+              activeStorm?.input.preset ?? '',
+              (activeStorm?.pondedCaptureM3 ?? 0).toFixed(2),
+              (terrain?.features?.treeClusters.length ?? 0) + (effectiveTerrain?.plantedTrees.length ?? 0),
+              terrain?.features?.roads.length ?? 0,
+            ].join(',')}
+          </span>
+        </>
       )}
     </div>
     </World3DErrorBoundary>

@@ -360,11 +360,11 @@ function createGreenhouseFloorMaterial(plan: PlanState): THREE.MeshStandardMater
     color: 0xffffff,
     map: concrete.map,
     normalMap: concrete.normalMap,
-    normalScale: new THREE.Vector2(0.55, 0.55),
+    normalScale: new THREE.Vector2(1.15, 1.15),
     roughnessMap: concrete.roughnessMap,
-    roughness: 0.62,
-    metalness: 0.04,
-    envMapIntensity: 0.62,
+    roughness: 0.56,
+    metalness: 0.05,
+    envMapIntensity: 0.72,
   });
 
   if (!hasPbr) {
@@ -403,23 +403,23 @@ void main() {`,
   vec3 ffRawConc = mix(texture2D(map, ffUvA).rgb, texture2D(map, ffUvB).rgb, ffMix * 0.45);
   float ffConcLum = dot(ffRawConc, vec3(0.30, 0.58, 0.12));
 
-  // Crisp sunlit warm architectural greenhouse concrete (#dcdad2) preserving photographed pores
-  vec3 ffBaseConc = vec3(0.705, 0.692, 0.648);
-  vec3 ffConcrete = mix(ffRawConc * 1.65, ffBaseConc * clamp(0.76 + ffConcLum * 1.40, 0.72, 1.18), 0.76);
+  // Crisp architectural greenhouse concrete preserving photographed pores & sheen contrast
+  vec3 ffBaseConc = vec3(0.60, 0.585, 0.545);
+  vec3 ffConcrete = mix(ffRawConc * 1.48, ffBaseConc * clamp(0.72 + ffConcLum * 1.52, 0.68, 1.20), 0.74);
 
-  // Subtle trowel / broom mineral micro-texture + 1.5 m saw-cut concrete expansion joints
+  // Subtle trowel / broom mineral micro-texture + crisper 1.5 m saw-cut concrete expansion joints
   vec2 ffSlabUv = fract(vCloudXZ / 1.5);
   vec2 ffSlabId = floor(vCloudXZ / 1.5);
-  float ffSeamX = smoothstep(0.0, 0.011, ffSlabUv.x) * smoothstep(0.0, 0.011, 1.0 - ffSlabUv.x);
-  float ffSeamZ = smoothstep(0.0, 0.011, ffSlabUv.y) * smoothstep(0.0, 0.011, 1.0 - ffSlabUv.y);
+  float ffSeamX = smoothstep(0.0, 0.012, ffSlabUv.x) * smoothstep(0.0, 0.012, 1.0 - ffSlabUv.x);
+  float ffSeamZ = smoothstep(0.0, 0.012, ffSlabUv.y) * smoothstep(0.0, 0.012, 1.0 - ffSlabUv.y);
   float ffJointMask = ffSeamX * ffSeamZ;
-  float ffSlabTone = 0.965 + ffHash2(ffSlabId) * 0.07;
-  float ffTrowel = 0.975 + ffNoise2(vCloudXZ * 14.0 + vec2(vCloudXZ.y * 3.0, 0.0)) * 0.05;
-  ffConcrete *= mix(0.74, 1.0, ffJointMask) * ffSlabTone * ffTrowel;
+  float ffSlabTone = 0.955 + ffHash2(ffSlabId) * 0.09;
+  float ffTrowel = 0.968 + ffNoise2(vCloudXZ * 14.0 + vec2(vCloudXZ.y * 3.0, 0.0)) * 0.064;
+  ffConcrete *= mix(0.62, 1.0, ffJointMask) * ffSlabTone * ffTrowel;
 
-  // Dappled mist / irrigation wetness patches slightly deepen concrete tone
-  float ffMist = smoothstep(0.46, 0.78, ffNoise2(vCloudXZ * 0.52 - 2.4) * 0.65 + ffNoise2(vCloudXZ * 1.35 + 8.1) * 0.35);
-  ffConcrete *= (1.0 - ffMist * 0.11);
+  // Dappled mist / irrigation wetness patches darken concrete & add soft specular sheen
+  float ffMist = smoothstep(0.42, 0.76, ffNoise2(vCloudXZ * 0.52 - 2.4) * 0.65 + ffNoise2(vCloudXZ * 1.35 + 8.1) * 0.35);
+  ffConcrete *= (1.0 - ffMist * 0.18);
 
   // Central aisle brushed-stainless linear trench drain running along the long axis
   float ffCross = uAlongX > 0.5 ? vCloudXZ.y : vCloudXZ.x;
@@ -442,8 +442,8 @@ void main() {`,
         '#include <roughnessmap_fragment>',
         `
   float ffRoughTex = texture2D(roughnessMap, vCloudXZ / 2.4).g;
-  float ffMistR = smoothstep(0.46, 0.78, ffNoise2(vCloudXZ * 0.52 - 2.4) * 0.65 + ffNoise2(vCloudXZ * 1.35 + 8.1) * 0.35);
-  float ffBaseRough = clamp(0.46 + ffRoughTex * 0.26 - ffMistR * 0.20, 0.36, 0.74);
+  float ffMistR = smoothstep(0.42, 0.76, ffNoise2(vCloudXZ * 0.52 - 2.4) * 0.65 + ffNoise2(vCloudXZ * 1.35 + 8.1) * 0.35);
+  float ffBaseRough = clamp(0.42 + ffRoughTex * 0.28 - ffMistR * 0.30, 0.22, 0.72);
   float ffCrossR = uAlongX > 0.5 ? vCloudXZ.y : vCloudXZ.x;
   float ffRunR = uAlongX > 0.5 ? vCloudXZ.x : vCloudXZ.y;
   float ffDrainR = (1.0 - smoothstep(0.082, 0.090, abs(ffCrossR))) * step(abs(ffRunR), max(0.2, uHalfRun - 0.55));
@@ -505,11 +505,11 @@ function createConcreteFloorMaterial(
     color: 0xffffff,
     map: concrete.map,
     normalMap: concrete.normalMap,
-    normalScale: new THREE.Vector2(0.45, 0.45),
+    normalScale: new THREE.Vector2(1.05, 1.05),
     roughnessMap: concrete.roughnessMap,
-    roughness: 0.46,
-    metalness: 0.06,
-    envMapIntensity: 0.72,
+    roughness: 0.42,
+    metalness: 0.08,
+    envMapIntensity: 0.88,
   });
 
   if (!hasPbr) {
@@ -554,16 +554,16 @@ void main() {`,
   vec3 ffRawConc = mix(texture2D(map, ffUvA).rgb, texture2D(map, ffUvB).rgb, ffMix * 0.45);
   float ffConcLum = dot(ffRawConc, vec3(0.30, 0.58, 0.12));
 
-  // Sealed satin industrial epoxy concrete (cool clean architectural slate-grey)
-  vec3 ffEpoxyBase = vec3(0.42, 0.445, 0.475);
-  vec3 ffConcrete = mix(ffRawConc * 1.18, ffEpoxyBase * clamp(0.74 + ffConcLum * 1.48, 0.70, 1.24), 0.74);
+  // Richer sealed satin industrial epoxy concrete catches crisp rack LED reflections
+  vec3 ffEpoxyBase = vec3(0.28, 0.305, 0.335);
+  vec3 ffConcrete = mix(ffRawConc * 0.92, ffEpoxyBase * clamp(0.70 + ffConcLum * 1.54, 0.64, 1.24), 0.76);
 
   // 2.0 m saw-cut industrial slab expansion joints + subtle troweled sheen variation
   vec2 ffSlabUv = fract(vCloudXZ / 2.0);
   vec2 ffSlabId = floor(vCloudXZ / 2.0);
-  float ffSeamX = smoothstep(0.0, 0.0085, ffSlabUv.x) * smoothstep(0.0, 0.0085, 1.0 - ffSlabUv.x);
-  float ffSeamZ = smoothstep(0.0, 0.0085, ffSlabUv.y) * smoothstep(0.0, 0.0085, 1.0 - ffSlabUv.y);
-  float ffJoint = mix(0.72, 1.0, ffSeamX * ffSeamZ);
+  float ffSeamX = smoothstep(0.0, 0.009, ffSlabUv.x) * smoothstep(0.0, 0.009, 1.0 - ffSlabUv.x);
+  float ffSeamZ = smoothstep(0.0, 0.009, ffSlabUv.y) * smoothstep(0.0, 0.009, 1.0 - ffSlabUv.y);
+  float ffJoint = mix(0.62, 1.0, ffSeamX * ffSeamZ);
   float ffSlabTone = 0.96 + ffHash2(ffSlabId) * 0.08;
   ffConcrete *= ffJoint * ffSlabTone;
 
@@ -600,18 +600,19 @@ void main() {`,
         `
   float ffRoughTex = texture2D(roughnessMap, vCloudXZ / 2.8).g;
   float ffSheenPatch = ffNoise2(vCloudXZ * 0.42 + 6.4);
-  // Satin industrial epoxy finish (0.36..0.56) catches soft reflections of overhead LEDs & racks
-  float ffBaseRough = clamp(0.36 + ffRoughTex * 0.18 + (ffSheenPatch - 0.5) * 0.08, 0.34, 0.58);
   vec2 ffPlanUvR = clamp((vCloudXZ + uPlanSize * 0.5) / max(uPlanSize, vec2(0.01)), 0.0, 1.0);
   float ffOpenR = texture2D(uOpenMask, ffPlanUvR).r;
   float ffCrossR = uAlongX > 0.5 ? vCloudXZ.y : vCloudXZ.x;
   float ffRunR = uAlongX > 0.5 ? vCloudXZ.x : vCloudXZ.y;
+  // Glossy polished central aisle (0.16..0.34) reflects vertical LED racks vs matte slab edges (0.48)
+  float ffAislePolish = (1.0 - smoothstep(0.0, 1.15, abs(ffCrossR))) * smoothstep(0.55, 0.90, ffOpenR);
+  float ffBaseRough = clamp(0.32 + ffRoughTex * 0.16 + (ffSheenPatch - 0.5) * 0.12 - ffAislePolish * 0.18, 0.16, 0.48);
   float ffDrainR = (1.0 - smoothstep(0.068, 0.075, abs(ffCrossR))) * step(abs(ffRunR), max(0.2, uHalfRun - 0.65)) * smoothstep(0.55, 0.82, ffOpenR);
-  float roughnessFactor = mix(ffBaseRough, 0.42, ffDrainR);
+  float roughnessFactor = mix(ffBaseRough, 0.34, ffDrainR);
   vec3 ffDNx = dFdx(vNormal);
   vec3 ffDNy = dFdy(vNormal);
   float ffSpecVar = max(dot(ffDNx, ffDNx), dot(ffDNy, ffDNy));
-  roughnessFactor = clamp(sqrt(roughnessFactor * roughnessFactor + ffSpecVar * 0.35), 0.18, 0.92);
+  roughnessFactor = clamp(sqrt(roughnessFactor * roughnessFactor + ffSpecVar * 0.35), 0.14, 0.92);
 `,
       )
       .replace(

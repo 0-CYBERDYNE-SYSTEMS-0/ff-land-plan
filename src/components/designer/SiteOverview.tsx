@@ -13,6 +13,7 @@ import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { assetBySlug } from '@/data/assets';
 import { archetypes, LEGACY_SURFACE_FOR_ARCHETYPE } from '@/creative/archetypes';
+import { maxDimForSurface } from '@/lib/plan';
 import { layoutWithAccessOnEdge, layoutWithinBounds } from './layoutEditing';
 import type { ArchetypeId, Environment, SiteEdge, SitePlan } from '@/types';
 
@@ -156,8 +157,9 @@ export function SiteOverview({
   const [editArchetype, setEditArchetype] = useState<ArchetypeId>('open-field');
   const [editAccessEdge, setEditAccessEdge] = useState<SiteEdge>('south');
   const [confirmResize, setConfirmResize] = useState(false);
+  const editMaxDimM = editing ? maxDimForSurface(LEGACY_SURFACE_FOR_ARCHETYPE[editing.archetype]) : 60;
   const dimensionsValid = !!editing && Number.isFinite(editWidth) && Number.isFinite(editDepth) &&
-    editWidth >= 0.5 && editDepth >= 0.5 && editWidth <= 60 && editDepth <= 60;
+    editWidth >= 0.5 && editDepth >= 0.5 && editWidth <= editMaxDimM && editDepth <= editMaxDimM;
   const previewWidth = editing && dimensionsValid ? snappedDimension(editWidth, editing.cellM) : editing?.widthM ?? 0;
   const previewDepth = editing && dimensionsValid ? snappedDimension(editDepth, editing.cellM) : editing?.heightM ?? 0;
   const previewLayout = editing
@@ -495,8 +497,8 @@ export function SiteOverview({
                         <>
                           <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
                             <div className="space-y-1"><Label className="text-xs">Name</Label><Input value={editLabel} onChange={(e) => setEditLabel(e.target.value)} className="h-8" /></div>
-                            <div className="space-y-1"><Label className="text-xs">Usable width (m)</Label><Input type="number" min="0.5" max="60" step={environment.cellM} value={editWidth} onChange={(e) => setEditWidth(Number(e.target.value))} className="h-8" /></div>
-                            <div className="space-y-1"><Label className="text-xs">Usable depth (m)</Label><Input type="number" min="0.5" max="60" step={environment.cellM} value={editDepth} onChange={(e) => setEditDepth(Number(e.target.value))} className="h-8" /></div>
+                            <div className="space-y-1"><Label className="text-xs">Usable width (m)</Label><Input type="number" min="0.5" max={editMaxDimM} step={environment.cellM} value={editWidth} onChange={(e) => setEditWidth(Number(e.target.value))} className="h-8" /></div>
+                            <div className="space-y-1"><Label className="text-xs">Usable depth (m)</Label><Input type="number" min="0.5" max={editMaxDimM} step={environment.cellM} value={editDepth} onChange={(e) => setEditDepth(Number(e.target.value))} className="h-8" /></div>
                             {environment.layout?.usableHeightM !== undefined && (
                               <div className="space-y-1"><Label className="text-xs">Usable interior height (m)</Label><Input type="number" min="0.25" max="20" step="0.25" value={editUsableHeight} onChange={(e) => setEditUsableHeight(Number(e.target.value))} className="h-8" /></div>
                             )}
@@ -513,7 +515,7 @@ export function SiteOverview({
                             )}
                           </div>
                           {(!dimensionsValid || (environment.layout?.usableHeightM !== undefined && (!Number.isFinite(editUsableHeight) || editUsableHeight < 0.25 || editUsableHeight > 20))) && (
-                            <p className="text-xs text-destructive" role="alert">Use width and depth from 0.5–60 m, and interior height from 0.25–20 m. Dimensions snap to {environment.cellM} m cells.</p>
+                            <p className="text-xs text-destructive" role="alert">Use width and depth from 0.5–{editMaxDimM} m, and interior height from 0.25–20 m. Dimensions snap to {environment.cellM} m cells.</p>
                           )}
                           {confirmResize && (
                             <div className="rounded-md border border-amber-600/40 bg-amber-500/10 p-2 text-xs" role="alert">
