@@ -2533,25 +2533,84 @@ function buildScarecrow(): RealStructurePart[] {
 
 function buildGrowTent(widthM: number, depthM: number): RealStructurePart[] {
   const b = new ArchBuilder();
-  const w = clamp(widthM - 0.08, 1.0, 2.6);
-  const d = clamp(depthM - 0.08, 1.0, 2.6);
+  const w = clamp(widthM - 0.06, 0.95, 2.6);
+  const d = clamp(depthM - 0.06, 0.95, 2.6);
   const h = 2.02;
+  const halfW = w * 0.5;
+  const halfD = d * 0.5;
+  const oxfordBlack = 0x1e2127;
+  const cornerBoot = 0x13161b;
+  const emeraldPiping = 0x2f855a;
+  const warmGlowBack = 0xf5dfb8;
 
-  // Matte 600D charcoal Oxford canvas shell (-0.04 .. 2.02 m)
-  b.box('accent', w, h + 0.04, d, 0, (h - 0.04) * 0.5, 0, COL.tentOxford);
-  // Subtle exterior frame corner piping & front zipper doorway outline
+  // Matte 1680D black Oxford canvas tent shell (-0.04 .. 2.02 m)
+  b.box('accent', w, h + 0.04, d, 0, (h - 0.04) * 0.5, 0, oxfordBlack);
+
+  // Signature emerald-green vertical & roof-edge seam piping + reinforced lower corner boots
   for (const sx of [-1, 1]) {
     for (const sz of [-1, 1]) {
-      b.cyl('metal', 0.016, 0.016, h + 0.04, 6, sx * (w * 0.5), (h - 0.04) * 0.5, sz * (d * 0.5), COL.mullionCharcoal);
+      b.cyl('accent', 0.014, 0.014, h + 0.02, 6, sx * halfW, h * 0.5, sz * halfD, emeraldPiping, { groundAO: false });
+      b.box('accent', 0.14, 0.16, 0.14, sx * (halfW - 0.05), 0.08, sz * (halfD - 0.05), cornerBoot);
     }
   }
-  const dw = w * 0.68;
-  const dh = h * 0.84;
-  b.box('metal', dw, 0.02, 0.015, 0, dh + 0.08, d * 0.5 + 0.006, COL.galvMid);
-  b.box('metal', 0.02, dh, 0.015, -dw * 0.5, dh * 0.5 + 0.08, d * 0.5 + 0.006, COL.galvMid);
-  b.box('metal', 0.02, dh, 0.015, dw * 0.5, dh * 0.5 + 0.08, d * 0.5 + 0.006, COL.galvMid);
-  // Upper exhaust duct collar port
-  b.cyl('metal', 0.085, 0.085, 0.12, 12, w * 0.5 + 0.04, h - 0.28, 0, COL.galvBright, { rz: Math.PI * 0.5 });
+  b.box('accent', w + 0.015, 0.02, 0.02, 0, h, halfD, emeraldPiping, { groundAO: false });
+  b.box('accent', w + 0.015, 0.02, 0.02, 0, h, -halfD, emeraldPiping, { groundAO: false });
+  b.box('accent', 0.02, 0.02, d + 0.015, halfW, h, 0, emeraldPiping, { groundAO: false });
+  b.box('accent', 0.02, 0.02, d + 0.015, -halfW, h, 0, emeraldPiping, { groundAO: false });
+
+  // Front (+Z) D-shaped heavy zipper doorway tracks, light-seal Velcro flap & pulls
+  const dw = w * 0.72;
+  const dh = h * 0.82;
+  b.box('metal', dw + 0.02, 0.018, 0.016, 0, dh + 0.12, halfD + 0.008, COL.galvBright, { groundAO: false });
+  b.box('metal', dw + 0.02, 0.018, 0.016, 0, 0.12, halfD + 0.008, COL.galvBright, { groundAO: false });
+  b.box('metal', 0.018, dh, 0.016, -dw * 0.5, dh * 0.5 + 0.12, halfD + 0.008, COL.galvBright, { groundAO: false });
+  b.box('metal', 0.018, dh, 0.016, dw * 0.5, dh * 0.5 + 0.12, halfD + 0.008, COL.galvBright, { groundAO: false });
+  b.box('accent', 0.036, dh, 0.012, -dw * 0.5 - 0.022, dh * 0.5 + 0.12, halfD + 0.007, cornerBoot, { groundAO: false });
+  b.box('accent', 0.036, dh, 0.012, dw * 0.5 + 0.022, dh * 0.5 + 0.12, halfD + 0.007, cornerBoot, { groundAO: false });
+  // Dual metallic zipper pull tabs at mid-door height
+  b.box('metal', 0.024, 0.05, 0.024, dw * 0.5, 1.05, halfD + 0.018, COL.brass, { groundAO: false });
+  b.box('metal', 0.024, 0.05, 0.024, -dw * 0.5, 1.05, halfD + 0.018, COL.brass, { groundAO: false });
+
+  // Clear vinyl observation window with warm lit interior backing + rolled Velcro cover flap
+  const winW = Math.min(0.42, dw * 0.54);
+  const winH = 0.36;
+  const winY = 1.24;
+  b.box('accent', winW + 0.05, winH + 0.05, 0.016, 0, winY, halfD + 0.006, cornerBoot, { groundAO: false });
+  b.box('accent', winW - 0.02, winH - 0.02, 0.012, 0, winY, halfD + 0.012, warmGlowBack, { groundAO: false });
+  b.box('glass', winW, winH, 0.014, 0, winY, halfD + 0.018, COL.glassClear, { groundAO: false });
+  b.cyl('accent', 0.024, 0.024, winW + 0.04, 10, 0, winY + winH * 0.5 + 0.032, halfD + 0.024, cornerBoot, { rz: Math.PI * 0.5, groundAO: false });
+
+  // Exterior Controller 69 digital climate monitor mounted on right front stile (+Z)
+  const ctrlX = Math.min(halfW - 0.11, dw * 0.5 + 0.09);
+  b.box('metal', 0.14, 0.095, 0.026, ctrlX, 1.38, halfD + 0.018, COL.mullionCharcoal, { groundAO: false });
+  b.box('glass', 0.11, 0.06, 0.012, ctrlX, 1.39, halfD + 0.032, 0x38d8c8, { groundAO: false });
+
+  // Lower passive bug-mesh intake vents with propped flaps on -X and +X walls
+  for (const sx of [-1, 1]) {
+    b.box('accent', 0.018, 0.16, Math.min(0.38, d * 0.32), sx * (halfW + 0.006), 0.24, 0, cornerBoot);
+    b.box('metal', 0.012, 0.12, Math.min(0.32, d * 0.26), sx * (halfW + 0.014), 0.24, 0, COL.mullionCharcoal);
+  }
+
+  // Roof 6" drawstring duct sleeve + corrugated silver aluminum flex exhaust duct curving cleanly to rear
+  const ductX = halfW * 0.32;
+  const ductZ = -halfD * 0.28;
+  b.cyl('accent', 0.088, 0.088, 0.06, 12, ductX, h + 0.03, ductZ, cornerBoot, { groundAO: false });
+  b.tube(
+    'metal',
+    [
+      new THREE.Vector3(ductX, h + 0.04, ductZ),
+      new THREE.Vector3(ductX, h + 0.22, ductZ - 0.04),
+      new THREE.Vector3(ductX + 0.12, h + 0.26, -halfD + 0.08),
+      new THREE.Vector3(ductX + 0.24, h + 0.24, -halfD - 0.04),
+    ],
+    0.072,
+    12,
+    10,
+    COL.galvBright,
+  );
+  // Side 6" duct port sleeve on east wall (+X)
+  b.cyl('accent', 0.082, 0.082, 0.06, 12, halfW + 0.025, h - 0.28, -halfD * 0.22, cornerBoot, { rz: Math.PI * 0.5, groundAO: false });
+  b.cyl('metal', 0.072, 0.072, 0.07, 12, halfW + 0.035, h - 0.28, -halfD * 0.22, COL.galvMid, { rz: Math.PI * 0.5, groundAO: false });
   return b.finalize();
 }
 

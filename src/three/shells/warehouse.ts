@@ -211,12 +211,18 @@ export function makeArchWarehouseShell(spec: ShellSpec): THREE.Group {
     }
   }
 
-  // Longitudinal perimeter steel eave beams + ceiling purlin runners connecting trusses
+  // Longitudinal perimeter steel eave beams, ceiling purlins, and overhead stainless fertigation header pipe
   boxSR(frame, 0.065, 0.095, innerRun, -halfSpan + wallT + colW / 2, topChordY - 0.02, 0, steelMat);
   boxSR(frame, 0.065, 0.095, innerRun, halfSpan - wallT - colW / 2, topChordY - 0.02, 0, steelMat);
   if (innerSpan >= 6.0) {
     for (const frac of [-0.28, 0, 0.28]) {
       boxSR(frame, 0.036, 0.042, innerRun, frac * innerSpan, topChordY - 0.01, 0, steelMat);
+    }
+    // Overhead stainless fertigation main header + supply drop manifolds feeding rack rows
+    const headerY = botChordY - 0.06;
+    for (const side of [-1, 1]) {
+      const hs = side * (halfSpan - wallT - colW - 0.16);
+      runCyl(frame, 0.032, innerRun - 0.4, 10, hs, headerY, 0, spiralDuctMat);
     }
   }
 

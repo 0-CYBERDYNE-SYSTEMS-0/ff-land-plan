@@ -86,8 +86,43 @@ export function makeArchGarageShell(spec: ShellSpec): THREE.Group {
     metalness: 0.05,
   });
   const ledHdrMat = new THREE.MeshBasicMaterial({
-    color: new THREE.Color(1.42, 1.44, 1.40),
+    color: new THREE.Color(1.26, 1.28, 1.24),
     toneMapped: false,
+  });
+  const foamInsulMat = new THREE.MeshStandardMaterial({
+    color: '#e8ecf0',
+    roughness: 0.78,
+    metalness: 0.02,
+    envMapIntensity: 0.30,
+  });
+  const blueDrumMat = new THREE.MeshStandardMaterial({
+    color: '#1d5a8a',
+    roughness: 0.42,
+    metalness: 0.08,
+    envMapIntensity: 0.65,
+  });
+  const roGlassMat = new THREE.MeshStandardMaterial({
+    color: '#d4ebf5',
+    transparent: true,
+    opacity: 0.52,
+    roughness: 0.14,
+    metalness: 0.12,
+    depthWrite: false,
+  });
+  const darkMetalMat = new THREE.MeshStandardMaterial({
+    color: '#2c323a',
+    roughness: 0.44,
+    metalness: 0.72,
+  });
+  const bottleGreenMat = new THREE.MeshStandardMaterial({
+    color: '#2f7a44',
+    roughness: 0.36,
+    metalness: 0.05,
+  });
+  const bottleAmberMat = new THREE.MeshStandardMaterial({
+    color: '#c97a24',
+    roughness: 0.36,
+    metalness: 0.05,
   });
   const roofDeckMat = new THREE.MeshStandardMaterial({
     color: '#464a50',
@@ -133,7 +168,7 @@ export function makeArchGarageShell(spec: ShellSpec): THREE.Group {
     addBox(frame, fixLen * 0.92, 0.014, 0.08 * (0.5 + 0.5 * scale), 0, ledY - 0.02, lz, ledHdrMat, { castShadow: false, receiveShadow: false });
   }
 
-  // Overhead garage door steel track rails hanging inside south bay
+  // Overhead garage door steel track rails + chain-drive opener motor rail inside south bay
   if (scale >= 0.45) {
     const trackLen = Math.min(2.2, innerD * 0.55);
     const trackY = Math.min(deckY - joistH - 0.12, Math.max(1.2, deckY * 0.78));
@@ -142,6 +177,11 @@ export function makeArchGarageShell(spec: ShellSpec): THREE.Group {
       addBox(frame, 0.04, 0.04, trackLen, tx, trackY, halfD - wallT - trackLen / 2, galvMat, { castShadow: false });
       addBox(frame, 0.04, Math.max(0.1, deckY - trackY), 0.04, tx, trackY + (deckY - trackY) / 2, halfD - wallT - trackLen + 0.04, galvMat, { castShadow: false });
     }
+    // Central chain-drive garage door opener T-rail & motor head
+    const opRailLen = Math.min(2.4, innerD * 0.62);
+    const opY = Math.min(deckY - joistH - 0.08, trackY + 0.08);
+    addBox(frame, 0.055, 0.045, opRailLen, 0, opY, halfD - wallT - opRailLen / 2, darkMetalMat, { castShadow: false });
+    addBox(frame, 0.28, 0.18, 0.34, 0, opY - 0.04, halfD - wallT - opRailLen, darkMetalMat);
   }
 
   // --- 2. Cutaway Walls -----------------------------------------------------
@@ -149,14 +189,54 @@ export function makeArchGarageShell(spec: ShellSpec): THREE.Group {
   addDoubleFaceWallPanel(wallWest, 'west', 0, depthM, 0, deckY, -halfW, wallT, extSidingMat, drywallMat, 0.4, 0.5);
   addDoubleFaceWallPanel(wallEast, 'east', 0, depthM, 0, deckY, halfW, wallT, extSidingMat, drywallMat, 0.4, 0.5);
 
-  // East wall electrical breaker panel & pegboard tool strip
-  if (scale >= 0.45 && deckY >= 1.4) {
+  // East wall electrical breaker panel + EMT conduit + GFCI outlet, dark perforated pegboard with
+  // hanging tools, nutrient bottle shelf, and 4-stage Reverse Osmosis (RO) water filtration station
+  if (scale >= 0.45 && deckY >= 1.6 && innerD >= 2.6) {
     const innerEastX = halfW - wallT - 0.025;
-    addBox(wallEast, 0.05, 0.78, 0.48, innerEastX, 1.35, -Math.min(1.0, depthM * 0.25), panelBoxMat);
-    addBox(wallEast, 0.025, 0.72, Math.min(1.8, innerD * 0.45), innerEastX + 0.01, 1.38, Math.min(0.8, depthM * 0.2), pegboardMat);
+    const panelZ = -Math.min(1.15, innerD * 0.30);
+    // Steel electrical breaker panel + galvanized EMT vertical conduit + GFCI duplex outlet
+    addBox(wallEast, 0.055, 0.78, 0.46, innerEastX, 1.42, panelZ, panelBoxMat);
+    addBox(wallEast, 0.022, deckY - 1.82, 0.022, innerEastX + 0.01, (deckY + 1.82) * 0.5, panelZ - 0.10, galvMat);
+    addBox(wallEast, 0.022, deckY - 1.82, 0.022, innerEastX + 0.01, (deckY + 1.82) * 0.5, panelZ + 0.10, galvMat);
+    addBox(wallEast, 0.036, 0.12, 0.09, innerEastX, 0.92, panelZ, galvMat);
+
+    // Dark-slate framed pegboard + hanging pruners/hose + lower steel nutrient bottle shelf
+    const pegZ = Math.min(0.65, innerD * 0.18);
+    const pegW = Math.min(1.45, innerD * 0.38);
+    addBox(wallEast, 0.026, 0.72, pegW, innerEastX + 0.01, 1.46, pegZ, darkMetalMat);
+    addBox(wallEast, 0.030, 0.66, pegW - 0.06, innerEastX + 0.005, 1.46, pegZ, pegboardMat);
+    // Hanging tools & aluminum spray wand silhouettes on pegboard
+    for (let ti = 0; ti < 4; ti++) {
+      const tz = pegZ - pegW * 0.32 + (ti / 3) * (pegW * 0.64);
+      addBox(wallEast, 0.024, 0.24, 0.035, innerEastX - 0.015, 1.50, tz, galvMat);
+      addBox(wallEast, 0.026, 0.08, 0.055, innerEastX - 0.016, 1.64, tz, bottleGreenMat);
+    }
+    // Wall-mounted steel shelf with color-coded A/B nutrient bottles & pH jugs
+    const shelfY = 0.96;
+    addBox(wallEast, 0.20, 0.026, pegW, innerEastX - 0.09, shelfY, pegZ, darkMetalMat);
+    const jugMats = [bottleGreenMat, bottleAmberMat, blueDrumMat, foamInsulMat, bottleGreenMat];
+    for (let ji = 0; ji < jugMats.length; ji++) {
+      const jz = pegZ - pegW * 0.36 + (ji / (jugMats.length - 1)) * (pegW * 0.72);
+      addBox(wallEast, 0.11, 0.24, 0.11, innerEastX - 0.09, shelfY + 0.135, jz, jugMats[ji]!);
+      addBox(wallEast, 0.045, 0.035, 0.045, innerEastX - 0.09, shelfY + 0.27, jz, darkMetalMat);
+    }
+
+    // Wall-mounted 4-stage Reverse Osmosis (RO) water filtration manifold (tucked on North-East wall)
+    if (innerW >= 3.2) {
+      const roX = halfW - wallT - 0.62;
+      const roZ = -halfD + wallT + 0.09;
+      addBox(wallNorth, 0.52, 0.045, 0.14, roX, 1.54, roZ, galvMat);
+      // 3 vertical translucent sediment/carbon filter canisters
+      for (let ci = -1; ci <= 1; ci++) {
+        addBox(wallNorth, 0.11, 0.34, 0.11, roX + ci * 0.15, 1.34, roZ + 0.02, roGlassMat);
+        addBox(wallNorth, 0.12, 0.06, 0.12, roX + ci * 0.15, 1.51, roZ + 0.02, blueDrumMat);
+      }
+      // Horizontal white RO membrane housing mounted on top bracket
+      addBox(wallNorth, 0.42, 0.085, 0.085, roX, 1.64, roZ + 0.01, foamInsulMat);
+    }
   }
 
-  // South wall with paneled sectional roll-up garage door
+  // South wall with insulated R-8 sectional roll-up garage door + hinge ribs
   const doorH = Math.min(deckY * 0.8, 2.2);
   const sideW = Math.max(0, halfW - doorW / 2);
   if (sideW > 0.05) {
@@ -164,11 +244,16 @@ export function makeArchGarageShell(spec: ShellSpec): THREE.Group {
     addDoubleFaceWallPanel(wallSouth, 'south', halfW - sideW / 2, sideW, 0, deckY, halfD, wallT, extSidingMat, drywallMat, 0.4, 0.5);
   }
   addDoubleFaceWallPanel(wallSouth, 'south', 0, doorW, doorH, deckY, halfD, wallT, extSidingMat, drywallMat, 0.4, 0.5);
-  // 4 horizontal sectional garage door panels with slim dark seam bars
+  // 4 horizontal sectional garage door panels with interior R-8 white foam-board insulation & steel hinge struts
   const panels = 4;
   const pH = doorH / panels;
   for (let p = 0; p < panels; p++) {
-    addBox(wallSouth, doorW - 0.02, pH - 0.018, wallT * 0.55, 0, p * pH + pH / 2, halfD - wallT * 0.5, doorMat);
+    const py = p * pH + pH / 2;
+    addBox(wallSouth, doorW - 0.02, pH - 0.018, wallT * 0.45, 0, py, halfD - wallT * 0.25, doorMat);
+    addBox(wallSouth, doorW - 0.12, pH - 0.08, 0.018, 0, py, halfD - wallT * 0.58, foamInsulMat);
+    if (p > 0) {
+      addBox(wallSouth, doorW - 0.06, 0.028, 0.024, 0, p * pH, halfD - wallT * 0.66, galvMat);
+    }
   }
 
   // --- 3. Roof Deck (flush top at y = H) ------------------------------------

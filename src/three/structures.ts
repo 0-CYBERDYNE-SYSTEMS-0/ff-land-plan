@@ -328,6 +328,7 @@ const ENV_REAL_PROP_SLUGS = new Set([
   'water-tap',
   'ibc-tote',
   'signpost',
+  'grow-tent',
   'container-farm',
   'garage-building',
   'mushroom-chamber',

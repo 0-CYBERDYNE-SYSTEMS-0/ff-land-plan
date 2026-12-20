@@ -453,6 +453,11 @@ function buildLedBarArray(b: VariantBuilder): void {
     for (const sz of [-4.4, 4.4]) {
       b.torus('stainlessSteel', 0.22, 0.05, 6, 12, sx, 0.92, sz, COL.stainlessBright, { groundAO: false });
     }
+    // Braided stainless V-hanger suspension cables converging to rope-ratchet pulley housing
+    b.strut('stainlessSteel', [sx, 0.92, -4.4], [sx, 2.85, 0], 0.06, 0.06, COL.stainlessBright);
+    b.strut('stainlessSteel', [sx, 0.92, 4.4], [sx, 2.85, 0], 0.06, 0.06, COL.stainlessBright);
+    b.box('darkAnodized', 0.34, 0.62, 0.28, sx, 3.05, 0, COL.anodizedDark, { groundAO: false });
+    b.cyl('stainlessSteel', 0.05, 0.05, 1.45, 6, sx, 4.0, 0, COL.galvSilver, { groundAO: false });
   }
 }
 
@@ -468,11 +473,15 @@ function buildLedQuantumBoard(b: VariantBuilder): void {
   }
   // Low-profile top driver block
   b.box('darkAnodized', 2.6, 0.58, 1.25, 0, 1.05, 0, COL.anodizedCharcoal, { groundAO: false });
-  // Corner stainless suspension eyelets
+  // Corner stainless suspension eyelets + V-hanger wires + rope ratchets
   for (const sx of [-W * 0.5 + 0.45, W * 0.5 - 0.45]) {
     for (const sz of [-D * 0.5 + 0.45, D * 0.5 - 0.45]) {
       b.torus('stainlessSteel', 0.20, 0.05, 6, 10, sx, 0.92, sz, COL.stainlessBright, { groundAO: false });
     }
+    b.strut('stainlessSteel', [sx, 0.92, -D * 0.5 + 0.45], [sx, 2.55, 0], 0.05, 0.05, COL.stainlessBright);
+    b.strut('stainlessSteel', [sx, 0.92, D * 0.5 - 0.45], [sx, 2.55, 0], 0.05, 0.05, COL.stainlessBright);
+    b.box('darkAnodized', 0.30, 0.55, 0.24, sx, 2.72, 0, COL.anodizedDark, { groundAO: false });
+    b.cyl('stainlessSteel', 0.05, 0.05, 1.35, 6, sx, 3.6, 0, COL.galvSilver, { groundAO: false });
   }
 }
 
@@ -847,28 +856,28 @@ function buildReservoirBulk(b: VariantBuilder): void {
 // ---------------------------------------------------------------------------
 
 function buildVpdControllerHub(b: VariantBuilder): void {
-  // Wall/pole controller box with bright cyan telemetry screen + probe lead
-  b.box('darkAnodized', 3.2, 4.6, 1.35, 0, 2.45, 0, COL.anodizedCharcoal);
-  b.box('stainlessSteel', 3.32, 0.22, 1.48, 0, 0.11, 0, COL.galvSilver);
-  b.box('stainlessSteel', 3.32, 0.22, 1.48, 0, 4.78, 0, COL.stainlessMid, { groundAO: false });
+  // Compact sleek wall/pole climate controller hub with bright cyan telemetry screen + probe jack
+  b.box('darkAnodized', 2.4, 3.1, 0.72, 0, 1.65, 0, COL.anodizedCharcoal);
+  b.box('stainlessSteel', 2.52, 0.16, 0.80, 0, 0.08, 0, COL.galvSilver);
+  b.box('stainlessSteel', 2.52, 0.16, 0.80, 0, 3.22, 0, COL.stainlessMid, { groundAO: false });
   // Recessed bright cyan VPD telemetry display + physical bezel buttons
-  b.box('darkAnodized', 2.65, 1.95, 0.14, 0, 3.35, 0.68, COL.anodizedDark, { groundAO: false });
-  b.box('ledAccentCyan', 2.25, 1.50, 0.08, 0, 3.35, 0.76, COL.cyanReadout, { groundAO: false });
+  b.box('darkAnodized', 1.98, 1.35, 0.10, 0, 2.22, 0.38, COL.anodizedDark, { groundAO: false });
+  b.box('ledAccentCyan', 1.72, 1.04, 0.06, 0, 2.22, 0.44, COL.cyanReadout, { groundAO: false });
   for (let i = 0; i < 4; i++) {
-    b.cyl('stainlessSteel', 0.18, 0.18, 0.18, 10, -0.82 + i * 0.55, 1.85, 0.72, COL.stainlessBright, { rx: Math.PI * 0.5, groundAO: false });
+    b.cyl('stainlessSteel', 0.14, 0.14, 0.14, 10, -0.64 + i * 0.43, 1.18, 0.40, COL.stainlessBright, { rx: Math.PI * 0.5, groundAO: false });
   }
-  b.box('ledAccentCyan', 0.22, 0.22, 0.08, -0.9, 1.15, 0.72, COL.greenLed, { groundAO: false });
-  // Coiled black probe lead emerging from bottom gland
+  b.box('ledAccentCyan', 0.18, 0.18, 0.06, -0.72, 0.65, 0.40, COL.greenLed, { groundAO: false });
+  // Slim coiled black probe lead emerging from bottom gland
   b.tube(
     'charcoalTray',
     [
-      new THREE.Vector3(0.85, 0.25, 0),
-      new THREE.Vector3(1.15, 0.85, 0.35),
-      new THREE.Vector3(1.55, 0.35, 0.65),
-      new THREE.Vector3(1.65, 0.15, 0.95),
+      new THREE.Vector3(0.62, 0.16, 0),
+      new THREE.Vector3(0.84, 0.52, 0.22),
+      new THREE.Vector3(1.08, 0.22, 0.42),
+      new THREE.Vector3(1.16, 0.08, 0.62),
     ],
-    0.09,
-    12,
+    0.07,
+    10,
     6,
     COL.polyPipe,
   );

@@ -61,9 +61,25 @@ function buildDualMedicalGarageSite(farmId: number): SitePlan {
   hostRoom.label = 'Garage Lung Room (Dual Tents)';
   medicalTent.label = '4×4 Living Soil + KNF Medical Tent';
 
-  // Add lung-room HVAC + dehumidifier + VPD hub + a second 4×4 RDWC Hydro Tent
+  // Position both 4×4 grow tents side-by-side along the North wall so the
+  // central 1.5 m garage walkway stays wide open for real lung-room service.
   const size = TENT_SIZE_PRESETS.find((entry) => entry.id === 'tent-4x4')!;
   const prefix = `demo:v5:${farmId}`;
+  const firstTent = hostRoom.instances?.[0];
+  if (firstTent) {
+    firstTent.x = 0.5;
+    firstTent.y = 0.25;
+    if (medicalTent.parentAnchor) {
+      medicalTent.parentAnchor = {
+        ...medicalTent.parentAnchor,
+        xM: firstTent.x,
+        yM: firstTent.y,
+        widthM: firstTent.widthM,
+        heightM: firstTent.depthM,
+      };
+    }
+  }
+
   const addDevice = (
     id: string,
     variantId: string,
@@ -92,20 +108,30 @@ function buildDualMedicalGarageSite(farmId: number): SitePlan {
     {
       id: `${prefix}:rdwc-shell`,
       slug: 'grow-tent',
-      x: 3,
-      y: 1,
+      x: 2.15,
+      y: 0.25,
       widthM: size.widthM,
       depthM: size.depthM,
       mount: { kind: 'floor' },
     },
-    addDevice(`${prefix}:garage-hvac`, 'hvac-mini-split-12k', 3.75, 0, 1, 0.4, 2.0, {
+    addDevice(`${prefix}:garage-hvac`, 'hvac-mini-split-12k', 3.75, 0.0, 1.0, 0.35, 2.05, {
       dayTempC: 21,
       nightTempC: 19,
     }),
-    addDevice(`${prefix}:garage-dehum`, 'dehum-commercial-overhead', 0.25, 0.25, 0.75, 0.5, 2.1, {
+    addDevice(`${prefix}:garage-dehum`, 'dehum-commercial-overhead', 3.8, 3.2, 0.75, 0.5, 2.1, {
       targetRhPct: 50,
     }),
-    addDevice(`${prefix}:garage-hub`, 'controller-vpd-hub', 0, 2.25, 0.25, 0.25, 1.4),
+    addDevice(`${prefix}:garage-ro-sump`, 'reservoir-sump-100', 4.05, 1.35, 0.75, 0.65),
+    {
+      id: `${prefix}:garage-work-bench`,
+      slug: 'grow-bench',
+      x: 3.65,
+      y: 0.25,
+      widthM: 1.15,
+      depthM: 0.65,
+      mount: { kind: 'floor' },
+    },
+    addDevice(`${prefix}:garage-hub`, 'controller-vpd-hub', 0.0, 2.15, 0.16, 0.16, 1.42),
   ];
 
   // Extract the second tent portal and wire a complete 5-Gal RDWC Autoflower interior
@@ -122,15 +148,17 @@ function buildDualMedicalGarageSite(farmId: number): SitePlan {
     SHOWCASE_STAMP,
   );
   rdwcTent.instances = [
-    addDevice(`${prefix}:rdwc:led`, 'led-quantum-board', 0.125, 0.125, 1.0, 1.0, 1.6, {
+    addDevice(`${prefix}:rdwc:led`, 'led-quantum-board', 0.125, 0.125, 1.0, 1.0, 1.58, {
       dimmerPct: 85,
       photoperiodH: 18,
     }),
     addDevice(`${prefix}:rdwc:fan`, 'fan-inline-duct-6', 0.8, 0.05, 0.4, 0.2, 1.85, {
       exhaustRouting: 'outdoor',
     }),
+    addDevice(`${prefix}:rdwc:clip-nw`, 'fan-oscillating-clip', 0.02, 0.04, 0.22, 0.22, 1.08),
+    addDevice(`${prefix}:rdwc:clip-se`, 'fan-oscillating-clip', 1.0, 0.96, 0.22, 0.22, 1.08),
     addDevice(`${prefix}:rdwc:dehum`, 'dehum-compact-floor', 0.8, 0, 0.4, 0.35),
-    addDevice(`${prefix}:rdwc:hub`, 'controller-vpd-hub', 0, 0.85, 0.2, 0.2, 1.2),
+    addDevice(`${prefix}:rdwc:hub`, 'controller-vpd-hub', 0, 0.92, 0.14, 0.14, 1.25),
   ];
   // 2x2 RDWC 5-gal buckets in the back-left corner, clear of floor appliances & doorway
   rdwcTent.plan.ground['0,0'] = 'rdwc-bucket';
@@ -149,12 +177,25 @@ function buildDualMedicalGarageSite(farmId: number): SitePlan {
     'rdwc-bucket@2,2': { medium: 'dwc-rdwc', volumeL: 20, regimenId: 'rdwc-hydro', training: 'lst' },
   };
 
-  // Enrich Tent 1 with 3 flowering plants inside the 4x4 living soil bed
+  // Refine Tent 1 rigging: sleek pole-mounted VPD hub + diagonal oscillating canopy clip fans
+  // + full 4-plant living-soil SCROG canopy inside the 3×3 bed
+  const hubInst = medicalTent.instances?.find((inst) => inst.slug === 'sensor-node');
+  if (hubInst) {
+    hubInst.widthM = 0.14;
+    hubInst.depthM = 0.14;
+    hubInst.y = 0.92;
+  }
+  medicalTent.instances = [
+    ...(medicalTent.instances ?? []),
+    addDevice(`${prefix}:soil:clip-nw`, 'fan-oscillating-clip', 0.02, 0.04, 0.22, 0.22, 1.05),
+    addDevice(`${prefix}:soil:clip-se`, 'fan-oscillating-clip', 1.0, 0.96, 0.22, 0.22, 1.05),
+  ];
   const hybridId = extendedCropBySlug('cannabis-hybrid')!.id;
   const indicaId = extendedCropBySlug('cannabis-indica')!.id;
   medicalTent.plan.planting['0,0'] = indicaId;
   medicalTent.plan.planting['2,0'] = hybridId;
-  medicalTent.plan.planting['1,2'] = hybridId;
+  medicalTent.plan.planting['0,2'] = hybridId;
+  medicalTent.plan.planting['2,2'] = indicaId;
 
   return siteForEnvironments(farmId, [
     stampMidSeasonDates(hostRoom),

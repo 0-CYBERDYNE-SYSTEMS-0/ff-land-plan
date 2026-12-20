@@ -943,19 +943,21 @@ function buildInteriorLighting(
     alongX ? [frac * runM, 0] : [0, frac * runM];
 
   if (surface === 'tent') {
-    // High-CRI 4000K full-spectrum warm-daylight grow LED SpotLight
-    const lightY = Math.max(0.95, ceilingM - 0.50);
-    const lightDist = Math.max(5.5, Math.max(plan.widthM, plan.heightM) * 2.6);
+    // High-CRI 4000K full-spectrum warm-daylight grow LED SpotLight calibrated to tent span
+    // so 4×4 tents and 8×6.5 walk-in tents both read lush without blowing out Mylar walls.
+    const tentScale = Math.max(0.45, Math.min(1.0, Math.min(plan.widthM, plan.heightM) / 2.0));
+    const lightY = Math.max(0.95, ceilingM - 0.48);
+    const lightDist = Math.max(4.0, Math.max(plan.widthM, plan.heightM) * 2.4);
     const spot = new THREE.SpotLight(
       '#fff6ea',
-      12.8,
+      11.5 * (0.68 + 0.32 * tentScale),
       lightDist,
-      Math.PI * 0.48,
-      0.86,
-      1.30,
+      Math.PI * 0.47,
+      0.88,
+      1.35,
     );
     spot.position.set(0, lightY, 0.04);
-    spot.target.position.set(0, 0, -0.06);
+    spot.target.position.set(0, 0, -0.04);
     spot.castShadow = true;
     spot.shadow.mapSize.set(1024, 1024);
     spot.shadow.camera.near = 0.25;
@@ -965,14 +967,14 @@ function buildInteriorLighting(
     spot.shadow.radius = 3.2;
     group.add(spot, spot.target);
 
-    // Soft centered canopy fill bounce (kept well clear of back Mylar wall so no harsh circular glare spot forms)
+    // Soft centered canopy fill bounce kept subtle so diamond Mylar keeps crisp texture
     const bounce = new THREE.PointLight(
       '#fff2dc',
-      0.62,
-      Math.max(4.2, Math.max(plan.widthM, plan.heightM) * 1.9),
-      1.55,
+      0.42 * (0.65 + 0.35 * tentScale),
+      Math.max(3.2, Math.max(plan.widthM, plan.heightM) * 1.65),
+      1.65,
     );
-    bounce.position.set(0, Math.min(lightY * 0.54, 0.88), 0.34);
+    bounce.position.set(0, Math.min(lightY * 0.50, 0.82), 0.28);
     bounce.castShadow = false;
     group.add(bounce);
 
@@ -980,10 +982,12 @@ function buildInteriorLighting(
   }
 
   if (surface === 'indoor') {
-    // Commercial cleanroom 5000K LED worklights distributed evenly along the long aisle
+    // Commercial cleanroom 5000K LED worklights scaled physically to room cross-section
+    // so compact garages (5×4 m) & mushroom houses (8×5 m) never blow out drywall/FRP walls.
+    const roomGain = Math.max(0.28, Math.min(1.0, Math.pow(spanM / 12, 1.15)));
     const spotY = Math.max(1.5, ceilingM - 0.36);
-    const spotDist = Math.max(12, runM * 0.92);
-    const spotIntensity = Math.max(13.0, Math.min(23.0, runM * 0.90));
+    const spotDist = Math.max(8, runM * 0.88);
+    const spotIntensity = Math.max(4.8, Math.min(22.0, runM * 0.85 * roomGain));
     const spotSpecs: ReadonlyArray<{ frac: number; color: string }> = [
       { frac: -0.24, color: '#f7fbff' },
       { frac: 0.24, color: '#fff8f0' },
@@ -994,9 +998,9 @@ function buildInteriorLighting(
         spec.color,
         spotIntensity,
         spotDist,
-        Math.PI * 0.47,
-        0.72,
-        1.15,
+        Math.PI * 0.46,
+        0.78,
+        1.25,
       );
       spot.position.set(fx, spotY, fz);
       spot.target.position.set(fx, 0, fz);
@@ -1010,18 +1014,44 @@ function buildInteriorLighting(
       group.add(spot, spot.target);
     }
 
-    // Crisp cool-clean ceiling bounce fill along the central aisle so brushed
-    // stainless metro racks, hygienic FRP walls, and concrete floors read sharp & bright
-    const fillY = Math.max(1.4, ceilingM - 0.52);
-    const fillDist = Math.max(10, Math.max(runM * 0.55, spanM * 0.85));
-    for (const frac of [-0.36, 0, 0.36]) {
+    // Crisp cool-clean ceiling bounce fill along the central aisle scaled to span
+    const fillY = Math.max(1.3, ceilingM - 0.52);
+    const fillDist = Math.max(6, Math.max(runM * 0.48, spanM * 0.85));
+    const fillIntensity = Math.max(0.85, Math.min(2.6, 2.6 * roomGain));
+    const fillFracs = runM <= 6 ? [0] : [-0.34, 0, 0.34];
+    for (const frac of fillFracs) {
       const [fx, fz] = aisleCoord(frac);
-      const fill = new THREE.PointLight('#eef6ff', 2.8, fillDist, 1.2);
+      const fill = new THREE.PointLight('#eef6ff', fillIntensity, fillDist, 1.35);
       fill.position.set(fx, fillY, fz);
       fill.castShadow = false;
       group.add(fill);
     }
 
+    return group;
+  }
+
+  // Narrow enclosed vertical spaces (e.g. 40 ft ISO shipping container farm, spanM ~2.25 m)
+  // need crisp, calibrated corridor lighting without 4.2 m wide additive warehouse light-shaft
+  // cones or high-bay point lights that white-out close white FRP walls.
+  if (spanM < 5.0) {
+    const narrowGain = Math.max(0.32, Math.min(0.85, spanM / 4.2));
+    const ceilY = Math.max(1.45, ceilingM - 0.42);
+    const fracs = runM >= 8 ? [-0.36, -0.12, 0.12, 0.36] : [-0.24, 0.24];
+    for (const frac of fracs) {
+      const [fx, fz] = aisleCoord(frac);
+      const aisleLight = new THREE.PointLight('#f5f8ff', 1.45 * narrowGain, Math.max(5.5, spanM * 2.6), 1.55);
+      aisleLight.position.set(fx, ceilY, fz);
+      aisleLight.castShadow = false;
+      group.add(aisleLight);
+    }
+    const midY = Math.min(1.15, Math.max(0.75, ceilingM * 0.46));
+    for (const frac of [-0.28, 0.28]) {
+      const [fx, fz] = aisleCoord(frac);
+      const canopyBounce = new THREE.PointLight('#ffe8d8', 0.95 * narrowGain, Math.max(4.5, spanM * 2.2), 1.65);
+      canopyBounce.position.set(fx, midY, fz);
+      canopyBounce.castShadow = false;
+      group.add(canopyBounce);
+    }
     return group;
   }
 
