@@ -360,6 +360,16 @@ export function createEngine(canvas: HTMLCanvasElement, theme: 'light' | 'dark')
       lastDynamicSig = 'sealed';
       return;
     }
+    if (lastDynamicSig === 'sealed') {
+      // Leaving a sealed facility: immediately restore outdoor IBL on all platforms
+      // (including Safari/mobile/software and within the hardware rebake throttle)
+      // and clear the 'sealed' marker so pending async HDRI upgrades can install.
+      const outdoorTex = dynEnvRT?.texture ?? hdriBaseRT?.texture ?? envRT?.texture ?? null;
+      if (outdoorTex && scene.environment !== outdoorTex) {
+        scene.environment = outdoorTex;
+      }
+      lastDynamicSig = '';
+    }
     if (isSoftwareRenderer || isSafari || isMobileTouch) return;
     const now = performance.now();
     if (signature === lastDynamicSig) return;
