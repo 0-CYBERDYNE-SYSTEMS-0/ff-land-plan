@@ -37,7 +37,7 @@ const COL = {
   hdpeCharcoal: 0x262d35,
   hdpeAqua: 0x1e6073,
   hdpeRim: 0x358298,
-  waterBiofloc: 0x217a7a,
+  waterBiofloc: 0x6d713e,
   waterClear: 0x238ca0,
   stainlessBright: 0xe6ecf1,
   stainlessMid: 0xcdd6de,
@@ -156,9 +156,9 @@ class AquaBuilder {
     cy: number,
     cz: number,
     colorHex: number,
-    opts: { rx?: number; ry?: number; rz?: number; openEnded?: boolean } = {},
+    opts: { rx?: number; ry?: number; rz?: number; openEnded?: boolean; half?: boolean } = {},
   ): void {
-    const raw = new THREE.CylinderGeometry(rTop, rBot, len, segs, 1, opts.openEnded ?? false);
+    const raw = new THREE.CylinderGeometry(rTop, rBot, len, segs, 1, opts.openEnded ?? false, 0, opts.half ? Math.PI : Math.PI * 2);
     if (opts.rx || opts.ry || opts.rz) {
       raw.applyMatrix4(
         new THREE.Matrix4().makeRotationFromEuler(
@@ -168,6 +168,21 @@ class AquaBuilder {
     }
     raw.translate(cx, cy, cz);
     this.push(matKey, normalizeGeo(raw, colorHex));
+    raw.dispose();
+  }
+
+  racewayEnd(x: number, radius: number, height: number): void {
+    // Turn the wall profile back down on the inside so both faces have
+    // outward normals and the liner joins the straight walls at full depth.
+    const profile = [
+      new THREE.Vector2(radius, 0),
+      new THREE.Vector2(radius, height),
+      new THREE.Vector2(radius - 0.55, height),
+      new THREE.Vector2(radius - 0.55, 0),
+    ];
+    const raw = new THREE.LatheGeometry(profile, 20, x < 0 ? Math.PI : 0, Math.PI);
+    raw.translate(x, 0.4, 0);
+    this.push('whiteAbs', normalizeGeo(raw, COL.hdpeAqua));
     raw.dispose();
   }
 
@@ -257,8 +272,9 @@ function buildShrimpRaceway(): THREE.Group {
   b.box('whiteAbs', straightLen, wallH, 0.55, 0, 0.4 + wallH * 0.5, -r + 0.275, COL.hdpeAqua);
   b.box('whiteAbs', straightLen, wallH, 0.55, 0, 0.4 + wallH * 0.5, r - 0.275, COL.hdpeAqua);
   for (const sx of [-straightLen * 0.5, straightLen * 0.5]) {
-    b.cyl('whiteAbs', r, r, wallH, 24, sx, 0.4 + wallH * 0.5, 0, COL.hdpeAqua);
-    b.torus('whiteAbs', r, 0.26, 8, 24, sx, 0.4 + wallH, 0, COL.hdpeRim, { rx: Math.PI * 0.5 });
+    b.racewayEnd(sx, r, wallH);
+    b.torus('whiteAbs', r - 0.275, 0.32, 8, 24, sx, 0.4 + wallH, 0, COL.hdpeRim,
+      { rx: Math.PI * 0.5, rz: -Math.sign(sx) * Math.PI / 2, arc: Math.PI });
   }
   // Raised perimeter stiffening rim lip
   b.box('whiteAbs', straightLen, 0.46, 0.72, 0, 0.4 + wallH, -r + 0.275, COL.hdpeRim);
@@ -267,16 +283,44 @@ function buildShrimpRaceway(): THREE.Group {
   // Center longitudinal flow-divider baffle separating counter-rotating channels
   b.box('darkAnodized', straightLen - 0.6, wallH + 0.25, 0.28, 0, 0.4 + wallH * 0.5, 0, COL.anodizedSlate);
 
-  // Translucent aqua biofloc water plane across straight run & ends
-  b.box('waterSurface', straightLen, 0.14, r * 2 - 0.9, 0, 0.4 + wallH - 0.75, 0, COL.waterBiofloc);
-  for (const sx of [-straightLen * 0.5, straightLen * 0.5]) {
-    b.disc('waterSurface', r - 0.42, 22, sx, 0.4 + wallH - 0.67, 0, COL.waterBiofloc);
+  // Use the opaque low-metallic finish for turbid water without altering
+  // the shared translucent material used by clean-water equipment.
+  const waterY = 0.4 + wallH - 0.67;
+  b.box('whiteAbs', straightLen, 0.12, r * 2 - 1, 0, waterY - 0.06, 0, COL.waterBiofloc);
+  for (const sign of [-1, 1]) {
+    b.cyl('whiteAbs', r - 0.5, r - 0.5, 0.12, 20, sign * straightLen / 2, waterY - 0.06, 0, COL.waterBiofloc,
+      { half: true, ry: sign < 0 ? Math.PI : 0 });
+    b.box('whiteAbs', 10.8, 0.034, 0.095, 0, waterY, sign * 0.18, 0xdadbc3);
+    for (let i = 0; i < 31; i++) {
+      b.disc('whiteAbs', 0.045 + 0.012 * (i % 5), 7, -5.25 + i * 0.35, waterY + 0.02,
+        sign * (0.23 + 0.045 * Math.sin(i * 3.7)), 0xf1eedb);
+    }
   }
+
+  // Cantilevered demand feeder, visible pellet fill and metering shoe.
+  b.box('stainlessSteel', 0.18, 3.5, 0.24, 3, 8.4, 3.92, COL.stainlessMid);
+  b.box('stainlessSteel', 0.28, 0.16, 2.54, 3, 10.1, 2.77, COL.stainlessBright);
+  b.box('stainlessSteel', 0.12, 0.12, 1.63, 3, 9.51, 3.35, COL.galvSilver, { rx: Math.PI / 4 });
+  b.cyl('clearPoly', 1.03, 0.21, 2.1, 24, 3, 9, 1.65, COL.whiteAbs);
+  b.cyl('charcoalTray', 0.72, 0.16, 1.46, 24, 3, 8.7, 1.65, 0x956139);
+  b.cyl('darkAnodized', 1.08, 1.08, 0.14, 24, 3, 10.07, 1.65, COL.anodizedSlate);
+  b.box('whiteAbs', 0.63, 0.31, 0.51, 3, 7.86, 1.65, COL.whiteAbs);
+  b.cyl('darkAnodized', 0.12, 0.18, 0.46, 12, 3, 7.5, 1.65, COL.anodizedDark);
+
+  // Return over the near rim and low valved drain along the base.
+  b.cyl('whiteAbs', 0.16, 0.16, 6.3, 14, -4, 3.92, 4.38, COL.whiteAbs);
+  b.cyl('whiteAbs', 0.18, 0.18, 1.44, 14, -4, 7, 3.79, COL.whiteAbs, { rx: Math.PI / 2 });
+  b.cyl('whiteAbs', 0.17, 0.17, 0.63, 14, -4, 6.73, 3.22, COL.whiteAbs);
+  b.cyl('whiteAbs', 0.19, 0.19, 9, 14, 0, 0.86, 4.38, COL.whiteAbs, { rz: Math.PI / 2 });
+  b.cyl('whiteAbs', 0.2, 0.2, 0.65, 12, 4, 0.86, 4.15, COL.whiteAbs, { rx: Math.PI / 2 });
+  b.cyl('brass', 0.27, 0.27, 0.48, 10, 3, 0.86, 4.38, COL.brassBright, { rz: Math.PI / 2 });
+  b.box('whiteAbs', 0.78, 0.13, 0.17, 3, 1.16, 4.38, 0xca4128);
 
   // Stainless airlift diffuser manifold & vertical drop pipes along both sides
   b.cyl('stainlessSteel', 0.20, 0.20, straightLen + 1.2, 10, 0, 0.4 + wallH + 0.48, -r + 0.3, COL.stainlessBright, { rz: Math.PI * 0.5 });
   for (let i = -2; i <= 2; i++) {
     const px = i * 2.4;
+    b.cyl('stainlessSteel', 0.11, 0.11, 3.55, 8, px, 7.08, -2.125, COL.stainlessMid, { rx: Math.PI / 2 });
     b.cyl('stainlessSteel', 0.11, 0.11, 2.2, 8, px, 0.4 + wallH - 0.5, -r + 0.3, COL.galvSilver);
     b.cyl('stainlessSteel', 0.11, 0.11, 2.2, 8, px, 0.4 + wallH - 0.5, -0.35, COL.stainlessMid);
   }
@@ -300,13 +344,33 @@ function buildDrumFilter(): THREE.Group {
   b.box('ledAccentCyan', 0.72, 0.32, 0.08, -4.6, 4.45, 3.1, COL.cyanReadout);
 
   // Adjacent circular MBBR moving-bed biofilter tank (+X)
-  b.cyl('whiteAbs', 2.45, 2.45, 5.1, 22, 2.9, 2.91, 0, COL.hdpeAqua);
-  b.torus('whiteAbs', 2.48, 0.18, 8, 22, 2.9, 5.48, 0, COL.hdpeRim, { rx: Math.PI * 0.5 });
-  b.disc('waterSurface', 2.25, 20, 2.9, 5.15, 0, COL.waterClear);
+  b.cyl('whiteAbs', 1.88, 1.88, 5.1, 28, 3.53, 2.91, -0.52, COL.hdpeAqua, { openEnded: true });
+  b.torus('whiteAbs', 1.88, 0.14, 8, 28, 3.53, 5.48, -0.52, COL.hdpeRim, { rx: Math.PI / 2 });
+  b.disc('waterSurface', 1.87, 28, 3.53, 5.15, -0.52, COL.waterClear);
+  b.cyl('whiteAbs', 0.29, 0.29, 2.45, 14, 0.82, 2.2, 0, COL.whiteAbs, { rz: Math.PI / 2 });
 
-  // PVC transfer manifold bridge between drum filter & biofilter
-  b.cyl('darkAnodized', 0.42, 0.42, 2.4, 12, 0.25, 2.2, 0, COL.anodizedCharcoal, { rz: Math.PI * 0.5 });
-  b.cyl('darkAnodized', 0.36, 0.36, 2.4, 12, 0.25, 4.0, 0.9, COL.anodizedSlate, { rz: Math.PI * 0.5 });
+  // Acrylic fractionator, aerated core, tapered neck and collection cup.
+  const x = 0.8;
+  b.cyl('darkAnodized', 0.92, 0.92, 0.44, 20, x, 0.58, -1.72, COL.anodizedSlate);
+  b.cyl('clearPoly', 0.8, 0.8, 7, 24, x, 4.3, -1.72, COL.whiteAbs);
+  b.cyl('whiteAbs', 0.54, 0.38, 6.68, 16, x, 4.14, -1.72, 0x96c9cb);
+  for (const y of [0.9, 4.1, 7.74]) b.torus('stainlessSteel', 0.81, 0.068, 6, 20, x, y, -1.72, COL.stainlessBright, { rx: Math.PI / 2 });
+  b.cyl('clearPoly', 0.36, 0.8, 0.84, 20, x, 8.22, -1.72, COL.whiteAbs);
+  b.cyl('whiteAbs', 0.33, 0.56, 1.25, 16, x, 8.07, -1.72, 0xfff5da);
+  b.cyl('whiteAbs', 0.97, 0.82, 0.91, 24, x, 9.06, -1.72, COL.whiteAbs);
+  b.cyl('darkAnodized', 1, 1, 0.12, 24, x, 9.57, -1.72, COL.anodizedSlate);
+  b.cyl('whiteAbs', 0.14, 0.14, 1.76, 12, x, 2.2, -0.86, COL.whiteAbs, { rx: Math.PI / 2 });
+
+  // Cone-bottom swirl separator and UV-C canister in the front service bay.
+  b.cyl('whiteAbs', 0.91, 0.91, 2.52, 20, x, 3.5, 1.8, COL.whiteAbs);
+  b.cyl('whiteAbs', 0.91, 0.16, 1.42, 20, x, 1.53, 1.8, COL.whiteAbs);
+  b.cyl('brass', 0.17, 0.17, 0.55, 10, x, 0.62, 1.8, COL.brassBright);
+  b.cyl('darkAnodized', 0.96, 0.96, 0.16, 20, x, 4.8, 1.8, COL.anodizedSlate);
+  b.cyl('whiteAbs', 0.17, 0.17, 1.44, 12, 0.12, 3.95, 1.8, COL.whiteAbs, { rz: Math.PI / 2 });
+  b.cyl('whiteAbs', 0.16, 0.16, 4, 12, 2.73, 3.14, 2.1, COL.whiteAbs, { rz: Math.PI / 2 });
+  b.cyl('darkAnodized', 0.43, 0.43, 2.42, 18, 3.2, 3.14, 2.1, 0x10131a, { rz: Math.PI / 2 });
+  for (const cx of [2.1, 4.3]) b.cyl('stainlessSteel', 0.47, 0.47, 0.13, 16, cx, 3.14, 2.1, COL.stainlessMid, { rz: Math.PI / 2 });
+  b.cyl('whiteAbs', 0.16, 0.16, 1.62, 12, 4.65, 3.14, 1.36, COL.whiteAbs, { rx: Math.PI / 2 });
   return b.buildGroup('real-aqua:drum-filter', 'drum-filter');
 }
 
@@ -316,7 +380,8 @@ function buildAirBlower(): THREE.Group {
   b.box('darkAnodized', 5.2, 0.28, 3.4, 0, 0.36, 0, COL.anodizedCharcoal);
   for (const sx of [-2.0, 2.0]) {
     for (const sz of [-1.2, 1.2]) {
-      b.cyl('charcoalTray', 0.32, 0.36, 0.22, 10, sx, 0.11, sz, COL.anodizedDark);
+      b.box('charcoalTray', 0.85, 0.12, 0.76, sx, 0.06, sz, 0x101519);
+      b.cyl('charcoalTray', 0.32, 0.36, 0.12, 10, sx, 0.16, sz, COL.anodizedDark);
     }
   }
   // Regenerative cast-aluminum ring blower snail-housing (-X)
@@ -327,7 +392,21 @@ function buildAirBlower(): THREE.Group {
     b.cyl('darkAnodized', 0.34, 0.34, 1.15, 12, -1.15, 3.92, sz, COL.anodizedSlate);
     b.cyl('brass', 0.22, 0.22, 0.28, 10, -1.15, 4.55, sz, COL.brassBright);
   }
-  b.cyl('whiteAbs', 0.38, 0.38, 0.16, 14, -1.15, 4.45, 0.92, COL.whiteAbs, { rx: Math.PI * 0.5 });
+  // Pleated intake silencer and a tee with two collared PVC outlets.
+  b.cyl('charcoalTray', 0.54, 0.54, 1.28, 20, -1.15, 5.26, -0.55, COL.anodizedDark);
+  for (let i = 0; i < 6; i++) {
+    b.cyl('darkAnodized', 0.59, 0.59, 0.075, 20, -1.15, 4.72 + i * 0.22, -0.55, COL.anodizedSlate);
+  }
+  b.cyl('whiteAbs', 0.18, 0.18, 3.24, 16, 0.32, 4.71, 0.55, COL.whiteAbs, { rz: Math.PI / 2 });
+  for (const x of [0.42, 1.81]) {
+    b.cyl('whiteAbs', 0.19, 0.19, 1.1, 16, x, 4.71, 0.97, COL.whiteAbs, { rx: Math.PI / 2 });
+    b.cyl('whiteAbs', 0.25, 0.25, 0.25, 16, x, 4.71, 1.48, COL.whiteAbs, { rx: Math.PI / 2 });
+    b.cyl('charcoalTray', 0.16, 0.16, 0.02, 16, x, 4.71, 1.61, COL.anodizedDark, { rx: Math.PI / 2 });
+  }
+  b.cyl('brass', 0.09, 0.09, 0.46, 10, -0.5, 4.97, 0.55, COL.brassBright);
+  b.cyl('brass', 0.44, 0.44, 0.25, 24, -0.5, 5.55, 0.55, COL.brassBright, { rx: Math.PI / 2 });
+  b.cyl('whiteAbs', 0.36, 0.36, 0.025, 24, -0.5, 5.55, 0.68, COL.whiteAbs, { rx: Math.PI / 2 });
+  b.box('darkAnodized', 0.035, 0.34, 0.022, -0.43, 5.63, 0.7, 0xc93820, { rz: -0.72 });
 
   // Finned TEFC electric drive motor cylinder (+X)
   b.cyl('darkAnodized', 1.05, 1.05, 2.65, 18, 1.1, 2.05, 0, COL.motorSlate, { rz: Math.PI * 0.5 });
@@ -347,6 +426,12 @@ function buildPaddlewheelAerator(): THREE.Group {
     b.cyl('whiteAbs', 0.72, 0.72, 1.15, 14, sx, 0.58, -4.1, COL.pontoonBlue);
     b.cyl('whiteAbs', 0.72, 0.72, 1.15, 14, sx, 0.58, 4.1, COL.pontoonBlue);
   }
+  for (const x of [-4.2, 4.2]) {
+    for (const z of [-4, 4]) {
+      b.box('stainlessSteel', 0.64, 0.09, 0.4, x, 1.18, z, COL.galvSilver);
+      b.torus('stainlessSteel', 0.24, 0.057, 7, 16, x, 1.4, z, COL.stainlessBright);
+    }
+  }
   // Galvanized steel bridge cross-rails uniting pontoons
   for (const sz of [-2.4, 2.4]) {
     b.box('stainlessSteel', 8.8, 0.26, 0.34, 0, 1.28, sz, COL.galvSilver);
@@ -355,6 +440,11 @@ function buildPaddlewheelAerator(): THREE.Group {
   b.box('darkAnodized', 2.2, 1.65, 2.4, 0, 2.15, 0, COL.motorSlate);
   b.box('whiteAbs', 2.4, 0.28, 2.6, 0, 3.05, 0, COL.whiteAbs);
   b.box('ledAccentCyan', 0.45, 0.18, 0.08, 0, 2.5, 1.24, COL.greenLed);
+
+  b.box('darkAnodized', 1.16, 0.56, 0.94, 0, 3.45, 0, COL.anodizedSlate);
+  b.box('whiteAbs', 1.24, 0.12, 1.02, 0, 3.76, 0, COL.whiteAbs);
+  b.cyl('whiteAbs', 0.19, 0.19, 0.38, 6, 0.22, 3.45, 0.62, 0xff6811, { rx: Math.PI / 2 });
+  b.cyl('charcoalTray', 0.096, 0.096, 0.48, 10, 0.22, 3.45, 1.04, COL.anodizedDark, { rx: Math.PI / 2 });
 
   // Horizontal stainless drive shaft spanning between twin paddlewheel drums
   const shaftY = 1.62;
@@ -371,7 +461,14 @@ function buildPaddlewheelAerator(): THREE.Group {
       const a = (i * Math.PI * 2) / 8;
       const py = shaftY + Math.sin(a) * 1.15;
       const pz = Math.cos(a) * 1.15;
-      b.box('whiteAbs', 1.48, 0.14, 0.58, px, py, pz, COL.paddleYellow, { rx: a });
+      // Local +Z points radially outward. Molded lips curl toward the scoop.
+      b.box('whiteAbs', 1.48, 0.1, 0.76, px, py, pz, COL.paddleYellow, { rx: -a });
+      b.box('whiteAbs', 1.48, 0.18, 0.09, px, py + 0.34 * Math.sin(a) + 0.06 * Math.cos(a),
+        pz + 0.34 * Math.cos(a) - 0.06 * Math.sin(a), 0xe8950a, { rx: -a });
+      for (const dx of [-0.65, 0.65]) {
+        b.box('whiteAbs', 0.085, 0.09, 1.03, px + dx, shaftY + Math.sin(a) * 0.88,
+          Math.cos(a) * 0.88, COL.paddleYellow, { rx: -a });
+      }
     }
   }
   return b.buildGroup('real-aqua:paddlewheel-aerator', 'paddlewheel-aerator');

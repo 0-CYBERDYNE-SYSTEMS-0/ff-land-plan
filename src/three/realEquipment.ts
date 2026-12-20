@@ -1154,6 +1154,18 @@ export function makeRealHydroRaft(): THREE.Group {
   b.cyl('charcoalTray', 0.12, 0.12, 6.0, 8, -7.5, 1.55, -halfD + 0.16, COL.polyPipe, { rz: Math.PI * 0.5 });
   b.cyl('brass', 0.16, 0.16, 0.34, 8, -10.5, 1.85, -halfD + 0.16, COL.brassBright);
 
+  // The stainless airline follows the middle seam between boards. Keep
+  // both harvest rails below the net-pot crowns so deck placement is unchanged.
+  b.box('stainlessSteel', 0.16, 0.15, D - wallT * 2, 0, 2.42, 0, COL.stainlessBright);
+  for (const side of [-1, 1]) {
+    const z = side * (halfD - wallT - 0.11);
+    b.box('darkAnodized', W - 0.94, 0.085, 0.14, 0, 2.53, side * (halfD - wallT / 2), COL.anodizedSlate);
+    b.box('whiteAbs', innerW, 0.015, 0.048, 0, 2.124, z, COL.raftSeam);
+    for (let i = 0; i < 24; i++) {
+      b.disc('whiteAbs', 0.028 + (i % 4) * 0.009, 6, (i - 11.5) * 0.94,
+        2.14, z + 0.038 * Math.sin(i * 2.3), COL.raftFoam, { groundAO: false });
+    }
+  }
   return b.buildGroup('real-hydro-raft');
 }
 
@@ -1527,30 +1539,41 @@ export function makeRealFishTank(): THREE.Group {
   // Translucent reflective blue-teal aquaponics water surface plane at y = 7.95
   b.disc('waterSurface', innerR - 0.04, segs, 0, 7.95, 0, COL.waterAqua, { groundAO: false });
 
-  // Vertical schedule-40 white PVC central standpipe drain + stainless slotted intake screen
-  b.cyl('whiteAbs', 0.36, 0.36, 8.20, 12, 0, 0.55 + 4.10, 0, COL.pvcGleam);
-  b.cyl('stainlessSteel', 0.56, 0.56, 1.25, 12, 0, 7.55, 0, COL.stainlessMid);
-  b.cyl('whiteAbs', 0.46, 0.46, 0.26, 12, 0, 8.85, 0, COL.pvcCap);
+  // A floating feed corral surrounds the central diffuser, leaving the
+  // screened overflow free at the rim.
+  b.torus('charcoalTray', 2.87, 0.115, 8, 40, 0, 8, 0, COL.polyPipe, { rx: Math.PI / 2 });
+  b.cyl('stainlessSteel', 0.095, 0.095, 7.6, 12, 0, 4.35, 0, COL.stainlessMid);
+  b.cyl('charcoalTray', 0.18, 0.18, 0.3, 12, 0, 8.12, 0, COL.netPotDark);
+  const overflowX = innerR - 0.63;
+  b.cyl('whiteAbs', 0.29, 0.29, 7.45, 16, overflowX, 4.275, 0, COL.pvcGleam);
+  b.cyl('stainlessSteel', 0.4, 0.4, 0.62, 16, overflowX, 7.92, 0, COL.stainlessMid);
+  b.torus('whiteAbs', 0.34, 0.073, 6, 16, overflowX, 8.24, 0, COL.pvcCap, { rx: Math.PI / 2 });
+  b.disc('charcoalTray', 0.29, 16, overflowX, 8.236, 0, COL.polyPipe);
 
   // External lower drain manifold stub + brass ball valve
   b.cyl('charcoalTray', 0.24, 0.24, 1.05, 8, outerR + 0.25, 1.35, 0, COL.polyPipe, { rz: Math.PI * 0.5 });
   b.cyl('brass', 0.30, 0.30, 0.42, 8, outerR + 0.65, 1.35, 0, COL.brassBright, { rz: Math.PI * 0.5 });
   b.box('darkAnodized', 0.14, 0.55, 0.16, outerR + 0.65, 1.78, 0, COL.anodizedCharcoal);
 
-  // Arching return water inlet pipe + translucent air-stone diffuser hose over rim
+  // Two swept PVC elbows carry the return over the rolled rim.
   b.tube(
-    'charcoalTray',
+    'whiteAbs',
     [
-      new THREE.Vector3(-outerR - 0.25, 0.4, 0),
-      new THREE.Vector3(-outerR - 0.25, 9.45, 0),
-      new THREE.Vector3(-outerR + 0.75, 9.55, 0),
-      new THREE.Vector3(-outerR + 1.15, 8.55, 0),
+      new THREE.Vector3(-6.1, 0.4, 0),
+      new THREE.Vector3(-6.1, 9.32, 0),
+      new THREE.Vector3(-6.04, 9.58, 0),
+      new THREE.Vector3(-5.78, 9.69, 0),
+      new THREE.Vector3(-4.7, 9.69, 0),
+      new THREE.Vector3(-4.44, 9.58, 0),
+      new THREE.Vector3(-4.38, 9.32, 0),
+      new THREE.Vector3(-4.38, 8.55, 0),
     ],
     0.18,
-    12,
-    6,
-    COL.polyPipe,
+    32,
+    8,
+    COL.pvcGleam,
   );
+  b.cyl('whiteAbs', 0.22, 0.22, 0.34, 16, -4.38, 8.67, 0, COL.pvcCap, { openEnded: true });
   b.tube(
     'clearPoly',
     [

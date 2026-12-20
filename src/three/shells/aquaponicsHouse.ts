@@ -149,6 +149,54 @@ export function makeArchAquaponicsHouseShell(spec: ShellSpec): THREE.Group {
   addGlazedSide(wallEast, 'east', depthM, halfW);
   addGlazedSide(wallWest, 'west', depthM, -halfW);
 
+  const fullBay = widthM >= 2.5 && depthM >= 2 && eaveH >= 1.5;
+  if (fullBay) {
+    // Cellulose pack with alternating pleats, feed gutter and recovery sump.
+    const kraft = new THREE.MeshStandardMaterial({ color: '#946b42', roughness: 0.94 });
+    const flute = new THREE.MeshStandardMaterial({ color: '#bd945c', roughness: 0.89 });
+    const padW = widthM * 0.62;
+    const padH = eaveH - kneeH - 0.42;
+    const y = kneeH + 0.21 + padH / 2;
+    const z = -halfD + wallT + 0.065;
+    addBox(wallNorth, padW, padH, 0.13, 0, y, z, kraft);
+    const folds = Math.min(96, Math.ceil(padW / 0.074));
+    for (let i = 0; i < folds; i++) {
+      addBox(wallNorth, padW / folds * 0.65, padH, 0.028, ((i + 0.5) / folds - 0.5) * padW, y, z + 0.067, flute, { rotY: 0.58 });
+    }
+    for (let i = 0; i <= trussCount; i++) {
+      addBox(wallNorth, 0.04, padH, 0.17, (i / trussCount - 0.5) * padW, y, z + 0.015, alumMat);
+    }
+    addBox(wallNorth, padW + 0.08, 0.096, 0.19, 0, y + padH / 2 + 0.042, z + 0.03, alumMat);
+    addBox(wallNorth, padW + 0.1, 0.13, 0.26, 0, y - padH / 2 - 0.061, z + 0.065, stainlessMat);
+    addBox(wallNorth, padW, 0.008, 0.081, 0, y - padH / 2 + 0.004, z + 0.139, tealTrimMat);
+
+    // Suspended air main and a partly gathered energy screen on slide tracks.
+    const blue = new THREE.MeshStandardMaterial({ color: '#1276ac', roughness: 0.32 });
+    const cloth = new THREE.MeshStandardMaterial({ color: '#788c80', roughness: 0.93 });
+    const railY = eaveH - 0.065;
+    const airZ = depthM * 0.29;
+    const airY = railY - 0.064;
+    addCylinder(frame, 0.029, 0.029, widthM - mullionW, 16, 0, airY, airZ, blue, { rotZ: Math.PI / 2 });
+    for (let i = 0; i <= trussCount; i++) {
+      const x = (i / trussCount - 0.5) * (widthM - mullionW);
+      addBox(frame, 0.04, 0.042, depthM - 0.24, x, railY, 0, alumMat);
+      addBox(frame, 0.024, 0.055, 0.022, x, railY - 0.027, airZ, stainlessMat);
+      addCylinder(frame, 0.038, 0.038, 0.04, 12, x, airY, airZ, stainlessMat, { rotZ: Math.PI / 2 });
+    }
+    for (let i = 0; i < 8; i++) {
+      addBox(roof, widthM - 0.12, 0.01, 0.084, 0, railY - 0.046, -halfD + 0.29 + i * 0.068, cloth, { rotX: i % 2 ? 0.61 : -0.61 });
+    }
+
+    const x = -halfW + wallT;
+    addBox(wallWest, 0.17, 0.32, 0.48, x + 0.085, kneeH * 0.54, 0, copingMat);
+    addBox(wallWest, 0.022, 0.28, 0.44, x + 0.174, kneeH * 0.54, 0, alumMat);
+    addBox(wallWest, 0.018, 0.105, 0.21, x + 0.19, kneeH * 0.54 + 0.045, 0, blue);
+    for (const side of [-1, 1]) {
+      addCylinder(wallWest, 0.039, 0.039, 0.044, 16, x + 0.2, kneeH * 0.54 - 0.077, side * 0.11, tealTrimMat, { rotZ: Math.PI / 2 });
+      addCylinder(wallWest, 0.014, 0.014, 0.43, 10, x + 0.055, kneeH / 2, side * 0.44, stainlessMat, { rotX: Math.PI / 2 });
+    }
+  }
+
   // Gable glazing triangles on East & West ends
   const addGableTriangle = (parent: THREE.Object3D, x: number, faceDir: number) => {
     const shape = new THREE.Shape();
@@ -190,10 +238,35 @@ export function makeArchAquaponicsHouseShell(spec: ShellSpec): THREE.Group {
   // --- 3. Pitched Translucent Polycarbonate Roof Slopes ----------------------
   const slopeLen = Math.hypot(halfD, actualRise);
   const slopeAngle = Math.atan2(actualRise, halfD);
-  addPlane(roof, widthM, slopeLen, 0, eaveH + actualRise / 2, -halfD / 2, polyMat, {
+  // The operable strip replaces the upper north glazing. Rotate each sash
+  // at its ridge hinge, with stays down to the fixed panel's top edge.
+  const ventLen = fullBay ? Math.min(0.72, slopeLen * 0.3) : 0;
+  const fixedLen = slopeLen - ventLen;
+  const run = Math.cos(slopeAngle) * ventLen;
+  const drop = Math.sin(slopeAngle) * ventLen;
+  addPlane(roof, widthM, fixedLen, 0, (eaveH + H - drop) / 2, -(halfD + run) / 2, polyMat, {
     rotX: -Math.PI / 2 - slopeAngle,
     tilesPerMeter: 0.4,
   });
+  if (fullBay) {
+    const pitch = widthM / trussCount;
+    addBox(roof, widthM, 0.035, 0.04, 0, H - drop, -run, alumMat);
+    for (let i = 0; i < trussCount; i++) {
+      const sash = new THREE.Group();
+      sash.position.set(-halfW + (i + 0.5) * pitch, H, 0);
+      sash.rotation.x = 0.105;
+      roof.add(sash);
+      addPlane(sash, pitch - 0.022, ventLen, 0, 0, -ventLen / 2, polyMat, { rotX: -Math.PI / 2 });
+      addBox(sash, pitch, 0.032, 0.036, 0, 0, -ventLen, alumMat);
+      for (const sign of [-1, 1]) {
+        const x = sign * (pitch / 2 - 0.018);
+        addBox(sash, 0.031, 0.032, ventLen, x, 0, -ventLen / 2, alumMat);
+        addCylinder(sash, 0.022, 0.022, 0.116, 12, x * 0.7, 0, 0, stainlessMat, { rotZ: Math.PI / 2 });
+        const tip = new THREE.Vector3(x, 0, -ventLen).applyEuler(sash.rotation).add(sash.position);
+        addStrut(roof, new THREE.Vector3(tip.x, H - drop, -run), tip, 0.01, stainlessMat);
+      }
+    }
+  }
   addPlane(roof, widthM, slopeLen, 0, eaveH + actualRise / 2, halfD / 2, polyMat, {
     rotX: -Math.PI / 2 + slopeAngle,
     tilesPerMeter: 0.4,

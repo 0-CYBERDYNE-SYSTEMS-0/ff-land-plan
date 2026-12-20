@@ -24,6 +24,42 @@ function makePin(
   return { id, xM, yM, elevationM, color, text, createdAt: DEMO_PIN_STAMP };
 }
 
+const FARM1_PINS: BrainstormPin[] = [
+  makePin('pin:1:1', 2.25, 2.35, 1.0, 'emerald', 'Bed 1 Companion Triad — Tomato, basil & marigold suppress root-knot nematodes while drawing hoverflies and bees.'),
+  makePin('pin:1:2', 6.75, 2.35, 1.0, 'rose', 'Bed 3 Rotation Watch — Tomato beside kale flags antagonist pairing; rotate Brassicas into Bed 4 next season.'),
+  makePin('pin:1:3', 11.6, 3.75, 2.2, 'sky', 'Glasshouse Portal — Enterable cedar-and-glass starter house buffers spring peppers & tomatoes +5 °C overnight.'),
+  makePin('pin:1:4', 15.5, 6.25, 0.9, 'amber', 'Creek Pond & Coop — Wildlife pond, beehive, rain barrel & compost bays close the plot nutrient and pollination loop.'),
+];
+
+const FARM2_PINS: BrainstormPin[] = [
+  makePin('pin:2:1', 5.0, 5.5, 1.1, 'emerald', 'Zone A Brassicas — 4-year family rotation with onion & garlic border breaks clubroot inoculum cycle on clay loam.'),
+  makePin('pin:2:2', 14.2, 5.5, 1.2, 'amber', 'Zone B Nightshades — High-N trellised tomatoes & peppers follow prior-year legume nitrogen fixation.'),
+  makePin('pin:2:3', 17.5, 20.0, 1.0, 'sky', 'Wheat & Clover Strip — Swap winter wheat and crimson clover blocks annually for balanced C:N green manure.'),
+  makePin('pin:2:4', 36.5, 21.5, 0.9, 'sky', 'SE Retention Pond — Buffers Amity clay winter drainage into gravity irrigation during dry July grain finish.'),
+];
+
+const FARM3_PINS: BrainstormPin[] = [
+  makePin('pin:3:1', 12.1, 1.85, 1.4, 'emerald', '3-Bed Cedar Kitchen — North pole-bean trellis triples vertical legume yield per m² without shading south beds.'),
+  makePin('pin:3:2', 2.25, 7.0, 2.0, 'sky', 'Glasshouse + Cold Frame — 4-season homestead pipeline from February winter spinach to October greenhouse peppers.'),
+  makePin('pin:3:3', 15.5, 11.5, 1.3, 'amber', 'Coop to Compost Loop — Four hens supply ~60 kg/yr aged bedding compost holding raised-bed organic matter near 4.9%.'),
+  makePin('pin:3:4', 11.2, 9.75, 0.9, 'emerald', 'Wildlife Pond & Hive — Marigold, borage & nasturtium pollinator guild boosts fruit set across beds and orchard.'),
+];
+
+const FARM4_PINS: BrainstormPin[] = [
+  makePin('pin:4:1', 9.75, 4.25, 2.2, 'amber', 'NW Sweet Corn Block — 4×4+ wind-pollination geometry planted into terminated crimson-clover nitrogen pool.'),
+  makePin('pin:4:2', 26.25, 4.25, 1.5, 'amber', 'NE Grain Wheat Block — Sentinel-2 NDVI peaks at 0.83 during May heading then drops rapidly at July dry-down.'),
+  makePin('pin:4:3', 16.0, 9.25, 1.0, 'emerald', 'Cover & Sunflower Belt — Crimson clover + winter rye strips hold C:N ~22:1 while sunflowers shelter beneficials.'),
+  makePin('pin:4:4', 5.25, 21.0, 2.1, 'sky', 'Protected SW Cluster — Polytunnel, glasshouse & 1,000 L IBC cistern shield melons, tomatoes & basil from summer wind.'),
+  makePin('pin:4:5', 34.75, 2.0, 3.2, 'rose', 'Barn & Staging Pad — Keep hay bales and fresh manure >5 m clear of corn/wheat drip-irrigation intakes.'),
+];
+
+const OUTDOOR_FARM_PINS: Partial<Record<number, BrainstormPin[]>> = {
+  1: FARM1_PINS,
+  2: FARM2_PINS,
+  3: FARM3_PINS,
+  4: FARM4_PINS,
+};
+
 const FARM7_PINS: BrainstormPin[] = [
   makePin('pin:gh:vents', 10.0, 7.0, 2.65, 'sky', 'Ridge Vent Drive — Hinged Venlo sashes open above 22 °C or VPD <0.45 kPa, and lock shut below 12 °C, in >45 km/h wind, or moderate/heavy rain (>0.25).'),
   makePin('pin:gh:haf', 9.0, 2.2, 2.25, 'sky', 'HAF Racetrack Loop — 8 truss-hung 650 CFM circulators (2 CFM/ft²) hold 0.35 m/s canopy flow and ΔT ≤1.1 °C.'),
@@ -318,7 +354,12 @@ function enrichSeededEnvironment(farmId: number, environment: Environment, sourc
 function baseDemoEnvironment(farmId: number, plan: PlanState): Environment {
   const archetype = ARCHETYPE_FOR_SURFACE[plan.surface ?? 'outdoor'];
   const environment = seededEnvironment(farmId, `${DEMO_PREFIX}:${farmId}:base`, archetypes[archetype].label, archetype, plan);
-  return enrichSeededEnvironment(farmId, environment, plan);
+  const enriched = enrichSeededEnvironment(farmId, environment, plan);
+  const outdoorPins = OUTDOOR_FARM_PINS[farmId];
+  if (outdoorPins && outdoorPins.length > 0 && !enriched.brainstorm) {
+    return { ...enriched, brainstorm: { pins: outdoorPins, strokes: [], variants: [] } };
+  }
+  return enriched;
 }
 
 function templateEnvironment(

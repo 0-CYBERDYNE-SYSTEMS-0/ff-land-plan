@@ -33,6 +33,27 @@ function makeShowcasePin(
 }
 
 const SHOWCASE_PINS: Partial<Record<number, BrainstormPin[]>> = {
+  103: [
+    makeShowcasePin('pin:103:1', 3.0, 2.25, 1.35, 'sky', 'West Biofloc Cohort A — 4 m³ raceway at 29.0 °C, 16.5 ppt, 6.4 mg/L DO; Day-75 harvest holds density ≤4.5 kg/m³.'),
+    makeShowcasePin('pin:103:2', 11.0, 2.25, 1.35, 'emerald', 'East Biofloc Cohort B — 49-day stocking stagger flattens MBBR TAN peak load by 34% vs synchronous stocking.'),
+    makeShowcasePin('pin:103:3', 1.65, 4.85, 1.2, 'amber', 'Drum + Foam Skimmer — 60 µm microscreen + foam fractionator + 600 L NaHCO₃ tank dose 7.14 g alk/g TAN oxidized.'),
+    makeShowcasePin('pin:103:4', 9.5, 4.75, 1.1, 'rose', 'Redundant Air Blowers — Main + standby 1.5 kW regenerative blowers + pure-O₂ header prevent <40 min hypoxia events.'),
+    makeShowcasePin('pin:103:5', 12.5, 0.5, 1.65, 'sky', 'VPD & Dehum Interlock — Overhead dehumidifier holds 76% RH to protect steel purlins from 29 °C raceway evaporation.'),
+  ],
+  104: [
+    makeShowcasePin('pin:104:1', 1.45, 1.45, 1.15, 'sky', 'Tilapia & Prawn Tanks — Twin 1,200 L freshwater tanks (0.2 ppt, 26 °C) supply UVI 78 g/m²/d feed-to-raft nutrient balance.'),
+    makeShowcasePin('pin:104:2', 1.45, 3.0, 0.95, 'amber', 'Clarifier & Biofilter — Removes settleable solids (<1 d HRT) so DWC lettuce roots stay bright white and fully aerated.'),
+    makeShowcasePin('pin:104:3', 6.35, 1.75, 0.85, 'emerald', 'North DWC Greens Raft — 4-week staggered butterhead lettuce, arugula & spinach buffered by 2,375 L thermal flywheel.'),
+    makeShowcasePin('pin:104:4', 6.35, 4.0, 0.85, 'emerald', 'South DWC Herb Raft — Genovese basil, mint & parsley thrive in 26–28 °C water through hot Phoenix summer peaks.'),
+    makeShowcasePin('pin:104:5', 0.35, 2.85, 1.75, 'rose', 'Evap Cooling & RO Cap — Switch to 70% RO makeup whenever loop conductivity nears 1.4 mS/cm (1.0 ppt freshwater guardrail).'),
+  ],
+  105: [
+    makeShowcasePin('pin:105:1', 6.25, 4.62, 0.85, 'sky', 'Paddlewheel Aerator — 0.55 kW twin-pontoon unit kicks ON below 5.0 mg/L DO (22:00–07:00) + 14:00 destratification.'),
+    makeShowcasePin('pin:105:2', 4.0, 3.0, 0.7, 'emerald', 'Floating Bio-Islands — Basil, lettuce, mint & chard shade 18% of water, cut summer evap 14% & shelter benthic prawns.'),
+    makeShowcasePin('pin:105:3', 11.9, 3.15, 1.1, 'amber', 'Optical DO Telemetry — Tracks 05:00 dawn DO sag vs 15:00 phytoplankton supersaturation (12.8 mg/L, pH 8.5).'),
+    makeShowcasePin('pin:105:4', 13.5, 5.25, 0.9, 'emerald', 'Riparian Drip Beds — Gravity Monk-Drain drawdown delivers mineralized NO₃⁻ & P to bankside tomatoes, peppers & squash.'),
+    makeShowcasePin('pin:105:5', 14.9, 1.0, 1.4, 'rose', '1,000 L IBC Rain Tank — Offsets 8–10 mm/day Central TX summer evaporation without chlorinated municipal makeup water.'),
+  ],
   107: [
     makeShowcasePin('pin:sh:cloth', 5.0, 3.0, 2.65, 'sky', '50% Knitted HDPE — Transmits 52% PAR (~29 mol/d Valley summer), trims air temp 5.5 °C and ET 28% while passing rain.'),
     makeShowcasePin('pin:sh:mist', 2.35, 1.6, 0.95, 'sky', 'Intermittent Mist Bench — Phase 1 cuttings fire 5 s every 6 min (78% RH); wean to 30 min by Day 14 before hardening.'),
@@ -53,6 +74,13 @@ const SHOWCASE_PINS: Partial<Record<number, BrainstormPin[]>> = {
     makeShowcasePin('pin:urb:barrel', 5.4, 0.9, 0.95, 'sky', '200 L Rain Barrel — Harvests rooftop runoff for drip lines and mitigates Brooklyn Combined Sewer Overflow (CSO) peaks.'),
     makeShowcasePin('pin:urb:cf', 4.35, 0.85, 0.55, 'sky', 'Rooftop Cold Frame — Portal box extends spinach & arugula harvest through NYC winter, boosted +2.6 °C by urban heat island.'),
     makeShowcasePin('pin:urb:scupper', 5.75, 3.75, 0.25, 'rose', 'Corner Roof Scupper — Keep parapet drainage throats 100% clear of pots and soil spills to avoid standing roof membrane loads.'),
+  ],
+  110: [
+    makeShowcasePin('pin:110:1', 9.5, 3.0, 3.4, 'emerald', 'Thermal-Belt Apples — Mid-slope 1,710 m bench runs +2.6 °C warmer than valley frost pockets; 40% shade cools understory berries.'),
+    makeShowcasePin('pin:110:2', 3.5, 6.5, 1.1, 'rose', 'Acid Blueberry Bed — Isolated pH 5.0 sulfur/pine-bark raised bed prevents iron chlorosis in alkaline pH 7.4 foothills loam.'),
+    makeShowcasePin('pin:110:3', 10.5, 10.5, 0.95, 'amber', 'Contour Mulch Swale — Woodchip swale + crimson clover, borage & valerian harvest snowmelt without damming cold-air drainage.'),
+    makeShowcasePin('pin:110:4', 1.0, 7.5, 1.5, 'sky', 'Chinook Windbreak — West berm of lavender, sage, thyme & sunflower cuts 60+ km/h foothills gusts by 32% ahead of blossoms.'),
+    makeShowcasePin('pin:110:5', 22.2, 11.5, 1.2, 'emerald', 'Apiary & Frost Exit — Permeable south picket boundary lets dense katabatic air drain unhindered downslope past orchard trees.'),
   ],
   111: [
     makeShowcasePin('pin:hp:led', 1.25, 0.48, 1.05, 'amber', 'Under-Shelf LEDs — 24 W full-spectrum bars (14 h) deliver 115–210 µmol/m²/s per tier (6–11 mol DLI) with rear drip-loop wiring.'),

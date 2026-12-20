@@ -22,7 +22,7 @@
  */
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import type { PlanState } from '@/types';
+import type { ArchetypeId, PlanState } from '@/types';
 import type { TerrainSurfaceMode } from '@/lib/geo/landTypes';
 import { parseKey } from '@/lib/plan';
 import {
@@ -52,6 +52,7 @@ export interface OutdoorGroundOptions {
   terrainField?: TerrainElevationField;
   surfaceMode?: TerrainSurfaceMode;
   satelliteTexture?: THREE.Texture | null;
+  archetypeId?: ArchetypeId | null;
 }
 
 // ---------------------------------------------------------------------------
@@ -1448,10 +1449,20 @@ function buildMeadowGrassAndFlowers(
   pondField: PondField,
   heightAt: (wx: number, wz: number) => number,
   owned: OwnedResources,
+  archetypeId?: ArchetypeId | null,
 ): THREE.Object3D[] {
   const halfW = plan.widthM / 2;
   const halfH = plan.heightM / 2;
   const cellM = plan.cellM;
+  const treeMulchCenters: Array<[number, number, number]> = [];
+  if (archetypeId === 'orchard-food-forest') {
+    for (const r of findRegions(plan, 'fruit-tree')) {
+      const cx = ((r.minCx + r.maxCx + 1) * 0.5) * cellM - halfW;
+      const cz = ((r.minCz + r.maxCz + 1) * 0.5) * cellM - halfH;
+      const radiusM = Math.max(0.85, Math.min(1.45, Math.min(r.maxCx - r.minCx + 1, r.maxCz - r.minCz + 1) * cellM * 0.44));
+      treeMulchCenters.push([cx, cz, radiusM]);
+    }
+  }
 
   // Identify open grass cells (never on paths, beds, ponds, buildings, or planted cells)
   const grassCells: Array<[number, number]> = [];
@@ -1466,6 +1477,20 @@ function buildMeadowGrassAndFlowers(
       // Keep slightly back from pond shoreline slope AND immediate path/bed borders
       // so zero grass blades poke into gravel or woodchip pathways up close
       if (pondField.hasPond && samplePondSdf(pondField, cx + 0.5, cz + 0.5) > -0.75) continue;
+      if (treeMulchCenters.length > 0) {
+        const wx = (cx + 0.5) * cellM - halfW;
+        const wz = (cz + 0.5) * cellM - halfH;
+        let insideMulch = false;
+        for (const [mx, mz, mr] of treeMulchCenters) {
+          const dx = wx - mx;
+          const dz = wz - mz;
+          if (dx * dx + dz * dz < mr * mr) {
+            insideMulch = true;
+            break;
+          }
+        }
+        if (insideMulch) continue;
+      }
       let touchesHardEdge = false;
       for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
         const ns = plan.ground[`${cx + dx},${cz + dz}`];
@@ -1775,6 +1800,7 @@ function buildRaisedBeds(
   const cedarGeos: THREE.BufferGeometry[] = [];
   const steelGeos: THREE.BufferGeometry[] = [];
   const soilGeos: THREE.BufferGeometry[] = [];
+  const dripGeos: THREE.BufferGeometry[] = [];
 
   const cedarTones = [
     new THREE.Color('#c8a789'),
@@ -2016,6 +2042,49 @@ function buildRaisedBeds(
       0.56,
     );
     soilGeos.push(soilGeo);
+
+    // Subtle 16 mm matte-black poly drip-tape irrigation lines along contiguous occupied runs
+    const spanX = (region.maxCx - region.minCx + 1) * cellM;
+    const spanZ = (region.maxCz - region.minCz + 1) * cellM;
+    const isRect = region.cells.length === (region.maxCx - region.minCx + 1) * (region.maxCz - region.minCz + 1);
+    if (isRect && Math.max(spanX, spanZ) >= 0.75 && Math.min(spanX, spanZ) >= 0.45) {
+      const longX = spanX >= spanZ;
+      const minX = region.minCx * cellM - halfW + wallInset + plankThick + 0.06;
+      const maxX = (region.maxCx + 1) * cellM - halfW - wallInset - plankThick - 0.06;
+      const minZ = region.minCz * cellM - halfH + wallInset + plankThick + 0.06;
+      const maxZ = (region.maxCz + 1) * cellM - halfH - wallInset - plankThick - 0.06;
+      const len = Math.max(0.2, (longX ? maxX - minX : maxZ - minZ));
+      const crossSpan = longX ? maxZ - minZ : maxX - minX;
+      const lineCount = crossSpan >= 0.9 ? 2 : 1;
+      const midX = (minX + maxX) * 0.5;
+      const midZ = (minZ + maxZ) * 0.5;
+      const tapeY = soilTopY + 0.008;
+      for (let li = 0; li < lineCount; li++) {
+        const frac = lineCount === 1 ? 0 : (li === 0 ? -0.24 : 0.24);
+        const tape = new THREE.CylinderGeometry(0.008, 0.008, len, 5);
+        if (longX) {
+          tape.rotateZ(Math.PI / 2);
+          tape.translate(midX, tapeY, midZ + frac * crossSpan);
+        } else {
+          tape.rotateX(Math.PI / 2);
+          tape.translate(midX + frac * crossSpan, tapeY, midZ);
+        }
+        dripGeos.push(tape);
+      }
+      // Cross-header connector manifold at one end of the bed
+      if (lineCount === 2) {
+        const headerLen = crossSpan * 0.48 + 0.04;
+        const hdr = new THREE.CylinderGeometry(0.010, 0.010, headerLen, 5);
+        if (longX) {
+          hdr.rotateX(Math.PI / 2);
+          hdr.translate(minX, tapeY, midZ);
+        } else {
+          hdr.rotateZ(Math.PI / 2);
+          hdr.translate(midX, tapeY, minZ);
+        }
+        dripGeos.push(hdr);
+      }
+    }
   }
 
   const out: THREE.Object3D[] = [];
@@ -2077,6 +2146,23 @@ function buildRaisedBeds(
     soilMesh.castShadow = false;
     soilMesh.receiveShadow = true;
     out.push(soilMesh);
+  }
+
+  const mergedDrip = safeMerge(dripGeos, false);
+  if (mergedDrip) {
+    const dripMat = attachCloudShadows(new THREE.MeshStandardMaterial({
+      color: 0x202428,
+      roughness: 0.62,
+      metalness: 0.06,
+      envMapIntensity: 0.35,
+    }));
+    owned.geos.push(mergedDrip);
+    owned.mats.push(dripMat);
+    const dripMesh = new THREE.Mesh(mergedDrip, dripMat);
+    dripMesh.name = 'RaisedBedDripLines';
+    dripMesh.castShadow = false;
+    dripMesh.receiveShadow = true;
+    out.push(dripMesh);
   }
 
   return out;
@@ -2410,15 +2496,379 @@ function makeLotusBlossomGeometry(scale: number, blush: boolean): THREE.BufferGe
   return safeMerge(parts, true)!;
 }
 
+/** Build dark ramial woodchip mulch donut rings beneath orchard fruit-tree canopies. */
+function buildOrchardMulchRings(
+  plan: PlanState,
+  heightAt: (wx: number, wz: number) => number,
+  owned: OwnedResources,
+): THREE.Object3D[] {
+  const regions = findRegions(plan, 'fruit-tree');
+  if (regions.length === 0) return [];
+  const cellM = plan.cellM;
+  const halfW = plan.widthM / 2;
+  const halfH = plan.heightM / 2;
+  const geos: THREE.BufferGeometry[] = [];
+  const toneA = new THREE.Color('#6b4d34');
+  const toneB = new THREE.Color('#4f3723');
+
+  for (let ri = 0; ri < regions.length; ri++) {
+    const r = regions[ri]!;
+    const cx = ((r.minCx + r.maxCx + 1) * 0.5) * cellM - halfW;
+    const cz = ((r.minCz + r.maxCz + 1) * 0.5) * cellM - halfH;
+    const outerR = Math.max(0.85, Math.min(1.42, Math.min(r.maxCx - r.minCx + 1, r.maxCz - r.minCz + 1) * cellM * 0.44));
+    const innerR = 0.16;
+    const segs = 22;
+    const rings = 3; // inner collar -> crest -> tapered outer edge
+    const positions: number[] = [];
+    const uvs: number[] = [];
+    const colors: number[] = [];
+    const indices: number[] = [];
+    const colTmp = new THREE.Color();
+
+    for (let j = 0; j < rings; j++) {
+      const f = j / (rings - 1);
+      const radBase = innerR + (outerR - innerR) * f;
+      const lift = j === 0 ? 0.012 : j === 1 ? 0.048 : 0.002;
+      colTmp.copy(toneB).lerp(toneA, j === 1 ? 0.85 : 0.35);
+      for (let i = 0; i <= segs; i++) {
+        const a = (i / segs) * Math.PI * 2;
+        const wobble = 1 + (valueNoise2(Math.cos(a) * 2.1 + ri * 3.7, Math.sin(a) * 2.1 - ri * 1.9) - 0.5) * 0.14;
+        const rad = radBase * (j === 0 ? 1 : wobble);
+        const wx = cx + Math.cos(a) * rad;
+        const wz = cz + Math.sin(a) * rad;
+        const wy = heightAt(wx, wz) + lift;
+        positions.push(wx, wy, wz);
+        uvs.push(wx / 0.85, wz / 0.85);
+        colors.push(colTmp.r, colTmp.g, colTmp.b);
+      }
+    }
+    const stride = segs + 1;
+    for (let j = 0; j < rings - 1; j++) {
+      for (let i = 0; i < segs; i++) {
+        const a = j * stride + i;
+        const b = a + 1;
+        const c = a + stride;
+        const d = c + 1;
+        // +Y upward winding in XZ (angle advances clockwise around +Y, so (a, b, c) faces +Y)
+        indices.push(a, b, c, b, d, c);
+      }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+    geo.setIndex(indices);
+    geo.computeVertexNormals();
+    geos.push(geo);
+  }
+
+  const merged = safeMerge(geos, true);
+  if (!merged) return [];
+  const mat = attachStructureWeatherShader(
+    createPbrMaterial('mulch', {
+      color: 0xffffff,
+      roughness: 0.92,
+      normalScale: 1.15,
+      envMapIntensity: 0.24,
+    }),
+    { porosity: 0.94, snowCapScale: 0.95, cacheId: 'orchard-mulch-ring', worldSpaceNoise: true },
+  );
+  mat.vertexColors = true;
+  owned.geos.push(merged);
+  owned.mats.push(mat);
+  const mesh = new THREE.Mesh(merged, mat);
+  mesh.name = 'OrchardMulchRings';
+  mesh.castShadow = false;
+  mesh.receiveShadow = true;
+  return [mesh];
+}
+
+/**
+ * Commercial HDPE geomembrane pond liner curb, Monk Drain outlet sluice box,
+ * PVC inlet standpipe + ball valve, galvanized perimeter bird-netting posts
+ * with overhead tension cables, and paddlewheel mooring posts.
+ * Strictly gated to `archetypeId === 'aquaculture-pond'` so ornamental ponds
+ * keep their river boulders, reeds, and lotus blossoms.
+ */
+function buildAquaculturePondFeatures(
+  plan: PlanState,
+  regions: CellRegion[],
+  heightAt: (wx: number, wz: number) => number,
+  owned: OwnedResources,
+  terrainField: TerrainElevationField,
+): THREE.Object3D[] {
+  const cellM = plan.cellM;
+  const halfW = plan.widthM / 2;
+  const halfH = plan.heightM / 2;
+  const gradeY = outdoorGradeY(cellM);
+  const baseWaterY = waterSurfaceLayout(cellM).baseY;
+  const isSloped = terrainField.isSloped;
+
+  const hdpeGeos: THREE.BufferGeometry[] = [];
+  const concreteGeos: THREE.BufferGeometry[] = [];
+  const galvGeos: THREE.BufferGeometry[] = [];
+  const pvcGeos: THREE.BufferGeometry[] = [];
+  const accentRedGeos: THREE.BufferGeometry[] = [];
+  const timberGeos: THREE.BufferGeometry[] = [];
+
+  for (const region of regions) {
+    const runs = extractBoundaryRuns(region);
+    const minWx = region.minCx * cellM - halfW;
+    const maxWx = (region.maxCx + 1) * cellM - halfW;
+    const minWz = region.minCz * cellM - halfH;
+    const maxWz = (region.maxCz + 1) * cellM - halfH;
+    const centerWx = (minWx + maxWx) * 0.5;
+    const centerWz = (minWz + maxWz) * 0.5;
+    const regionOff = isSloped ? terrainField.offsetAt(centerWx, centerWz) : 0;
+    const curbTopY = gradeY + regionOff + 0.055;
+    const waterY = baseWaterY + regionOff;
+
+    // 1. Continuous 1.0 mm black HDPE geomembrane anchor curb & sloped inner apron
+    for (const run of runs) {
+      const horiz = run.side === 'N' || run.side === 'S';
+      const runLenM = (run.end - run.start) * cellM + 0.22;
+      const midAlong = ((run.start + run.end) * 0.5) * cellM - (horiz ? halfW : halfH);
+      const edgeCoord = run.fixed * cellM - (horiz ? halfH : halfW);
+      const outSign = run.side === 'N' || run.side === 'W' ? -1 : 1;
+
+      // Top anchor-trench ballast cap lip (28 cm wide, 5.5 cm proud of berm)
+      const capW = horiz ? runLenM : 0.28;
+      const capD = horiz ? 0.28 : runLenM;
+      const cap = new THREE.BoxGeometry(capW, 0.068, capD);
+      cap.translate(
+        horiz ? midAlong : edgeCoord + outSign * 0.10,
+        curbTopY - 0.032,
+        horiz ? edgeCoord + outSign * 0.10 : midAlong,
+      );
+      hdpeGeos.push(cap);
+
+      // Sloped inner HDPE liner bank skirt descending cleanly into the water column
+      const skirtW = horiz ? runLenM - 0.10 : 0.26;
+      const skirtD = horiz ? 0.26 : runLenM - 0.10;
+      const skirt = new THREE.BoxGeometry(skirtW, 0.024, skirtD);
+      if (horiz) skirt.rotateX(-outSign * 0.42);
+      else skirt.rotateZ(outSign * 0.42);
+      skirt.translate(
+        horiz ? midAlong : edgeCoord - outSign * 0.11,
+        (curbTopY + waterY - 0.04) * 0.5,
+        horiz ? edgeCoord - outSign * 0.11 : midAlong,
+      );
+      hdpeGeos.push(skirt);
+
+      // Periodic extruded heat-weld HDPE liner seam strips every ~2.0 m
+      const seamCount = Math.max(1, Math.floor((run.end - run.start) * cellM / 2.2));
+      for (let si = 1; si <= seamCount; si++) {
+        const frac = si / (seamCount + 1);
+        const along = (run.start * cellM - (horiz ? halfW : halfH)) + frac * (run.end - run.start) * cellM;
+        const seam = new THREE.BoxGeometry(horiz ? 0.022 : 0.30, 0.012, horiz ? 0.30 : 0.022);
+        seam.translate(
+          horiz ? along : edgeCoord + outSign * 0.09,
+          curbTopY + 0.005,
+          horiz ? edgeCoord + outSign * 0.09 : along,
+        );
+        hdpeGeos.push(seam);
+      }
+    }
+
+    // 2. Corner concrete/HDPE Monk Drain sluice outlet box (East-South corner)
+    const monkX = maxWx - 0.16;
+    const monkZ = maxWz - 0.55;
+    const monkBaseY = Math.min(waterY - 0.08, heightAt(monkX, monkZ));
+    const monkH = (curbTopY + 0.34) - monkBaseY;
+    // U-shaped 3-wall concrete sluice box opening into pond (-X)
+    const backWall = new THREE.BoxGeometry(0.10, monkH, 0.62);
+    backWall.translate(monkX + 0.28, monkBaseY + monkH * 0.5, monkZ);
+    concreteGeos.push(backWall);
+    for (const sz of [-0.26, 0.26] as const) {
+      const sideW = new THREE.BoxGeometry(0.56, monkH, 0.10);
+      sideW.translate(monkX + 0.05, monkBaseY + monkH * 0.5, monkZ + sz);
+      concreteGeos.push(sideW);
+    }
+    // Stacked hardwood stop-log weir boards inside the monk slot
+    for (let b = 0; b < 3; b++) {
+      const board = new THREE.BoxGeometry(0.036, 0.085, 0.44);
+      board.translate(monkX + 0.04, waterY - 0.02 + b * 0.092, monkZ);
+      timberGeos.push(board);
+    }
+    // Stainless debris screen plate ahead of the stop-logs
+    const screen = new THREE.BoxGeometry(0.014, 0.36, 0.44);
+    screen.translate(monkX - 0.12, waterY + 0.10, monkZ);
+    galvGeos.push(screen);
+    // Outflow gravity PVC discharge pipe exiting east bank
+    const outPipe = new THREE.CylinderGeometry(0.055, 0.055, 0.58, 10);
+    outPipe.rotateZ(Math.PI / 2);
+    outPipe.translate(monkX + 0.58, curbTopY - 0.04, monkZ);
+    pvcGeos.push(outPipe);
+
+    // 3. NW PVC water-supply inlet riser & ball valve
+    const inX = minWx - 0.12;
+    const inZ = minWz + 0.72;
+    const riser = new THREE.CylinderGeometry(0.036, 0.036, 0.58, 8);
+    riser.translate(inX, curbTopY + 0.24, inZ);
+    pvcGeos.push(riser);
+    const spout = new THREE.CylinderGeometry(0.034, 0.034, 0.56, 8);
+    spout.rotateZ(Math.PI / 2);
+    spout.translate(inX + 0.26, curbTopY + 0.50, inZ);
+    pvcGeos.push(spout);
+    const valveBody = new THREE.CylinderGeometry(0.052, 0.052, 0.10, 8);
+    valveBody.translate(inX, curbTopY + 0.36, inZ);
+    pvcGeos.push(valveBody);
+    const valveHandle = new THREE.BoxGeometry(0.14, 0.022, 0.032);
+    valveHandle.translate(inX + 0.06, curbTopY + 0.38, inZ + 0.04);
+    accentRedGeos.push(valveHandle);
+
+    // 4. Perimeter galvanized bird-netting support posts (2.15 m tall) & overhead tension cables
+    const postH = 2.12;
+    const padOut = 0.28;
+    const x0 = minWx - padOut;
+    const x1 = maxWx + padOut;
+    const z0 = minWz - padOut;
+    const z1 = maxWz + padOut;
+    const spanW = x1 - x0;
+    const spanD = z1 - z0;
+    const nxPosts = Math.max(2, Math.round(spanW / 3.0));
+    const nzPosts = Math.max(2, Math.round(spanD / 2.8));
+    const postTopY = curbTopY + postH;
+
+    const addPost = (px: number, pz: number) => {
+      const pBase = Math.min(curbTopY, heightAt(px, pz) - 0.04);
+      const h = postTopY - pBase;
+      const pole = new THREE.CylinderGeometry(0.024, 0.028, h, 8);
+      pole.translate(px, pBase + h * 0.5, pz);
+      galvGeos.push(pole);
+      const cap = new THREE.SphereGeometry(0.032, 6, 4);
+      cap.translate(px, postTopY, pz);
+      galvGeos.push(cap);
+    };
+
+    for (let ix = 0; ix <= nxPosts; ix++) {
+      const px = x0 + (ix / nxPosts) * spanW;
+      addPost(px, z0);
+      addPost(px, z1);
+      // Overhead north-south stainless bird-net support wire
+      if (ix > 0 && ix < nxPosts) {
+        const crossWire = new THREE.CylinderGeometry(0.0055, 0.0055, spanD, 5);
+        crossWire.rotateX(Math.PI / 2);
+        crossWire.translate(px, postTopY - 0.02, (z0 + z1) * 0.5);
+        galvGeos.push(crossWire);
+      }
+    }
+    for (let iz = 1; iz < nzPosts; iz++) {
+      const pz = z0 + (iz / nzPosts) * spanD;
+      addPost(x0, pz);
+      addPost(x1, pz);
+      // Overhead east-west bird-net support wire
+      const crossWire = new THREE.CylinderGeometry(0.0055, 0.0055, spanW, 5);
+      crossWire.rotateZ(Math.PI / 2);
+      crossWire.translate((x0 + x1) * 0.5, postTopY - 0.02, pz);
+      galvGeos.push(crossWire);
+    }
+    // Perimeter top tension cables around all 4 edges
+    for (const pz of [z0, z1] as const) {
+      const wire = new THREE.CylinderGeometry(0.007, 0.007, spanW, 5);
+      wire.rotateZ(Math.PI / 2);
+      wire.translate((x0 + x1) * 0.5, postTopY - 0.02, pz);
+      galvGeos.push(wire);
+    }
+    for (const px of [x0, x1] as const) {
+      const wire = new THREE.CylinderGeometry(0.007, 0.007, spanD, 5);
+      wire.rotateX(Math.PI / 2);
+      wire.translate(px, postTopY - 0.02, (z0 + z1) * 0.5);
+      galvGeos.push(wire);
+    }
+
+    // Two galvanized shore mooring bollards at pond waist for paddlewheel tether lines
+    for (const pz of [minWz - 0.14, maxWz + 0.14] as const) {
+      const bollard = new THREE.CylinderGeometry(0.032, 0.036, 0.42, 8);
+      bollard.translate(centerWx, curbTopY + 0.18, pz);
+      galvGeos.push(bollard);
+    }
+  }
+
+  const out: THREE.Object3D[] = [];
+  const pushMesh = (geos: THREE.BufferGeometry[], name: string, mat: THREE.Material, castShadow = true) => {
+    const merged = safeMerge(geos, false);
+    if (!merged) return;
+    owned.geos.push(merged);
+    owned.mats.push(mat);
+    const m = new THREE.Mesh(merged, mat);
+    m.name = name;
+    m.castShadow = castShadow;
+    m.receiveShadow = true;
+    out.push(m);
+  };
+
+  pushMesh(
+    hdpeGeos,
+    'AquaculturePondHdpeLiner',
+    attachStructureWeatherShader(
+      new THREE.MeshStandardMaterial({
+        color: 0x1b2024,
+        roughness: 0.48,
+        metalness: 0.06,
+        envMapIntensity: 0.55,
+      }),
+      { porosity: 0.25, snowCapScale: 0.9, cacheId: 'aqua-hdpe-liner' },
+    ),
+  );
+  pushMesh(
+    concreteGeos,
+    'AquaculturePondMonkDrain',
+    attachStructureWeatherShader(
+      createPbrMaterial('concrete', { color: 0xb9bec2, roughness: 0.88, envMapIntensity: 0.35 }),
+      { porosity: 0.85, snowCapScale: 0.95, cacheId: 'aqua-monk-concrete' },
+    ),
+  );
+  pushMesh(
+    galvGeos,
+    'AquaculturePondBirdNetPosts',
+    new THREE.MeshStandardMaterial({
+      color: 0x9aa6b0,
+      metalness: 0.78,
+      roughness: 0.36,
+      envMapIntensity: 0.95,
+    }),
+  );
+  pushMesh(
+    pvcGeos,
+    'AquaculturePondPvcManifold',
+    new THREE.MeshStandardMaterial({
+      color: 0xd8dee4,
+      roughness: 0.34,
+      metalness: 0.05,
+      envMapIntensity: 0.65,
+    }),
+  );
+  pushMesh(
+    accentRedGeos,
+    'AquaculturePondValveHandle',
+    new THREE.MeshStandardMaterial({
+      color: 0xc22b24,
+      roughness: 0.38,
+      metalness: 0.08,
+    }),
+  );
+  pushMesh(
+    timberGeos,
+    'AquaculturePondStopLogs',
+    createPbrMaterial('cedar', { color: 0xa6815c, roughness: 0.82, envMapIntensity: 0.32 }),
+  );
+  return out;
+}
+
 function buildPondFeatures(
   plan: PlanState,
   pondField: PondField,
   heightAt: (wx: number, wz: number) => number,
   owned: OwnedResources,
   terrainField: TerrainElevationField,
+  archetypeId?: ArchetypeId | null,
 ): THREE.Object3D[] {
   const regions = findRegions(plan, 'pond');
   if (regions.length === 0) return [];
+  if (archetypeId === 'aquaculture-pond') {
+    return buildAquaculturePondFeatures(plan, regions, heightAt, owned, terrainField);
+  }
 
   const cellM = plan.cellM;
   const halfW = plan.widthM / 2;
@@ -2712,6 +3162,7 @@ export function buildPhotorealOutdoorGround(
   const terrainField = options?.terrainField ?? FLAT_TERRAIN_FIELD;
   const surfaceMode: TerrainSurfaceMode = options?.surfaceMode ?? 'pbr';
   const satelliteTexture = options?.satelliteTexture ?? null;
+  const archetypeId = options?.archetypeId ?? null;
 
   const owned: OwnedResources = {
     geos: [],
@@ -2736,8 +3187,13 @@ export function buildPhotorealOutdoorGround(
   );
   rootGroup.add(terrainMesh);
 
-  for (const obj of buildMeadowGrassAndFlowers(plan, cols, rows, pondField, heightAt, owned)) {
+  for (const obj of buildMeadowGrassAndFlowers(plan, cols, rows, pondField, heightAt, owned, archetypeId)) {
     rootGroup.add(obj);
+  }
+  if (archetypeId === 'orchard-food-forest') {
+    for (const obj of buildOrchardMulchRings(plan, heightAt, owned)) {
+      rootGroup.add(obj);
+    }
   }
   for (const obj of buildRaisedBeds(plan, owned, terrainField)) {
     rootGroup.add(obj);
@@ -2745,7 +3201,7 @@ export function buildPhotorealOutdoorGround(
   for (const obj of buildIngroundBeds(plan, owned, terrainField)) {
     rootGroup.add(obj);
   }
-  for (const obj of buildPondFeatures(plan, pondField, heightAt, owned, terrainField)) {
+  for (const obj of buildPondFeatures(plan, pondField, heightAt, owned, terrainField, archetypeId)) {
     rootGroup.add(obj);
   }
 

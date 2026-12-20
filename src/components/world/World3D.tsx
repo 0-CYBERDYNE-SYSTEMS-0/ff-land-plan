@@ -2896,10 +2896,17 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
       ...(sceneEnvironment ? buildEnvironmentAssets(sceneEnvironment, plan, engine.scene) : []),
     ];
     reconcileAllPlantTargets(plan, new Date(scrubDateRef.current), scenarioRef.current, growthCtxForBuilders());
-    waterPlanesRef.current = buildWaterPlanes(plan, engine.scene);
+    const initAerator = sceneEnvironment?.instances?.find((inst) => inst.slug === 'paddlewheel-aerator');
+    const initAeratorPos = initAerator
+      ? [
+          initAerator.x + initAerator.widthM * 0.5 - plan.widthM * 0.5,
+          initAerator.y + initAerator.depthM * 0.5 - plan.heightM * 0.5,
+        ] as const
+      : null;
+    waterPlanesRef.current = buildWaterPlanes(plan, engine.scene, sceneArchetype, initAeratorPos);
 
     // Animals (pass resolved activeSurface so canonical sealed tents/rooms never spawn outdoor butterflies)
-    animalsRef.current = buildAnimals(planWithSurface(plan, activeSurface), engine.scene, terrainFieldRef.current);
+    animalsRef.current = buildAnimals(planWithSurface(plan, activeSurface), engine.scene, terrainFieldRef.current, sceneArchetype);
 
     // Auto-dressing props (static tools near shed/tap/barrel/bed anchors)
     dressingRef.current = buildDressing(plan, engine.scene, terrainFieldRef.current);
@@ -3874,12 +3881,19 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
 
     // Water planes
     disposeWaterPlanes(waterPlanesRef.current);
-    waterPlanesRef.current = buildWaterPlanes(plan, engine.scene);
+    const updAerator = sceneEnvironment?.instances?.find((inst) => inst.slug === 'paddlewheel-aerator');
+    const updAeratorPos = updAerator
+      ? [
+          updAerator.x + updAerator.widthM * 0.5 - plan.widthM * 0.5,
+          updAerator.y + updAerator.depthM * 0.5 - plan.heightM * 0.5,
+        ] as const
+      : null;
+    waterPlanesRef.current = buildWaterPlanes(plan, engine.scene, sceneArchetype, updAeratorPos);
 
     // Animals
     if (animalsRef.current) {
       disposeAnimals(animalsRef.current);
-      animalsRef.current = buildAnimals(planWithSurface(plan, activeSurface), engine.scene, terrainFieldRef.current);
+      animalsRef.current = buildAnimals(planWithSurface(plan, activeSurface), engine.scene, terrainFieldRef.current, sceneArchetype);
     }
 
     // Auto-dressing props & living atmosphere rebuild on plan/surface changes

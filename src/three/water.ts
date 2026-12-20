@@ -10,7 +10,7 @@
  * - Preserves `waterSurfaceLayout(cellM)` exact math (pinned by `voxelOptimize.test.ts`).
  */
 import * as THREE from 'three';
-import type { PlanState } from '@/types';
+import type { ArchetypeId, PlanState } from '@/types';
 import type { SkyState } from '@/three/sky';
 import { parseKey, planCols, planRows } from '@/lib/plan';
 import { WORLD_SHADER_UNIFORMS } from '@/three/materials';
@@ -79,6 +79,9 @@ const waterFragmentShader = /* glsl */ `
   uniform float uFogDensity;
   uniform sampler2D uPondSdf;
   uniform vec2 uPlanSize;
+  uniform float uAquaPond;
+  uniform float uHasAerator;
+  uniform vec2 uAeratorPos;
   varying vec2 vUv;
   varying float vWave;
   varying vec3 vWorldPos;
@@ -152,18 +155,27 @@ const waterFragmentShader = /* glsl */ `
     float shore = 1.0 - depth01;
 
     // Beer-Lambert shallow emerald-olive -> deep garden-pond teal absorption
-    vec3 shallowTint = vec3(0.075, 0.225, 0.165);
-    vec3 deepTint = vec3(0.024, 0.115, 0.165);
+    // Commercial aquaculture ponds carry higher phytoplankton chlorophyll turbidity (olive-emerald)
+    vec3 shallowTint = mix(vec3(0.075, 0.225, 0.165), vec3(0.055, 0.215, 0.098), uAquaPond);
+    vec3 deepTint = mix(vec3(0.024, 0.115, 0.165), vec3(0.022, 0.112, 0.062), uAquaPond);
     vec3 waterBody = mix(shallowTint, deepTint, smoothstep(0.08, 0.92, depth01));
 
-    // Dual-layer refracted Voronoi caustics glowing in sunlit shallow margins
+    // Dual-layer refracted Voronoi caustics glowing in sunlit shallow margins (subdued in turbid aqua ponds)
     vec2 cUv = p * 2.9 + grad * 0.45;
     float causticA = ffVoronoiCaustic(cUv, uTime * 0.85);
     float causticB = ffVoronoiCaustic(cUv * 1.45 + vec2(3.7, -2.1), -uTime * 0.65);
     float caustic = min(1.0, causticA * 0.68 + causticB * 0.52);
     float shallowGlow = smoothstep(0.0, 0.22, depth01) * (1.0 - smoothstep(0.55, 1.0, depth01) * 0.55);
     waterBody *= (0.36 + 0.70 * clamp(dayPower * 0.48, 0.18, 1.12));
-    waterBody += uSunColor * vec3(0.58, 0.88, 0.76) * caustic * shallowGlow * 0.20 * sunVis * (1.0 - cloudCov * 0.82) * (1.0 - uPondIce);
+    waterBody += uSunColor * vec3(0.58, 0.88, 0.76) * caustic * shallowGlow * mix(0.20, 0.06, uAquaPond) * sunVis * (1.0 - cloudCov * 0.82) * (1.0 - uPondIce);
+
+    // Subtle concentric paddlewheel aeration current plume anchored to placed aerator
+    if (uAquaPond > 0.5 && uHasAerator > 0.5 && uPondIce < 0.5) {
+      float aeroDist = length((p - uAeratorPos) * vec2(0.8, 1.25));
+      float aeroWave = sin(aeroDist * 10.5 - uTime * 4.4) * 0.5 + 0.5;
+      float aeroPlume = exp(-aeroDist * 0.62) * smoothstep(0.45, 0.92, aeroWave) * (1.0 - uPondIce);
+      waterBody = mix(waterBody, vec3(0.76, 0.86, 0.82) * (0.45 + 0.55 * sunVis), aeroPlume * 0.26);
+    }
 
     // Physical dielectric water Schlick Fresnel (F0 = 0.02 — crystal clear when viewed from above!)
     float cosTheta = max(dot(N, V), 0.0);
@@ -179,7 +191,7 @@ const waterFragmentShader = /* glsl */ `
     skyRef = mix(skyRef, cloudCol, cloudMask * (0.28 + 0.48 * cloudCov) * smoothstep(0.05, 0.32, refElev));
     skyRef += vec3(0.75, 0.86, 1.15) * uLightningFlash * 0.65;
 
-    vec3 col = mix(waterBody, skyRef, clamp(fresnel, 0.02, 0.96));
+    vec3 col = mix(waterBody, skyRef, clamp(mix(fresnel, fresnel * 0.42, uAquaPond), 0.02, 0.96));
 
     // Energy-conserving GGX solar microfacet sparkle (attenuated by overcast clouds)
     vec3 H = normalize(L + V);
@@ -217,8 +229,10 @@ const waterFragmentShader = /* glsl */ `
       col = mix(col, uSkyColor, clamp(fogFactor, 0.0, 1.0));
     }
 
-    // Steep-angle alpha 0.20..0.52 reveals submerged river cobbles; rises to 0.92 at grazing Fresnel
-    float alpha = clamp(0.20 + depth01 * 0.28 + fresnel * 0.48 + uPondIce * 0.34, 0.20, 0.94);
+    // Steep-angle alpha 0.20..0.52 reveals submerged river cobbles on ornamental ponds;
+    // higher turbidity opacity (0.62..0.95) for phytoplankton-rich aquaculture ponds.
+    float baseAlpha = mix(0.20 + depth01 * 0.28, 0.62 + depth01 * 0.22, uAquaPond);
+    float alpha = clamp(baseAlpha + fresnel * 0.48 + uPondIce * 0.34, 0.20, 0.96);
     gl_FragColor = vec4(col, alpha);
   }
 `;
@@ -286,7 +300,12 @@ function buildPondSdfTexture(plan: PlanState, waterSet: Set<string>): THREE.Data
 }
 
 /** Create ONE instanced animated water layer covering all pond cells. */
-export function buildWaterPlanes(plan: PlanState, scene: THREE.Scene): WaterPlane[] {
+export function buildWaterPlanes(
+  plan: PlanState,
+  scene: THREE.Scene,
+  archetypeId?: ArchetypeId | null,
+  aeratorPosXZ?: readonly [number, number] | null,
+): WaterPlane[] {
   const offsetX = -(plan.widthM / 2);
   const offsetZ = -(plan.heightM / 2);
   const coords: Array<[number, number]> = [];
@@ -336,6 +355,9 @@ export function buildWaterPlanes(plan: PlanState, scene: THREE.Scene): WaterPlan
       uFogDensity: { value: 0.0014 },
       uPondSdf: { value: sdfTex },
       uPlanSize: { value: new THREE.Vector2(plan.widthM, plan.heightM) },
+      uAquaPond: { value: archetypeId === 'aquaculture-pond' ? 1.0 : 0.0 },
+      uHasAerator: { value: aeratorPosXZ ? 1.0 : 0.0 },
+      uAeratorPos: { value: new THREE.Vector2(aeratorPosXZ?.[0] ?? 0, aeratorPosXZ?.[1] ?? 0) },
     },
     transparent: true,
     depthWrite: false,
