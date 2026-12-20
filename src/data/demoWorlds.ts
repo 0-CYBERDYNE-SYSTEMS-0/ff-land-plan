@@ -108,31 +108,49 @@ function seededEnvironment(
  * the shipped plan instead of hard-coding coordinates.
  */
 export function groundRectangles(plan: PlanState, slug: string) {
-  const remaining = new Set(Object.entries(plan.ground).filter(([, value]) => value === slug).map(([key]) => key));
+  const remaining = new Map<string, [number, number]>();
+  for (const [key, value] of Object.entries(plan.ground)) {
+    if (value !== slug) continue;
+    const comma = key.indexOf(',');
+    if (comma < 0) continue;
+    const cx = Number(key.slice(0, comma));
+    const cy = Number(key.slice(comma + 1));
+    if (!Number.isFinite(cx) || !Number.isFinite(cy)) continue;
+    remaining.set(key, [cx, cy]);
+  }
   const rectangles: Array<{ cells: string[]; x: number; y: number; width: number; height: number }> = [];
   while (remaining.size > 0) {
-    const start = [...remaining].sort((a, b) => {
-      const [ax, ay] = a.split(',').map(Number);
-      const [bx, by] = b.split(',').map(Number);
-      return ay! - by! || ax! - bx!;
-    })[0]!;
-    const cells: string[] = [];
-    const queue = [start];
-    remaining.delete(start);
-    while (queue.length > 0) {
-      const key = queue.pop()!;
-      cells.push(key);
-      const [x, y] = key.split(',').map(Number);
-      for (const neighbor of [`${x! - 1},${y}`, `${x! + 1},${y}`, `${x},${y! - 1}`, `${x},${y! + 1}`]) {
-        if (remaining.delete(neighbor)) queue.push(neighbor);
+    let start = '';
+    let startX = Infinity;
+    let startY = Infinity;
+    for (const [key, [cx, cy]] of remaining) {
+      if (start === '' || cy < startY || (cy === startY && cx < startX)) {
+        start = key;
+        startX = cx;
+        startY = cy;
       }
     }
-    const coords = cells.map((key) => key.split(',').map(Number));
-    const x = Math.min(...coords.map(([column]) => column!));
-    const y = Math.min(...coords.map(([, row]) => row!));
-    const maxX = Math.max(...coords.map(([column]) => column!));
-    const maxY = Math.max(...coords.map(([, row]) => row!));
-    rectangles.push({ cells, x, y, width: maxX - x + 1, height: maxY - y + 1 });
+    const cells: string[] = [];
+    const queue: Array<[string, number, number]> = [[start, startX, startY]];
+    remaining.delete(start);
+    let minX = startX;
+    let minY = startY;
+    let maxX = startX;
+    let maxY = startY;
+    while (queue.length > 0) {
+      const [key, x, y] = queue.pop()!;
+      cells.push(key);
+      if (x < minX) minX = x;
+      if (y < minY) minY = y;
+      if (x > maxX) maxX = x;
+      if (y > maxY) maxY = y;
+      const neighbors: Array<[number, number]> = [[x - 1, y], [x + 1, y], [x, y - 1], [x, y + 1]];
+      for (const [nx, ny] of neighbors) {
+        const nk = `${nx},${ny}`;
+        if (remaining.delete(nk)) queue.push([nk, nx, ny]);
+      }
+    }
+    rectangles.push({ cells, x: minX, y: minY, width: maxX - minX + 1, height: maxY - minY + 1 });
   }
   return rectangles;
 }
@@ -213,10 +231,13 @@ function enrichSeededEnvironment(farmId: number, environment: Environment, sourc
     return rect;
   };
 
+  const presentSlugs = new Set(Object.values(plan.ground));
   for (const slug of Object.keys(SPACE_ASSETS)) {
+    if (!presentSlugs.has(slug)) continue;
     for (const rect of groundRectangles(plan, slug)) addSpace(slug, rect);
   }
   for (const slug of EQUIPMENT_ASSETS) {
+    if (!presentSlugs.has(slug)) continue;
     for (const rect of groundRectangles(plan, slug)) {
       for (const key of rect.cells) delete plan.ground[key];
       if (slug === 'grow-light') continue;
@@ -516,9 +537,9 @@ function tieredWarehouse(): Environment {
   // Wall and service equipment derived from the painted equipment rectangles:
   // fans, HVAC and CO2 keep their mounts (environment) and floors stay floors.
   const environmentMounted = new Set(['clip-fan', 'hvac-unit', 'co2-tank', 'signpost']);
+  const warehouseSlugs = new Set(Object.values(plan.ground));
   for (const slug of EQUIPMENT_ASSETS) {
-    if (slug === 'grow-light') continue; // per-level lights, built above
-    if (slug === 'hydro-raft') continue; // the relocated raft, built above
+    if (slug === 'grow-light' || slug === 'hydro-raft' || !warehouseSlugs.has(slug)) continue;
     for (const rect of groundRectangles(plan, slug)) {
       addInstance(
         instances,
@@ -628,7 +649,11 @@ export function seedDemoSites(): Record<number, SitePlan> {
   for (const [key, plan] of Object.entries(seedPlans)) {
     const farmId = Number(key);
     if (farmId >= 9) continue;
-    environmentsByFarm.set(farmId, [baseDemoEnvironment(farmId, plan)]);
+    const prebuilt = farmId >= 5 ? updatedDemoWorlds[farmId] : undefined;
+    environmentsByFarm.set(
+      farmId,
+      prebuilt ? prebuilt.map((env) => structuredClone(env)) : [baseDemoEnvironment(farmId, plan)],
+    );
   }
   const meadow = environmentsByFarm.get(1)!;
   meadow.push(meadowGreenhouse(meadow[0]!));
@@ -644,7 +669,7 @@ export function seedDemoSites(): Record<number, SitePlan> {
   ]);
   // Farm 9 holds the vertical-farm hall plus the container farm beside it; the
   // container's x follows the hall's real width so a bigger hall cannot overlap.
-  const warehouse = tieredWarehouse();
+  const warehouse = structuredClone(farm9Updates[0]!);
   environmentsByFarm.set(9, [
     warehouse,
     { ...structuredClone(farm9Updates[1]!), x: warehouse.x + warehouse.widthM + 0.25, y: 0 },

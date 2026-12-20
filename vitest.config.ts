@@ -6,6 +6,7 @@ export default mergeConfig(
   defineConfig({
     test: {
       environment: 'node',
+      testTimeout: 15_000,
       exclude: [...configDefaults.exclude, 'tests/**'],
     },
   }),

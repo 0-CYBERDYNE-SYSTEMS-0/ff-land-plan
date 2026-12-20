@@ -136,6 +136,7 @@ const KNOWN_PLAN_KEYS = new Set([
   'planting',
   'plantedAt',
   'targets',
+  'vesselConfigs',
   'updatedAt',
 ]);
 
@@ -148,6 +149,39 @@ const KNOWN_TARGET_KEYS = new Set([
 
 const SEED_FARM_IDS = new Set(seedFarms.map((farm) => farm.id));
 
+function clonePlain<T>(value: T): T {
+  if (value === null || typeof value !== 'object') return value;
+  if (Array.isArray(value)) return value.map(clonePlain) as unknown as T;
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+    if (v !== undefined) out[k] = clonePlain(v);
+  }
+  return out as T;
+}
+
+function deepEqualJson(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') return false;
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i += 1) {
+      if (!deepEqualJson(a[i], b[i])) return false;
+    }
+    return true;
+  }
+  const objA = a as Record<string, unknown>;
+  const objB = b as Record<string, unknown>;
+  const keysA = Object.keys(objA).filter((k) => objA[k] !== undefined);
+  const keysB = Object.keys(objB).filter((k) => objB[k] !== undefined);
+  if (keysA.length !== keysB.length) return false;
+  for (const key of keysA) {
+    if (!Object.prototype.hasOwnProperty.call(objB, key) || !deepEqualJson(objA[key], objB[key])) {
+      return false;
+    }
+  }
+  return true;
+}
+
 let canonicalPlanCache: {
   plans: Record<number, PlanState>;
   json: Map<number, string>;
@@ -157,7 +191,7 @@ let canonicalSiteCache: {
   sites: Record<number, SitePlan>;
   json: Map<number, string>;
   envMetaJson: Map<number, string[]>;
-  legacySites: Record<number, SitePlan>;
+  legacySites: Record<number, SitePlan> | null;
   legacyJson: Map<number, string>;
   legacyEnvMetaJson: Map<number, string[]>;
 } | null = null;
@@ -170,43 +204,67 @@ function envMetaJson(environment: Environment): string {
 
 function getCanonicalSeedPlans() {
   if (!canonicalPlanCache) {
-    const json = new Map<number, string>();
-    for (const [key, plan] of Object.entries(seedPlans)) {
-      json.set(Number(key), JSON.stringify(plan));
-    }
-    canonicalPlanCache = { plans: seedPlans, json };
+    canonicalPlanCache = { plans: seedPlans, json: new Map() };
   }
   return canonicalPlanCache;
 }
 
+function getCanonicalPlanJson(farmId: number): string | undefined {
+  const cache = getCanonicalSeedPlans();
+  let cached = cache.json.get(farmId);
+  if (cached === undefined) {
+    const plan = cache.plans[farmId];
+    if (!plan) return undefined;
+    cached = JSON.stringify(plan);
+    cache.json.set(farmId, cached);
+  }
+  return cached;
+}
+
 function getCanonicalSeedSites() {
   if (!canonicalSiteCache) {
-    const sites = seedDemoSites();
-    const json = new Map<number, string>();
-    const envMeta = new Map<number, string[]>();
-    for (const [key, site] of Object.entries(sites)) {
-      const id = Number(key);
-      json.set(id, JSON.stringify(site));
-      envMeta.set(id, site.environments.map(envMetaJson));
-    }
-    const legacySites = siteFromLegacyPlans(seedPlans);
-    const legacyJson = new Map<number, string>();
-    const legacyEnvMeta = new Map<number, string[]>();
-    for (const [key, site] of Object.entries(legacySites)) {
-      const id = Number(key);
-      legacyJson.set(id, JSON.stringify(site));
-      legacyEnvMeta.set(id, site.environments.map(envMetaJson));
-    }
     canonicalSiteCache = {
-      sites,
-      json,
-      envMetaJson: envMeta,
-      legacySites,
-      legacyJson,
-      legacyEnvMetaJson: legacyEnvMeta,
+      sites: seedDemoSites(),
+      json: new Map(),
+      envMetaJson: new Map(),
+      legacySites: null,
+      legacyJson: new Map(),
+      legacyEnvMetaJson: new Map(),
     };
   }
   return canonicalSiteCache;
+}
+
+function getCanonicalLegacySites(): Record<number, SitePlan> {
+  const cache = getCanonicalSeedSites();
+  cache.legacySites ??= siteFromLegacyPlans(seedPlans);
+  return cache.legacySites;
+}
+
+function getCanonicalSiteJson(farmId: number, legacy: boolean): string | undefined {
+  const cache = getCanonicalSeedSites();
+  const map = legacy ? cache.legacyJson : cache.json;
+  let cached = map.get(farmId);
+  if (cached === undefined) {
+    const site = legacy ? getCanonicalLegacySites()[farmId] : cache.sites[farmId];
+    if (!site) return undefined;
+    cached = JSON.stringify(site);
+    map.set(farmId, cached);
+  }
+  return cached;
+}
+
+function getCanonicalSiteEnvMeta(farmId: number, legacy: boolean): string[] | undefined {
+  const cache = getCanonicalSeedSites();
+  const map = legacy ? cache.legacyEnvMetaJson : cache.envMetaJson;
+  let cached = map.get(farmId);
+  if (cached === undefined) {
+    const site = legacy ? getCanonicalLegacySites()[farmId] : cache.sites[farmId];
+    if (!site) return undefined;
+    cached = site.environments.map(envMetaJson);
+    map.set(farmId, cached);
+  }
+  return cached;
 }
 
 function flatRecordsEqual<T extends string | number>(
@@ -263,6 +321,7 @@ function matchSeedPlanContent(plan: PlanState, seedPlan: PlanState): CompactSeed
   }
   if (!flatRecordsEqual(plan.ground, seedPlan.ground)) return null;
   if (!flatRecordsEqual(plan.planting, seedPlan.planting)) return null;
+  if (!deepEqualJson(plan.vesselConfigs, seedPlan.vesselConfigs)) return null;
 
   const plantedMatch = extractUniformPlantedAtByCrop(plan.planting, plan.plantedAt, seedPlan.plantedAt);
   if (!plantedMatch) return null;
@@ -299,7 +358,7 @@ function matchSeedPlanContent(plan: PlanState, seedPlan: PlanState): CompactSeed
 }
 
 function applySeedPlanOverrides(seedPlan: PlanState, override: CompactSeedPlanOverride): PlanState {
-  const plan = structuredClone(seedPlan);
+  const plan = clonePlain(seedPlan);
   if (override.updatedAt !== undefined) plan.updatedAt = override.updatedAt;
   if (override.plantedAtByCrop) {
     const nextPlantedAt: Record<string, string> = {};
@@ -329,23 +388,20 @@ function matchSeedPlan(farmId: number, plan: PlanState): CompactSeedPlanRef | nu
   const canonical = getCanonicalSeedPlans();
   const seedPlan = canonical.plans[farmId];
   if (!seedPlan) return null;
-  if (JSON.stringify(plan) === canonical.json.get(farmId)) return { id: farmId };
   const override = matchSeedPlanContent(plan, seedPlan);
-  return override ? { id: farmId, ...override } : null;
+  if (override) return { id: farmId, ...override };
+  if (JSON.stringify(plan) === getCanonicalPlanJson(farmId)) return { id: farmId };
+  return null;
 }
 
 function matchSiteAgainstBaseline(
   farmId: number,
   site: SitePlan,
   seedSite: SitePlan | undefined,
-  seedJson: string | undefined,
-  canonicalMeta: string[] | undefined,
+  legacy: boolean,
   source?: 'legacy',
 ): CompactSeedSiteRef | null {
-  if (!seedSite || !canonicalMeta) return null;
-  if (JSON.stringify(site) === seedJson) {
-    return source ? { id: farmId, source } : { id: farmId };
-  }
+  if (!seedSite) return null;
   if (
     site.farmId !== seedSite.farmId ||
     site.widthM !== seedSite.widthM ||
@@ -355,14 +411,26 @@ function matchSiteAgainstBaseline(
   ) {
     return null;
   }
+  const canonicalMeta = getCanonicalSiteEnvMeta(farmId, legacy);
+  if (!canonicalMeta) return null;
   const envOverrides: CompactSeedPlanOverride[] = [];
   let hasEnvOverride = false;
   for (let i = 0; i < site.environments.length; i += 1) {
     const env = site.environments[i]!;
     const seedEnv = seedSite.environments[i]!;
-    if (envMetaJson(env) !== canonicalMeta[i]) return null;
+    if (envMetaJson(env) !== canonicalMeta[i]) {
+      if (JSON.stringify(site) === getCanonicalSiteJson(farmId, legacy)) {
+        return source ? { id: farmId, source } : { id: farmId };
+      }
+      return null;
+    }
     const planOverride = matchSeedPlanContent(env.plan, seedEnv.plan);
-    if (!planOverride) return null;
+    if (!planOverride) {
+      if (JSON.stringify(site) === getCanonicalSiteJson(farmId, legacy)) {
+        return source ? { id: farmId, source } : { id: farmId };
+      }
+      return null;
+    }
     if (Object.keys(planOverride).length > 0) hasEnvOverride = true;
     envOverrides.push(planOverride);
   }
@@ -380,22 +448,20 @@ function matchSeedSite(farmId: number, site: SitePlan): CompactSeedSiteRef | nul
       farmId,
       site,
       canonical.sites[farmId],
-      canonical.json.get(farmId),
-      canonical.envMetaJson.get(farmId),
+      false,
     ) ??
     matchSiteAgainstBaseline(
       farmId,
       site,
-      canonical.legacySites[farmId],
-      canonical.legacyJson.get(farmId),
-      canonical.legacyEnvMetaJson.get(farmId),
+      getCanonicalLegacySites()[farmId],
+      true,
       'legacy',
     )
   );
 }
 
 function applySeedSiteOverrides(seedSite: SitePlan, ref: CompactSeedSiteRef): SitePlan {
-  const site = structuredClone(seedSite);
+  const site = clonePlain(seedSite);
   if (ref.updatedAt !== undefined) site.updatedAt = ref.updatedAt;
   if (ref.environments) {
     for (let i = 0; i < Math.min(site.environments.length, ref.environments.length); i += 1) {
@@ -469,7 +535,7 @@ function rehydrateCompactState(raw: Partial<StoredAppState>): Partial<AppState> 
     for (const ref of raw.omittedSeedSites) {
       if (sites[ref.id] !== undefined || !canRehydrateFarm(ref.id)) continue;
       const seedSite = ref.source === 'legacy'
-        ? canonicalSites.legacySites[ref.id]
+        ? getCanonicalLegacySites()[ref.id]
         : canonicalSites.sites[ref.id];
       if (seedSite) sites[ref.id] = applySeedSiteOverrides(seedSite, ref);
     }
@@ -504,16 +570,12 @@ function rehydrateCompactState(raw: Partial<StoredAppState>): Partial<AppState> 
   };
 }
 
-function seedState(): AppState {
+function seedBaseState(): Omit<AppState, 'plans' | 'sites' | 'selectedEnvironmentIds'> {
   const farms = seedFarms.map((f) => ({
     ...f,
     elevationM: null,
     ...estimateFrostDates(f.lat),
   }));
-  const sites = ENV_RECORDS_ENABLED ? structuredClone(getCanonicalSeedSites().sites) : {};
-  const selectedEnvironmentIds = ENV_RECORDS_ENABLED
-    ? Object.fromEntries(Object.entries(sites).map(([farmId, site]) => [farmId, site.environments[0]!.id]))
-    : {};
   return {
     ...(ENV_RECORDS_ENABLED ? { version: 2 as const } : {}),
     sampleDataInitialized: true,
@@ -527,9 +589,6 @@ function seedState(): AppState {
     readings: { ...seedReadings },
     simulations: [...seedSimulations],
     ndvi: { ...seedNdvi },
-    plans: structuredClone(getCanonicalSeedPlans().plans),
-    sites,
-    selectedEnvironmentIds,
     alertReads: {},
     simRuns: [],
     counters: {
@@ -539,6 +598,20 @@ function seedState(): AppState {
       reading: 100,
       sim: seedSimulations.length + 1,
     },
+  };
+}
+
+function seedState(): AppState {
+  const base = seedBaseState();
+  const sites = ENV_RECORDS_ENABLED ? clonePlain(getCanonicalSeedSites().sites) : {};
+  const selectedEnvironmentIds = ENV_RECORDS_ENABLED
+    ? Object.fromEntries(Object.entries(sites).map(([farmId, site]) => [farmId, site.environments[0]!.id]))
+    : {};
+  return {
+    ...base,
+    plans: clonePlain(getCanonicalSeedPlans().plans),
+    sites,
+    selectedEnvironmentIds,
   };
 }
 
@@ -598,13 +671,12 @@ function assertStoredBlob(value: unknown): asserts value is Partial<StoredAppSta
 }
 
 function load(): AppState {
-  const fresh = seedState();
-  if (typeof localStorage === 'undefined') return fresh;
+  if (typeof localStorage === 'undefined') return seedState();
 
   let raw: string | null = null;
   try {
     raw = localStorage.getItem(STORAGE_KEY);
-    if (raw === null) return fresh;
+    if (raw === null) return seedState();
     const rawParsed: unknown = JSON.parse(raw);
     assertStoredBlob(rawParsed);
     const rehydrated = rehydrateCompactState(rawParsed);
@@ -616,6 +688,7 @@ function load(): AppState {
           selectedEnvironmentIds: rehydrated.selectedEnvironmentIds ?? {},
         };
     const parsed = { ...rehydrated, ...migrated } as AppState;
+    const base = seedBaseState();
     const deletedSampleFarmIds = Array.isArray(parsed.deletedSampleFarmIds)
       ? parsed.deletedSampleFarmIds.filter((id): id is number => Number.isInteger(id))
       : [];
@@ -637,14 +710,14 @@ function load(): AppState {
       if (storedDemoSeedsVersion >= 1) return seedFarmId > V1_DEMO_SEED_MAX_ID;
       return true;
     };
-    const seedFarmIds = new Set(fresh.farms.map((farm) => farm.id));
+    const seedFarmIds = new Set(base.farms.map((farm) => farm.id));
     const storedFarms = Array.isArray(parsed.farms) ? parsed.farms : [];
     const storedFarmById = new Map(storedFarms.map((farm) => [farm.id, farm]));
 
     // Legacy profiles without the marker receive any genuinely absent sample
     // records once. Existing sample rows always overlay their seed defaults;
     // subsequent deletions are represented by deletedSampleFarmIds.
-    const farms = fresh.farms.flatMap((seedFarm) => {
+    const farms = base.farms.flatMap((seedFarm) => {
       if (deletedSamples.has(seedFarm.id)) return [];
       const stored = storedFarmById.get(seedFarm.id);
       if (stored) return [{ ...seedFarm, ...stored }];
@@ -657,13 +730,21 @@ function load(): AppState {
     const plans: Record<number, PlanState> = { ...(parsed.plans ?? {}) };
     const sites: Record<number, SitePlan> = { ...(parsed.sites ?? {}) };
     const selectedEnvironmentIds: Record<number, string> = { ...(parsed.selectedEnvironmentIds ?? {}) };
-    for (const seedFarm of fresh.farms) {
+    for (const seedFarm of base.farms) {
       const id = seedFarm.id;
       if (deletedSamples.has(id) || !shouldSeedMissingFarm(id)) continue;
-      if (plans[id] === undefined && fresh.plans[id]) plans[id] = fresh.plans[id]!;
-      if (ENV_RECORDS_ENABLED && sites[id] === undefined && fresh.sites[id]) sites[id] = fresh.sites[id]!;
-      if (ENV_RECORDS_ENABLED && selectedEnvironmentIds[id] === undefined && fresh.selectedEnvironmentIds[id]) {
-        selectedEnvironmentIds[id] = fresh.selectedEnvironmentIds[id]!;
+      if (plans[id] === undefined) {
+        const seedPlan = getCanonicalSeedPlans().plans[id];
+        if (seedPlan) plans[id] = clonePlain(seedPlan);
+      }
+      if (ENV_RECORDS_ENABLED && sites[id] === undefined) {
+        const seedSite = getCanonicalSeedSites().sites[id];
+        if (seedSite) {
+          sites[id] = clonePlain(seedSite);
+          if (selectedEnvironmentIds[id] === undefined && seedSite.environments[0]) {
+            selectedEnvironmentIds[id] = seedSite.environments[0].id;
+          }
+        }
       }
     }
     for (const [key, site] of Object.entries(parsed.sites ?? {})) {
@@ -680,7 +761,7 @@ function load(): AppState {
 
     // Forward-compat: merge over a fresh shape, while the sample-specific maps
     // above preserve stored plans and canonical v2 site records exactly.
-    const merged = { ...fresh, ...parsed };
+    const merged: AppState = { ...base, ...parsed, plans, sites, selectedEnvironmentIds };
     merged.farms = farms;
     merged.plans = plans;
     merged.sites = sites;
@@ -693,7 +774,7 @@ function load(): AppState {
 
     // Sim runs are additive user data (never seeded): keep the stored list
     // as-is; missing/corrupt key degrades to empty.
-    merged.simRuns = indexedDbRunsAreAuthoritative() ? [] : (parsed.simRuns ?? fresh.simRuns)
+    merged.simRuns = indexedDbRunsAreAuthoritative() ? [] : (parsed.simRuns ?? base.simRuns)
       .filter((run) => !deletedSamples.has(run.farmId));
 
     if (deletedSamples.size > 0) {
@@ -725,7 +806,7 @@ function load(): AppState {
       quarantineFailed,
     };
     console.error('FarmFriend: stored data could not be loaded; original data was preserved.', err);
-    return fresh;
+    return seedState();
   }
 }
 
