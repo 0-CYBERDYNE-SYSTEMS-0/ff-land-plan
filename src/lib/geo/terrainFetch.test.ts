@@ -170,3 +170,29 @@ it('preserves a successful US aerial when only elevation needs fallback', async 
   expect(stitchImpl).not.toHaveBeenCalled();
   expect(result.terrain!.features!.waypoints).toEqual([]);
 });
+
+it('falls back after one 8 s 3DEP deadline while retaining NAIP', async () => {
+  const timeout = vi.spyOn(AbortSignal, 'timeout').mockImplementationOnce(() =>
+    AbortSignal.abort(new DOMException('Deadline expired', 'TimeoutError')));
+  try {
+    const requests: string[] = [];
+    const result = await fetchSiteTerrainAndAerial(site, {
+      retryBaseMs: 0,
+      fetchImpl: async (url, init) => {
+        const host = new URL(String(url)).hostname;
+        requests.push(host);
+        init?.signal?.throwIfAborted();
+        if (host.startsWith('elevation.')) return dem(64, 40);
+        if (host.startsWith('imagery.')) return image();
+        if (host.includes('overpass')) return Response.json({ elements: [] });
+        return Response.json({ elevation: Array(100).fill(123) });
+      },
+    });
+    expect(requests.filter(host => host.startsWith('elevation.'))).toHaveLength(1);
+    expect(requests).toContain('api.open-meteo.com');
+    expect(timeout.mock.calls.slice(0, 2)).toEqual([[8000], [8000]]);
+    expect(result.terrain).toMatchObject({ source: 'open-meteo-dem', aerialSource: 'usgs-naip' });
+  } finally {
+    timeout.mockRestore();
+  }
+});

@@ -52,19 +52,23 @@ function backoff(ms: number, signal?: AbortSignal) {
 
 async function download(url: string, timeout: number, opts: FetchOptions) {
   const { signal, fetchImpl = fetch, retryBaseMs = 1500 } = opts;
+  // Reserve time for global providers inside the farm creation deadline.
+  // A transient HTTP retry shares the primary provider's budget.
+  const budget = opts.allowGlobalFallback !== false ? AbortSignal.timeout(8000) : undefined;
   for (let attempt = 0; ; attempt++) {
     signal?.throwIfAborted();
-    const deadline = AbortSignal.timeout(timeout);
+    const deadline = budget ?? AbortSignal.timeout(timeout);
+    const requestSignal = signal ? AbortSignal.any([signal, deadline]) : deadline;
     let response: Response | undefined;
     try {
-      response = await fetchImpl(url, { signal: signal ? AbortSignal.any([signal, deadline]) : deadline });
+      response = await fetchImpl(url, { signal: requestSignal });
       if (response.ok) return await response.blob();
       throw new Error(`HTTP ${response.status}`);
     } catch (error) {
       signal?.throwIfAborted();
       if (response && !response.ok && response.status !== 429 && response.status < 500) throw error;
-      if (attempt === 1) throw deadline.aborted ? new Error('Request timed out') : error;
-      await backoff(retryBaseMs * 2 ** attempt, signal);
+      if (budget?.aborted || attempt === 1) throw deadline.aborted ? new Error('Request timed out') : error;
+      await backoff(retryBaseMs, budget ? requestSignal : signal);
     }
   }
 }

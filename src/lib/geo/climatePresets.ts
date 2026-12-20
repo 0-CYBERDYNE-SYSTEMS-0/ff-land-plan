@@ -24,7 +24,7 @@ export const CLIMATE_PRESETS: ClimatePreset[] = [
     id: 'boulder', label: 'Rocky Mountain Foothills', region: 'Boulder, CO',
     summary: 'Compare sunny slopes with sheltered sites below the ridge.',
     tags: ['snowy', 'mountain', 'slope', 'rocky', 'windy', 'alpine', 'colorado'],
-    lat: 40.005, lng: -105.292, suggestedWidthM: 320, suggestedHeightM: 240,
+    lat: 40.068, lng: -105.285, suggestedWidthM: 240, suggestedHeightM: 180,
     climateHighlights: ['Spring snow', 'Strong sun', 'Late frost'],
   },
   {

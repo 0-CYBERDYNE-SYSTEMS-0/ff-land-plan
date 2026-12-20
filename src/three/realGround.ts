@@ -662,7 +662,9 @@ function buildContinuousTerrain(
   const segZ = isSloped
     ? Math.max(24, Math.min(160, Math.max(rows <= 60 ? rows * 2 : rows, Math.round(plan.heightM / 1.5))))
     : Math.max(8, Math.min(120, rows <= 60 ? rows * 2 : rows));
-  const apronM = 0.42;
+  const reliefM = isSloped ? Math.max(0, terrainField.maxRelM - terrainField.minRelM) : 0;
+  const apronM = isSloped ? Math.max(0.42, Math.min(2.0, plan.cellM * 0.9)) : 0.42;
+  const apronDropM = isSloped ? Math.max(0.042, Math.min(0.45, reliefM * 0.015)) : 0.042;
 
   const gxCount = segX + 3; // index 0 = west apron, 1..segX+1 = plot, segX+2 = east apron
   const gzCount = segZ + 3; // index 0 = north apron, 1..segZ+1 = plot, segZ+2 = south apron
@@ -697,7 +699,7 @@ function buildContinuousTerrain(
       const tOff = isSloped
         ? (isApron ? terrainField.borderOffsetAt(wx, wz) : terrainField.offsetAt(wx, wz))
         : 0;
-      const wy = isApron ? (gradeY + tOff - 0.042) : heightAt(wx, wz);
+      const wy = isApron ? (gradeY + tOff - apronDropM) : heightAt(wx, wz);
 
       positions[idx * 3 + 0] = wx;
       positions[idx * 3 + 1] = wy;

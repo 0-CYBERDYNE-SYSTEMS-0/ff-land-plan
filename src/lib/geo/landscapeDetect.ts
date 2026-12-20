@@ -189,11 +189,11 @@ export async function fetchOsmLandscapeFeatures(site: Site, opts: Options = {}):
   const mx = mz * Math.max(0.00001, Math.cos(lat * Math.PI / 180));
   const dx = (widthM / 2 + 30) / mx, dy = (heightM / 2 + 30) / mz;
   const box = [lat - dy, lng - dx, lat + dy, lng + dx].join(',');
-  const query = `[out:json][timeout:8][bbox:${box}];(node[natural=tree];way[natural~"^(wood|tree_row)$"];way[landuse=forest];way[highway];way[waterway];way[building];);out geom(${box});`;
+  const query = `[out:json][timeout:4][bbox:${box}];(node[natural=tree];way[natural~"^(wood|tree_row)$"];way[landuse=forest];way[highway];way[waterway];way[building];);out geom(${box});`;
   for (const host of ['overpass-api.de', 'overpass.kumi.systems']) {
     if (opts.signal?.aborted) break;
     try {
-      const timeout = AbortSignal.timeout(8000);
+      const timeout = AbortSignal.timeout(4000);
       const res = await (opts.fetchImpl ?? fetch)(`https://${host}/api/interpreter?${new URLSearchParams({ data: query })}`, {
         signal: opts.signal ? AbortSignal.any([opts.signal, timeout]) : timeout,
       });

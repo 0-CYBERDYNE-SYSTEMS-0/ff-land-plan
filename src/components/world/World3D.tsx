@@ -33,7 +33,7 @@ import { applySiteWeatherBiasToLive } from '@/lib/weather/assimilation';
 import { buildForecastTimeline, resolveForecastCanonical } from '@/lib/weather/forecastPlayback';
 import { createAgronomicLensOverlay, isTerrainLensMode, type AgronomicLensMode } from '@/three/agronomicLens';
 import { computeHydrology } from '@/lib/geo/hydrology';
-import { loadTerrain, saveTerrainEarthworks, TERRAIN_UPDATED_EVENT, type StoredTerrain } from '@/lib/geo/terrainStore';
+import { loadTerrain, saveTerrain, saveTerrainEarthworks, TERRAIN_UPDATED_EVENT, type StoredTerrain } from '@/lib/geo/terrainStore';
 import { loadUnderlayBlob } from '@/lib/underlayStore';
 import {
   computeEffectiveTerrainState,
@@ -108,6 +108,7 @@ import {
   interiorFrame,
   interiorFramingAvailable,
   isEnclosedSurface,
+  pickDownhillAzimuth,
   worldFrameBounds,
   type CameraFrame,
   type CameraLimits,
@@ -119,7 +120,7 @@ import { buildGround, disposeGround, releaseGroundCache, updateGround, type Grou
 import { optimizeVoxelGeometry } from '@/three/voxelOptimize';
 import { buildShell, disposeShell, releaseShellCache, updateShellCutaway, type ShellGroup } from '@/three/shell';
 import { World3DErrorBoundary } from './World3DErrorBoundary';
-import { createSky } from '@/three/sky';
+import { createSky, type Sky } from '@/three/sky';
 import { buildStructures, buildEnvironmentAssets, disposeStructures, type StructureGroup } from '@/three/structures';
 import { outdoorGradeY } from '@/three/pbrAssets';
 import {
@@ -572,23 +573,39 @@ function resolveWorldFraming(
   interiorHeightM: number,
   aspect: number,
   environmentId?: string | null,
+  terrainField?: TerrainElevationField,
 ): WorldFraming {
   const envPrefix = environmentId ? `${environmentId}|` : '';
   const surface = shell?.surface ?? plan.surface ?? 'outdoor';
   const bounds = worldFrameBounds(plan.widthM, plan.heightM, shell?.root ?? null);
+  const slopedOutdoor = surface === 'outdoor' && Boolean(terrainField?.isSloped);
+  const reliefM = slopedOutdoor && terrainField
+    ? Math.max(0, terrainField.maxRelM - terrainField.minRelM)
+    : 0;
+  if (slopedOutdoor && terrainField) {
+    bounds.min.y = Math.min(bounds.min.y, terrainField.minRelM);
+    bounds.max.y = Math.max(bounds.max.y, terrainField.maxRelM + 4);
+  }
   const interiorEligible = isEnclosedSurface(surface)
     && interiorFramingAvailable(plan.widthM, plan.heightM, interiorHeightM);
   const compactTent = surface === 'tent' && plan.widthM < 4 && !interiorEligible;
   const exterior = compactTent
     ? fitCompactTentFrame(bounds, aspect, 56)
-    : surface === 'outdoor'
+    : slopedOutdoor && terrainField
       ? fitCameraToBounds(bounds, aspect, {
-          azimuth: Math.PI / 4.2,
-          polar: Math.PI / 2.24,
-          margin: 0.88,
-          targetYRatio: 0.48,
+          azimuth: pickDownhillAzimuth(terrainField, plan.widthM, plan.heightM),
+          polar: Math.PI / 3.25,
+          margin: 0.85,
+          targetYRatio: 0.42,
         })
-      : fitCameraToBounds(bounds, aspect);
+      : surface === 'outdoor'
+        ? fitCameraToBounds(bounds, aspect, {
+            azimuth: Math.PI / 4.2,
+            polar: Math.PI / 2.24,
+            margin: 0.88,
+            targetYRatio: 0.48,
+          })
+        : fitCameraToBounds(bounds, aspect);
   if (interiorEligible) {
     const frame = interiorFrame(plan.widthM, plan.heightM, interiorHeightM);
     return {
@@ -598,12 +615,43 @@ function resolveWorldFraming(
       key: `${envPrefix}interior|${surface}|${plan.widthM}x${plan.heightM}x${interiorHeightM}`,
     };
   }
+  const horizonR = slopedOutdoor
+    ? Math.hypot(plan.widthM, plan.heightM) * 0.5
+      + Math.max(136, Math.max(plan.widthM, plan.heightM) * 0.575)
+      + reliefM
+    : 0;
   return {
     frame: exterior,
-    limits: cameraLimits(surface, exterior.distance, compactTent ? Math.max(exterior.distance * 1.45, 5) : exterior.distance),
+    limits: cameraLimits(
+      surface,
+      exterior.distance,
+      compactTent ? Math.max(exterior.distance * 1.45, 5) : exterior.distance,
+      horizonR,
+    ),
     interior: false,
-    key: `${envPrefix}exterior|${surface}|${plan.widthM}x${plan.heightM}`,
+    key: `${envPrefix}exterior|${surface}|${plan.widthM}x${plan.heightM}${slopedOutdoor ? '|sloped' : ''}`,
   };
+}
+
+function syncWorldScale(
+  engine: Engine,
+  sky: Sky | null,
+  clouds: Clouds | null,
+  plan: { widthM: number; heightM: number },
+  terrainField: TerrainElevationField | undefined,
+  limits: CameraLimits,
+): void {
+  const reliefM = terrainField?.isSloped ? Math.max(0, terrainField.maxRelM - terrainField.minRelM) : 0;
+  const maxDim = Math.max(plan.widthM, plan.heightM);
+  const horizonR = Math.hypot(plan.widthM, plan.heightM) * 0.5
+    + Math.max(136, maxDim * 0.575)
+    + reliefM;
+  const skyScale = (maxDim <= 60 && (!terrainField?.isSloped || reliefM <= 15))
+    ? 1
+    : Math.max(1, (Math.max(horizonR, limits.maxDistance) + reliefM * 1.6 + 200) / 168);
+  sky?.setWorldScale(skyScale);
+  clouds?.setWorldScale(skyScale);
+  engine.setClip({ near: limits.near, far: Math.max(limits.far, skyScale * 200 * 1.75) });
 }
 
 /** Orbit-target clamp and flight/walk volume for the world being viewed. */
@@ -717,10 +765,17 @@ const LENSES: Record<Exclude<AgronomicLensMode, 'off'>, { name: string; low: str
   'storm-runoff': { name: 'Storm Flow', low: 'Low', high: 'Peak', colors: '#fde68a, #f59e0b 35%, #ec4899 70%, #9d174d', terrain: true },
 };
 
-/** Deterministic DEV-only tilted bowl DEM for offline CDP lens verification. */
-function buildDemoTerrain(farmId: number): StoredTerrain {
-  const width = 40;
-  const height = 24;
+/** Deterministic tilted valley + central basin DEM for offline demo / CDP verification. */
+function buildDemoTerrain(
+  farmId: number,
+  opts?: { widthM?: number; heightM?: number; lat?: number; lng?: number; source?: StoredTerrain['source'] },
+): StoredTerrain {
+  const widthM = Math.max(8, opts?.widthM ?? 40);
+  const heightM = Math.max(8, opts?.heightM ?? 24);
+  const width = Math.max(16, Math.min(64, Math.round(widthM)));
+  const height = Math.max(16, Math.min(64, Math.round(heightM)));
+  const xStepM = widthM / width;
+  const yStepM = heightM / height;
   const heights = new Float32Array(width * height);
   let minElevationM = Infinity;
   let maxElevationM = -Infinity;
@@ -738,24 +793,28 @@ function buildDemoTerrain(farmId: number): StoredTerrain {
       if (z > maxElevationM) maxElevationM = z;
     }
   }
-  const hydrology = computeHydrology(heights, width, height, 1, 1);
+  const hydrology = computeHydrology(heights, width, height, xStepM, yStepM);
+  const halfW = widthM * 0.5;
+  const halfH = heightM * 0.5;
+  const sx = halfW / 20;
+  const sz = halfH / 12;
   return {
     version: 1,
     farmId,
-    source: 'usgs-3dep',
-    fetchedAt: 'demo',
+    source: opts?.source ?? 'usgs-3dep',
+    fetchedAt: opts?.source === 'synthetic-demo' ? new Date().toISOString() : 'demo',
     georef: {
       epsg: 32610,
       utmZone: 10,
       hemisphere: 'N',
-      originLat: 45.5101,
-      originLng: -122.6901,
+      originLat: opts?.lat ?? 45.5101,
+      originLng: opts?.lng ?? -122.6901,
       originEasting: 524180,
       originNorthing: 5039660,
-      widthM: width,
-      heightM: height,
-      xStepM: 1,
-      yStepM: 1,
+      widthM,
+      heightM,
+      xStepM,
+      yStepM,
     },
     width,
     height,
@@ -766,27 +825,27 @@ function buildDemoTerrain(farmId: number): StoredTerrain {
     resolutionWarning: null,
     features: {
       version: 1,
-      detectedAt: 'demo',
+      detectedAt: opts?.source === 'synthetic-demo' ? new Date().toISOString() : 'demo',
       provenance: ['satellite-canopy'],
       treeClusters: [
-        { id: 'demo-n1', xM: -12, zM: -9, radiusM: 3.8, heightM: 8.5, canopyDensity: 0.85, kind: 'conifer', source: 'satellite-canopy' },
-        { id: 'demo-n2', xM: -5, zM: -10, radiusM: 3.4, heightM: 7.5, canopyDensity: 0.8, kind: 'mixed', source: 'satellite-canopy' },
-        { id: 'demo-n3', xM: 4, zM: -9.5, radiusM: 3.6, heightM: 8.0, canopyDensity: 0.78, kind: 'broadleaf', source: 'satellite-canopy' },
-        { id: 'demo-w1', xM: -16, zM: -2, radiusM: 3.2, heightM: 7.8, canopyDensity: 0.82, kind: 'conifer', source: 'satellite-canopy' },
-        { id: 'demo-w2', xM: -15.5, zM: 5, radiusM: 3.0, heightM: 7.2, canopyDensity: 0.76, kind: 'broadleaf', source: 'satellite-canopy' },
+        { id: 'demo-n1', xM: -12 * sx, zM: -9 * sz, radiusM: 3.8 * Math.min(sx, sz), heightM: 8.5, canopyDensity: 0.85, kind: 'conifer', source: 'satellite-canopy' },
+        { id: 'demo-n2', xM: -5 * sx, zM: -10 * sz, radiusM: 3.4 * Math.min(sx, sz), heightM: 7.5, canopyDensity: 0.8, kind: 'mixed', source: 'satellite-canopy' },
+        { id: 'demo-n3', xM: 4 * sx, zM: -9.5 * sz, radiusM: 3.6 * Math.min(sx, sz), heightM: 8.0, canopyDensity: 0.78, kind: 'broadleaf', source: 'satellite-canopy' },
+        { id: 'demo-w1', xM: -16 * sx, zM: -2 * sz, radiusM: 3.2 * Math.min(sx, sz), heightM: 7.8, canopyDensity: 0.82, kind: 'conifer', source: 'satellite-canopy' },
+        { id: 'demo-w2', xM: -15.5 * sx, zM: 5 * sz, radiusM: 3.0 * Math.min(sx, sz), heightM: 7.2, canopyDensity: 0.76, kind: 'broadleaf', source: 'satellite-canopy' },
       ],
       roads: [
-        { id: 'demo-road-s', name: 'South Farm Lane', kind: 'track', points: [[-19, 10], [-4, 9.6], [8, 9.2], [19, 9.5]], widthM: 3.0, source: 'osm-overpass' },
+        { id: 'demo-road-s', name: 'South Farm Lane', kind: 'track', points: [[-19 * sx, 10 * sz], [-4 * sx, 9.6 * sz], [8 * sx, 9.2 * sz], [19 * sx, 9.5 * sz]], widthM: Math.max(1.8, 3.0 * Math.min(sx, sz)), source: 'osm-overpass' },
       ],
       waterways: [
-        { id: 'demo-stream', name: 'Seasonal Draw', kind: 'stream', points: [[-18, -3.5], [-4, 0.5], [10, 3.8], [18, 6.2]], widthM: 1.4, source: 'osm-overpass' },
+        { id: 'demo-stream', name: 'Seasonal Draw', kind: 'stream', points: [[-18 * sx, -3.5 * sz], [-4 * sx, 0.5 * sz], [10 * sx, 3.8 * sz], [18 * sx, 6.2 * sz]], widthM: Math.max(0.9, 1.4 * Math.min(sx, sz)), source: 'osm-overpass' },
       ],
       buildings: [],
       waypoints: [
-        { id: 'demo-wp-edge', label: 'North Forest Edge', kind: 'forest-edge', xM: -5, zM: -9.5 },
-        { id: 'demo-wp-road', label: 'South Gate Access', kind: 'road-access', xM: 0, zM: 9.5 },
-        { id: 'demo-wp-hi', label: 'West Ridge High Point', kind: 'high-point', xM: -14, zM: 2 },
-        { id: 'demo-wp-lo', label: 'Central Basin Low Spot', kind: 'low-spot', xM: 1, zM: 1 },
+        { id: 'demo-wp-edge', label: 'North Forest Edge', kind: 'forest-edge', xM: -5 * sx, zM: -9.5 * sz },
+        { id: 'demo-wp-road', label: 'South Gate Access', kind: 'road-access', xM: 0, zM: 9.5 * sz },
+        { id: 'demo-wp-hi', label: 'West Ridge High Point', kind: 'high-point', xM: -14 * sx, zM: 2 * sz },
+        { id: 'demo-wp-lo', label: 'Central Basin Low Spot', kind: 'low-spot', xM: 1 * sx, zM: 1 * sz },
       ],
       hasForestEdge: true,
     },
@@ -1012,6 +1071,7 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
   const ghostRunBatchesRef = useRef<GhostRunBatch[]>([]);
 
   // Systems
+  const skyRef = useRef<Sky | null>(null);
   const cloudsRef = useRef<Clouds | null>(null);
   const weatherFXRef = useRef<WeatherFX | null>(null);
   const animalsRef = useRef<AnimalSystem | null>(null);
@@ -1257,7 +1317,6 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
   const [brushDepthM, setBrushDepthM] = useState(0.8);
   const [earthworks, setEarthworks] = useState<EarthworkPlanState>(() => emptyEarthworks());
   const [activeStorm, setActiveStorm] = useState<StormSimResult | null>(null);
-  const [, setBaselineStorm] = useState<StormSimResult | null>(null);
   const [stormComparison, setStormComparison] = useState<StormComparison | null>(null);
   const [runningStormPreset, setRunningStormPreset] = useState<StormPresetId | null>(null);
   const [aiAnswer, setAiAnswer] = useState<string | null>(null);
@@ -1290,24 +1349,23 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
   const stormClockRef = useRef(0);
 
   // Load aerial satellite blob from IndexedDB underlay store and decode into THREE.Texture.
+  // Dispose previous textures only after React commits the replacement (or on unmount)
+  // so WebGL never binds a disposed texture during a transition frame.
   useEffect(() => {
     if (farmId === undefined || typeof URL === 'undefined' || typeof Image === 'undefined') {
       setSatelliteTexture(null);
       return;
     }
     let cancelled = false;
-    let currentUrl: string | null = null;
-    let currentTex: THREE.Texture | null = null;
+    let activeUrl: string | null = null;
 
     const loadAerial = () => {
       void loadUnderlayBlob(farmId)
         .then((stored) => {
           if (cancelled) return;
           if (!stored?.blob) {
-            if (currentTex) currentTex.dispose();
-            if (currentUrl) URL.revokeObjectURL(currentUrl);
-            currentTex = null;
-            currentUrl = null;
+            if (activeUrl) URL.revokeObjectURL(activeUrl);
+            activeUrl = null;
             setSatelliteTexture(null);
             return;
           }
@@ -1323,10 +1381,8 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
             tex.wrapS = THREE.ClampToEdgeWrapping;
             tex.wrapT = THREE.ClampToEdgeWrapping;
             tex.needsUpdate = true;
-            if (currentTex) currentTex.dispose();
-            if (currentUrl) URL.revokeObjectURL(currentUrl);
-            currentTex = tex;
-            currentUrl = url;
+            if (activeUrl) URL.revokeObjectURL(activeUrl);
+            activeUrl = url;
             setSatelliteTexture(tex);
           };
           img.onerror = () => {
@@ -1347,10 +1403,16 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
     return () => {
       cancelled = true;
       window.removeEventListener(TERRAIN_UPDATED_EVENT, onUpdated);
-      if (currentTex) currentTex.dispose();
-      if (currentUrl) URL.revokeObjectURL(currentUrl);
+      if (activeUrl) URL.revokeObjectURL(activeUrl);
     };
   }, [farmId]);
+
+  useEffect(() => {
+    const tex = satelliteTexture;
+    return () => {
+      tex?.dispose();
+    };
+  }, [satelliteTexture]);
 
   // Keep earthworks synchronized when terrain record changes for this farm.
   const terrainEarthworkStamp = terrain?.earthworks?.updatedAt ?? '';
@@ -1525,10 +1587,8 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
         input,
         soil: cachedFarmSoil,
       });
-      setBaselineStorm(base);
       setStormComparison(compareStormRuns(base, planned));
     } else {
-      setBaselineStorm(planned);
       setStormComparison(null);
     }
     setActiveStorm(planned);
@@ -1580,6 +1640,23 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
     commitEarthworkStroke(suggestion.proposedStroke);
     setAchievementToast(`Applied ${suggestion.title}`);
   }, [commitEarthworkStroke]);
+
+  const handleLoadDemoHills = useCallback(() => {
+    if (farmId === undefined) return;
+    const plan = scenePlanRef.current;
+    const demo = buildDemoTerrain(farmId, {
+      widthM: plan?.widthM,
+      heightM: plan?.heightM,
+      lat: editor.farm?.lat,
+      lng: editor.farm?.lng,
+      source: 'synthetic-demo',
+    });
+    setTerrain(demo);
+    setTerrainLoaded(true);
+    setEarthworks(emptyEarthworks());
+    void saveTerrain(demo);
+    setAchievementToast('Loaded demo sloped hills — ready to sculpt & run storms!');
+  }, [farmId, editor.farm?.lat, editor.farm?.lng]);
 
   const handleFocusLandPoint = useCallback((xM: number, zM: number) => {
     const engine = engineRef.current;
@@ -2714,6 +2791,7 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
     const sky = createSky(engine.scene, {
       shadowMapSize: engine.isSoftwareRenderer ? 1024 : 2048,
     });
+    skyRef.current = sky;
 
     // Subtle atmospheric horizon fog for open / glazed worlds (sealed interiors clear it)
     const outdoorFog = new THREE.FogExp2(0xcbe4fa, 0.0056);
@@ -2824,7 +2902,7 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
     // framing's limits own clip planes + zoom range, so CameraControls' wheel,
     // drag and Reset interactions stay aligned with it.
     const interiorHeightM = shellInteriorHeightM(plan, shellRef.current, sceneArchetype, sceneEnvironment);
-    const framing = resolveWorldFraming(plan, shellRef.current, interiorHeightM, engine.camera.aspect, sceneEnvironment?.id);
+    const framing = resolveWorldFraming(plan, shellRef.current, interiorHeightM, engine.camera.aspect, sceneEnvironment?.id, terrainFieldRef.current);
     framingKeyRef.current = framing.key;
     const nav = worldNavBounds(plan, shellRef.current, interiorHeightM);
     engine.setTargetBounds(launchCamera ? null : nav.target);
@@ -2855,6 +2933,9 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
       maxDistance: framing.limits.maxDistance,
       maxPolarAngle: framing.limits.maxPolarAngle,
     });
+    if (!isEnclosedSurface(initSurface)) {
+      syncWorldScale(engine, sky, clouds, plan, terrainFieldRef.current, framing.limits);
+    }
     if (launchCamera) {
       const [px, py, pz, tx, ty, tz] = launchCamera;
       engine.controls.setLookAt(px, py, pz, tx, ty, tz, false);
@@ -3099,7 +3180,14 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
       sky.sunLight.castShadow = !sealedInterior;
       if (!sealedInterior && sky.sunLight.castShadow && livePlan) {
         engine.controls.getTarget(shadowTarget, false);
-        sky.syncShadowToCamera(engine.camera.position, shadowTarget, livePlan.widthM, livePlan.heightM, isEnclosedSurface(surface));
+        sky.syncShadowToCamera(
+          engine.camera.position,
+          shadowTarget,
+          livePlan.widthM,
+          livePlan.heightM,
+          isEnclosedSurface(surface),
+          terrainFieldRef.current.isSloped ? terrainFieldRef.current.maxRelM : 0,
+        );
       }
       if (sealedInterior) {
         if (engine.scene.background !== STUDIO_INTERIOR_BG) engine.scene.background = STUDIO_INTERIOR_BG;
@@ -3119,8 +3207,11 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
           outdoorFog.color.copy(sky.state.horizonColor);
           // Crisp clear air (0.0022) -> heatwave crystal dry (0.0018) -> rain haze (0.011) -> dense 120 m fog (0.030)
           const visFog = Math.min(0.030, 3.1 / Math.max(95, canonical.visibilityM));
-          const clearFloor = canonical.droughtDust01 > 0.3 ? 0.0018 : 0.0026;
-          outdoorFog.density = Math.max(clearFloor, visFog * (0.42 + 0.58 * canonical.fogDensity01));
+          const maxSpanM = livePlan ? Math.max(livePlan.widthM, livePlan.heightM) : 0;
+          const fogDistScale = maxSpanM > 48 ? 1 / Math.pow(Math.max(1, maxSpanM / 48), 0.88) : 1;
+          const clearFloor = (canonical.droughtDust01 > 0.3 ? 0.0018 : 0.0026) * fogDistScale;
+          const scaledVisFog = visFog * THREE.MathUtils.lerp(fogDistScale, Math.min(1, fogDistScale * 2.2), canonical.fogDensity01);
+          outdoorFog.density = Math.max(clearFloor, scaledVisFog * (0.42 + 0.58 * canonical.fogDensity01));
         } else if (engine.scene.fog !== null) {
           engine.scene.fog = null;
         }
@@ -3489,6 +3580,7 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
         atmosphereRef.current = null;
       }
       sky.dispose();
+      skyRef.current = null;
       clouds.dispose();
       weatherFX.dispose();
       growthFXRef.current?.dispose();
@@ -3668,7 +3760,7 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
     const currentSurface = shellRef.current?.surface ?? surfaceRef.current;
     weatherFXRef.current?.setPlanContext(plan, isEnclosedSurface(currentSurface), terrainFieldRef.current);
     engine.setFov(isEnclosedSurface(currentSurface) ? 56 : 45);
-    const framing = resolveWorldFraming(plan, shellRef.current, interiorHeightM, engine.camera.aspect, sceneEnvironment?.id);
+    const framing = resolveWorldFraming(plan, shellRef.current, interiorHeightM, engine.camera.aspect, sceneEnvironment?.id, terrainFieldRef.current);
     if (framingKeyRef.current !== null && framingKeyRef.current !== framing.key) {
       framingKeyRef.current = framing.key;
       publishFramingProbe({
@@ -3696,6 +3788,9 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
         false,
       );
       engine.controls.update(0);
+    }
+    if (!isEnclosedSurface(currentSurface)) {
+      syncWorldScale(engine, skyRef.current, cloudsRef.current, plan, terrainFieldRef.current, framing.limits);
     }
     updateShellCutaway(shellRef.current, engine.camera.position, { forceRoofOpen: xrayModeRef.current });
 
@@ -3929,6 +4024,39 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
     if (atmosphereRef.current) atmosphereRef.current.dispose();
     atmosphereRef.current = buildAtmosphere(plan, engine.scene, 3.2, activeSurface, terrainField);
     weatherFXRef.current?.setPlanContext(plan, false, terrainField);
+
+    const framing = resolveWorldFraming(plan, shellRef.current, 3.2, engine.camera.aspect, sceneEnvironment?.id, terrainField);
+    const nav = worldNavBounds(plan, shellRef.current, 3.2);
+    if (framingKeyRef.current !== null && framingKeyRef.current !== framing.key) {
+      framingKeyRef.current = framing.key;
+      publishFramingProbe({
+        framing: framing.interior ? 'interior' : 'exterior',
+        surface: shellRef.current?.surface ?? plan.surface ?? 'outdoor',
+        position: framing.frame.position,
+        target: framing.frame.target,
+        distance: framing.frame.distance,
+        inside: Math.abs(framing.frame.position.x) <= plan.widthM / 2
+          && Math.abs(framing.frame.position.z) <= plan.heightM / 2,
+        eyeM: nav.eyeM,
+        ceilingM: nav.ceilingM,
+        near: framing.limits.near,
+        maxDistance: framing.limits.maxDistance,
+      });
+      engine.setBounds({
+        minDistance: framing.limits.minDistance,
+        maxDistance: framing.limits.maxDistance,
+        maxPolarAngle: framing.limits.maxPolarAngle,
+      });
+      if (!launchCamera) {
+        engine.controls.setLookAt(
+          framing.frame.position.x, framing.frame.position.y, framing.frame.position.z,
+          framing.frame.target.x, framing.frame.target.y, framing.frame.target.z,
+          false,
+        );
+        engine.controls.update(0);
+      }
+    }
+    syncWorldScale(engine, skyRef.current, cloudsRef.current, plan, terrainField, framing.limits);
   }, [sceneReady, terrainField.key, surfaceMode, satelliteTexture, activeSurface]);
 
   // Render detected landscape features (trees, roads, waterways, waypoints, advisor pins)
@@ -4512,7 +4640,7 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
     const plan = scenePlan;
     if (!engine || !plan) return;
     const interiorHeightM = shellInteriorHeightM(plan, shellRef.current, sceneArchetype, sceneEnvironment);
-    const framing = resolveWorldFraming(plan, shellRef.current, interiorHeightM, engine.camera.aspect, sceneEnvironment?.id);
+    const framing = resolveWorldFraming(plan, shellRef.current, interiorHeightM, engine.camera.aspect, sceneEnvironment?.id, terrainFieldRef.current);
     framingKeyRef.current = framing.key;
     const nav = worldNavBounds(plan, shellRef.current, interiorHeightM);
     publishFramingProbe({
@@ -4536,6 +4664,9 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
       maxDistance: framing.limits.maxDistance,
       maxPolarAngle: framing.limits.maxPolarAngle,
     });
+    if (!isEnclosedSurface(resetSurface)) {
+      syncWorldScale(engine, skyRef.current, cloudsRef.current, plan, terrainFieldRef.current, framing.limits);
+    }
     engine.setTargetBounds(nav.target);
     engine.controls.setLookAt(
       framing.frame.position.x, framing.frame.position.y, framing.frame.position.z,
@@ -5136,7 +5267,6 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
           onRunStorm={(preset) => runStormPreset(preset)}
           onClearStorm={() => {
             setActiveStorm(null);
-            setBaselineStorm(null);
             setStormComparison(null);
             if (lens === 'storm-ponding' || lens === 'storm-runoff') setLens('off');
           }}
@@ -5144,6 +5274,7 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
           onApplySuggestion={handleApplySuggestion}
           onFocusPoint={handleFocusLandPoint}
           onFetchTerrain={editor.fetchSiteTerrainAndAerial ? () => void editor.fetchSiteTerrainAndAerial() : undefined}
+          onLoadDemoHills={farmId !== undefined ? handleLoadDemoHills : undefined}
           fetchingTerrain={editor.terrainLoading}
           onImportFeaturesToBlueprint={editor.importDetectedFeaturesToBlueprint ? () => { editor.importDetectedFeaturesToBlueprint(); } : undefined}
           onClose={() => {

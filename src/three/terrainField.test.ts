@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import { FLAT_TERRAIN_FIELD, createTerrainElevationField } from './terrainField';
+import { cameraLimits, pickDownhillAzimuth } from './cameraFrame';
 
 describe('terrainField', () => {
   it('returns zero offsets, flat normal, and exact flat plane intersection for FLAT_TERRAIN_FIELD', () => {
@@ -127,5 +128,45 @@ describe('terrainField', () => {
     });
     expect(nanField.isSloped).toBe(false);
     expect(nanField.offsetAt(0, 0)).toBe(0);
+  });
+
+  it('pickDownhillAzimuth falls back for flat terrain and points toward the lowest corner on sloped parcels', () => {
+    expect(pickDownhillAzimuth(FLAT_TERRAIN_FIELD, 100, 100)).toBeCloseTo(Math.PI / 4.2, 6);
+
+    // Nearly flat (< 0.25 m relief across corners) falls back
+    const nearlyFlat = createTerrainElevationField({
+      heights: new Float32Array([10, 10.1, 10.05, 10.15]),
+      width: 2,
+      height: 2,
+      widthM: 80,
+      heightM: 80,
+    });
+    expect(pickDownhillAzimuth(nearlyFlat, 80, 80)).toBeCloseTo(Math.PI / 4.2, 6);
+
+    // Lowest corner at NW (-x, -z)
+    const nwLow = createTerrainElevationField({
+      heights: new Float32Array([50, 90, 80, 120]),
+      width: 2,
+      height: 2,
+      widthM: 120,
+      heightM: 80,
+    });
+    expect(pickDownhillAzimuth(nwLow, 120, 80)).toBeCloseTo(Math.atan2(-120 * 0.42, -80 * 0.42), 5);
+  });
+
+  it('cameraLimits keeps small <=60m outdoor defaults unchanged and scales far/near/maxDistance for large parcels', () => {
+    const small = cameraLimits('outdoor', 40, 40);
+    expect(small.near).toBe(0.1);
+    expect(small.far).toBe(500);
+    expect(small.minDistance).toBe(2);
+    expect(small.maxDistance).toBe(160);
+    expect(small.maxPolarAngle).toBeCloseTo(THREE.MathUtils.degToRad(82), 6);
+
+    const large = cameraLimits('outdoor', 320, 320, 420);
+    expect(large.near).toBe(0.5);
+    expect(large.far).toBeGreaterThan(1500);
+    expect(large.minDistance).toBe(2);
+    expect(large.maxDistance).toBeGreaterThanOrEqual(320 * 2.2);
+    expect(large.maxPolarAngle).toBeCloseTo(THREE.MathUtils.degToRad(82), 6);
   });
 });

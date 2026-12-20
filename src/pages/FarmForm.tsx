@@ -29,7 +29,6 @@ import {
   MicOff,
   Ruler,
   Save,
-  Search,
   Sparkles,
   Sun,
   Tent,
@@ -63,7 +62,7 @@ const SURFACE_OPTIONS: Array<{
   widthM: number;
   heightM: number;
 }> = [
-  { value: 'outdoor', label: 'Backyard / Outdoor', icon: Sun, widthM: 10, heightM: 8 },
+  { value: 'outdoor', label: 'Backyard / Outdoor', icon: Sun, widthM: 24, heightM: 16 },
   { value: 'greenhouse', label: 'Greenhouse', icon: House, widthM: 6, heightM: 4 },
   { value: 'hoophouse', label: 'Hoophouse / Tunnel', icon: LandPlot, widthM: 10, heightM: 4 },
   { value: 'tent', label: 'Grow Tent', icon: Tent, widthM: 1.25, heightM: 1.25 },
@@ -142,9 +141,6 @@ export function FarmForm({ farmId }: { farmId?: number }) {
   const updateFarm = useUpdateFarm();
   const { units, toggleUnits } = useUnits();
   const qc = useQueryClient();
-  const [placeQuery, setPlaceQuery] = useState('');
-  const [placeResults, setPlaceResults] = useState<GeocodeResult[]>([]);
-  const [placeLoading, setPlaceLoading] = useState(false);
   const [locatingGps, setLocatingGps] = useState(false);
   const [localDataBadge, setLocalDataBadge] = useState<string | null>(null);
   const [hydratingLocal, setHydratingLocal] = useState(false);
@@ -164,22 +160,22 @@ export function FarmForm({ farmId }: { farmId?: number }) {
   const [openInWorld, setOpenInWorld] = useState(true);
   const [fetchingSite, setFetchingSite] = useState(false);
 
-  const defaultFrost = estimateFrostDates(45.5231, 0);
+  const defaultFrost = estimateFrostDates(45.3680, 0);
 
   const form = useForm<FormValues>({
     resolver: zodResolver(schema),
     defaultValues: {
       name: '',
       description: '',
-      lat: 45.5231,
-      lng: -122.6765,
+      lat: 45.3680,
+      lng: -122.7920,
       locationLabel: '',
       elevationM: 0,
       soilType: 'loam',
       lastFrost: defaultFrost.lastFrost ?? '',
       firstFrost: defaultFrost.firstFrost ?? '',
-      widthM: 10,
-      heightM: 8,
+      widthM: 24,
+      heightM: 16,
       surface: 'outdoor',
     },
   });
@@ -220,7 +216,6 @@ export function FarmForm({ farmId }: { farmId?: number }) {
         heightM: 8,
         surface: 'outdoor',
       });
-      setPlaceQuery(farm.locationLabel ?? '');
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [farm?.id]);
@@ -265,8 +260,6 @@ export function FarmForm({ farmId }: { farmId?: number }) {
     setDimsTouched(true);
     setFlatBlankSandbox(false);
     setAutoFetchTerrain(true);
-    setPlaceQuery(preset.region);
-    setPlaceResults([]);
     applyFrostEstimate(preset.lat, form.getValues('elevationM') ?? 0);
     hydrateLocationFromServices(preset.lat, preset.lng);
   };
@@ -277,20 +270,6 @@ export function FarmForm({ farmId }: { farmId?: number }) {
     form.setValue('firstFrost', frost.firstFrost ?? '');
     if (!frost.lastFrost || !frost.firstFrost) {
       toast.info('This latitude is treated as frost-free for calendar planning');
-    }
-  };
-
-  const runPlaceSearch = async () => {
-    if (placeQuery.trim().length < 2) return;
-    try {
-      setPlaceLoading(true);
-      const results = await searchPlaces(placeQuery);
-      setPlaceResults(results);
-      if (results.length === 0) toast.info('No matching places found');
-    } catch (e) {
-      toast.error((e as Error).message);
-    } finally {
-      setPlaceLoading(false);
     }
   };
 
@@ -332,8 +311,6 @@ export function FarmForm({ farmId }: { farmId?: number }) {
     form.setValue('elevationM', place.elevation ?? 0);
     if (!form.getValues('name')) form.setValue('name', place.name);
     applyFrostEstimate(place.latitude, place.elevation ?? 0);
-    setPlaceQuery(label ?? place.name);
-    setPlaceResults([]);
     setLocalDataBadge(null);
     hydrateLocationFromServices(place.latitude, place.longitude);
   };
@@ -349,7 +326,6 @@ export function FarmForm({ farmId }: { farmId?: number }) {
       form.setValue('lng', fix.lng);
       form.setValue('locationLabel', '');
       if (fix.elevationM !== null) form.setValue('elevationM', fix.elevationM);
-      setPlaceResults([]);
       applyFrostEstimate(fix.lat, fix.elevationM ?? 0);
       setLocalDataBadge(null);
       setHydratingLocal(true);
@@ -364,7 +340,6 @@ export function FarmForm({ farmId }: { farmId?: number }) {
       });
       if (label) {
         form.setValue('locationLabel', label);
-        setPlaceQuery(label);
         if (!form.getValues('name')) {
           form.setValue('name', `${loc?.place?.city ?? label.split(',')[0]} Garden`);
         }
@@ -415,7 +390,6 @@ export function FarmForm({ farmId }: { farmId?: number }) {
       }) ?? sanitizeLocationLabel(loc?.place?.displayLabel);
       form.setValue('locationLabel', photoLabel ?? '');
       if (photoLabel) {
-        setPlaceQuery(photoLabel);
         if (!form.getValues('name')) form.setValue('name', `${loc?.place?.city ?? photoLabel} Garden`);
       }
       if (loc?.climateNormals) {
@@ -474,12 +448,11 @@ export function FarmForm({ farmId }: { farmId?: number }) {
       form.setValue('description', `Planned crops: ${parsed.mentionedCrops.map((c) => c.name).join(', ')}`);
     }
     if (parsed.locationHint) {
-      setPlaceQuery(parsed.locationHint);
       try {
         const matches = await searchPlaces(parsed.locationHint);
         if (matches[0]) applyPlace(matches[0]);
       } catch {
-        // Offline geocode fallback — leave placeQuery filled for manual retry.
+        // Offline geocode fallback — leave location unchanged for manual retry.
       }
     }
     toast.success('Auto-filled garden details from your note!');
@@ -599,7 +572,7 @@ export function FarmForm({ farmId }: { farmId?: number }) {
                 widthM: values.widthM,
                 heightM: values.heightM,
               },
-              { signal: AbortSignal.timeout(28_000) },
+              { signal: AbortSignal.timeout(45_000) },
             );
             if (siteResult.terrain) await saveTerrain(siteResult.terrain);
             if (siteResult.aerial) {
@@ -925,66 +898,27 @@ export function FarmForm({ farmId }: { farmId?: number }) {
 
         <Card>
           <CardHeader className="pb-2">
-            <CardTitle className="text-sm flex items-center gap-2">
-              <MapPin className="w-4 h-4 text-primary" />
-              Location
-            </CardTitle>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <CardTitle className="text-sm flex items-center gap-2">
+                <MapPin className="w-4 h-4 text-primary" />
+                Location
+              </CardTitle>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-8 gap-1.5"
+                onClick={() => void handleUseMyLocation()}
+                disabled={locatingGps}
+                data-testid="btn-use-my-location"
+              >
+                {locatingGps ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <LocateFixed className="h-3.5 w-3.5" />}
+                Use my location
+              </Button>
+            </div>
           </CardHeader>
           <CardContent className="space-y-3">
             <div className="space-y-2">
-              <Label htmlFor="place-search" className="text-xs">Place search</Label>
-              <div className="flex flex-wrap gap-2">
-                <div className="relative flex-1 min-w-[180px]">
-                  <Search className="absolute left-2 top-2.5 h-3.5 w-3.5 text-muted-foreground" />
-                  <Input
-                    id="place-search"
-                    value={placeQuery}
-                    onChange={(e) => setPlaceQuery(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
-                        e.preventDefault();
-                        runPlaceSearch();
-                      }
-                    }}
-                    placeholder="Town, city, or region"
-                    className="h-8 pl-7 text-sm"
-                  />
-                </div>
-                <Button type="button" variant="outline" size="sm" className="h-8 gap-1.5" onClick={runPlaceSearch} disabled={placeLoading}>
-                  {placeLoading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Search className="h-3.5 w-3.5" />}
-                  Search
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  className="h-8 gap-1.5"
-                  onClick={() => void handleUseMyLocation()}
-                  disabled={locatingGps}
-                  data-testid="btn-use-my-location"
-                >
-                  {locatingGps ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <LocateFixed className="h-3.5 w-3.5" />}
-                  Use my location
-                </Button>
-              </div>
-              {placeResults.length > 0 && (
-                <div className="rounded-md border border-border bg-background p-1">
-                  {placeResults.map((place) => (
-                    <button
-                      key={place.id}
-                      type="button"
-                      onClick={() => applyPlace(place)}
-                      className="block w-full rounded-sm px-2 py-1.5 text-left text-sm hover:bg-muted"
-                    >
-                      <span className="font-medium">{place.name}</span>
-                      <span className="text-muted-foreground">
-                        {place.admin1 ? `, ${place.admin1}` : ''}{place.country ? `, ${place.country}` : ''}
-                        {place.elevation !== null ? ` · ${Math.round(place.elevation)} m` : ''}
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              )}
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-muted/60 px-2 py-1.5 text-xs text-muted-foreground">
                 <span>{climateSummary}</span>
                 {hydratingLocal ? (
@@ -999,8 +933,8 @@ export function FarmForm({ farmId }: { farmId?: number }) {
               </div>
 
               <ParcelMapPicker
-                lat={Number.isFinite(watchLat) ? watchLat : 45.5231}
-                lng={Number.isFinite(watchLng) ? watchLng : -122.6765}
+                lat={Number.isFinite(watchLat) ? watchLat : 45.3680}
+                lng={Number.isFinite(watchLng) ? watchLng : -122.7920}
                 widthM={watchWidthM}
                 heightM={watchHeightM}
                 maxDimM={activeMaxDimM}
@@ -1010,7 +944,6 @@ export function FarmForm({ farmId }: { farmId?: number }) {
                   form.setValue('lng', Number(next.lng.toFixed(6)));
                   if (next.label !== undefined) {
                     form.setValue('locationLabel', next.label);
-                    setPlaceQuery(next.label);
                   } else {
                     form.setValue('locationLabel', '');
                   }

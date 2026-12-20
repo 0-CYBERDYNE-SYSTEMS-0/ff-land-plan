@@ -154,13 +154,18 @@ function valleyElevation(
   const backRightRidge = Math.pow(Math.max(0, -uz * 0.92 + ux * 0.38), 2.0);
   const farBackdrop = Math.pow(backWeight, 1.45);
 
-  const hillT = Math.min(1, Math.max(0, (edgeDist - 8.0) / 145.0));
+  const isSloped = terrainField.isSloped;
+  const hillT = isSloped
+    ? Math.min(1, Math.max(0, (edgeDist - 22.0) / Math.max(145.0, Math.max(halfW, halfH) * 1.5)))
+    : Math.min(1, Math.max(0, (edgeDist - 8.0) / 145.0));
   const hillCurve = Math.pow(hillT, 1.32);
+  const ridgeScale = isSloped ? 0.42 : 1.0;
   const ridgePeak =
-    9.4 +
-    broad1 * 4.3 +
-    broad2 * 2.9 +
-    (backLeftRidge * 5.6 + backRightRidge * 5.2 + farBackdrop * 2.6) * (0.72 + 0.28 * roll);
+    (9.4 +
+      broad1 * 4.3 +
+      broad2 * 2.9 +
+      (backLeftRidge * 5.6 + backRightRidge * 5.2 + farBackdrop * 2.6) * (0.72 + 0.28 * roll)) *
+    ridgeScale;
 
   // Soft mid-ground rolling pasture knolls (25-95 m)
   const knollFade = smooth01((edgeDist - 12.0) / 34.0) * (1 - 0.35 * hillT);
@@ -182,17 +187,23 @@ function buildCountrysideTerrain(
   disposables: { geos: THREE.BufferGeometry[]; mats: THREE.Material[] },
   terrainField: TerrainElevationField,
 ): THREE.Mesh {
-  const segsAround = 96;
+  const isSloped = terrainField.isSloped;
+  const segsAround = isSloped ? 256 : 96;
   const maxFarmHalf = Math.max(halfW, halfH);
-  // Keep outer horizon ridge cleanly inside the 175 m volumetric cloud canopy
-  const outerOffset = Math.max(136, 166 - maxFarmHalf);
+  // Keep outer horizon ridge cleanly inside the scaled volumetric cloud canopy
+  const outerOffset = isSloped
+    ? Math.max(136, maxFarmHalf * 1.15)
+    : Math.max(136, 166 - maxFarmHalf);
   // Ring 0 tucks cleanly beneath the farm's beveled apron; Ring 1 meets farm grade smoothly
-  const nearOffsets = [-0.22, 0.25, 1.8, 4.8, 9.2, 15.0];
+  const nearOffsets = isSloped
+    ? [-1.5, 0.0, 2.5, 7.5, 16.0, 28.0]
+    : [-0.22, 0.25, 1.8, 4.8, 9.2, 15.0];
+  const outerRingStart = nearOffsets[nearOffsets.length - 1]!;
   const outerRingCount = 12;
   const ringOffsets: number[] = [...nearOffsets];
   for (let i = 1; i <= outerRingCount; i++) {
     const u = i / outerRingCount;
-    ringOffsets.push(15.0 + (outerOffset - 15.0) * Math.pow(u, 1.42));
+    ringOffsets.push(outerRingStart + (outerOffset - outerRingStart) * Math.pow(u, 1.42));
   }
   const rings = ringOffsets.length;
 
@@ -241,9 +252,9 @@ function buildCountrysideTerrain(
       const z = rz * (1 - roundness) + cz * roundness;
       const borderOff = terrainField.isSloped ? terrainField.borderOffsetAt(x, z) : 0;
       const y = r === 0
-        ? gradeY + borderOff - 0.055
+        ? gradeY + borderOff - (isSloped ? 1.8 : 0.055)
         : r === 1
-          ? gradeY + borderOff - 0.01
+          ? gradeY + borderOff - (isSloped ? 0.015 : 0.01)
           : valleyElevation(x, z, halfW, halfH, gradeY, terrainField);
 
       positions.push(x, y, z);

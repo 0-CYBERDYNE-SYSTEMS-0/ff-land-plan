@@ -66,7 +66,7 @@ function formatParcelLabel(widthM: number, heightM: number, units: 'metric' | 'i
     const wFt = Math.round(widthM * 3.28084);
     const hFt = Math.round(heightM * 3.28084);
     const acres = areaM2 / 4046.8564224;
-    return `${wFt} × ${hFt} ft · ${acres >= 1 ? acres.toFixed(2) : acres.toFixed(2)} ac`;
+    return `${wFt} × ${hFt} ft · ${acres.toFixed(2)} ac`;
   }
   const ha = areaM2 / 10000;
   return `${Math.round(widthM)} × ${Math.round(heightM)} m · ${ha >= 0.1 ? ha.toFixed(2) : ha.toFixed(3)} ha`;
@@ -442,25 +442,29 @@ export function ParcelMapPicker({
           </div>
 
           {/* East Handle */}
-          <button
-            type="button"
-            aria-label="Resize parcel width"
-            onPointerDown={(e) => startDrag('e', e)}
-            onPointerMove={onPointerMove}
-            onPointerUp={onPointerUp}
-            onPointerCancel={onPointerUp}
-            className="pointer-events-auto absolute -right-2 top-1/2 h-4 w-4 -translate-y-1/2 cursor-ew-resize rounded-full border-2 border-white bg-emerald-500 shadow"
-          />
+          {parcelOverlay.boxW >= 44 && (
+            <button
+              type="button"
+              aria-label="Resize parcel width"
+              onPointerDown={(e) => startDrag('e', e)}
+              onPointerMove={onPointerMove}
+              onPointerUp={onPointerUp}
+              onPointerCancel={onPointerUp}
+              className="pointer-events-auto absolute -right-2 top-1/2 h-4 w-4 -translate-y-1/2 cursor-ew-resize rounded-full border-2 border-white bg-emerald-500 shadow"
+            />
+          )}
           {/* South Handle */}
-          <button
-            type="button"
-            aria-label="Resize parcel height"
-            onPointerDown={(e) => startDrag('s', e)}
-            onPointerMove={onPointerMove}
-            onPointerUp={onPointerUp}
-            onPointerCancel={onPointerUp}
-            className="pointer-events-auto absolute -bottom-2 left-1/2 h-4 w-4 -translate-x-1/2 cursor-ns-resize rounded-full border-2 border-white bg-emerald-500 shadow"
-          />
+          {parcelOverlay.boxH >= 44 && parcelOverlay.boxW >= 44 && (
+            <button
+              type="button"
+              aria-label="Resize parcel height"
+              onPointerDown={(e) => startDrag('s', e)}
+              onPointerMove={onPointerMove}
+              onPointerUp={onPointerUp}
+              onPointerCancel={onPointerUp}
+              className="pointer-events-auto absolute -bottom-2 left-1/2 h-4 w-4 -translate-x-1/2 cursor-ns-resize rounded-full border-2 border-white bg-emerald-500 shadow"
+            />
+          )}
           {/* SE Corner Handle */}
           <button
             type="button"

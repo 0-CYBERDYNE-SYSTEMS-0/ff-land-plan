@@ -71,6 +71,7 @@ export interface LandStudioPanelProps {
   onApplySuggestion: (suggestion: LandAdvisorSuggestion) => void;
   onFocusPoint?: (xM: number, zM: number) => void;
   onFetchTerrain?: () => void;
+  onLoadDemoHills?: () => void;
   fetchingTerrain?: boolean;
   onImportFeaturesToBlueprint?: () => void;
   onClose: () => void;
@@ -157,6 +158,7 @@ export function LandStudioPanel({
   onApplySuggestion,
   onFocusPoint,
   onFetchTerrain,
+  onLoadDemoHills,
   fetchingTerrain,
   onImportFeaturesToBlueprint,
   onClose,
@@ -182,7 +184,7 @@ export function LandStudioPanel({
     <aside
       data-testid="world-land-studio-panel"
       aria-label="Land Studio"
-      className="pointer-events-auto absolute right-3 top-24 z-20 flex max-h-[75vh] w-80 flex-col overflow-hidden rounded-xl border border-border/80 bg-background/95 shadow-2xl backdrop-blur-md"
+      className="pointer-events-auto absolute right-3 top-14 z-20 flex max-h-[calc(100%-5.25rem)] w-80 flex-col overflow-hidden rounded-xl border border-border/80 bg-background/95 shadow-2xl backdrop-blur-md"
     >
       {/* Header */}
       <div className="flex items-center justify-between border-b border-border px-3 py-2">
@@ -229,6 +231,41 @@ export function LandStudioPanel({
 
       {/* Scrollable Body */}
       <div className="flex-1 space-y-3 overflow-y-auto p-3 text-xs">
+        {!terrain && (onFetchTerrain || onLoadDemoHills) && (
+          <div
+            data-testid="world-land-studio-empty-cta"
+            className="space-y-2 rounded-lg border border-primary/40 bg-primary/5 p-2.5 text-[11px]"
+          >
+            <div className="font-semibold text-foreground">No 3D terrain loaded yet</div>
+            <p className="text-muted-foreground">
+              Fetch real elevation &amp; satellite imagery for this parcel, or load demo sloped hills to try sculpting and storm runoff right away.
+            </p>
+            <div className="flex flex-col gap-1.5">
+              {onFetchTerrain && (
+                <button
+                  type="button"
+                  disabled={fetchingTerrain}
+                  onClick={onFetchTerrain}
+                  className="flex w-full items-center justify-center gap-1.5 rounded-md bg-primary px-2.5 py-1.5 text-xs font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-60"
+                >
+                  {fetchingTerrain ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
+                  <span>{fetchingTerrain ? 'Fetching Terrain & Aerial…' : 'Fetch Real 3D Terrain & Satellite'}</span>
+                </button>
+              )}
+              {onLoadDemoHills && (
+                <button
+                  type="button"
+                  onClick={onLoadDemoHills}
+                  className="flex w-full items-center justify-center gap-1.5 rounded-md border border-border bg-background px-2.5 py-1.5 text-xs font-medium text-foreground hover:bg-accent"
+                >
+                  <Mountain className="h-3.5 w-3.5 text-emerald-600" />
+                  <span>Load Demo Sloped Hills</span>
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
         {tab === 'look' && (
           <>
             {terrain ? (
@@ -247,13 +284,13 @@ export function LandStudioPanel({
                   </p>
                 )}
               </div>
-            ) : (
+            ) : !onFetchTerrain && !onLoadDemoHills ? (
               <div className="rounded-lg border border-dashed border-border bg-muted/20 p-2.5 text-[11px] text-muted-foreground">
                 No real-world terrain fetched yet. Fetch elevation &amp; satellite imagery to enable 3D hills, sculpting, and storm runoff.
               </div>
-            )}
+            ) : null}
 
-            {onFetchTerrain && (
+            {terrain && onFetchTerrain && (
               <button
                 type="button"
                 disabled={fetchingTerrain}
@@ -261,7 +298,7 @@ export function LandStudioPanel({
                 className="flex w-full items-center justify-center gap-1.5 rounded-md bg-primary px-2.5 py-1.5 text-xs font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-60"
               >
                 {fetchingTerrain ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
-                <span>{fetchingTerrain ? 'Fetching Terrain & Aerial…' : terrain ? 'Refresh Terrain & Satellite' : 'Fetch Terrain & Satellite'}</span>
+                <span>{fetchingTerrain ? 'Fetching Terrain & Aerial…' : 'Refresh Terrain & Satellite'}</span>
               </button>
             )}
 
