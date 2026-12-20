@@ -7,6 +7,12 @@ import {
 
 import { DeviceControlCard } from '@/components/world/DeviceControlCard';
 import { assetBySlug } from '@/data/assets';
+import { cropV5SpecFor } from '@/data/cropsV5';
+import {
+  defaultRegimenForMedium,
+  REGIMEN_PRESETS,
+  type RegimenId,
+} from '@/data/regimens';
 import {
   GROWING_MEDIUM_OPTIONS,
   TRAINING_METHOD_OPTIONS,
@@ -112,6 +118,7 @@ export function WorldInspectorDrawer({
     target.instance !== null;
 
   const currentCrop = target.cropId !== null ? crops.find((c) => c.id === target.cropId) ?? null : null;
+  const dryCureTarget = currentCrop ? cropV5SpecFor(currentCrop).dryCureTarget ?? null : null;
   const currentTargetRef: GrowingTargetRef =
     target.kind === 'level' ? target.target : { kind: 'floor' };
 
@@ -268,6 +275,36 @@ export function WorldInspectorDrawer({
                 ))}
               </select>
             </div>
+
+            <div className="flex flex-col gap-1">
+              <label htmlFor="inspector-regimen" className={LABEL_CLS}>Feeding Regimen</label>
+              <select
+                id="inspector-regimen"
+                className={SELECT_CLS}
+                value={target.vesselConfig.regimenId ?? defaultRegimenForMedium(target.vesselConfig.medium).id}
+                onChange={(e) =>
+                  onUpdateVesselConfig(target, { regimenId: e.target.value as RegimenId })
+                }
+              >
+                {REGIMEN_PRESETS.map((preset) => (
+                  <option key={preset.id} value={preset.id}>
+                    {preset.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {dryCureTarget && (
+              <div
+                title={dryCureTarget.notes}
+                className="flex items-center justify-between gap-2 rounded-md border border-amber-500/35 bg-amber-500/10 px-2 py-1 text-[10px]"
+              >
+                <span className="font-medium text-amber-900 dark:text-amber-200">Post-Harvest Dry/Cure</span>
+                <span className="shrink-0 font-semibold tabular-nums text-foreground">
+                  {dryCureTarget.tempC} °C / {dryCureTarget.rhPct}% RH · {dryCureTarget.days} d
+                </span>
+              </div>
+            )}
 
             <div className="grid grid-cols-2 gap-2">
               <div className="flex flex-col gap-1">

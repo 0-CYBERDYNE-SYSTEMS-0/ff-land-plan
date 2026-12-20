@@ -28,6 +28,7 @@ import type {
   WeatherHistoryPoint,
 } from '@/types';
 import { cropLibrary } from '@/data/crops';
+import { extendedCropLibrary } from '@/data/cropsV5';
 import { seedFarms } from '@/data/seed';
 import { assetLibrary } from '@/data/assets';
 import { ARCHETYPE_FOR_SURFACE, archetypes } from '@/creative/archetypes';
@@ -1049,7 +1050,7 @@ export const localApi: Api = {
     const effectiveSoil = config.cropModelVersion === 'crop-model-v1'
       ? resolveSoilDefaults(soil, farm.soilType, effectiveSoilOverride)
       : soil;
-    const runCtx = { soil: effectiveSoil, crops: [...cropLibrary, ...state.customCrops] };
+    const runCtx = { soil: effectiveSoil, crops: [...cropLibrary, ...extendedCropLibrary, ...state.customCrops] };
     config.modelInputs = freezeRunModelInputs(config, runCtx);
     const endDate = envSeries[envSeries.length - 1]?.date;
     const frozenObs = TWIN_ENABLED && input.assimilateObservations !== false && endDate
@@ -1169,7 +1170,7 @@ export const localApi: Api = {
   },
 
   // Crops
-  listCrops: async () => [...cropLibrary, ...state.customCrops],
+  listCrops: async () => [...cropLibrary, ...extendedCropLibrary, ...state.customCrops],
   createCrop: async (input) => {
     assertStoreWritable();
     const crop: Crop = { ...input, id: state.counters.crop++, isCustom: true };

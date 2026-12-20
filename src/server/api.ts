@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { ARCHETYPE_FOR_SURFACE, archetypes } from '@/creative/archetypes';
 import { cropLibrary } from '@/data/crops';
+import { extendedCropLibrary } from '@/data/cropsV5';
 import { cloneEnvironmentWithNewIds, type Api } from '@/lib/localApi';
 import { legacyPlanForEnvironment, makeEnvironment, normalizeEnvironment, siteForEnvironments } from '@/lib/environment-model';
 import { canonicalizeObservations } from '@/lib/sim/observations';
@@ -294,7 +295,7 @@ export function createMethods(store: FarmStore, proxy: ReturnType<typeof createW
       return upsert(s, s.seasons, season);
     }),
     deleteSeason: id => write(s => remove(s.seasons, id)),
-    listCrops: () => [...cropLibrary, ...store.state.customCrops],
+    listCrops: () => [...cropLibrary, ...extendedCropLibrary, ...store.state.customCrops],
     createCrop: input => write(s => {
       check(input.name?.trim());
       const crop = { ...input, id: s.counters.crop++, isCustom: true };

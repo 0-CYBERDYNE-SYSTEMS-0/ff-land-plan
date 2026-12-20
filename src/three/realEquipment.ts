@@ -21,6 +21,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { createPbrMaterial } from '@/three/pbrAssets';
 import { makeRealEquipmentVariant } from '@/three/realEquipmentVariants';
+import { isRealVesselSlug, makeRealVessel } from '@/three/realVessels';
 
 // ---------------------------------------------------------------------------
 // Public Registry & Options
@@ -43,6 +44,9 @@ export const REAL_EQUIPMENT_SLUGS: ReadonlySet<string> = new Set([
   'co2-tank',
   'fish-tank',
   'seedling-tray',
+  'fabric-pot',
+  'living-soil-bed',
+  'rdwc-bucket',
 ]);
 
 export function isRealEquipmentSlug(slug: string): boolean {
@@ -1783,6 +1787,9 @@ export function makeRealEquipment(
   if (opts.hardwareVariantId) {
     const variantGroup = makeRealEquipmentVariant(slug, opts.hardwareVariantId, opts);
     if (variantGroup) return variantGroup;
+  }
+  if (isRealVesselSlug(slug)) {
+    return makeRealVessel(slug);
   }
   switch (slug) {
     case 'plant-rack':

@@ -123,6 +123,9 @@ const SLUG_MAP: Record<string, SlugMapping> = {
   'sensor-node':   { entryId: 'sensor-node' },
   'seedling-tray': { entryId: 'seedling-tray' },
   'co2-tank':      { entryId: 'co2-tank' },
+  'fabric-pot':    { entryId: 'fabric-pot' },
+  'living-soil-bed': { entryId: 'living-soil-bed' },
+  'rdwc-bucket':   { entryId: 'rdwc-bucket' },
   // Linear — connective per-cell placement so runs read continuously.
   fence:           { entryId: 'fence-post-rail', targetSizeM: 0.55, linear: true },
   'picket-fence':  { entryId: 'fence-picket', targetSizeM: 0.55, linear: true },

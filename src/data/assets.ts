@@ -313,6 +313,26 @@ export const assetLibrary: GardenAsset[] = [
     emoji: '🪆', plantable: false,
     description: 'Patchwork guardian; keeps hungry birds off the beds.',
   },
+  {
+    slug: 'fabric-pot', label: 'Fabric Grow Pot', category: 'growing',
+    defaultWM: 0.5, defaultHM: 0.5, colorHex: '#3D3A37', pattern: 'dots',
+    emoji: '🪴', plantable: true,
+    description: 'Breathable aeration fabric container (5–30 gal) for living soil or coco.',
+  },
+  {
+    slug: 'living-soil-bed', label: '4×4 Living Soil Bed', category: 'growing',
+    defaultWM: 1.25, defaultHM: 1.25, colorHex: '#5D4037', pattern: 'solid',
+    emoji: '🟫', plantable: true,
+    description: 'No-till raised fabric/cedar living-soil bed with mulch & drip ring.',
+  },
+  {
+    slug: 'rdwc-bucket', label: '5-Gal RDWC Bucket Rig', category: 'equipment',
+    defaultWM: 0.5, defaultHM: 0.5, colorHex: '#283747', pattern: 'dots',
+    emoji: '🪣', plantable: true,
+    physics: { kind: 'soilless', reservoirL: 20 },
+    surfaces: ['tent', 'indoor', 'greenhouse', 'warehouse'],
+    description: 'Recirculating deep-water culture bucket with net-pot lid, manifold & air stone.',
+  },
 ];
 
 export const assetBySlug = (slug: string): GardenAsset | undefined =>
