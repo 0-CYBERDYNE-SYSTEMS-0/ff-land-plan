@@ -7,8 +7,9 @@ import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { assetBySlug } from '@/data/assets';
 import { templates, type GardenTemplate } from '@/data/templates';
-import { archetypes, planningProfiles } from '@/creative/archetypes';
+import { archetypes, LEGACY_SURFACE_FOR_ARCHETYPE, planningProfiles } from '@/creative/archetypes';
 import { makeEnvironment } from '@/lib/environment-model';
+import { maxDimForSurface } from '@/lib/plan';
 import { layoutWithAccessOnEdge } from './layoutEditing';
 import type { ArchetypeId, CreateEnvironmentInput, SiteEdge } from '@/types';
 
@@ -185,6 +186,7 @@ export function GrowingWorldSetup({ farmId, onCreate, onCancel, creating = false
 
   const archetype = archetypes[archetypeId];
   const profile = planningProfiles[archetype.planningProfile];
+  const maxDimM = maxDimForSurface(LEGACY_SURFACE_FOR_ARCHETYPE[archetypeId]);
   const setupWidthM = Math.round(widthM / 0.25) * 0.25;
   const setupDepthM = Math.round(heightM / 0.25) * 0.25;
   const compatibleTemplates = useMemo(
@@ -222,8 +224,8 @@ export function GrowingWorldSetup({ farmId, onCreate, onCancel, creating = false
   }, [archetypeId]);
 
   const create = async () => {
-    if (!Number.isFinite(widthM) || !Number.isFinite(heightM) || widthM < 0.5 || heightM < 0.5 || widthM > 60 || heightM > 60) {
-      setError('Enter usable width and depth from 0.5 m to 60 m.');
+    if (!Number.isFinite(widthM) || !Number.isFinite(heightM) || widthM < 0.5 || heightM < 0.5 || widthM > maxDimM || heightM > maxDimM) {
+      setError(`Enter usable width and depth from 0.5 m to ${maxDimM} m.`);
       return;
     }
     if (archetype.shell !== 'none' && (!Number.isFinite(usableHeightM) || usableHeightM < 0.25 || usableHeightM > 20)) {
@@ -306,11 +308,11 @@ export function GrowingWorldSetup({ farmId, onCreate, onCancel, creating = false
           </div>
           <div className="space-y-1">
             <Label htmlFor="world-width" className="text-xs">Usable floor width (m)</Label>
-            <Input id="world-width" type="number" min="0.5" max="60" step="0.25" value={widthM} onChange={(e) => setWidthM(Number(e.target.value))} className="h-9" />
+            <Input id="world-width" type="number" min="0.5" max={maxDimM} step="0.25" value={widthM} onChange={(e) => setWidthM(Number(e.target.value))} className="h-9" />
           </div>
           <div className="space-y-1">
             <Label htmlFor="world-depth" className="text-xs">Usable floor depth (m)</Label>
-            <Input id="world-depth" type="number" min="0.5" max="60" step="0.25" value={heightM} onChange={(e) => setHeightM(Number(e.target.value))} className="h-9" />
+            <Input id="world-depth" type="number" min="0.5" max={maxDimM} step="0.25" value={heightM} onChange={(e) => setHeightM(Number(e.target.value))} className="h-9" />
           </div>
           <div className="space-y-1">
             <Label className="text-xs">Growing system</Label>

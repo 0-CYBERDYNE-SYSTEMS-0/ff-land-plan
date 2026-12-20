@@ -174,12 +174,24 @@ describe('underlayStore media persistence and workspace backup/restore', () => {
     });
 
     expect((await store.listCapturedPhotos(5)).map((p) => p.id)).toEqual(['photo:2', 'photo:1']);
+    const { saveTerrain, loadTerrain } = await import('./geo/terrainStore');
+    const { computeHydrology } = await import('./geo/hydrology');
+    const { buildFootprintGridSpec } = await import('./geo/utm');
+    const heights = new Float32Array(4);
+    await saveTerrain({
+      version: 1, farmId: 5, source: 'usgs-3dep', fetchedAt: '2026-06-02T09:00:00.000Z',
+      georef: buildFootprintGridSpec(40, -105, 2, 2), width: 2, height: 2, heights,
+      minElevationM: 0, maxElevationM: 0, nodataCount: 0, resolutionWarning: 'small-plot',
+      hydrology: computeHydrology(heights, 2, 2, 1, 1),
+    });
+    expect(await loadTerrain(5)).not.toBeNull();
     expect(await store.countLocalMedia()).toEqual({ underlays: 1, voiceNotes: 1, photos: 3, total: 5 });
 
     await store.deleteCapturedPhoto('photo:1');
     expect((await store.listCapturedPhotos(5)).map((p) => p.id)).toEqual(['photo:2']);
 
     await store.deleteFarmMedia(5);
+    expect(await loadTerrain(5)).toBeNull();
     expect(await store.listCapturedPhotos(5)).toEqual([]);
     expect(await store.listVoiceNotes(5)).toEqual([]);
     expect(await store.loadUnderlayBlob(5)).toBeNull();

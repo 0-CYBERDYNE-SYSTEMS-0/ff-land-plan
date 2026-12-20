@@ -59,7 +59,15 @@ export interface Sky {
   sunLight: THREE.DirectionalLight;
   moonLight: THREE.DirectionalLight;
   state: SkyState;
-  syncShadowToCamera: (cameraPos: THREE.Vector3, targetPos: THREE.Vector3, widthM: number, heightM: number, isEnclosed: boolean) => void;
+  syncShadowToCamera: (
+    cameraPos: THREE.Vector3,
+    targetPos: THREE.Vector3,
+    widthM: number,
+    heightM: number,
+    isEnclosed: boolean,
+    maxReliefM?: number,
+  ) => void;
+  setWorldScale: (scale: number) => void;
   setSunDiscVisible: (visible: boolean) => void;
   update: (timeOfDay: number, cloudCover01?: number, sealed?: boolean) => void;
   updateFromWeather: (
@@ -75,8 +83,7 @@ export interface Sky {
 const vertexShader = /* glsl */ `
   varying vec3 vWorldPosition;
   void main() {
-    vec4 worldPosition = modelMatrix * vec4(position, 1.0);
-    vWorldPosition = worldPosition.xyz;
+    vWorldPosition = position;
     gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
   }
 `;
@@ -347,7 +354,12 @@ export function createSky(scene: THREE.Scene, opts?: { shadowMapSize?: number })
   const focus = new THREE.Vector3();
 
   function syncShadowToCamera(
-    cameraPos: THREE.Vector3, targetPos: THREE.Vector3, widthM: number, heightM: number, isEnclosed: boolean,
+    cameraPos: THREE.Vector3,
+    targetPos: THREE.Vector3,
+    widthM: number,
+    heightM: number,
+    isEnclosed: boolean,
+    maxReliefM = 0,
   ): void {
     const shadow = sunLight.shadow;
     const cam = shadow.camera;
@@ -364,17 +376,24 @@ export function createSky(scene: THREE.Scene, opts?: { shadowMapSize?: number })
     focus.copy(targetPos);
     focus.x = THREE.MathUtils.clamp(focus.x, -widthM / 2, widthM / 2);
     focus.z = THREE.MathUtils.clamp(focus.z, -heightM / 2, heightM / 2);
-    focus.y = THREE.MathUtils.clamp(focus.y, 0, 6);
+    const useRelief = maxReliefM > 0;
+    focus.y = THREE.MathUtils.clamp(focus.y, 0, useRelief ? Math.max(6, maxReliefM + 10) : 6);
     const x = focus.dot(right);
     const y = focus.dot(up);
     focus.addScaledVector(right, Math.round(x / texel) * texel - x);
     focus.addScaledVector(up, Math.round(y / texel) * texel - y);
+    const sunDist = useRelief ? Math.max(SUN_DISTANCE, extent + maxReliefM * 1.5 + 40) : SUN_DISTANCE;
     sunLight.target.position.copy(focus);
-    sunLight.position.copy(focus).addScaledVector(dir, SUN_DISTANCE);
+    sunLight.position.copy(focus).addScaledVector(dir, sunDist);
 
-    // Project the local caster disk and [-2, 14] m height interval onto the sun axis.
-    const mid = SUN_DISTANCE + (focus.y - 6) * dir.y;
-    const depth = Math.max(12, extent * Math.hypot(dir.x, dir.z) + 8 * Math.abs(dir.y) + 0.5);
+    // Project the local caster disk and height interval onto the sun axis.
+    const mid = useRelief
+      ? sunDist + (focus.y - Math.max(6, maxReliefM * 0.5)) * dir.y
+      : SUN_DISTANCE + (focus.y - 6) * dir.y;
+    const halfH = useRelief ? Math.max(8, maxReliefM * 0.65 + 10) : 8;
+    const depth = useRelief
+      ? Math.max(12, extent * Math.hypot(dir.x, dir.z) + halfH * Math.abs(dir.y) + 4)
+      : Math.max(12, extent * Math.hypot(dir.x, dir.z) + 8 * Math.abs(dir.y) + 0.5);
     cam.near = mid - depth;
     cam.far = mid + depth;
     cam.left = cam.bottom = -extent;
@@ -383,6 +402,10 @@ export function createSky(scene: THREE.Scene, opts?: { shadowMapSize?: number })
     // so cedar planks & fence rails stay tightly anchored.
     shadow.normalBias = THREE.MathUtils.clamp(texel * 0.85, 0.006, 0.016);
     cam.updateProjectionMatrix();
+  }
+
+  function setWorldScale(scale: number): void {
+    mesh.scale.setScalar(Math.max(1, scale));
   }
 
   function setSunDiscVisible(visible: boolean): void {
@@ -616,6 +639,7 @@ export function createSky(scene: THREE.Scene, opts?: { shadowMapSize?: number })
     moonLight,
     state,
     syncShadowToCamera,
+    setWorldScale,
     setSunDiscVisible,
     update,
     updateFromWeather,

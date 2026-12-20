@@ -1,11 +1,33 @@
-// Ground-truth soil profile per farm location. Primary source: USDA NRCS Soil
-// Data Access (SDA / SSURGO — US only, keyless, CORS-open; error bodies are
-// XML even when JSON was requested). Fallback: ISRIC SoilGrids classification
-// (global, class NAME only — its properties endpoint is paused as of
-// 2026-09, so texture/chemistry stay null there). Soil is static: cache
-// forever in localStorage; `clearSoilCache` lets the UI force a refetch.
+import { decodeSingleBandTiff } from './geo/tiff';
+
+export interface SoilHorizon {
+  topCm: number;
+  bottomCm: number;
+  awcMmPerCm: number | null; // awc_r (cm/cm) * 10
+  ksatUmPerS: number | null;
+  sandPct: number | null;
+  siltPct: number | null;
+  clayPct: number | null;
+  ph: number | null;
+  organicMatterPct: number | null;
+  cecCmolKg: number | null;
+}
 
 export interface SoilProfile {
+  propertiesSource?: 'usda-sda' | 'soilgrids-wcs' | 'soilgrids-class-only';
+  mukey?: string;
+  horizons?: SoilHorizon[];
+  rootZoneAwcMmPerCm?: number | null;
+  hydrologicGroup?: string | null;
+  drainageClass?: string | null;
+  floodingFrequency?: string | null;
+  hydricPct?: number | null;
+  aws0150Cm?: number | null;
+  bedrockDepthMinCm?: number | null;
+  waterTableDepthAnnMinCm?: number | null;
+  waterTableDepthAprJunMinCm?: number | null;
+  ksatUmPerS?: number | null;
+  organicCarbonGkg?: number | null;
   source: 'usda-sda' | 'soilgrids';
   name: string; // SDA map unit name, or best SoilGrids class (USDA class when present, else WRB)
   texture: { sandPct: number; siltPct: number; clayPct: number } | null; // SDA sandtotal_r/silttotal_r/claytotal_r (%)
@@ -44,7 +66,7 @@ async function sdaQuery(sql: string): Promise<unknown[][] | null> {
   const text = await fetchText(SDA_URL, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({ format: 'JSON', query: sql }),
+    body: new URLSearchParams({ format: 'JSON+COLUMNNAME', query: sql }),
   });
   if (!text.startsWith('{')) return null;
   const data = JSON.parse(text) as { Table?: unknown };
@@ -53,7 +75,7 @@ async function sdaQuery(sql: string): Promise<unknown[][] | null> {
 }
 
 function num(v: unknown): number | null {
-  const n = typeof v === 'number' ? v : typeof v === 'string' ? Number(v) : NaN;
+  const n = typeof v === 'number' ? v : typeof v === 'string' && v.trim() ? Number(v) : NaN;
   return Number.isFinite(n) ? n : null;
 }
 
@@ -68,47 +90,73 @@ export function deriveSoilType(t: SoilProfile['texture']): SoilProfile['soilType
   return 'loam';
 }
 
-// Step 1: point → map unit (WKT is `point(lon lat)`). Step 2: major
-// component's (majcompflag, highest comppct_r) shallowest surface horizon.
-// A map unit with no usable horizon row counts as "no SDA data" so non-soil
-// units (e.g. Urban land) still get a SoilGrids class name.
+export function integrateRootZoneAwcMm(horizons: readonly SoilHorizon[], rootDepthCm: number) {
+  let total: number | null = null;
+  for (const { topCm, bottomCm, awcMmPerCm } of horizons) {
+    const depth = Math.min(bottomCm, rootDepthCm) - topCm;
+    if (depth > 0 && Number.isFinite(depth) && awcMmPerCm !== null && Number.isFinite(awcMmPerCm)) {
+      total = (total ?? 0) + depth * awcMmPerCm;
+    }
+  }
+  return total;
+}
+
 async function fetchSda(lat: number, lng: number): Promise<SoilProfile | null> {
-  const mukeys = await sdaQuery(
-    `SELECT mukey, muname FROM mapunit WHERE mukey IN (SELECT * FROM SDA_Get_Mukey_from_intersection_with_WktWgs84('point(${lng} ${lat})'))`,
-  );
-  const mukeyRow = mukeys?.[0];
-  const mukey = num(mukeyRow?.[0]);
-  const muname = typeof mukeyRow?.[1] === 'string' ? (mukeyRow[1] as string) : '';
-  if (!mukey || !muname) return null;
-  const horizons = await sdaQuery(
-    `SELECT TOP 1 ch.sandtotal_r, ch.silttotal_r, ch.claytotal_r, ch.ph1to1h2o_r, ch.om_r, ch.cec7_r, ch.awc_r ` +
-      `FROM component c INNER JOIN chorizon ch ON ch.cokey = c.cokey ` +
-      `WHERE c.mukey = ${mukey} AND c.majcompflag = 'Yes' AND ch.hzdept_r IS NOT NULL ` +
-      `ORDER BY c.comppct_r DESC, ch.hzdept_r ASC`,
-  );
-  const h = horizons?.[0];
-  if (!h) return null;
-  const sandPct = num(h[0]);
-  const siltPct = num(h[1]);
-  const clayPct = num(h[2]);
-  const texture =
-    sandPct !== null && siltPct !== null && clayPct !== null ? { sandPct, siltPct, clayPct } : null;
-  const awc = num(h[6]);
+  const table = await sdaQuery(`
+    SELECT m.mukey, m.muname, c.cokey, c.comppct_r, c.hydgrp, c.drainagecl,
+      a.hydgrpdcd, a.drclassdcd, a.flodfreqdcd, a.hydclprs, a.aws0150wta,
+      a.brockdepmin, a.wtdepannmin, a.wtdepaprjunmin,
+      h.hzdept_r, h.hzdepb_r, h.awc_r, h.ksat_r, h.sandtotal_r, h.silttotal_r,
+      h.claytotal_r, h.ph1to1h2o_r, h.om_r, h.cec7_r
+    FROM mapunit m
+    LEFT JOIN muaggatt a ON a.mukey = m.mukey
+    JOIN component c ON c.mukey = m.mukey AND c.majcompflag = 'Yes'
+    JOIN chorizon h ON h.cokey = c.cokey
+    WHERE h.hzdept_r IS NOT NULL AND m.mukey IN
+      (SELECT * FROM SDA_Get_Mukey_from_intersection_with_WktWgs84('point(${lng} ${lat})'))`);
+  if (!table || table.length < 2) return null;
+  const [columns, ...data] = table;
+  const rows = data.map(row => Object.fromEntries(columns.map((key, i) => [String(key).toLowerCase(), row[i]])));
+  rows.sort((a, b) => (num(b.comppct_r) ?? -1) - (num(a.comppct_r) ?? -1)
+    || Number(a.cokey) - Number(b.cokey) || Number(a.hzdept_r) - Number(b.hzdept_r));
+  const unit = rows[0];
+  const label = (value: unknown) => typeof value === 'string' && value.trim() ? value.trim() : null;
+  if (typeof unit.muname !== 'string' || !unit.muname || !unit.cokey) return null;
+  function properties(row: Record<string, unknown>) {
+    const awc = num(row.awc_r);
+    return {
+      awcMmPerCm: awc === null ? null : Math.round(awc * 1000) / 100,
+      ksatUmPerS: num(row.ksat_r), sandPct: num(row.sandtotal_r), siltPct: num(row.silttotal_r),
+      clayPct: num(row.claytotal_r), ph: num(row.ph1to1h2o_r), organicMatterPct: num(row.om_r),
+      cecCmolKg: num(row.cec7_r),
+    };
+  }
+  const horizons: SoilHorizon[] = [];
+  for (const row of rows) {
+    if (row.cokey !== unit.cokey) continue;
+    const topCm = num(row.hzdept_r);
+    const bottomCm = num(row.hzdepb_r);
+    if (topCm === null || bottomCm === null || bottomCm <= topCm) continue;
+    horizons.push({ topCm, bottomCm, ...properties(row) });
+  }
+  // Average only the measured thickness. The replay inputs below remain surface-only.
+  const measured = horizons.reduce((sum, h) => sum + (h.awcMmPerCm === null ? 0 : h.bottomCm - h.topCm), 0);
+  const total = integrateRootZoneAwcMm(horizons, Infinity);
+  const { sandPct, siltPct, clayPct, awcMmPerCm, organicMatterPct, ph, cecCmolKg, ksatUmPerS } = properties(unit);
+  const texture = sandPct !== null && siltPct !== null && clayPct !== null ? { sandPct, siltPct, clayPct } : null;
   return {
-    source: 'usda-sda',
-    name: muname,
-    texture,
-    ph: num(h[3]),
-    organicMatterPct: num(h[4]),
-    cecCmolKg: num(h[5]),
-    awcMmPerCm: awc === null ? null : Math.round(awc * 1000) / 100,
-    soilType: deriveSoilType(texture),
+    source: 'usda-sda', propertiesSource: 'usda-sda', name: unit.muname, mukey: String(unit.mukey),
+    horizons, texture, soilType: deriveSoilType(texture), awcMmPerCm, organicMatterPct, ph, cecCmolKg, ksatUmPerS,
+    rootZoneAwcMmPerCm: total === null ? null : total / measured,
+    hydrologicGroup: label(unit.hydgrp) ?? label(unit.hydgrpdcd),
+    drainageClass: label(unit.drainagecl) ?? label(unit.drclassdcd),
+    floodingFrequency: label(unit.flodfreqdcd), hydricPct: num(unit.hydclprs),
+    aws0150Cm: num(unit.aws0150wta), bedrockDepthMinCm: num(unit.brockdepmin),
+    waterTableDepthAnnMinCm: num(unit.wtdepannmin), waterTableDepthAprJunMinCm: num(unit.wtdepaprjunmin),
   };
 }
 
-// Classification only — the SoilGrids properties endpoint is paused (all
-// nulls, verified 2026-09) and is intentionally NOT called here.
-async function fetchSoilgrids(lat: number, lng: number): Promise<SoilProfile | null> {
+async function fetchClassification(lat: number, lng: number) {
   const text = await fetchText(`${SOILGRIDS_URL}?lat=${lat}&lon=${lng}&number=5`);
   const data = JSON.parse(text) as { usda_class_name?: unknown; wrb_class_name?: unknown };
   const name =
@@ -117,21 +165,49 @@ async function fetchSoilgrids(lat: number, lng: number): Promise<SoilProfile | n
       : typeof data.wrb_class_name === 'string'
         ? data.wrb_class_name
         : '';
-  if (!name) return null;
+  return name;
+}
+
+async function fetchSoilgridsWcs(property: string, lat: number, lng: number) {
+  const crs = 'http://www.opengis.net/def/crs/EPSG/0/4326';
+  const params = new URLSearchParams({
+    map: `/map/${property}.map`, SERVICE: 'WCS', VERSION: '2.0.1', REQUEST: 'GetCoverage',
+    COVERAGEID: `${property}_0-5cm_mean`, FORMAT: 'image/tiff', SUBSETTINGCRS: crs, OUTPUTCRS: crs,
+  });
+  params.append('SUBSET', `Long(${lng - 0.0025},${lng + 0.0025})`);
+  params.append('SUBSET', `Lat(${lat - 0.0025},${lat + 0.0025})`);
+  const res = await fetch(`https://maps.isric.org/mapserv?${params}`, { signal: AbortSignal.timeout(15000) });
+  if (!res.ok) return null;
+  const { values } = await decodeSingleBandTiff(await res.arrayBuffer());
+  let count = 0;
+  let sum = 0;
+  for (const value of values) {
+    if (!Number.isFinite(value) || value < 0 || (property === 'phh2o' && value === 0)) continue;
+    sum += value;
+    count++;
+  }
+  return count ? sum / count / 10 : null;
+}
+
+async function fetchSoilgrids(lat: number, lng: number): Promise<SoilProfile | null> {
+  const [name, ph, sandPct, siltPct, clayPct, organicCarbonGkg] = await Promise.all([
+    fetchClassification(lat, lng).catch(() => ''),
+    ...['phh2o', 'sand', 'silt', 'clay', 'soc'].map(prop => fetchSoilgridsWcs(prop, lat, lng).catch(() => null)),
+  ] as const);
+  const texture = sandPct !== null && siltPct !== null && clayPct !== null && sandPct + siltPct + clayPct > 0
+    ? { sandPct, siltPct, clayPct } : null;
+  const modeled = texture !== null || ph !== null || organicCarbonGkg !== null;
+  if (!name && !modeled) return null;
   return {
-    source: 'soilgrids',
-    name,
-    texture: null,
-    ph: null,
-    organicMatterPct: null,
-    cecCmolKg: null,
-    awcMmPerCm: null,
-    soilType: null,
+    source: 'soilgrids', name: name || 'Modeled surface soil',
+    propertiesSource: modeled ? 'soilgrids-wcs' : 'soilgrids-class-only',
+    texture, ph, organicCarbonGkg, soilType: deriveSoilType(texture),
+    organicMatterPct: null, cecCmolKg: null, awcMmPerCm: null,
   };
 }
 
 interface CacheBlob {
-  v: 1;
+  v: 2;
   p: SoilProfile;
 }
 
@@ -141,7 +217,7 @@ function readCache(key: string): SoilProfile | null {
     const raw = localStorage.getItem(key);
     if (!raw) return null;
     const blob = JSON.parse(raw) as CacheBlob;
-    if (blob.v !== 1 || !blob.p || typeof blob.p.name !== 'string') return null;
+    if (blob.v !== 2 || !blob.p || typeof blob.p.name !== 'string') return null;
     return blob.p;
   } catch {
     return null;
@@ -151,7 +227,7 @@ function readCache(key: string): SoilProfile | null {
 function writeCache(key: string, profile: SoilProfile): void {
   try {
     if (typeof localStorage === 'undefined') return;
-    localStorage.setItem(key, JSON.stringify({ v: 1, p: profile } satisfies CacheBlob));
+    localStorage.setItem(key, JSON.stringify({ v: 2, p: profile } satisfies CacheBlob));
   } catch {
     // quota / private mode — cache is best-effort
   }
@@ -167,7 +243,10 @@ export function fetchSoilProfile(lat: number, lng: number): Promise<SoilProfile 
   const promise = (async () => {
     let profile: SoilProfile | null = null;
     try {
-      profile = (await fetchSda(lat, lng)) ?? (await fetchSoilgrids(lat, lng));
+      if (lat >= 17 && lat <= 72 && lng >= -180 && lng <= -64) {
+        profile = await fetchSda(lat, lng).catch(() => null);
+      }
+      profile ??= await fetchSoilgrids(lat, lng);
     } catch {
       profile = null; // never throw past the module
     }

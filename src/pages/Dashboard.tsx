@@ -15,6 +15,7 @@ import {
   FlaskConical,
   Leaf,
   Map as MapIcon,
+  Mountain,
   Pencil,
   Plus,
   Sprout,
@@ -501,11 +502,18 @@ export function Dashboard() {
                 </Badge>
               ))}
             </div>
-            <Button asChild className="gap-2" data-testid="btn-get-started">
-              <Link href="/farms/new">
-                <Plus className="w-4 h-4" /> Add Your First Farm
-              </Link>
-            </Button>
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              <Button asChild className="gap-2" data-testid="btn-get-started">
+                <Link href="/farms/new">
+                  <Mountain className="w-4 h-4" /> Start on Real Land
+                </Link>
+              </Button>
+              <Button asChild variant="outline" className="gap-2">
+                <Link href="/farms/new">
+                  <Plus className="w-4 h-4" /> Climate Sandbox
+                </Link>
+              </Button>
+            </div>
           </CardContent>
         </Card>
       ) : (
@@ -514,16 +522,26 @@ export function Dashboard() {
             <Card className="border-primary/30 bg-primary/5">
               <CardContent className="flex flex-wrap items-center justify-between gap-4 py-4">
                 <div className="min-w-56 max-w-xl">
-                  <h2 className="font-semibold">Build your own garden in 30 seconds</h2>
+                  <h2 className="font-semibold flex items-center gap-1.5">
+                    <Mountain className="w-4 h-4 text-primary" />
+                    Start on Real Land
+                  </h2>
                   <p className="text-sm text-muted-foreground mt-0.5">
-                    Pick your space (backyard, greenhouse, or grow tent), size it, and start planting.
+                    Search your address on a satellite map, pull real 3D slopes &amp; treelines, or try a Climate Sandbox preset in one click.
                   </p>
                 </div>
-                <Button asChild className="gap-2">
-                  <Link href="/farms/new">
-                    <Plus className="w-4 h-4" /> Create your garden
-                  </Link>
-                </Button>
+                <div className="flex flex-wrap gap-2">
+                  <Button asChild className="gap-2" data-testid="btn-start-real-land">
+                    <Link href="/farms/new">
+                      <Mountain className="w-4 h-4" /> Start on Real Land
+                    </Link>
+                  </Button>
+                  <Button asChild variant="outline" className="gap-2">
+                    <Link href="/farms/new">
+                      <Sprout className="w-4 h-4" /> Climate Sandbox
+                    </Link>
+                  </Button>
+                </div>
               </CardContent>
             </Card>
           ) : (

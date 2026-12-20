@@ -23,6 +23,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { PlanState } from '@/types';
+import type { TerrainSurfaceMode } from '@/lib/geo/landTypes';
 import { parseKey } from '@/lib/plan';
 import {
   CLOUD_SHADOW_GLSL_PARS,
@@ -45,6 +46,13 @@ import {
 } from '@/three/pbrAssets';
 import { waterSurfaceLayout } from '@/three/water';
 import type { GroundBatch } from '@/three/ground';
+import { FLAT_TERRAIN_FIELD, type TerrainElevationField } from '@/three/terrainField';
+
+export interface OutdoorGroundOptions {
+  terrainField?: TerrainElevationField;
+  surfaceMode?: TerrainSurfaceMode;
+  satelliteTexture?: THREE.Texture | null;
+}
 
 // ---------------------------------------------------------------------------
 // Deterministic PRNG & spatial hashing (never Math.random)
@@ -611,6 +619,9 @@ function buildContinuousTerrain(
   rows: number,
   pondField: PondField,
   owned: OwnedResources,
+  terrainField: TerrainElevationField,
+  surfaceMode: TerrainSurfaceMode,
+  satelliteTexture: THREE.Texture | null,
 ): { mesh: THREE.Mesh; heightAt: (wx: number, wz: number) => number } {
   const halfW = plan.widthM / 2;
   const halfH = plan.heightM / 2;
@@ -620,8 +631,10 @@ function buildContinuousTerrain(
   // Keep pond rim strictly below the lowest water wave trough so dry terrain never clips water
   const pondRimY = waterLayout.baseY - waterLayout.maxWaveAmp - 0.004;
   const pondFloorY = -0.052;
+  const isSloped = terrainField.isSloped;
 
   const heightAt = (wx: number, wz: number): number => {
+    const tOff = isSloped ? terrainField.offsetAt(wx, wz) : 0;
     const fx = (wx + halfW) / cellM;
     const fz = (wz + halfH) / cellM;
     if (pondField.hasPond) {
@@ -630,23 +643,29 @@ function buildContinuousTerrain(
         if (sdf <= 0) {
           // Smooth natural bank slope outside pond edge (14 cm wide)
           const t = smoothstep(-0.58, 0, sdf);
-          return gradeY + (pondRimY - gradeY) * t;
+          return gradeY + (pondRimY - gradeY) * t + tOff;
         }
         // Curved pebble-bed basin sloping from pond rim down to -0.052 m
         const depthT = smoothstep(0, 1.45, sdf);
         const bedNoise = (valueNoise2(wx * 1.9 + 5.1, wz * 1.9 - 2.3) - 0.5) * 0.014 * depthT;
-        return pondRimY + (pondFloorY - pondRimY) * depthT + bedNoise;
+        return pondRimY + (pondFloorY - pondRimY) * depthT + bedNoise + tOff;
       }
     }
-    return gradeY;
+    return gradeY + tOff;
   };
 
   // Subdivided heightfield + 1 seamless beveled turf apron ring outside the plot border
   // that dips gently 4.2 cm under CountrysideTerrain (zero floating diorama plinth!).
-  const segX = Math.max(8, Math.min(160, cols <= 80 ? cols * 2 : cols));
-  const segZ = Math.max(8, Math.min(120, rows <= 60 ? rows * 2 : rows));
-  const apronM = 0.42;
-  const apronDropY = gradeY - 0.042;
+  // Raise grid density on larger sloped plots (up to 160x160) so DEM relief stays crisp.
+  const segX = isSloped
+    ? Math.max(24, Math.min(160, Math.max(cols <= 80 ? cols * 2 : cols, Math.round(plan.widthM / 1.5))))
+    : Math.max(8, Math.min(160, cols <= 80 ? cols * 2 : cols));
+  const segZ = isSloped
+    ? Math.max(24, Math.min(160, Math.max(rows <= 60 ? rows * 2 : rows, Math.round(plan.heightM / 1.5))))
+    : Math.max(8, Math.min(120, rows <= 60 ? rows * 2 : rows));
+  const reliefM = isSloped ? Math.max(0, terrainField.maxRelM - terrainField.minRelM) : 0;
+  const apronM = isSloped ? Math.max(0.42, Math.min(2.0, plan.cellM * 0.9)) : 0.42;
+  const apronDropM = isSloped ? Math.max(0.042, Math.min(0.45, reliefM * 0.015)) : 0.042;
 
   const gxCount = segX + 3; // index 0 = west apron, 1..segX+1 = plot, segX+2 = east apron
   const gzCount = segZ + 3; // index 0 = north apron, 1..segZ+1 = plot, segZ+2 = south apron
@@ -656,6 +675,7 @@ function buildContinuousTerrain(
   const uvs = new Float32Array(vertCount * 2);
   const borderFade = new Float32Array(vertCount);
   const roofCover = new Float32Array(vertCount);
+  const terrainOffsets = new Float32Array(vertCount);
 
   for (let iz = 0; iz < gzCount; iz++) {
     const isOuterZ = iz === 0 || iz === gzCount - 1;
@@ -677,7 +697,10 @@ function buildContinuousTerrain(
 
       const idx = iz * gxCount + ix;
       const isApron = isOuterX || isOuterZ;
-      const wy = isApron ? apronDropY : heightAt(wx, wz);
+      const tOff = isSloped
+        ? (isApron ? terrainField.borderOffsetAt(wx, wz) : terrainField.offsetAt(wx, wz))
+        : 0;
+      const wy = isApron ? (gradeY + tOff - apronDropM) : heightAt(wx, wz);
 
       positions[idx * 3 + 0] = wx;
       positions[idx * 3 + 1] = wy;
@@ -687,6 +710,7 @@ function buildContinuousTerrain(
       uvs[idx * 2 + 0] = (wx + halfW) / Math.max(0.01, plan.widthM);
       uvs[idx * 2 + 1] = (wz + halfH) / Math.max(0.01, plan.heightM);
       borderFade[idx] = isApron ? 1 : 0;
+      terrainOffsets[idx] = tOff;
       if (!isApron) {
         const cx = Math.min(cols - 1, Math.max(0, Math.floor((wx + halfW) / cellM)));
         const cz = Math.min(rows - 1, Math.max(0, Math.floor((wz + halfH) / cellM)));
@@ -713,6 +737,7 @@ function buildContinuousTerrain(
   geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   geo.setAttribute('aBorderFade', new THREE.Float32BufferAttribute(borderFade, 1));
   geo.setAttribute('aRoofCover', new THREE.Float32BufferAttribute(roofCover, 1));
+  geo.setAttribute('aTerrainOffset', new THREE.Float32BufferAttribute(terrainOffsets, 1));
   geo.setIndex(indices);
   geo.computeVertexNormals();
 
@@ -738,6 +763,9 @@ function buildContinuousTerrain(
     stoneTex.map &&
     stoneTex.normalMap,
   );
+
+  const surfaceModeInt = surfaceMode === 'satellite' ? 1 : surfaceMode === 'hybrid' ? 2 : 0;
+  const hasSatellite = Boolean(satelliteTexture);
 
   let mat: THREE.MeshStandardMaterial;
   if (hasPbr) {
@@ -765,6 +793,9 @@ function buildContinuousTerrain(
       shader.uniforms.uGravelNor = { value: gravelTex.normalMap };
       shader.uniforms.uSoilNor = { value: soilTex.normalMap };
       shader.uniforms.uStoneNor = { value: stoneTex.normalMap };
+      shader.uniforms.uSatelliteMap = { value: satelliteTexture ?? grassTex.map };
+      shader.uniforms.uSurfaceMode = { value: surfaceModeInt };
+      shader.uniforms.uHasSatellite = { value: hasSatellite ? 1 : 0 };
       shader.uniforms.uGradeY = { value: gradeY };
 
       shader.vertexShader = shader.vertexShader
@@ -772,6 +803,7 @@ function buildContinuousTerrain(
           'void main() {',
           `attribute float aBorderFade;
 attribute float aRoofCover;
+attribute float aTerrainOffset;
 uniform float uGradeY;
 uniform float uSnowCoverage;
 uniform float uSnowDepthM;
@@ -780,6 +812,7 @@ uniform float uHasExclusion;
 varying vec2 vCloudXZ;
 varying vec3 vWPosT;
 varying float vWorldY;
+varying float vTerrainOffset;
 varying vec2 vSplatUv;
 varying float vBorderFade;
 varying float vRoofCover;
@@ -792,7 +825,7 @@ void main() {`,
           `#include <begin_vertex>
   vec4 ffTWPos0 = modelMatrix * vec4(transformed, 1.0);
   // Single-source terrain snow displacement (suppressed inside recessed pond basin, covered buildings & enclosed footprints)
-  float ffAboveWater = smoothstep(uGradeY - 0.025, uGradeY + 0.004, ffTWPos0.y);
+  float ffAboveWater = smoothstep(uGradeY - 0.025, uGradeY + 0.004, ffTWPos0.y - aTerrainOffset);
   float ffOutTV = ffOutsideExcl(ffTWPos0.xz, uExclusionRect, uHasExclusion) * (1.0 - clamp(aRoofCover, 0.0, 1.0));
   float ffSnowLift = ffSnowHeightAt(ffTWPos0.xz, uSnowCoverage, uSnowDepthM) * ffAboveWater * ffOutTV;
   transformed.y += ffSnowLift;
@@ -800,6 +833,7 @@ void main() {`,
   vCloudXZ = ffTWPos.xz;
   vWPosT = ffTWPos.xyz;
   vWorldY = ffTWPos0.y;
+  vTerrainOffset = aTerrainOffset;
   vSplatUv = uv;
   vBorderFade = aBorderFade;
   vRoofCover = aRoofCover;
@@ -818,6 +852,9 @@ uniform sampler2D uStoneMap;
 uniform sampler2D uGravelNor;
 uniform sampler2D uSoilNor;
 uniform sampler2D uStoneNor;
+uniform sampler2D uSatelliteMap;
+uniform int uSurfaceMode;
+uniform float uHasSatellite;
 uniform float uGradeY;
 uniform float uWorldTime;
 uniform float uWetness;
@@ -840,6 +877,7 @@ uniform float uHasExclusion;
 uniform int uWeatherDebugMode;
 varying vec3 vWPosT;
 varying float vWorldY;
+varying float vTerrainOffset;
 varying vec2 vSplatUv;
 varying float vBorderFade;
 varying float vRoofCover;
@@ -900,9 +938,22 @@ void main() {`,
     colSoil * wSoil +
     colStone * wStone;
 
-  // Wet capillary bank darkening & underwater stone absorption inside pond basin
-  float ffPondWet = smoothstep(uGradeY - 0.004, uGradeY - 0.042, vWorldY);
-  float ffPondDeep = smoothstep(uGradeY - 0.030, uGradeY - 0.155, vWorldY);
+  // Optional satellite aerial drape ('satellite' = full drape, 'hybrid' = lawn/pasture + PBR beds/paths)
+  if (uHasSatellite > 0.5 && uSurfaceMode > 0) {
+    vec2 ffSatUv = vec2(clamp(vSplatUv.x, 0.0, 1.0), 1.0 - clamp(vSplatUv.y, 0.0, 1.0));
+    vec3 ffSatCol = texture2D(uSatelliteMap, ffSatUv).rgb;
+    float ffSatApron = 1.0 - smoothstep(0.25, 0.95, vBorderFade);
+    if (uSurfaceMode == 1) {
+      blendedAlbedo = mix(colGrass, ffSatCol, ffSatApron);
+    } else {
+      blendedAlbedo = mix(blendedAlbedo, ffSatCol, wGrass * 0.92 * ffSatApron);
+    }
+  }
+
+  // Wet capillary bank darkening & underwater stone absorption inside pond basin (relative to local terrain offset)
+  float ffRelY = vWorldY - vTerrainOffset;
+  float ffPondWet = smoothstep(uGradeY - 0.004, uGradeY - 0.042, ffRelY);
+  float ffPondDeep = smoothstep(uGradeY - 0.030, uGradeY - 0.155, ffRelY);
   blendedAlbedo *= (1.0 - ffPondWet * 0.30 - ffPondDeep * 0.26);
 
   // Coupled outdoor surface weather channels (strictly excluded inside glazed/sealed footprints & covered roofs)
@@ -1058,7 +1109,8 @@ void main() {`,
   } else {
     // Node/Vitest fallback (no Image / TextureLoader)
     mat = attachCloudShadows(new THREE.MeshStandardMaterial({
-      color: 0x5c8a3c,
+      color: satelliteTexture && surfaceMode !== 'pbr' ? 0xffffff : 0x5c8a3c,
+      map: satelliteTexture && surfaceMode !== 'pbr' ? satelliteTexture : null,
       roughness: 0.92,
       metalness: 0.0,
     }));
@@ -1588,6 +1640,7 @@ function buildSculptedSoilFill(
   furrowAmpM: number,
   edgeDropM: number,
   edgeAoMin: number,
+  terrainField: TerrainElevationField = FLAT_TERRAIN_FIELD,
 ): THREE.BufferGeometry {
   const cellM = plan.cellM;
   const halfW = plan.widthM / 2;
@@ -1651,7 +1704,8 @@ function buildSculptedSoilFill(
       const furrow = Math.sin(crossCoord * ((Math.PI * 2) / 0.34)) * furrowAmpM * edgeT;
       const clod = (valueNoise2(wx * 5.2 + 1.3, wz * 5.2 - 4.7) - 0.5) * 0.011 * edgeT;
       const dome = Math.sin(vx * Math.PI) * Math.sin(vz * Math.PI) * 0.014;
-      const wy = baseY + (crownY - baseY - edgeDropM) + edgeDropM * edgeT + dome + furrow + clod;
+      const tOff = terrainField.isSloped ? terrainField.offsetAt(wx, wz) : 0;
+      const wy = baseY + (crownY - baseY - edgeDropM) + edgeDropM * edgeT + dome + furrow + clod + tOff;
 
       positions[idx * 3 + 0] = wx;
       positions[idx * 3 + 1] = wy;
@@ -1696,6 +1750,7 @@ function buildSculptedSoilFill(
 function buildRaisedBeds(
   plan: PlanState,
   owned: OwnedResources,
+  terrainField: TerrainElevationField,
 ): THREE.Object3D[] {
   const regions = findRegions(plan, 'raised-bed');
   if (regions.length === 0) return [];
@@ -1704,12 +1759,9 @@ function buildRaisedBeds(
   const halfW = plan.widthM / 2;
   const halfH = plan.heightM / 2;
   const gradeY = outdoorGradeY(cellM);
+  const isSloped = terrainField.isSloped;
 
   const anchorDrop = 0.03;
-  const baseY = gradeY - anchorDrop;
-  const rimTopY = gradeY + RAISED_BED_RIM_HEIGHT_M;
-  const soilTopY = gradeY + RAISED_BED_SOIL_LIFT_M;
-
   const plankThick = 0.048;
   const wallInset = 0.028; // sits cleanly inside bed cell edge so adjacent walkways stay wide
   const capHeight = 0.036;
@@ -1717,11 +1769,8 @@ function buildRaisedBeds(
   const capOverhang = 0.024;
   const postSize = 0.092;
 
-  const boardTopY = rimTopY - capHeight;
-  const boardSpanY = boardTopY - baseY;
   const tiers = 3;
   const tierGap = 0.004;
-  const tierH = (boardSpanY - tierGap * (tiers - 1)) / tiers;
 
   const cedarGeos: THREE.BufferGeometry[] = [];
   const steelGeos: THREE.BufferGeometry[] = [];
@@ -1735,10 +1784,43 @@ function buildRaisedBeds(
   ];
   const postTone = new THREE.Color('#b59071');
   const capTone = new THREE.Color('#dab99a');
+  const skirtTone = new THREE.Color('#8f7056');
 
   for (let ri = 0; ri < regions.length; ri++) {
     const region = regions[ri]!;
     const runs = extractBoundaryRuns(region);
+
+    // Measure min/max terrain offset across region perimeter so beds never float on hillsides.
+    let bedOffset = 0;
+    let minPerimOffset = 0;
+    if (isSloped) {
+      let maxOff = -Infinity;
+      let minOff = Infinity;
+      const samplePt = (wx: number, wz: number) => {
+        const o = terrainField.offsetAt(wx, wz);
+        if (o > maxOff) maxOff = o;
+        if (o < minOff) minOff = o;
+      };
+      samplePt(((region.minCx + region.maxCx + 1) * 0.5) * cellM - halfW, ((region.minCz + region.maxCz + 1) * 0.5) * cellM - halfH);
+      for (const [cx, cz] of region.cells) {
+        samplePt((cx + 0.5) * cellM - halfW, (cz + 0.5) * cellM - halfH);
+      }
+      samplePt(region.minCx * cellM - halfW, region.minCz * cellM - halfH);
+      samplePt((region.maxCx + 1) * cellM - halfW, region.minCz * cellM - halfH);
+      samplePt(region.minCx * cellM - halfW, (region.maxCz + 1) * cellM - halfH);
+      samplePt((region.maxCx + 1) * cellM - halfW, (region.maxCz + 1) * cellM - halfH);
+      bedOffset = Number.isFinite(maxOff) ? maxOff : 0;
+      minPerimOffset = Number.isFinite(minOff) ? minOff : 0;
+    }
+
+    const baseY = gradeY + bedOffset - anchorDrop;
+    const rimTopY = gradeY + bedOffset + RAISED_BED_RIM_HEIGHT_M;
+    const soilTopY = gradeY + bedOffset + RAISED_BED_SOIL_LIFT_M;
+    const boardTopY = rimTopY - capHeight;
+    const boardSpanY = boardTopY - baseY;
+    const tierH = (boardSpanY - tierGap * (tiers - 1)) / tiers;
+    const skirtBottomY = isSloped ? gradeY + minPerimOffset - 0.08 : baseY;
+    const needSkirt = isSloped && skirtBottomY < baseY - 0.005;
 
     // Track corner vertices where orthogonal walls meet (grid corner keys "gx,gz")
     const cornerSides = new Map<string, { gx: number; gz: number; dirs: Set<'N' | 'S' | 'W' | 'E'> }>();
@@ -1849,6 +1931,21 @@ function buildRaisedBeds(
           cedarGeos.push(post);
         }
       }
+
+      // Cedar foundation skirt below downhill walls on sloped terrain so corners never float
+      if (needSkirt) {
+        const skirtH = baseY - skirtBottomY;
+        const skirt = horiz
+          ? makePlankBox(plankLen, skirtH, plankThick * 0.96, 'x', 1.15, 0.38, ri * 0.3, runIdx * 0.19)
+          : makePlankBox(plankThick * 0.96, skirtH, plankLen, 'z', 1.15, 0.38, ri * 0.3, runIdx * 0.19);
+        skirt.translate(
+          horiz ? midAlong : wallCenterFixed,
+          skirtBottomY + skirtH * 0.5,
+          horiz ? wallCenterFixed : midAlong,
+        );
+        setUniformVertexColor(skirt, skirtTone);
+        cedarGeos.push(skirt);
+      }
     }
 
     // Stout 9 cm x 9 cm corner posts + matte dark-galvanized steel corner L-brackets & bolts
@@ -1911,7 +2008,7 @@ function buildRaisedBeds(
     const soilGeo = buildSculptedSoilFill(
       region,
       plan,
-      gradeY,
+      gradeY + bedOffset,
       soilTopY,
       wallInset + plankThick * 0.35, // extends slightly inside plank thickness -> zero gap!
       0.012,
@@ -1992,6 +2089,7 @@ function buildRaisedBeds(
 function buildIngroundBeds(
   plan: PlanState,
   owned: OwnedResources,
+  terrainField: TerrainElevationField,
 ): THREE.Object3D[] {
   const regions = findRegions(plan, 'inground-bed');
   if (regions.length === 0) return [];
@@ -2001,6 +2099,7 @@ function buildIngroundBeds(
   const halfH = plan.heightM / 2;
   const gradeY = outdoorGradeY(cellM);
   const crownY = gradeY + INGROUND_BED_SOIL_LIFT_M;
+  const isSloped = terrainField.isSloped;
 
   const edgeThick = 0.056;
   const edgeAboveH = 0.072;
@@ -2026,6 +2125,7 @@ function buildIngroundBeds(
       0.017,
       INGROUND_BED_SOIL_LIFT_M * 0.82,
       0.66,
+      terrainField,
     );
     soilGeos.push(soilGeo);
 
@@ -2048,6 +2148,13 @@ function buildIngroundBeds(
         gradeY - edgeBelowH + edgeTotalH * 0.5,
         horiz ? fixedPos : midAlong,
       );
+      if (isSloped) {
+        const tp = timber.getAttribute('position');
+        for (let vi = 0; vi < tp.count; vi++) {
+          tp.setY(vi, tp.getY(vi) + terrainField.offsetAt(tp.getX(vi), tp.getZ(vi)));
+        }
+        timber.computeVertexNormals();
+      }
       setUniformVertexColor(timber, rusticTone);
       timberGeos.push(timber);
 
@@ -2057,11 +2164,14 @@ function buildIngroundBeds(
         if (cornerSet.has(ck)) continue;
         cornerSet.add(ck);
         const [gx, gz] = parseKey(ck);
+        const px = gx * cellM - halfW;
+        const pz = gz * cellM - halfH;
+        const pOff = isSloped ? terrainField.offsetAt(px, pz) : 0;
         const peg = makePlankBox(0.044, edgeTotalH + 0.022, 0.044, 'y', 0.8, 0.3, gx * 0.17, gz * 0.23);
         peg.translate(
-          gx * cellM - halfW,
-          gradeY - edgeBelowH + (edgeTotalH + 0.022) * 0.5,
-          gz * cellM - halfH,
+          px,
+          gradeY + pOff - edgeBelowH + (edgeTotalH + 0.022) * 0.5,
+          pz,
         );
         setUniformVertexColor(peg, stakeTone);
         timberGeos.push(peg);
@@ -2305,6 +2415,7 @@ function buildPondFeatures(
   pondField: PondField,
   heightAt: (wx: number, wz: number) => number,
   owned: OwnedResources,
+  terrainField: TerrainElevationField,
 ): THREE.Object3D[] {
   const regions = findRegions(plan, 'pond');
   if (regions.length === 0) return [];
@@ -2313,7 +2424,8 @@ function buildPondFeatures(
   const halfW = plan.widthM / 2;
   const halfH = plan.heightM / 2;
   const gradeY = outdoorGradeY(cellM);
-  const waterY = waterSurfaceLayout(cellM).baseY;
+  const baseWaterY = waterSurfaceLayout(cellM).baseY;
+  const isSloped = terrainField.isSloped;
   const rand = mulberry32((plan.farmId * 1103515245) ^ 0x49a7e2);
 
   const boulderTransforms: Array<{ pos: THREE.Vector3; rot: THREE.Euler; scale: THREE.Vector3; tint: THREE.Color }> = [];
@@ -2330,6 +2442,13 @@ function buildPondFeatures(
 
   for (const region of regions) {
     const runs = extractBoundaryRuns(region);
+    const regionOff = isSloped
+      ? terrainField.offsetAt(
+          ((region.minCx + region.maxCx + 1) * 0.5) * cellM - halfW,
+          ((region.minCz + region.maxCz + 1) * 0.5) * cellM - halfH,
+        )
+      : 0;
+    const waterY = baseWaterY + regionOff;
 
     // 1. Continuous natural river boulders along the entire pond perimeter
     for (const run of runs) {
@@ -2347,7 +2466,8 @@ function buildPondFeatures(
         const jitterOut = (rand() - 0.35) * 0.08;
         const wx = horiz ? along : edgeCoord + outSign * (0.04 + jitterOut);
         const wz = horiz ? edgeCoord + outSign * (0.04 + jitterOut) : along;
-        const wy = Math.max(gradeY - 0.025, heightAt(wx, wz) + h * 0.22);
+        const localOff = isSloped ? terrainField.offsetAt(wx, wz) : 0;
+        const wy = Math.max(gradeY + localOff - 0.025, heightAt(wx, wz) + h * 0.22);
 
         boulderTransforms.push({
           pos: new THREE.Vector3(wx, wy, wz),
@@ -2582,9 +2702,16 @@ function buildPondFeatures(
 // Public entry point called by src/three/ground.ts on outdoor plans
 // ---------------------------------------------------------------------------
 
-export function buildPhotorealOutdoorGround(plan: PlanState, scene: THREE.Scene): GroundBatch[] {
+export function buildPhotorealOutdoorGround(
+  plan: PlanState,
+  scene: THREE.Scene,
+  options?: OutdoorGroundOptions,
+): GroundBatch[] {
   const cols = Math.max(1, Math.round(plan.widthM / plan.cellM));
   const rows = Math.max(1, Math.round(plan.heightM / plan.cellM));
+  const terrainField = options?.terrainField ?? FLAT_TERRAIN_FIELD;
+  const surfaceMode: TerrainSurfaceMode = options?.surfaceMode ?? 'pbr';
+  const satelliteTexture = options?.satelliteTexture ?? null;
 
   const owned: OwnedResources = {
     geos: [],
@@ -2597,19 +2724,28 @@ export function buildPhotorealOutdoorGround(plan: PlanState, scene: THREE.Scene)
   rootGroup.name = 'PhotorealOutdoorGround';
 
   const pondField = buildPondField(plan, cols, rows);
-  const { mesh: terrainMesh, heightAt } = buildContinuousTerrain(plan, cols, rows, pondField, owned);
+  const { mesh: terrainMesh, heightAt } = buildContinuousTerrain(
+    plan,
+    cols,
+    rows,
+    pondField,
+    owned,
+    terrainField,
+    surfaceMode,
+    satelliteTexture,
+  );
   rootGroup.add(terrainMesh);
 
   for (const obj of buildMeadowGrassAndFlowers(plan, cols, rows, pondField, heightAt, owned)) {
     rootGroup.add(obj);
   }
-  for (const obj of buildRaisedBeds(plan, owned)) {
+  for (const obj of buildRaisedBeds(plan, owned, terrainField)) {
     rootGroup.add(obj);
   }
-  for (const obj of buildIngroundBeds(plan, owned)) {
+  for (const obj of buildIngroundBeds(plan, owned, terrainField)) {
     rootGroup.add(obj);
   }
-  for (const obj of buildPondFeatures(plan, pondField, heightAt, owned)) {
+  for (const obj of buildPondFeatures(plan, pondField, heightAt, owned, terrainField)) {
     rootGroup.add(obj);
   }
 

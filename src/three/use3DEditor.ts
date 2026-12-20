@@ -1,3 +1,4 @@
+import type { MutableRefObject } from 'react';
 import { useCallback, useRef } from 'react';
 import * as THREE from 'three';
 
@@ -14,6 +15,7 @@ import type { StructurePortalCandidate } from '@/lib/structurePortals';
 import { raycastStructurePortals } from '@/three/portalTransition';
 import { pickSpatialTarget, type SpatialPickResult } from '@/three/spatialEditor';
 import { hitTestGizmoHandle, type GizmoHandle } from '@/three/studioGizmo';
+import { FLAT_TERRAIN_FIELD, type TerrainElevationField } from '@/three/terrainField';
 import type { Environment, GrowingTargetRef, PlanState } from '@/types';
 
 interface RaycastResult {
@@ -38,6 +40,7 @@ export interface StructureDragPreview {
 
 export interface Use3DEditorOptions {
   getBaseY?: () => number;
+  terrainFieldRef?: MutableRefObject<TerrainElevationField>;
   onHoverPick?: (pick: SpatialPickResult | null) => void;
   onHoverPortal?: (portal: StructurePortalCandidate | null) => void;
   selectedStructure?: MovableStructure | null;
@@ -163,6 +166,7 @@ export function use3DEditor(
     const plan = activeCanonicalPlan();
     if (!plan) return null;
     const baseY = optionsRef.current.getBaseY?.() ?? 0;
+    const tf = optionsRef.current.terrainFieldRef?.current ?? FLAT_TERRAIN_FIELD;
     sharedRaycaster.setFromCamera(sharedNDC.set(ndcX, ndcY), camera);
 
     // Belt-and-braces: if a prior gizmo drag was interrupted without pointerup, restore orbit first.
@@ -171,6 +175,19 @@ export function use3DEditor(
       optionsRef.current.onDragStructurePreview?.(null);
       dragRef.current.kind = null;
     }
+
+    if (tf.isSloped && (plan.surface ?? 'outdoor') === 'outdoor') {
+      const hit = tf.raycastTerrain(sharedRaycaster.ray, baseY);
+      if (hit) {
+        const x = Math.floor((hit.wx + plan.widthM / 2) / plan.cellM);
+        const y = Math.floor((hit.wz + plan.heightM / 2) / plan.cellM);
+        if (x >= 0 && y >= 0 && x < planCols(plan) && y < planRows(plan)) {
+          return { x, y, key: cellKey(x, y) };
+        }
+      }
+      return null;
+    }
+
     const pick = pickSpatialTarget(
       sharedRaycaster.ray,
       plan,
@@ -252,7 +269,8 @@ export function use3DEditor(
       }
 
       // Otherwise record a candidate click without blocking orbit drag.
-      const pick = pickSpatialTarget(
+      const tf = optionsRef.current.terrainFieldRef?.current ?? FLAT_TERRAIN_FIELD;
+      let pick = pickSpatialTarget(
         sharedRaycaster.ray,
         canonical,
         editor.environment,
@@ -260,6 +278,21 @@ export function use3DEditor(
         editor.activeTarget,
         baseY,
       );
+      if (tf.isSloped && (canonical.surface ?? 'outdoor') === 'outdoor' && (!pick || pick.kind === 'floor')) {
+        const hit = tf.raycastTerrain(sharedRaycaster.ray, baseY);
+        if (hit) {
+          const x = Math.floor((hit.wx + canonical.widthM / 2) / canonical.cellM);
+          const y = Math.floor((hit.wz + canonical.heightM / 2) / canonical.cellM);
+          if (x >= 0 && y >= 0 && x < planCols(canonical) && y < planRows(canonical)) {
+            pick = {
+              kind: 'floor',
+              cell: { x, y, key: cellKey(x, y) },
+              elevationM: tf.offsetAt(hit.wx, hit.wz),
+              hitPoint: new THREE.Vector3(hit.wx, hit.wy, hit.wz),
+            };
+          }
+        }
+      }
       dragRef.current = {
         kind: 'select-click',
         before: null,
@@ -482,7 +515,8 @@ export function use3DEditor(
         optionsRef.current.onHoverPortal?.(portalHit?.portal ?? null);
       }
 
-      const pick = pickSpatialTarget(
+      const tf = optionsRef.current.terrainFieldRef?.current ?? FLAT_TERRAIN_FIELD;
+      let pick = pickSpatialTarget(
         sharedRaycaster.ray,
         canonical,
         editor.environment,
@@ -491,6 +525,21 @@ export function use3DEditor(
         baseY,
         { preferFloor: tool !== 'select' },
       );
+      if (tf.isSloped && (canonical.surface ?? 'outdoor') === 'outdoor' && (!pick || pick.kind === 'floor')) {
+        const hit = tf.raycastTerrain(sharedRaycaster.ray, baseY);
+        if (hit) {
+          const x = Math.floor((hit.wx + canonical.widthM / 2) / canonical.cellM);
+          const y = Math.floor((hit.wz + canonical.heightM / 2) / canonical.cellM);
+          if (x >= 0 && y >= 0 && x < planCols(canonical) && y < planRows(canonical)) {
+            pick = {
+              kind: 'floor',
+              cell: { x, y, key: cellKey(x, y) },
+              elevationM: tf.offsetAt(hit.wx, hit.wz),
+              hitPoint: new THREE.Vector3(hit.wx, hit.wy, hit.wz),
+            };
+          }
+        }
+      }
       if (!pick) {
         if (lastHoverKeyRef.current !== null) {
           lastHoverKeyRef.current = null;

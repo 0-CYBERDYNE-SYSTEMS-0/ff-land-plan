@@ -37,6 +37,7 @@ export interface Clouds {
     lightningFlash?: number,
     veilCloudHaze?: boolean,
   ) => void;
+  setWorldScale: (scale: number) => void;
   dispose: () => void;
 }
 
@@ -50,9 +51,8 @@ const DEFAULT_TINT = new THREE.Color('#ffffff');
 const cloudVertexShader = /* glsl */ `
   varying vec3 vWorldPos;
   void main() {
-    vec4 wp = modelMatrix * vec4(position, 1.0);
-    vWorldPos = wp.xyz;
-    gl_Position = projectionMatrix * viewMatrix * wp;
+    vWorldPos = position;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
   }
 `;
 
@@ -511,6 +511,13 @@ export function createClouds(scene: THREE.Scene): Clouds {
     }
   }
 
+  function setWorldScale(scale: number): void {
+    const s = Math.max(1, scale);
+    for (const layer of layers) {
+      layer.mesh.scale.setScalar(s);
+    }
+  }
+
   function dispose(): void {
     cachedSunLight = null;
     for (const layer of layers) {
@@ -520,5 +527,5 @@ export function createClouds(scene: THREE.Scene): Clouds {
     }
   }
 
-  return { layers, update, updateFromWeather, dispose };
+  return { layers, update, updateFromWeather, setWorldScale, dispose };
 }
