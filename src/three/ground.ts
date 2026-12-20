@@ -26,8 +26,10 @@ import { makePondCenterEntry } from '@/creative/terrain/water';
 import { makeFloorMylar, makeFloorConcrete, makeFloorGreenhouse } from '@/creative/terrain/floors';
 import { bakeFlatFloorTile, bakeHeightfieldTerrainTile, bakeTerrainTileWithRelief, optimizeVoxelGeometry } from '@/three/voxelOptimize';
 import { attachCloudShadows } from '@/three/materials';
-import { buildPhotorealOutdoorGround } from '@/three/realGround';
+import { buildPhotorealOutdoorGround, type OutdoorGroundOptions } from '@/three/realGround';
 import { buildPhotorealEnclosedGround, resolveEnclosedFloorKind } from '@/three/realEnclosedGround';
+
+export type { OutdoorGroundOptions } from '@/three/realGround';
 
 export interface InstancedGroundBatch {
   kind: 'instanced';
@@ -558,7 +560,12 @@ function buildTemplate(id: TileId, cellM: number, floorOnly: boolean): TileTempl
 
 // --- public API ----------------------------------------------------------------
 
-export function buildGround(plan: PlanState, scene: THREE.Scene, archetypeId?: ArchetypeId | null): GroundBatch[] {
+export function buildGround(
+  plan: PlanState,
+  scene: THREE.Scene,
+  archetypeId?: ArchetypeId | null,
+  options?: OutdoorGroundOptions,
+): GroundBatch[] {
   const surface = plan.surface ?? 'outdoor';
   const archetype = archetypeId && Object.prototype.hasOwnProperty.call(archetypes, archetypeId)
     ? archetypes[archetypeId]
@@ -572,7 +579,7 @@ export function buildGround(plan: PlanState, scene: THREE.Scene, archetypeId?: A
   // 3D meadow grass, sculpted cedar raised beds, furrowed in-ground beds, and
   // natural river-stone ponds.
   if (surface === 'outdoor' && !floorOverride) {
-    return buildPhotorealOutdoorGround(plan, scene);
+    return buildPhotorealOutdoorGround(plan, scene, options);
   }
 
   // Enclosed surfaces render with continuous world-space CC0 PBR floors
@@ -643,9 +650,10 @@ export function updateGround(
   plan: PlanState,
   scene: THREE.Scene,
   archetypeId?: ArchetypeId | null,
+  options?: OutdoorGroundOptions,
 ): GroundBatch[] {
   disposeGround(batches);
-  return buildGround(plan, scene, archetypeId);
+  return buildGround(plan, scene, archetypeId, options);
 }
 
 /**

@@ -44,7 +44,8 @@ import { assetBySlug } from '@/data/assets';
 import { entries as structureEntries } from '@/creative/structures/registry';
 import { optimizeVoxelGeometry } from '@/three/voxelOptimize';
 import { materialRoleForSlug, upgradeVoxelMaterial, type VoxelMaterialRole } from '@/three/materials';
-import { outdoorGradeY } from '@/three/pbrAssets';
+import { createPbrMaterial, outdoorGradeY } from '@/three/pbrAssets';
+import { FLAT_TERRAIN_FIELD, type TerrainElevationField } from '@/three/terrainField';
 import { isRealEquipmentSlug, makeRealEquipment } from '@/three/realEquipment';
 import {
   getLinearStructureKit,
@@ -435,12 +436,42 @@ function clampInsidePlot(
 // Public API (signature-compatible with the previous implementation)
 // ---------------------------------------------------------------------------
 
-export function buildStructures(plan: PlanState, scene: THREE.Scene): StructureGroup[] {
+const SLOPED_PLINTH_SLUGS = new Set([
+  'barn',
+  'greenhouse',
+  'shed',
+  'polytunnel',
+  'hoophouse',
+  'chicken-coop',
+  'container-farm',
+]);
+
+let sharedPlinthMat: THREE.Material | null = null;
+function getFoundationPlinthMaterial(): THREE.Material {
+  if (!sharedPlinthMat) {
+    sharedPlinthMat = createPbrMaterial('stone', {
+      color: 0x8f8a82,
+      roughness: 0.9,
+      normalScale: 0.8,
+      envMapIntensity: 0.28,
+    });
+    sharedPlinthMat.userData.photoreal = true;
+  }
+  return sharedPlinthMat;
+}
+
+export function buildStructures(
+  plan: PlanState,
+  scene: THREE.Scene,
+  terrainField: TerrainElevationField = FLAT_TERRAIN_FIELD,
+): StructureGroup[] {
   const cellM = plan.cellM;
   const offsetX = -(plan.widthM / 2);
   const offsetZ = -(plan.heightM / 2);
   const isOutdoor = (plan.surface ?? 'outdoor') === 'outdoor';
+  const isSloped = isOutdoor && terrainField.isSloped;
   const gradeY = isOutdoor ? outdoorGradeY(cellM) : 0;
+  const terrainOffAt = (wx: number, wz: number): number => (isSloped ? terrainField.offsetAt(wx, wz) : 0);
   const roots: THREE.Object3D[] = [];
   const dummy = new THREE.Object3D();
 
@@ -513,13 +544,15 @@ export function buildStructures(plan: PlanState, scene: THREE.Scene): StructureG
 
         // Emit one seamless span between each connected adjacent pair
         if (connE) {
-          spanPlacements.push({ x: wx + cellM * 0.5, y: yBase, z: wz, rotY: 0 });
+          const sx = wx + cellM * 0.5;
+          spanPlacements.push({ x: sx, y: yBase + terrainOffAt(sx, wz), z: wz, rotY: 0 });
         }
         if (connS) {
-          spanPlacements.push({ x: wx, y: yBase, z: wz + cellM * 0.5, rotY: Math.PI * 0.5 });
+          const sz = wz + cellM * 0.5;
+          spanPlacements.push({ x: wx, y: yBase + terrainOffAt(wx, sz), z: sz, rotY: Math.PI * 0.5 });
         }
         if (!connE && !connW && !connN && !connS) {
-          spanPlacements.push({ x: wx, y: yBase, z: wz, rotY: 0 });
+          spanPlacements.push({ x: wx, y: yBase + terrainOffAt(wx, wz), z: wz, rotY: 0 });
         }
 
         // Emit posts cleanly at endpoints, corners/T/+-junctions, and regular spacing
@@ -532,7 +565,7 @@ export function buildStructures(plan: PlanState, scene: THREE.Scene): StructureG
             (horiz && !vert && Math.abs(cx) % kit.postStride === 0) ||
             (vert && !horiz && Math.abs(cz) % kit.postStride === 0);
           if (isCornerOrEnd || isStride) {
-            postPlacements.push({ x: wx, y: yBase, z: wz });
+            postPlacements.push({ x: wx, y: yBase + terrainOffAt(wx, wz), z: wz });
           }
         }
       }
@@ -615,7 +648,7 @@ export function buildStructures(plan: PlanState, scene: THREE.Scene): StructureG
         const halfSpread = 0.85 * scale;
         const [px, pz] = clampInsidePlot(wx, wz, halfSpread, halfSpread, offsetX, offsetZ, plan);
         const rotY = ((hashCell(minCx, minCz) % 360) * Math.PI) / 180;
-        placements.push({ x: px, y: yBase, z: pz, rotY, scale });
+        placements.push({ x: px, y: yBase + terrainOffAt(px, pz), z: pz, rotY, scale });
       }
 
       const holder = new THREE.Group();
@@ -690,7 +723,42 @@ export function buildStructures(plan: PlanState, scene: THREE.Scene): StructureG
         }
 
         const [px, pz] = clampInsidePlot(wx, wz, halfX, halfZ, offsetX, offsetZ, plan);
-        xformPos.set(px, yBase, pz);
+        let placedY = yBase + terrainOffAt(px, pz);
+
+        // Add a clean stone/concrete foundation plinth below sloped outdoor buildings so corners never hover.
+        if (isSloped && SLOPED_PLINTH_SLUGS.has(slug)) {
+          let minOff = terrainOffAt(px, pz);
+          let maxOff = minOff;
+          for (const sx of [-1, 0, 1]) {
+            for (const sz of [-1, 0, 1]) {
+              const o = terrainOffAt(px + sx * halfX, pz + sz * halfZ);
+              if (o < minOff) minOff = o;
+              if (o > maxOff) maxOff = o;
+            }
+          }
+          placedY = yBase + maxOff;
+          const plinthBottomY = yBase + minOff - 0.14;
+          const plinthH = placedY + 0.02 - plinthBottomY;
+          if (plinthH > 0.04) {
+            const rawPlinth = new THREE.BoxGeometry(halfX * 2 + 0.04, plinthH, halfZ * 2 + 0.04);
+            const plinthGeo = rawPlinth.index ? rawPlinth.toNonIndexed() : rawPlinth;
+            if (plinthGeo !== rawPlinth) rawPlinth.dispose();
+            plinthGeo.translate(px, plinthBottomY + plinthH * 0.5, pz);
+            let pBucket = staticBuckets.get('foundation-plinth');
+            if (!pBucket) {
+              pBucket = {
+                material: getFoundationPlinthMaterial(),
+                geos: [],
+                castShadow: true,
+                receiveShadow: true,
+              };
+              staticBuckets.set('foundation-plinth', pBucket);
+            }
+            pBucket.geos.push(plinthGeo);
+          }
+        }
+
+        xformPos.set(px, placedY, pz);
         xformQuat.identity();
         xformScale.setScalar(scale);
         xformMat.compose(xformPos, xformQuat, xformScale);
@@ -730,7 +798,7 @@ export function buildStructures(plan: PlanState, scene: THREE.Scene): StructureG
         const rotY = ROTATED_SLUGS.has(slug) && slug !== 'gate'
           ? (hashCell(cx, cz) % 4) * (Math.PI / 2)
           : 0;
-        placements.push({ x: wx, y: gradeY + (mapping.yOffsetM ?? 0), z: wz, rotY, scale: scaleBase });
+        placements.push({ x: wx, y: gradeY + terrainOffAt(wx, wz) + (mapping.yOffsetM ?? 0), z: wz, rotY, scale: scaleBase });
       }
     } else {
       // ONE instance per contiguous region, centred on the region's bbox.
@@ -756,7 +824,7 @@ export function buildStructures(plan: PlanState, scene: THREE.Scene): StructureG
         const halfX = (tpl.size.x * scale) / 2;
         const halfZ = (tpl.size.z * scale) / 2;
         const [px, pz] = clampInsidePlot(wx, wz, halfX, halfZ, offsetX, offsetZ, plan);
-        placements.push({ x: px, y: gradeY + (mapping.yOffsetM ?? 0), z: pz, rotY: 0, scale });
+        placements.push({ x: px, y: gradeY + terrainOffAt(px, pz) + (mapping.yOffsetM ?? 0), z: pz, rotY: 0, scale });
       }
     }
 
@@ -1070,9 +1138,14 @@ export function buildEnvironmentAssets(environment: Environment, plan: PlanState
   return instancedRoots.length > 0 ? [{ roots }, { roots: instancedRoots }] : [{ roots }];
 }
 
-export function updateStructures(batches: StructureGroup[], plan: PlanState, scene: THREE.Scene): StructureGroup[] {
+export function updateStructures(
+  batches: StructureGroup[],
+  plan: PlanState,
+  scene: THREE.Scene,
+  terrainField: TerrainElevationField = FLAT_TERRAIN_FIELD,
+): StructureGroup[] {
   disposeStructures(batches);
-  return buildStructures(plan, scene);
+  return buildStructures(plan, scene, terrainField);
 }
 
 export function disposeStructures(batches: StructureGroup[]): void {

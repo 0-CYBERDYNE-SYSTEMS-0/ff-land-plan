@@ -23,6 +23,7 @@ import type { PartitionedEnclosureWeather } from '@/lib/weather/enclosure';
 import { parseKey } from '@/lib/plan';
 import { WORLD_SHADER_UNIFORMS } from '@/three/materials';
 import { outdoorCellSurfaceY, outdoorGradeY } from '@/three/pbrAssets';
+import { FLAT_TERRAIN_FIELD, type TerrainElevationField } from '@/three/terrainField';
 
 export interface WeatherData {
   precipMm: number;
@@ -58,7 +59,7 @@ export interface WeatherFX {
   rainGroup: THREE.Group;
   snowGroup: THREE.Group;
   /** Recompute sky-occluded splash anchors & roof exclusion boxes whenever plan changes. */
-  setPlanContext: (plan: PlanState, enclosed: boolean) => void;
+  setPlanContext: (plan: PlanState, enclosed: boolean, terrainField?: TerrainElevationField) => void;
   /** Legacy compatibility updater (wraps simplified WeatherData). */
   update: (dt: number, weather: WeatherData) => void;
   /** Full canonical weather + enclosure + camera updater (zero per-frame allocations). */
@@ -756,11 +757,17 @@ export function createWeatherFX(scene: THREE.Scene): WeatherFX {
   let activeSplashCount = 0;
   let lastExcluded = false;
 
-  function setPlanContext(plan: PlanState, enclosed: boolean): void {
+  function setPlanContext(
+    plan: PlanState,
+    enclosed: boolean,
+    terrainField: TerrainElevationField = FLAT_TERRAIN_FIELD,
+  ): void {
+    const isSloped = !enclosed && terrainField.isSloped;
     const grade = outdoorGradeY(plan.cellM);
-    rainMat.uniforms.uGradeY!.value = grade;
-    snowMat.uniforms.uGradeY!.value = grade;
-    hailMat.uniforms.uGradeY!.value = grade;
+    const floorClipY = isSloped ? grade + terrainField.minRelM - 0.1 : grade;
+    rainMat.uniforms.uGradeY!.value = floorClipY;
+    snowMat.uniforms.uGradeY!.value = floorClipY;
+    hailMat.uniforms.uGradeY!.value = floorClipY;
 
     if (enclosed) {
       validSplashCount = 0;
@@ -805,9 +812,12 @@ export function createWeatherFX(scene: THREE.Scene): WeatherFX {
     const count = Math.min(MAX_SPLASHES, openCells.length);
     for (let i = 0; i < count; i++) {
       const cell = openCells[Math.floor(rng() * openCells.length)]!;
-      splashAnchors[i * 3 + 0] = cell.x + (rng() - 0.5) * plan.cellM * 0.85;
-      splashAnchors[i * 3 + 1] = cell.y + 0.008;
-      splashAnchors[i * 3 + 2] = cell.z + (rng() - 0.5) * plan.cellM * 0.85;
+      const ax = cell.x + (rng() - 0.5) * plan.cellM * 0.85;
+      const az = cell.z + (rng() - 0.5) * plan.cellM * 0.85;
+      const tOff = isSloped ? terrainField.offsetAt(ax, az) : 0;
+      splashAnchors[i * 3 + 0] = ax;
+      splashAnchors[i * 3 + 1] = cell.y + tOff + 0.008;
+      splashAnchors[i * 3 + 2] = az;
     }
     validSplashCount = count;
     splashAnchorAttr.needsUpdate = true;

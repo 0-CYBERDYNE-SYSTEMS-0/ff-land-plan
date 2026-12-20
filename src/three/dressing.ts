@@ -23,6 +23,7 @@ import * as THREE from 'three';
 import type { PlanState } from '@/types';
 import { parseKey } from '@/lib/plan';
 import { outdoorGradeY } from '@/three/pbrAssets';
+import { FLAT_TERRAIN_FIELD, type TerrainElevationField } from '@/three/terrainField';
 import {
   buildRealWateringCan,
   buildRealWheelbarrow,
@@ -204,10 +205,15 @@ function getPropTemplate(kind: PropKind, templates: Map<PropKind, PropTemplate>)
   return tpl;
 }
 
-export function buildDressing(plan: PlanState, scene: THREE.Scene): DressingSystem {
+export function buildDressing(
+  plan: PlanState,
+  scene: THREE.Scene,
+  terrainField: TerrainElevationField = FLAT_TERRAIN_FIELD,
+): DressingSystem {
   const system: DressingSystem = { props: [] };
   const templates = new Map<PropKind, PropTemplate>();
   const isOutdoor = (plan.surface ?? 'outdoor') === 'outdoor';
+  const isSloped = isOutdoor && terrainField.isSloped;
   const baseGradeY = isOutdoor ? outdoorGradeY(plan.cellM) : 0;
   const ctx: Ctx = {
     plan,
@@ -230,15 +236,16 @@ export function buildDressing(plan: PlanState, scene: THREE.Scene): DressingSyst
     const cz = Math.floor((wz - ctx.offsetZ) / ctx.cellM);
     if (!isFreeSpot(ctx, cx, cz)) return false;
     const inst = getPropTemplate(kind, templates).obj.clone();
+    const targetGradeY = baseGradeY + (isSloped ? terrainField.offsetAt(wx, wz) : 0);
     inst.rotation.order = 'YXZ'; // yaw outermost, lean in the prop's own frame
     inst.rotation.set(LEANING_KINDS.has(kind) ? -LEAN_RAD : 0, yaw, 0);
-    inst.position.set(wx, baseGradeY, wz);
+    inst.position.set(wx, targetGradeY, wz);
     scene.add(inst);
-    // Seat base flush on outdoor grade (or y=0 indoors), correcting any lean dip.
+    // Seat base flush on outdoor grade + terrain offset (or y=0 indoors), correcting any lean dip.
     inst.updateMatrixWorld(true);
     const box = new THREE.Box3().setFromObject(inst);
-    if (Math.abs(box.min.y - baseGradeY) > 0.002) {
-      inst.position.y += baseGradeY - box.min.y;
+    if (Math.abs(box.min.y - targetGradeY) > 0.002) {
+      inst.position.y += targetGradeY - box.min.y;
     }
     ctx.occupied.add(`${cx},${cz}`);
     system.props.push(inst);

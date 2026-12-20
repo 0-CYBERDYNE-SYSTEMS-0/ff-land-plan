@@ -11,6 +11,7 @@ import { CLOUD_SHADOW_GLSL_PARS } from '@/three/materials';
 import { attachStructureWeatherShader, bindWeatherSurfaceUniforms, WEATHER_SNOW_FIELD_GLSL } from '@/three/weatherSurface';
 import { outdoorCellSurfaceY } from '@/three/pbrAssets';
 import { buildOrganicSoilPadGeometry, buildPhotorealCrop, getPhotorealPlantHeight } from '@/three/realPlants';
+import type { TerrainElevationField } from '@/three/terrainField';
 
 /**
  * Plant rendering — one THREE.InstancedMesh per (crop, stage) template.
@@ -381,6 +382,8 @@ export interface PlantUpdateOptions {
   plantScale?: number;
   /** Saved growing-level elevation; floor remains at zero. */
   elevationM?: number;
+  /** Optional sloped outdoor terrain elevation offset field. */
+  terrainField?: TerrainElevationField;
   /** Elevated batches share floor pad rendering, so they do not reconcile it. */
   skipPadReconcile?: boolean;
   /**
@@ -492,12 +495,21 @@ function resolveCellWorldY(
   cellX: number,
   cellY: number,
   opts: PlantUpdateOptions | undefined,
+  wx?: number,
+  wz?: number,
 ): number {
   const elevationM = opts?.elevationM ?? 0;
   const liftSlugs = elevationM > 0 ? undefined : SHELF_LIFTS[plan.ground[key] ?? ''];
   const lift = liftSlugs ? liftSlugs[shelfForCell(cellX, cellY)]! : 0;
   if ((plan.surface ?? 'outdoor') === 'outdoor' && elevationM === 0 && !liftSlugs) {
-    return outdoorCellSurfaceY(plan.ground[key], plan.cellM) - 0.008;
+    const tf = opts?.terrainField;
+    let tOff = 0;
+    if (tf?.isSloped) {
+      const sampleX = wx ?? (cellX * plan.cellM + plan.cellM / 2 - plan.widthM / 2);
+      const sampleZ = wz ?? (cellY * plan.cellM + plan.cellM / 2 - plan.heightM / 2);
+      tOff = tf.offsetAt(sampleX, sampleZ);
+    }
+    return outdoorCellSurfaceY(plan.ground[key], plan.cellM) + tOff - 0.008;
   }
   return 0.01 + elevationM + lift;
 }
@@ -1058,10 +1070,12 @@ function reconcileFallbackBatch(
     inst.scale.setScalar(
       jitter.scaleY * Math.max(1, MIN_SPROUT_FRACTION / templateScaleT(stage)),
     );
+    const px = cellX * plan.cellM + plan.cellM / 2 + offsetX + jitter.offsetX;
+    const pz = cellY * plan.cellM + plan.cellM / 2 + offsetZ + jitter.offsetZ;
     inst.position.set(
-      cellX * plan.cellM + plan.cellM / 2 + offsetX + jitter.offsetX,
-      resolveCellWorldY(plan, key, cellX, cellY, opts),
-      cellY * plan.cellM + plan.cellM / 2 + offsetZ + jitter.offsetZ,
+      px,
+      resolveCellWorldY(plan, key, cellX, cellY, opts, px, pz),
+      pz,
     );
     batch.group.add(inst);
     fb.instances.set(key, { stage, obj: inst });
@@ -1130,13 +1144,15 @@ function reconcileVoxelBatch(
     const shownProgress = state ? stage / 5 : progress;
     const jitter = jitterForCell(cellX, cellY, plan.cellM);
     const tint = cellInstanceColor(key, state ? undefined : view);
+    const px = cellX * plan.cellM + plan.cellM / 2 + offsetX + jitter.offsetX;
+    const pz = cellY * plan.cellM + plan.cellM / 2 + offsetZ + jitter.offsetZ;
     desired.set(key, {
       stage,
       state,
       progress: shownProgress,
-      x: cellX * plan.cellM + plan.cellM / 2 + offsetX + jitter.offsetX,
-      y: resolveCellWorldY(plan, key, cellX, cellY, opts),
-      z: cellY * plan.cellM + plan.cellM / 2 + offsetZ + jitter.offsetZ,
+      x: px,
+      y: resolveCellWorldY(plan, key, cellX, cellY, opts, px, pz),
+      z: pz,
       rotY: jitter.rotY,
       baseScale: jitter.scaleY,
       wilt01: state ? 0 : (view?.wilt ?? 0),

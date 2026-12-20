@@ -7,6 +7,8 @@ import type { PlanState } from '@/types';
 import { GAUNTLET_WEATHER_PRESETS } from '@/lib/weather/canonical';
 import { outdoorCellSurfaceY } from './pbrAssets';
 import { computeAgronomicLensField, createAgronomicLensOverlay } from './agronomicLens';
+import { createTerrainElevationField } from './terrainField';
+import type { StormSimResult } from '@/lib/geo/landTypes';
 
 const plan: PlanState = {
   farmId: 1, widthM: 1.5, heightM: 0.5, cellM: 0.25, allowOutsideBeds: false,
@@ -295,4 +297,90 @@ it('tracks terrain.key in overlay update signature without redundant uploads', (
   overlay.update('slope', plan, { canonical, terrain: makeTerrain('farm4:v2', 20) });
   expect(texture.version).toBe(v1 + 1);
   overlay.dispose();
+});
+
+it('displaces lens drape by terrainField and rebuilds geometry when terrainField.key changes', () => {
+  const scene = new THREE.Scene();
+  const overlay = createAgronomicLensOverlay(scene);
+  const f1 = createTerrainElevationField({
+    heights: new Float32Array([10, 14, 12, 16]),
+    width: 2,
+    height: 2,
+    widthM: plan.widthM,
+    heightM: plan.heightM,
+    key: 'slope-a',
+  });
+  const f2 = createTerrainElevationField({
+    heights: new Float32Array([10, 18, 14, 22]),
+    width: 2,
+    height: 2,
+    widthM: plan.widthM,
+    heightM: plan.heightM,
+    key: 'slope-b',
+  });
+
+  overlay.update('moisture', plan, { canonical, terrainField: f1 });
+  const geo1 = overlay.mesh.geometry;
+  const pos1 = geo1.getAttribute('position');
+  let maxY1 = -Infinity;
+  for (let i = 0; i < pos1.count; i++) maxY1 = Math.max(maxY1, pos1.getY(i));
+  expect(maxY1).toBeGreaterThan(3.0);
+
+  overlay.update('moisture', plan, { canonical, terrainField: f2 });
+  expect(overlay.mesh.geometry).not.toBe(geo1);
+  overlay.dispose();
+});
+
+it('computes earthwork diff, storm-ponding, and storm-runoff lenses with proper masking', () => {
+  const barePlan: PlanState = { ...plan, ground: { '5,0': 'barn' } };
+  const earthworkDeltaM = new Float32Array([
+    -0.5, -0.01, 0.0, 0.02, 0.45, 0.8,
+    -0.25, 0.0, 0.15, 0.6, -0.4, 0.0,
+  ]);
+  const diff = computeAgronomicLensField('diff', barePlan, {
+    canonical,
+    earthworkDeltaM,
+    earthworkWidth: 6,
+    earthworkHeight: 2,
+  });
+  expect(diff.unit).toBe('m');
+  expect(diff.rgba[0 * 4 + 2]).toBeGreaterThan(diff.rgba[0 * 4]); // cool blue cut
+  expect(diff.rgba[1 * 4 + 3]).toBe(0); // transparent near 0
+  expect(diff.rgba[2 * 4 + 3]).toBe(0);
+  expect(diff.rgba[4 * 4]).toBeGreaterThan(diff.rgba[4 * 4 + 2]); // warm terracotta fill
+  expect(diff.rgba[5 * 4 + 3]).toBe(0); // roof masked
+
+  const storm: StormSimResult = {
+    input: { preset: 'heavy-storm', label: '3" Heavy Storm', totalDepthMm: 76, durationHours: 3, antecedentWetness01: 0.4 },
+    width: 6,
+    height: 2,
+    runoffMm: new Float32Array(12).fill(20),
+    infiltrationMm: new Float32Array(12).fill(10),
+    pondedWaterM: new Float32Array([0, 0.005, 0.12, 0.45, 0.3, 0.5, 0, 0.08, 0.2, 0.4, 0, 0]),
+    saturation01: new Float32Array(12).fill(0.5),
+    routedFlowM3: new Float32Array([0, 0.02, 0.8, 2.5, 4.0, 5.0, 0, 0.4, 1.5, 3.0, 0.1, 0]),
+    totalInputM3: 50,
+    infiltratedM3: 20,
+    pondedCaptureM3: 15,
+    outletOutflowM3: 15,
+    peakDischargeLps: 2.1,
+    maxPondedDepthM: 0.5,
+    maxRunoffMm: 20,
+    massBalanceErrorPct: 0.1,
+    soilSummary: 'Loam',
+    uncertaintyNote: 'Screening',
+  };
+
+  const pond = computeAgronomicLensField('storm-ponding', barePlan, { canonical, storm });
+  expect(pond.unit).toBe('m');
+  expect(pond.rgba[0 * 4 + 3]).toBe(0);
+  expect(pond.rgba[1 * 4 + 3]).toBe(0);
+  expect(pond.rgba[2 * 4 + 3]).toBeGreaterThan(0);
+  expect(pond.rgba[5 * 4 + 3]).toBe(0);
+
+  const runoff = computeAgronomicLensField('storm-runoff', barePlan, { canonical, storm });
+  expect(runoff.unit).toBe('norm');
+  expect(runoff.rgba[0 * 4 + 3]).toBe(0);
+  expect(runoff.rgba[4 * 4 + 3]).toBeGreaterThan(0);
+  expect(runoff.rgba[5 * 4 + 3]).toBe(0);
 });

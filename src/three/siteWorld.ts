@@ -2,6 +2,12 @@ import * as THREE from 'three';
 import type { ArchetypeId, Environment } from '@/types';
 import { extractMovableStructures } from '@/lib/spatialMutations';
 import { countEnvironmentPlantedCells } from '@/lib/structurePortals';
+import { FLAT_TERRAIN_FIELD, type TerrainElevationField } from '@/three/terrainField';
+
+export interface SiteCampusSceneOptions {
+  terrainField?: TerrainElevationField;
+  satelliteTexture?: THREE.Texture | null;
+}
 
 export interface SiteBuildingHitbox {
   environmentId: string;
@@ -74,7 +80,14 @@ export function raycastSiteCampus(ray: THREE.Ray, items: readonly SiteBuildingHi
   return hit;
 }
 
-export function buildSiteCampusScene(environments: readonly Environment[], scene: THREE.Scene) {
+export function buildSiteCampusScene(
+  environments: readonly Environment[],
+  scene: THREE.Scene,
+  options?: SiteCampusSceneOptions,
+) {
+  const terrainField = options?.terrainField ?? FLAT_TERRAIN_FIELD;
+  const satelliteTexture = options?.satelliteTexture ?? null;
+  const isSloped = terrainField.isSloped;
   const layout = computeSiteCampusLayout(environments);
   const root = new THREE.Group();
   root.name = 'site-campus';
@@ -87,10 +100,16 @@ export function buildSiteCampusScene(environments: readonly Environment[], scene
     const z = vertices.getZ(i);
     const edge = Math.max(0, Math.abs(x) - layout.campusWidthM / 2 - 1,
       Math.abs(z) - layout.campusDepthM / 2 - 1);
-    vertices.setY(i, -0.01 + edge * 0.09 * (1 + Math.sin(x * 0.62) * Math.cos(z * 0.76)));
+    const tOff = isSloped ? terrainField.borderOffsetAt(x, z) : 0;
+    vertices.setY(i, -0.01 + tOff + edge * 0.09 * (1 + Math.sin(x * 0.62) * Math.cos(z * 0.76)));
   }
   ground.computeVertexNormals();
-  const groundMesh = new THREE.Mesh(ground, new THREE.MeshStandardMaterial({ color: 0x82995a, roughness: 0.92 }));
+  const groundMat = new THREE.MeshStandardMaterial({
+    color: satelliteTexture ? 0xffffff : 0x82995a,
+    map: satelliteTexture ?? null,
+    roughness: 0.92,
+  });
+  const groundMesh = new THREE.Mesh(ground, groundMat);
   groundMesh.receiveShadow = true;
   root.add(groundMesh);
 
@@ -105,7 +124,8 @@ export function buildSiteCampusScene(environments: readonly Environment[], scene
     const env = envById.get(item.environmentId);
     const building = new THREE.Group();
     building.name = item.environmentId;
-    building.position.set(item.worldCenterX, 0, item.worldCenterZ);
+    const baseOff = isSloped ? terrainField.offsetAt(item.worldCenterX, item.worldCenterZ) : 0;
+    building.position.set(item.worldCenterX, baseOff, item.worldCenterZ);
     root.add(building);
     function block(color: number, x: number, y: number, z: number, width: number, height: number, depth: number) {
       let paint = paints.get(color);
@@ -120,6 +140,19 @@ export function buildSiteCampusScene(environments: readonly Environment[], scene
       mesh.receiveShadow = true;
       building.add(mesh);
       return mesh;
+    }
+    if (isSloped) {
+      let minCorner = baseOff;
+      for (const sx of [-0.5, 0.5]) {
+        for (const sz of [-0.5, 0.5]) {
+          const o = terrainField.offsetAt(item.worldCenterX + sx * w, item.worldCenterZ + sz * d);
+          if (o < minCorner) minCorner = o;
+        }
+      }
+      const plinthDrop = baseOff - minCorner + 0.12;
+      if (plinthDrop > 0.05) {
+        block(0x8b857c, 0, -plinthDrop * 0.5, 0, w + 0.04, plinthDrop, d + 0.04);
+      }
     }
     const steel = 0x45555d;
     const timber = 0xb17c4f;
@@ -241,7 +274,8 @@ export function buildSiteCampusScene(environments: readonly Environment[], scene
       const item = layout.items.find(candidate => candidate.environmentId === id);
       frame.visible = !!item;
       if (!item) return;
-      frame.position.set(item.worldCenterX, item.heightM / 2, item.worldCenterZ);
+      const frameOff = isSloped ? terrainField.offsetAt(item.worldCenterX, item.worldCenterZ) : 0;
+      frame.position.set(item.worldCenterX, frameOff + item.heightM / 2, item.worldCenterZ);
       frame.scale.set(item.widthM + 0.1, item.heightM + 0.1, item.depthM + 0.1);
     };
   }

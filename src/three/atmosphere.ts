@@ -28,6 +28,7 @@ import {
   bindWeatherSurfaceUniforms,
 } from '@/three/weatherSurface';
 import { getLeafCardTexture, getPbrTextureSet, outdoorGradeY } from '@/three/pbrAssets';
+import { FLAT_TERRAIN_FIELD, type TerrainElevationField } from '@/three/terrainField';
 
 export interface WorldAtmosphere {
   root: THREE.Group;
@@ -116,12 +117,20 @@ function smooth01(t: number): number {
 }
 
 /** Shared deterministic valley height function so terrain and hillside trees sit flush. */
-function valleyElevation(x: number, z: number, halfW: number, halfH: number, gradeY: number): number {
+function valleyElevation(
+  x: number,
+  z: number,
+  halfW: number,
+  halfH: number,
+  gradeY: number,
+  terrainField: TerrainElevationField = FLAT_TERRAIN_FIELD,
+): number {
+  const tOff = terrainField.isSloped ? terrainField.borderOffsetAt(x, z) : 0;
   const dx = Math.max(0, Math.abs(x) - halfW);
   const dz = Math.max(0, Math.abs(z) - halfH);
   const edgeDist = Math.hypot(dx, dz);
   const seamY = gradeY - 0.01;
-  if (edgeDist <= 0.30) return seamY;
+  if (edgeDist <= 0.30) return seamY + tOff;
 
   // Immediate farm apron (< 10 m) stays flat & natural (seamY -> +0.35..0.55 m)
   const n = smoothNoise2(x, z);
@@ -157,7 +166,7 @@ function valleyElevation(x: number, z: number, halfW: number, halfH: number, gra
   const knollFade = smooth01((edgeDist - 12.0) / 34.0) * (1 - 0.35 * hillT);
   const knoll = (roll - 0.38) * 1.45 * knollFade;
 
-  return seamY + apronLift + hillCurve * ridgePeak + knoll;
+  return seamY + apronLift + hillCurve * ridgePeak + knoll + tOff;
 }
 
 /**
@@ -171,6 +180,7 @@ function buildCountrysideTerrain(
   halfH: number,
   gradeY: number,
   disposables: { geos: THREE.BufferGeometry[]; mats: THREE.Material[] },
+  terrainField: TerrainElevationField,
 ): THREE.Mesh {
   const segsAround = 96;
   const maxFarmHalf = Math.max(halfW, halfH);
@@ -229,11 +239,12 @@ function buildCountrysideTerrain(
 
       const x = rx * (1 - roundness) + cx * roundness;
       const z = rz * (1 - roundness) + cz * roundness;
+      const borderOff = terrainField.isSloped ? terrainField.borderOffsetAt(x, z) : 0;
       const y = r === 0
-        ? gradeY - 0.055
+        ? gradeY + borderOff - 0.055
         : r === 1
-          ? gradeY - 0.01
-          : valleyElevation(x, z, halfW, halfH, gradeY);
+          ? gradeY + borderOff - 0.01
+          : valleyElevation(x, z, halfW, halfH, gradeY, terrainField);
 
       positions.push(x, y, z);
       uvs.push(x / 2.2, z / 2.2);
@@ -654,6 +665,7 @@ function buildCountrysideTrees(
   gradeY: number,
   seed: number,
   disposables: { geos: THREE.BufferGeometry[]; mats: THREE.Material[] },
+  terrainField: TerrainElevationField,
 ): THREE.Group {
   const rand = mulberry32(seed ^ 0x51a7f3);
   interface TreePlacement {
@@ -710,7 +722,7 @@ function buildCountrysideTrees(
       if (ddx * ddx + ddz * ddz < minGapSq) return false;
     }
 
-    const groundY = valleyElevation(x, z, halfW, halfH, gradeY);
+    const groundY = valleyElevation(x, z, halfW, halfH, gradeY, terrainField);
     const clampedSx = Math.max(0.75, Math.min(1.65, sx));
     const clampedSy = Math.max(0.75, Math.min(1.65, sy));
     const tint = palette[Math.floor(rand() * palette.length)]!.clone();
@@ -1158,6 +1170,7 @@ interface DuskLanternRig {
 function buildDuskLanterns(
   plan: PlanState,
   disposables: { geos: THREE.BufferGeometry[]; mats: THREE.Material[] },
+  terrainField: TerrainElevationField,
 ): DuskLanternRig | null {
   const centroids = structureCentroids(plan);
   if (centroids.length === 0) return null;
@@ -1216,7 +1229,8 @@ function buildDuskLanterns(
   const gradeY = outdoorGradeY(plan.cellM);
   for (let i = 0; i < centroids.length; i++) {
     const c = centroids[i]!;
-    const y = gradeY + (c.slug === 'barn' ? 1.55 : c.slug === 'greenhouse' || c.slug === 'polytunnel' ? 1.05 : 0.95);
+    const tOff = terrainField.isSloped ? terrainField.borderOffsetAt(c.x, c.z) : 0;
+    const y = gradeY + tOff + (c.slug === 'barn' ? 1.55 : c.slug === 'greenhouse' || c.slug === 'polytunnel' ? 1.05 : 0.95);
     dummy.position.set(c.x, y, c.z);
     dummy.rotation.set(0, 0, 0);
     dummy.scale.set(1, 1, 1);
@@ -1333,6 +1347,7 @@ export function buildAtmosphere(
   scene: THREE.Scene,
   ceilingM = 3.2,
   surfaceOverride?: PlanSurface,
+  terrainField: TerrainElevationField = FLAT_TERRAIN_FIELD,
 ): WorldAtmosphere {
   const surface = surfaceOverride ?? plan.surface ?? 'outdoor';
   const sealed = SEALED_SURFACES.has(surface);
@@ -1348,12 +1363,12 @@ export function buildAtmosphere(
   if (!sealed) {
     // Living pastoral valley + deciduous/orchard hillside trees for open & glazed worlds
     const gradeY = surface === 'outdoor' ? outdoorGradeY(plan.cellM) : outdoorGradeY(0.25);
-    const valley = buildCountrysideTerrain(halfW, halfH, gradeY, disposables);
-    const trees = buildCountrysideTrees(halfW, halfH, gradeY, plan.farmId * 9973 + Math.round(plan.widthM * 31), disposables);
+    const valley = buildCountrysideTerrain(halfW, halfH, gradeY, disposables, terrainField);
+    const trees = buildCountrysideTrees(halfW, halfH, gradeY, plan.farmId * 9973 + Math.round(plan.widthM * 31), disposables, terrainField);
     root.add(valley, trees);
 
     if (surface === 'outdoor') {
-      lanternRig = buildDuskLanterns(plan, disposables);
+      lanternRig = buildDuskLanterns(plan, disposables, terrainField);
       if (lanternRig) root.add(lanternRig.group);
     }
   } else {

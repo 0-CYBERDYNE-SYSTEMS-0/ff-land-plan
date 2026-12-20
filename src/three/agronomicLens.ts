@@ -2,13 +2,24 @@ import * as THREE from 'three';
 import type { PlanState } from '@/types';
 import { planCols, planRows } from '@/lib/plan';
 import { sampleGridBilinear } from '@/lib/geo/hydrology';
+import type { StormSimResult } from '@/lib/geo/landTypes';
 import { clamp01, vaporPressureDeficitKPa, type CanonicalWeatherState } from '@/lib/weather/canonical';
 import { partitionEnclosureWeather, type EnclosureInteriorWeather } from '@/lib/weather/enclosure';
 import { outdoorCellSurfaceY, outdoorGradeY } from './pbrAssets';
 import { waterSurfaceLayout } from './water';
+import { FLAT_TERRAIN_FIELD, type TerrainElevationField } from './terrainField';
 
 export type TerrainLensMode = 'slope' | 'flow' | 'wetness' | 'ponding';
-export type AgronomicLensMode = 'off' | 'moisture' | 'vpd' | 'frost' | 'snowpack' | TerrainLensMode;
+export type AgronomicLensMode =
+  | 'off'
+  | 'moisture'
+  | 'vpd'
+  | 'frost'
+  | 'snowpack'
+  | TerrainLensMode
+  | 'diff'
+  | 'storm-ponding'
+  | 'storm-runoff';
 type ActiveMode = Exclude<AgronomicLensMode, 'off'>;
 
 export interface TerrainLensData {
@@ -31,6 +42,11 @@ export interface AgronomicLensInput {
   interior?: Pick<EnclosureInteriorWeather, 'interiorTempC' | 'interiorRhPct' | 'groundSnowAllowed'>;
   viewByCell?: ReadonlyMap<string, { moistureFrac?: number; moisture?: number | null }>;
   terrain?: TerrainLensData | null;
+  terrainField?: TerrainElevationField;
+  earthworkDeltaM?: Float32Array | null;
+  earthworkWidth?: number;
+  earthworkHeight?: number;
+  storm?: StormSimResult | null;
 }
 
 export function isTerrainLensMode(mode: AgronomicLensMode): mode is TerrainLensMode {
@@ -47,6 +63,9 @@ const ramps: Record<ActiveMode, [number, number][]> = {
   flow: [[0, 0x67e8f9], [1.2, 0x06b6d4], [2.2, 0x2563eb], [3.5, 0x1e3a8a]],
   wetness: [[0, 0xd6c39b], [0.35, 0x8ecae6], [0.7, 0x14b8a6], [1, 0x1d4ed8]],
   ponding: [[0.01, 0xbae6fd], [0.15, 0x38bdf8], [0.35, 0x2563eb], [0.5, 0x3730a3]],
+  diff: [[-1.0, 0x1d4ed8], [-0.03, 0x60a5fa], [0.0, 0xe5e7eb], [0.03, 0xe09b72], [1.0, 0xb45309]],
+  'storm-ponding': [[0.01, 0xbae6fd], [0.12, 0x38bdf8], [0.3, 0x2563eb], [0.5, 0x1e3a8a]],
+  'storm-runoff': [[0, 0xfde68a], [0.25, 0xf59e0b], [0.6, 0xec4899], [1, 0x9d174d]],
 };
 
 function paint(buffer: Uint8Array, offset: number, mode: ActiveMode, value: number) {
@@ -67,20 +86,57 @@ export function computeAgronomicLensField(mode: ActiveMode, plan: PlanState, inp
   const cols = planCols(plan), rows = planRows(plan);
   const values = new Float32Array(cols * rows);
   const rgba = new Uint8Array(values.length * 4);
-  const { canonical: c, viewByCell, terrain } = input;
+  const { canonical: c, viewByCell, terrain, earthworkDeltaM, storm } = input;
   const interior = input.interior ?? partitionEnclosureWeather(c, plan.surface ?? 'outdoor').interior;
   const enclosed = (plan.surface ?? 'outdoor') !== 'outdoor' || !interior.groundSnowAllowed;
   const isTerrainMode = isTerrainLensMode(mode);
   const temp = enclosed ? interior.interiorTempC : c.tempC;
   const vpd = enclosed ? vaporPressureDeficitKPa(temp, interior.interiorRhPct) : c.vpdKPa;
   const flowThreshold = terrain ? Math.max(1, terrain.hydrology.maxFlowAreaM2 * 0.02) : 1;
+
+  // Resolve grid dimensions for optional earthwork diff / storm modes
+  let diffW = input.earthworkWidth ?? 0;
+  let diffH = input.earthworkHeight ?? 0;
+  if (mode === 'diff' && earthworkDeltaM && (diffW <= 0 || diffH <= 0)) {
+    if (terrain && earthworkDeltaM.length === terrain.width * terrain.height) {
+      diffW = terrain.width;
+      diffH = terrain.height;
+    } else if (storm && earthworkDeltaM.length === storm.width * storm.height) {
+      diffW = storm.width;
+      diffH = storm.height;
+    } else if (earthworkDeltaM.length === cols * rows) {
+      diffW = cols;
+      diffH = rows;
+    } else {
+      const sq = Math.round(Math.sqrt(earthworkDeltaM.length));
+      if (sq * sq === earthworkDeltaM.length) {
+        diffW = sq;
+        diffH = sq;
+      }
+    }
+  }
+  let maxRoutedFlow = 0;
+  if (mode === 'storm-runoff' && storm) {
+    for (let k = 0; k < storm.routedFlowM3.length; k++) {
+      const f = storm.routedFlowM3[k]!;
+      if (Number.isFinite(f) && f > maxRoutedFlow) maxRoutedFlow = f;
+    }
+  }
+  const runoffNormDenom = Math.max(0.01, maxRoutedFlow);
+
   let minVal = Infinity, maxVal = -Infinity;
   for (let y = 0; y < rows; y++) {
     for (let x = 0; x < cols; x++) {
       const key = `${x},${y}`;
       const slug = plan.ground[key];
       const pond = slug === 'pond';
-      if (roofs.has(slug) || (mode === 'snowpack' && (pond || enclosed)) || (isTerrainMode && (enclosed || !terrain))) continue;
+      if (
+        roofs.has(slug) ||
+        (mode === 'snowpack' && (pond || enclosed)) ||
+        (isTerrainMode && (enclosed || !terrain)) ||
+        (mode === 'diff' && (enclosed || !earthworkDeltaM || diffW <= 0 || diffH <= 0)) ||
+        ((mode === 'storm-ponding' || mode === 'storm-runoff') && (enclosed || !storm))
+      ) continue;
       const i = y * cols + x;
       const wx = (x + 0.5) * plan.cellM - plan.widthM / 2;
       const wz = (y + 0.5) * plan.cellM - plan.heightM / 2;
@@ -135,6 +191,21 @@ export function computeAgronomicLensField(mode: ActiveMode, plan: PlanState, inp
         if (!Number.isFinite(twiPct)) continue;
         value = clamp01(twiPct);
         shouldPaint = true;
+      } else if (mode === 'diff') {
+        const delta = sampleGridBilinear(earthworkDeltaM!, diffW, diffH, u, v);
+        if (!Number.isFinite(delta)) continue;
+        value = delta;
+        shouldPaint = Math.abs(delta) > 0.03;
+      } else if (mode === 'storm-ponding') {
+        const depth = sampleGridBilinear(storm!.pondedWaterM, storm!.width, storm!.height, u, v);
+        if (!Number.isFinite(depth)) continue;
+        value = Math.max(0, depth);
+        shouldPaint = value > 0.01;
+      } else if (mode === 'storm-runoff') {
+        const flow = sampleGridBilinear(storm!.routedFlowM3, storm!.width, storm!.height, u, v);
+        if (!Number.isFinite(flow)) continue;
+        value = clamp01(Math.max(0, flow) / runoffNormDenom);
+        shouldPaint = flow > runoffNormDenom * 0.04;
       } else {
         const pondingDepthM = sampleGridBilinear(terrain!.hydrology.pondingDepthM, terrain!.width, terrain!.height, u, v);
         if (!Number.isFinite(pondingDepthM)) continue;
@@ -152,16 +223,18 @@ export function computeAgronomicLensField(mode: ActiveMode, plan: PlanState, inp
     : mode === 'slope' ? 'deg'
     : mode === 'flow' ? 'log10(m²)'
     : mode === 'wetness' ? 'percentile'
-    : mode === 'ponding' ? 'm'
+    : mode === 'ponding' || mode === 'diff' || mode === 'storm-ponding' ? 'm'
+    : mode === 'storm-runoff' ? 'norm'
     : 'fraction';
   return { cols, rows, values, rgba, minVal: minVal === Infinity ? 0 : minVal, maxVal: maxVal === -Infinity ? 0 : maxVal, unit };
 }
 
-function drape(plan: PlanState, cols: number, rows: number) {
+function drape(plan: PlanState, cols: number, rows: number, terrainField: TerrainElevationField = FLAT_TERRAIN_FIELD) {
   const geo = new THREE.PlaneGeometry(plan.widthM, plan.heightM, cols * 2, rows * 2).rotateX(-Math.PI / 2);
   const position = geo.getAttribute('position');
   const pondY = waterSurfaceLayout(plan.cellM).baseY;
   const outdoor = (plan.surface ?? 'outdoor') === 'outdoor';
+  const isSloped = outdoor && terrainField.isSloped;
   // Cell centres sit on their own surface. Shared edges meet the higher adjacent bed.
   for (let y = 0; y < rows; y++) {
     for (let x = 0; x < cols; x++) {
@@ -174,6 +247,12 @@ function drape(plan: PlanState, cols: number, rows: number) {
         }
       }
     }
+  }
+  if (isSloped) {
+    for (let i = 0; i < position.count; i++) {
+      position.setY(i, position.getY(i) + terrainField.offsetAt(position.getX(i), position.getZ(i)));
+    }
+    geo.computeVertexNormals();
   }
   return geo;
 }
@@ -227,17 +306,24 @@ export function createAgronomicLensOverlay(scene: THREE.Scene) {
     mesh.visible = mode !== 'off';
     if (mode === 'off') return;
     const cols = planCols(plan), rows = planRows(plan);
-    const ground = JSON.stringify([plan.widthM, plan.heightM, plan.cellM, plan.surface, plan.ground]);
+    const terrainField = input.terrainField ?? FLAT_TERRAIN_FIELD;
+    const ground = JSON.stringify([plan.widthM, plan.heightM, plan.cellM, plan.surface, plan.ground, terrainField.key]);
     if (ground !== groundKey) {
       mesh.geometry.dispose();
-      mesh.geometry = drape(plan, cols, rows);
+      mesh.geometry = drape(plan, cols, rows, terrainField);
       groundKey = ground;
       fieldKey = '';
     }
     const c = input.canonical;
     const terrainKey = input.terrain?.key ?? input.terrain?.fetchedAt ?? '';
+    const diffKey = mode === 'diff' && input.earthworkDeltaM
+      ? [input.earthworkDeltaM.length, input.earthworkDeltaM[0] ?? 0, input.earthworkDeltaM[input.earthworkDeltaM.length - 1] ?? 0]
+      : '';
+    const stormKey = (mode === 'storm-ponding' || mode === 'storm-runoff') && input.storm
+      ? [input.storm.input.preset, input.storm.maxPondedDepthM, input.storm.outletOutflowM3]
+      : '';
     const signature = JSON.stringify([mode, c.tempC, c.dewPointC, c.rhPct, c.vpdKPa, c.soilMoistureFrac,
-      c.snowDepthM, input.interior, terrainKey, mode === 'vpd' && plan.planting,
+      c.snowDepthM, input.interior, terrainKey, diffKey, stormKey, mode === 'vpd' && plan.planting,
       mode === 'moisture' && input.viewByCell && Array.from(input.viewByCell, ([key, v]) => [key, v.moistureFrac ?? v.moisture])]);
     if (signature === fieldKey) return;
     fieldKey = signature;
@@ -247,10 +333,13 @@ export function createAgronomicLensOverlay(scene: THREE.Scene) {
       : mode === 'snowpack' ? 30
       : mode === 'slope' ? 35
       : mode === 'flow' ? Math.max(2, Math.log10(Math.max(1, input.terrain?.hydrology.maxFlowAreaM2 ?? 1)))
-      : mode === 'ponding' ? 0.5
+      : mode === 'ponding' || mode === 'storm-ponding' ? 0.5
       : 1;
     for (let i = 0; i < values.length; i++) {
-      if (rgba[i * 4 + 3]) rgba[i * 4 + 3] = 3 + Math.round(252 * clamp01(values[i] / scale));
+      if (rgba[i * 4 + 3]) {
+        const mag = mode === 'diff' ? Math.abs(values[i]!) : values[i]!;
+        rgba[i * 4 + 3] = 3 + Math.round(252 * clamp01(mag / scale));
+      }
     }
     if (!texture || texture.image.width !== cols || texture.image.height !== rows) {
       texture?.dispose();
