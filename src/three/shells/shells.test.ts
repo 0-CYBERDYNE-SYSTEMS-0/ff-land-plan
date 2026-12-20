@@ -4,12 +4,20 @@ import * as THREE from 'three';
 import type { ArchetypeId, PlanState } from '@/types';
 import { buildShell, releaseShellCache, updateShellCutaway } from '@/three/shell';
 import {
+  makeArchAquaponicsHouseShell,
   makeArchColdFrameShell,
   makeArchContainerShell,
+  makeArchGarageShell,
   makeArchGreenhouseShell,
   makeArchHoophouseShell,
+  makeArchHouseplantZoneShell,
   makeArchIndoorShell,
+  makeArchMushroomHouseShell,
+  makeArchPassiveSolarGreenhouseShell,
+  makeArchShadeHouseShell,
+  makeArchShrimpRasShell,
   makeArchTentShell,
+  makeArchUrbanTerraceShell,
   makeArchWarehouseShell,
   type ShellCutaway,
   type ShellSpec,
@@ -30,6 +38,14 @@ const ARCH_CASES: Array<{
   { archetype: 'warehouse-vertical', maker: makeArchWarehouseShell, widthM: 12, depthM: 10, heightM: 4.0 },
   { archetype: 'container-farm', maker: makeArchContainerShell, widthM: 11.5, depthM: 2.25, heightM: 2.35 },
   { archetype: 'cold-frame', maker: makeArchColdFrameShell, widthM: 2.0, depthM: 1.5, heightM: 0.55 },
+  { archetype: 'shrimp-ras', maker: makeArchShrimpRasShell, widthM: 14, depthM: 8, heightM: 3.6 },
+  { archetype: 'aquaponics-house', maker: makeArchAquaponicsHouseShell, widthM: 10, depthM: 6, heightM: 3.0 },
+  { archetype: 'garage', maker: makeArchGarageShell, widthM: 6, depthM: 5, heightM: 2.8 },
+  { archetype: 'mushroom-house', maker: makeArchMushroomHouseShell, widthM: 8, depthM: 5, heightM: 3.0 },
+  { archetype: 'shade-house', maker: makeArchShadeHouseShell, widthM: 10, depthM: 6, heightM: 2.8 },
+  { archetype: 'passive-solar-greenhouse', maker: makeArchPassiveSolarGreenhouseShell, widthM: 10, depthM: 5, heightM: 3.2 },
+  { archetype: 'urban-terrace', maker: makeArchUrbanTerraceShell, widthM: 6, depthM: 4, heightM: 1.3 },
+  { archetype: 'houseplant-zone', maker: makeArchHouseplantZoneShell, widthM: 2.5, depthM: 1.5, heightM: 2.2 },
 ];
 
 const basePlan: PlanState = {

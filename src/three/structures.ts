@@ -104,6 +104,10 @@ const SLUG_MAP: Record<string, SlugMapping> = {
   beehive:         { entryId: 'beehive' },
   'grow-tent':     { entryId: 'grow-tent' },
   'container-farm':{ entryId: 'container-farm' },
+  'garage-building': { entryId: 'garage-building' },
+  'mushroom-chamber': { entryId: 'mushroom-chamber' },
+  'shade-house':   { entryId: 'shade-house' },
+  'houseplant-cabinet': { entryId: 'houseplant-cabinet' },
   'fruit-tree':    { entryId: 'fruit-tree' },
   // Equipment — light bars & NFT channels are linear so rows tile; racks,
   // benches, fans and HVAC are one instance per contiguous region.
@@ -124,6 +128,13 @@ const SLUG_MAP: Record<string, SlugMapping> = {
   'sensor-node':   { entryId: 'sensor-node' },
   'seedling-tray': { entryId: 'seedling-tray' },
   'co2-tank':      { entryId: 'co2-tank' },
+  'fabric-pot':    { entryId: 'fabric-pot' },
+  'living-soil-bed': { entryId: 'living-soil-bed' },
+  'rdwc-bucket':   { entryId: 'rdwc-bucket' },
+  'shrimp-raceway': { entryId: 'shrimp-raceway' },
+  'drum-filter':   { entryId: 'drum-filter' },
+  'air-blower':    { entryId: 'air-blower' },
+  'paddlewheel-aerator': { entryId: 'paddlewheel-aerator' },
   // Linear — connective per-cell placement so runs read continuously.
   fence:           { entryId: 'fence-post-rail', targetSizeM: 0.55, linear: true },
   'picket-fence':  { entryId: 'fence-picket', targetSizeM: 0.55, linear: true },
@@ -311,8 +322,18 @@ function getInstancedParts(tpl: Template, slug: string): InstancedTemplatePart[]
 
 const templateCache = new Map<string, Template>();
 
-/** Standalone photoreal utility props that also appear inside indoor environments. */
-const ENV_REAL_PROP_SLUGS = new Set(['crate-stack', 'water-tap', 'ibc-tote', 'signpost']);
+/** Standalone photoreal utility props & enterable building modules that also appear inside indoor environments. */
+const ENV_REAL_PROP_SLUGS = new Set([
+  'crate-stack',
+  'water-tap',
+  'ibc-tote',
+  'signpost',
+  'container-farm',
+  'garage-building',
+  'mushroom-chamber',
+  'shade-house',
+  'houseplant-cabinet',
+]);
 
 /**
  * Planner variants that bypass the registry's showcase makers. The registry
@@ -326,10 +347,12 @@ interface TemplateVariant {
   rackBayWidthM?: number;
   tierLightMount?: boolean;
   channelLengthM?: number;
+  hardwareVariantId?: string;
 }
 
 function buildRealPropTemplate(slug: string): THREE.Object3D | null {
-  const parts = getRealStructureParts(slug, 1, 1);
+  const asset = assetBySlug(slug);
+  const parts = getRealStructureParts(slug, asset?.defaultWM ?? 1, asset?.defaultHM ?? 1);
   if (!parts || parts.length === 0) return null;
   const inner = new THREE.Group();
   inner.name = `real-prop:${slug}`;
@@ -353,7 +376,8 @@ function getTemplate(entryId: string, variant?: TemplateVariant): Template | nul
     ? `${entryId}|planned-tiers:${variant.rackTiers ?? ''}` +
       `|elev:${(variant.rackLevelElevationsM ?? []).map((value) => value.toFixed(2)).join(',')}` +
       `|bay:${variant.rackBayWidthM?.toFixed(1) ?? ''}|tier-light:${variant.tierLightMount ? 1 : 0}` +
-      `|ch:${variant.channelLengthM?.toFixed(1) ?? ''}`
+      `|ch:${variant.channelLengthM?.toFixed(1) ?? ''}` +
+      `|hv:${variant.hardwareVariantId ?? ''}`
     : entryId;
   const cached = templateCache.get(cacheKey);
   if (cached) return cached;
@@ -984,17 +1008,21 @@ export function buildEnvironmentAssets(environment: Environment, plan: PlanState
       ? space?.levels.find((entry) => entry.id === mount.levelId)
       : undefined;
     if (mount.kind === 'growing-level' && !level) continue;
+    const hvId = instance.config?.variantId;
     const template = instance.slug === 'plant-rack'
       ? getTemplate(mapping.entryId, {
           rackTiers: space?.levels.length,
           rackLevelElevationsM: space?.levels.map((entry) => entry.elevationM),
           rackBayWidthM: instance.widthM,
+          ...(hvId ? { hardwareVariantId: hvId } : {}),
         })
       : instance.slug === 'grow-light' && mount.kind === 'growing-level'
-        ? getTemplate(mapping.entryId, { tierLightMount: true })
+        ? getTemplate(mapping.entryId, { tierLightMount: true, ...(hvId ? { hardwareVariantId: hvId } : {}) })
         : instance.slug === 'hydro-channel' && instance.widthM > 2.5
-          ? getTemplate(mapping.entryId, { channelLengthM: instance.widthM })
-          : getTemplate(mapping.entryId);
+          ? getTemplate(mapping.entryId, { channelLengthM: instance.widthM, ...(hvId ? { hardwareVariantId: hvId } : {}) })
+          : hvId
+            ? getTemplate(mapping.entryId, { hardwareVariantId: hvId })
+            : getTemplate(mapping.entryId);
     if (!template) continue;
     const root = template.obj.clone();
     root.name = `asset-instance:${instance.id}:${instance.slug}`;

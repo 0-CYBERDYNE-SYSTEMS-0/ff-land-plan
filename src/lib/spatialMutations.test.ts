@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { makeEnvironment } from '@/lib/environment-model';
 import { growingTargetKey } from '@/lib/growingTargets';
 import {
+  updateEquipmentInstanceConfigInEnv, updateVesselConfigInPlan, updateGrowingSpaceVesselInEnv,
   deleteGroundRegionInPlan,
   extractMovableStructures,
   moveGroundRegionInPlan,
@@ -183,4 +184,24 @@ describe('spatialMutations', () => {
     const movedBad = moveOrResizeEquipmentInstance(env, 'inst-rack', { x: 2, y: 2.5, widthM: 2, depthM: 1 });
     expect(movedBad.issues.some((iss) => iss.code.includes('reservation') || iss.code.includes('collision') || iss.severity === 'error')).toBe(true);
   });
+});
+
+it('keeps equipment, space and plan overrides sparse without mutating inputs', () => {
+  const env = makeEnvironment(1, { archetype: 'warehouse-vertical' }, 'hall');
+  env.instances = [{ id: 'box', slug: 'container-farm', x: 0, y: 0, widthM: 6, depthM: 2, mount: { kind: 'floor' } }];
+  env.layout!.growingSpaces = [{ id: 's', label: 'Bench', kind: 'bench', x: 0, y: 0, widthM: 1, depthM: 1, levels: [] }];
+  expect(extractMovableStructures(env.plan, env)[0]?.enterable).toBe(true);
+  const configured = updateEquipmentInstanceConfigInEnv(env, 'box', { dayTempC: 0, label: '' });
+  expect(configured.instances![0]!.config).toStrictEqual({ dayTempC: 0 });
+  expect(updateEquipmentInstanceConfigInEnv(configured, 'box', { dayTempC: undefined })).toStrictEqual(env);
+  const planted = updateGrowingSpaceVesselInEnv(env, 's', { volumeL: 8 });
+  expect(planted.layout!.growingSpaces[0]!.vessel).toEqual({ volumeL: 8 });
+  expect(updateGrowingSpaceVesselInEnv(planted, 's', { volumeL: undefined })).toStrictEqual(env);
+  const plan = updateVesselConfigInPlan(env.plan, '0,0', { volumeL: 5, drybackPct: 0 });
+  const partial = updateVesselConfigInPlan(plan, '0,0', { volumeL: undefined });
+  expect(partial.vesselConfigs).toStrictEqual({ '0,0': { drybackPct: 0 } });
+  expect(updateVesselConfigInPlan(partial, '0,0', { drybackPct: undefined })).toStrictEqual(env.plan);
+  expect(plan.vesselConfigs!['0,0']!.volumeL).toBe(5);
+  expect(env.instances[0]).not.toHaveProperty('config');
+  expect(env.layout!.growingSpaces[0]).not.toHaveProperty('vessel');
 });

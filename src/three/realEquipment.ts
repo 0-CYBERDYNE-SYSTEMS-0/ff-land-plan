@@ -20,6 +20,9 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { createPbrMaterial } from '@/three/pbrAssets';
+import { isRealAquacultureSlug, makeRealAquacultureAsset } from '@/three/realAquaculture';
+import { makeRealEquipmentVariant } from '@/three/realEquipmentVariants';
+import { isRealVesselSlug, makeRealVessel } from '@/three/realVessels';
 
 // ---------------------------------------------------------------------------
 // Public Registry & Options
@@ -42,6 +45,13 @@ export const REAL_EQUIPMENT_SLUGS: ReadonlySet<string> = new Set([
   'co2-tank',
   'fish-tank',
   'seedling-tray',
+  'fabric-pot',
+  'living-soil-bed',
+  'rdwc-bucket',
+  'shrimp-raceway',
+  'drum-filter',
+  'air-blower',
+  'paddlewheel-aerator',
 ]);
 
 export function isRealEquipmentSlug(slug: string): boolean {
@@ -54,6 +64,7 @@ export interface RealEquipmentOptions {
   rackBayWidthM?: number;
   tierLightMount?: boolean;
   channelLengthM?: number;
+  hardwareVariantId?: string;
 }
 
 // ---------------------------------------------------------------------------
@@ -1811,6 +1822,16 @@ export function makeRealEquipment(
   slug: string,
   opts: RealEquipmentOptions = {},
 ): THREE.Group | null {
+  if (opts.hardwareVariantId) {
+    const variantGroup = makeRealEquipmentVariant(slug, opts.hardwareVariantId, opts);
+    if (variantGroup) return variantGroup;
+  }
+  if (isRealVesselSlug(slug)) {
+    return makeRealVessel(slug);
+  }
+  if (isRealAquacultureSlug(slug)) {
+    return makeRealAquacultureAsset(slug);
+  }
   switch (slug) {
     case 'plant-rack':
       return makeRealPlantRack({

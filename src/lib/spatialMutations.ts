@@ -1,6 +1,8 @@
 import type {
   Environment,
   EnvironmentAssetInstance,
+  EquipmentInstanceConfig,
+  VesselConfig,
   GrowingSpace,
   PlanState,
 } from '@/types';
@@ -199,7 +201,7 @@ export function extractMovableStructures(
       approxHeightM: inst.slug === 'plant-rack' ? rackHeight : approxStructureHeightM(inst.slug),
       cells: [],
       instanceId: inst.id,
-      enterable: false,
+      enterable: isEnterableStructureSlug(inst.slug),
       resizable: !FIXED_DIMENSION_SLUGS.has(inst.slug),
     });
   }
@@ -670,4 +672,51 @@ export function moveOrResizeEquipmentInstance(
     issues: auditEnvironmentGeometry(next),
     changed: true,
   };
+}
+
+function compactConfig<T extends EquipmentInstanceConfig | VesselConfig>(current: T | undefined, patch: Partial<T>): T | undefined {
+  const next = { ...current, ...patch };
+  for (const key of Object.keys(next) as (keyof T)[]) {
+    if (next[key] === undefined || next[key] === '') delete next[key];
+  }
+  return Object.keys(next).length ? next as T : undefined;
+}
+
+export function updateEquipmentInstanceConfigInEnv(
+  env: Environment, instanceId: string, patch: Partial<EquipmentInstanceConfig>,
+): Environment {
+  if (!env.instances?.some((inst) => inst.id === instanceId)) return env;
+  const instances = env.instances.map((inst) => {
+    if (inst.id !== instanceId) return inst;
+    const next = { ...inst };
+    const config = compactConfig(inst.config, patch);
+    if (config) next.config = config;
+    else delete next.config;
+    return next;
+  });
+  return { ...env, instances };
+}
+
+export function updateVesselConfigInPlan(plan: PlanState, vesselKey: string, patch: Partial<VesselConfig>): PlanState {
+  const vesselConfigs = { ...plan.vesselConfigs };
+  const config = compactConfig(vesselConfigs[vesselKey], patch);
+  if (config) vesselConfigs[vesselKey] = config;
+  else delete vesselConfigs[vesselKey];
+  const next = { ...plan };
+  if (Object.keys(vesselConfigs).length) next.vesselConfigs = vesselConfigs;
+  else delete next.vesselConfigs;
+  return next;
+}
+
+export function updateGrowingSpaceVesselInEnv(env: Environment, spaceId: string, patch: Partial<VesselConfig>): Environment {
+  if (!env.layout?.growingSpaces.some((space) => space.id === spaceId)) return env;
+  const growingSpaces = env.layout.growingSpaces.map((space) => {
+    if (space.id !== spaceId) return space;
+    const next = { ...space };
+    const vessel = compactConfig(space.vessel, patch);
+    if (vessel) next.vessel = vessel;
+    else delete next.vessel;
+    return next;
+  });
+  return { ...env, layout: { ...env.layout, growingSpaces } };
 }

@@ -82,6 +82,10 @@ export const REAL_STRUCTURE_SLUGS: ReadonlySet<string> = new Set([
   'scarecrow',
   'grow-tent',
   'container-farm',
+  'garage-building',
+  'mushroom-chamber',
+  'shade-house',
+  'houseplant-cabinet',
 ]);
 
 export const REAL_LINEAR_SLUGS: ReadonlySet<string> = new Set([
@@ -2608,6 +2612,185 @@ function buildContainerFarm(widthM: number, depthM: number): RealStructurePart[]
   return b.finalize();
 }
 
+function buildGarageBuilding(widthM: number, depthM: number): RealStructurePart[] {
+  const b = new ArchBuilder();
+  const w = clamp(widthM - 0.1, 3.0, 12.0);
+  const d = clamp(depthM - 0.1, 3.0, 10.0);
+  const halfW = w * 0.5;
+  const halfD = d * 0.5;
+  const baseH = 0.22;
+  const eaveH = 2.65;
+  const ridgeH = eaveH + clamp(Math.min(w, d) * 0.16, 0.55, 1.15);
+  const roofPitch = Math.atan2(ridgeH - eaveH, halfD);
+  const slopeLen = Math.hypot(halfD + 0.24, ridgeH - eaveH);
+
+  // Concrete stem-wall footing (-0.04 .. 0.22 m)
+  b.box('stone', w + 0.08, baseH + 0.04, d + 0.08, 0, (baseH - 0.04) * 0.5, 0, COL.stoneBase);
+  // Stucco/painted siding walls
+  b.box('accent', w, eaveH - baseH, d, 0, (eaveH + baseH) * 0.5, 0, COL.paintCream);
+  // Corner trim pilasters
+  for (const sx of [-1, 1]) {
+    for (const sz of [-1, 1]) {
+      b.box('cedar', 0.12, eaveH - baseH + 0.04, 0.12, sx * (halfW - 0.02), (eaveH + baseH) * 0.5, sz * (halfD - 0.02), COL.mullionCharcoal);
+    }
+  }
+  // Gable end triangles (-X and +X)
+  const gablePts: Array<[number, number]> = [
+    [-halfD, eaveH],
+    [halfD, eaveH],
+    [0, ridgeH],
+  ];
+  for (const sx of [-1, 1]) {
+    const shape = new THREE.Shape();
+    shape.moveTo(gablePts[0]![0], gablePts[0]![1]);
+    shape.lineTo(gablePts[1]![0], gablePts[1]![1]);
+    shape.lineTo(gablePts[2]![0], gablePts[2]![1]);
+    shape.closePath();
+    const raw = new THREE.ExtrudeGeometry(shape, { depth: 0.08, bevelEnabled: false, curveSegments: 1 });
+    raw.rotateY(-Math.PI * 0.5);
+    raw.translate(sx * (halfW - 0.04) + 0.04, 0, 0);
+    const out = normalizeAndColor(raw, COL.paintCream, { boxUVScale: 0.9, groundAO: false });
+    raw.dispose();
+    b.raw('accent', out);
+  }
+  // Dual-pitch standing-seam metal roof + ridge cap
+  for (const sz of [-1, 1]) {
+    const cz = sz * (halfD + 0.12) * 0.5;
+    const cy = (eaveH + ridgeH) * 0.5 + 0.03;
+    b.box('roof', w + 0.36, 0.07, slopeLen, 0, cy, cz, COL.roofGalv, { rx: sz * roofPitch, groundAO: false });
+  }
+  b.box('roof', w + 0.38, 0.08, 0.18, 0, ridgeH + 0.06, 0, COL.roofZinc, { groundAO: false });
+  // South sectional roll-up garage door (+Z) with horizontal panel lines
+  const doorW = clamp(w * 0.56, 2.2, 4.8);
+  const doorH = 2.15;
+  b.box('metal', doorW + 0.14, doorH + 0.08, 0.06, -w * 0.12, doorH * 0.5 + 0.02, halfD + 0.015, COL.mullionCharcoal);
+  b.box('accent', doorW, doorH, 0.04, -w * 0.12, doorH * 0.5 + 0.02, halfD + 0.032, COL.paintWhite, { groundAO: false });
+  for (let row = 1; row <= 4; row++) {
+    b.box('metal', doorW - 0.04, 0.022, 0.02, -w * 0.12, (row / 5) * doorH, halfD + 0.055, COL.galvMid, { groundAO: false });
+  }
+  // Side personnel entry door + wall exhaust louver
+  if (w >= 4.2) {
+    const sideX = halfW - 0.72;
+    b.box('cedar', 0.86, 2.02, 0.05, sideX, 1.03, halfD + 0.02, COL.cedarDark);
+    b.box('metal', 0.05, 0.14, 0.04, sideX - 0.32, 0.98, halfD + 0.055, COL.brass, { groundAO: false });
+  }
+  b.box('metal', 0.38, 0.38, 0.08, halfW + 0.02, eaveH - 0.55, 0, COL.galvBright, { groundAO: false });
+  return b.finalize();
+}
+
+function buildMushroomChamber(widthM: number, depthM: number): RealStructurePart[] {
+  const b = new ArchBuilder();
+  const w = clamp(widthM - 0.08, 1.8, 10.0);
+  const d = clamp(depthM - 0.08, 1.8, 10.0);
+  const h = 2.75;
+  const halfW = w * 0.5;
+  const halfD = d * 0.5;
+
+  // Stainless hygiene perimeter base curb (-0.04 .. 0.10 m)
+  b.box('metal', w + 0.06, 0.14, d + 0.06, 0, 0.03, 0, COL.galvMid);
+  // Insulated white FRP sandwich-panel cleanroom shell
+  b.box('accent', w, h - 0.1, d, 0, 0.1 + (h - 0.1) * 0.5, 0, COL.paintWhite);
+  // Aluminum perimeter cornice & vertical cleanroom seam trims
+  b.box('metal', w + 0.08, 0.1, d + 0.08, 0, h + 0.02, 0, COL.galvBright, { groundAO: false });
+  b.box('roof', w - 0.06, 0.05, d - 0.06, 0, h + 0.08, 0, COL.roofGalv, { groundAO: false });
+  const seamCols = Math.max(2, Math.min(8, Math.round(w / 1.2)));
+  for (let i = 1; i < seamCols; i++) {
+    const x = -halfW + (i / seamCols) * w;
+    b.box('metal', 0.025, h - 0.12, 0.02, x, h * 0.5, halfD + 0.008, COL.galvMid, { groundAO: false });
+    b.box('metal', 0.025, h - 0.12, 0.02, x, h * 0.5, -halfD - 0.008, COL.galvMid, { groundAO: false });
+  }
+  // Insulated walk-in cooler door on +Z with viewport & stainless latch
+  const dw = Math.min(0.95, w * 0.48);
+  const dh = 2.05;
+  b.box('metal', dw + 0.1, dh + 0.08, 0.06, 0, dh * 0.5 + 0.08, halfD + 0.015, COL.galvBright);
+  b.box('accent', dw, dh, 0.045, 0, dh * 0.5 + 0.08, halfD + 0.035, COL.paintIvory, { groundAO: false });
+  b.box('glass', dw * 0.42, 0.42, 0.03, 0, dh * 0.72 + 0.08, halfD + 0.055, COL.glassClear, { groundAO: false });
+  b.box('metal', 0.05, 0.24, 0.06, dw * 0.36, 1.08, halfD + 0.07, COL.ironDark, { groundAO: false });
+  // Roof HEPA filter intake housing & round exhaust collar
+  b.box('metal', Math.min(0.8, w * 0.32), 0.32, Math.min(0.7, d * 0.32), -w * 0.2, h + 0.24, -d * 0.15, COL.galvMid, { groundAO: false });
+  b.cyl('metal', 0.11, 0.11, 0.36, 12, w * 0.24, h + 0.26, 0, COL.galvBright, { groundAO: false });
+  return b.finalize();
+}
+
+function buildShadeHouse(widthM: number, depthM: number): RealStructurePart[] {
+  const b = new ArchBuilder();
+  const w = clamp(widthM - 0.1, 2.0, 12.0);
+  const d = clamp(depthM - 0.1, 2.0, 12.0);
+  const h = 2.65;
+  const halfW = w * 0.5;
+  const halfD = d * 0.5;
+
+  // Perimeter cedar/galvanized structural posts (-0.04 .. h)
+  const cols = Math.max(2, Math.min(5, Math.round(w / 2.2) + 1));
+  const rows = Math.max(2, Math.min(5, Math.round(d / 2.2) + 1));
+  for (let ix = 0; ix < cols; ix++) {
+    const x = -halfW + (ix / (cols - 1)) * w;
+    for (const sz of [-1, 1]) {
+      b.box('cedar', 0.1, h + 0.04, 0.1, x, (h - 0.04) * 0.5, sz * halfD, COL.cedarDark);
+    }
+  }
+  for (let iz = 1; iz < rows - 1; iz++) {
+    const z = -halfD + (iz / (rows - 1)) * d;
+    for (const sx of [-1, 1]) {
+      b.box('cedar', 0.1, h + 0.04, 0.1, sx * halfW, (h - 0.04) * 0.5, z, COL.cedarDark);
+    }
+  }
+  // Top perimeter beams
+  for (const sz of [-1, 1]) {
+    b.box('cedar', w + 0.12, 0.11, 0.09, 0, h - 0.04, sz * halfD, COL.cedarWarm, { groundAO: false });
+  }
+  for (const sx of [-1, 1]) {
+    b.box('cedar', 0.09, 0.11, d + 0.12, sx * halfW, h - 0.04, 0, COL.cedarWarm, { groundAO: false });
+  }
+  // Spaced 50% dark-green knitted shade-cloth roof slats
+  const slatCount = Math.max(6, Math.min(18, Math.round(d / 0.34)));
+  const slatD = (d / slatCount) * 0.58;
+  for (let i = 0; i < slatCount; i++) {
+    const z = -halfD + ((i + 0.5) / slatCount) * d;
+    b.box('accent', w + 0.18, 0.025, slatD, 0, h + 0.04, z, COL.barrelForest, { groundAO: false });
+  }
+  // Partial breathable windbreak side screen bands along upper perimeter (north, east, west)
+  b.box('poly', w - 0.1, h * 0.65, 0.02, 0, h * 0.55, -halfD, COL.barrelForest, { groundAO: false });
+  for (const sx of [-1, 1]) {
+    b.box('poly', 0.02, h * 0.65, d - 0.1, sx * halfW, h * 0.55, 0, COL.barrelForest, { groundAO: false });
+  }
+  return b.finalize();
+}
+
+function buildHouseplantCabinet(widthM: number, depthM: number): RealStructurePart[] {
+  const b = new ArchBuilder();
+  const w = clamp(widthM - 0.06, 0.85, 3.0);
+  const d = clamp(depthM - 0.06, 0.5, 1.8);
+  const h = 1.95;
+  const halfW = w * 0.5;
+  const halfD = d * 0.5;
+  const plinthH = 0.24;
+
+  // Oak base plinth cabinet (-0.04 .. 0.24 m)
+  b.box('cedar', w, plinthH + 0.04, d, 0, (plinthH - 0.04) * 0.5, 0, COL.cedarWarm);
+  // Matte-black steel vitrine corner mullions & top crown rail
+  for (const sx of [-1, 1]) {
+    for (const sz of [-1, 1]) {
+      b.box('metal', 0.038, h - plinthH, 0.038, sx * (halfW - 0.019), plinthH + (h - plinthH) * 0.5, sz * (halfD - 0.019), COL.ironDark);
+    }
+  }
+  b.box('metal', w + 0.02, 0.055, d + 0.02, 0, h + 0.01, 0, COL.ironDark, { groundAO: false });
+  b.box('metal', w - 0.06, 0.024, 0.05, 0, h - 0.035, 0, COL.brass, { groundAO: false });
+  // 3 interior botanical display shelves
+  for (const frac of [0.35, 0.60, 0.82]) {
+    const sy = plinthH + (h - plinthH) * frac;
+    b.box('cedar', w - 0.08, 0.022, d - 0.08, 0, sy, 0, COL.cedarMid, { groundAO: false });
+  }
+  // Clear glass front, side, and back display panes + center door stile
+  b.box('glass', w - 0.07, h - plinthH - 0.06, 0.016, 0, plinthH + (h - plinthH) * 0.5, halfD - 0.01, COL.glassClear, { groundAO: false });
+  b.box('glass', w - 0.07, h - plinthH - 0.06, 0.016, 0, plinthH + (h - plinthH) * 0.5, -halfD + 0.01, COL.glassClear, { groundAO: false });
+  for (const sx of [-1, 1]) {
+    b.box('glass', 0.016, h - plinthH - 0.06, d - 0.07, sx * (halfW - 0.01), plinthH + (h - plinthH) * 0.5, 0, COL.glassClear, { groundAO: false });
+  }
+  b.box('metal', 0.024, h - plinthH - 0.04, 0.024, 0, plinthH + (h - plinthH) * 0.5, halfD, COL.ironDark, { groundAO: false });
+  return b.finalize();
+}
+
 // ---------------------------------------------------------------------------
 // Linear Connected Kits (Trellis, Split-Rail Fence, Picket Fence, Irrigation)
 // ---------------------------------------------------------------------------
@@ -2747,6 +2930,10 @@ export function getRealStructureParts(
     case 'hay-bale':
     case 'grow-tent':
     case 'container-farm':
+    case 'garage-building':
+    case 'mushroom-chamber':
+    case 'shade-house':
+    case 'houseplant-cabinet':
       cacheKey = `${slug}|${qw}x${qd}`;
       break;
     case 'gate':
@@ -2827,6 +3014,18 @@ export function getRealStructureParts(
       break;
     case 'container-farm':
       parts = buildContainerFarm(widthM, depthM);
+      break;
+    case 'garage-building':
+      parts = buildGarageBuilding(widthM, depthM);
+      break;
+    case 'mushroom-chamber':
+      parts = buildMushroomChamber(widthM, depthM);
+      break;
+    case 'shade-house':
+      parts = buildShadeHouse(widthM, depthM);
+      break;
+    case 'houseplant-cabinet':
+      parts = buildHouseplantCabinet(widthM, depthM);
       break;
     default:
       return null;

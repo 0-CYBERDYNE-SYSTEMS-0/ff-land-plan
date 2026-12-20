@@ -2,6 +2,10 @@
 export * from './types';
 export * from './rng';
 export * from './environment';
+export * from './environment-v3';
+export * from './rootZone';
+export * from './crop-model-v5';
+export * from './aquaculture';
 export * from './soil-water';
 export * from './drivers';
 export * from './ecosystem';
@@ -16,3 +20,6 @@ export * from './observations';
 export * from './calibration';
 export * from './scorecard';
 export * from './twin';
+export * from './canopyShade';
+export * from './windowSolar';
+export * from './siteTreeBridge';

@@ -1,3 +1,4 @@
+import { buildPortalEnvironmentInput, extractStructurePortals } from '@/lib/structurePortals';
 import { cropLibrary } from '@/data/crops';
 import { templates } from '@/data/templates';
 import { archetypes } from '@/creative/archetypes';
@@ -498,6 +499,30 @@ export function missingUpdatedDemoWorlds(farmId: number, site: SitePlan | null |
     });
 }
 
+function meadowGreenhouse(parent: Environment): Environment {
+  const portal = extractStructurePortals(parent.plan).find((p) => p.regionKey === 'greenhouse@39,5')!;
+  const child = makeEnvironment(1, {
+    ...buildPortalEnvironmentInput(parent, portal),
+    label: 'North Meadow Greenhouse',
+  }, `${DEMO_PREFIX}:1:greenhouse`);
+  const template = structuredClone(templates.find((entry) => entry.id === 'greenhouse-benches')!);
+  const sx = child.widthM / template.widthM!;
+  const sy = child.heightM / template.heightM!;
+  for (const rect of [...template.growingSpaces!, ...template.instances!]) {
+    rect.x *= sx;
+    rect.y *= sy;
+    rect.widthM *= sx;
+    rect.depthM *= sy;
+  }
+  for (const target of template.targets!) {
+    target.planting = Object.fromEntries(Object.entries(target.planting).map(([key, crop]) => {
+      const [x, y] = key.split(',').map(Number);
+      return [`${Math.floor((x! + 0.5) * sx)},${Math.floor((y! + 0.5) * sy)}`, crop];
+    }));
+  }
+  return environmentForTemplate(child, template, cropLibrary).environment;
+}
+
 export function seedDemoSites(): Record<number, SitePlan> {
   const environmentsByFarm = new Map<number, Environment[]>();
   for (const [key, plan] of Object.entries(seedPlans)) {
@@ -505,6 +530,8 @@ export function seedDemoSites(): Record<number, SitePlan> {
     if (farmId === 9) continue;
     environmentsByFarm.set(farmId, [baseDemoEnvironment(farmId, plan)]);
   }
+  const meadow = environmentsByFarm.get(1)!;
+  meadow.push(meadowGreenhouse(meadow[0]!));
   const backyard = environmentsByFarm.get(3)![0]!;
   let nextBackyardX = backyard.x + backyard.widthM + 0.25;
   environmentsByFarm.set(3, [

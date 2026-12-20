@@ -46,6 +46,7 @@ export interface Use3DEditorOptions {
   selectedStructure?: MovableStructure | null;
   allowStructureEdit?: boolean;
   onSelectStructure?: (structure: MovableStructure | null) => void;
+  onSelectPick?: (pick: SpatialPickResult | null) => void;
   onEnterPortal?: (portal: StructurePortalCandidate) => void;
   onDragStructurePreview?: (preview: StructureDragPreview | null) => void;
   onSetOrbitPaused?: (paused: boolean) => void;
@@ -692,6 +693,7 @@ export function use3DEditor(
         } else {
           optionsRef.current.onSelectStructure?.(null);
         }
+        optionsRef.current.onSelectPick?.(pick ?? null);
       }
       dragRef.current = { kind: null, before: null, changed: false, startX: 0, startY: 0, lastX: 0, lastY: 0, downClientX: 0, downClientY: 0 };
       return;

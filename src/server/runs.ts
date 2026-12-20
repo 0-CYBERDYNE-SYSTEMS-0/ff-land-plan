@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { archetypes } from '@/creative/archetypes';
 import { cropLibrary } from '@/data/crops';
+import { extendedCropLibrary } from '@/data/cropsV5';
 import { environmentSnapshot } from '@/lib/environment-model';
 import { climateEquipment, runAssetPhysicsSnapshot, soilCarryInputsForRun } from '@/lib/localApi';
 import { SCENARIOS } from '@/lib/scenario-params';
@@ -61,7 +62,7 @@ export async function createRun(store: FarmStore, input: CreateSimRunInput, fetc
     tempDeltaC: config.tempDeltaC, precipMultiplier: config.precipMultiplier,
     weatherOverrides: extractWeatherOverrides(config.interventions), climateNormals: null, fetchImpl,
   });
-  const ctx = { crops: [...cropLibrary, ...state.customCrops], soil: resolveSoilDefaults(null, farm.soilType, config.soilOverride) };
+  const ctx = { crops: [...cropLibrary, ...extendedCropLibrary, ...state.customCrops], soil: resolveSoilDefaults(null, farm.soilType, config.soilOverride) };
   config.modelInputs = freezeRunModelInputs(config, ctx);
   const end = envSeries[envSeries.length - 1].date;
   const readings = input.assimilateObservations === false ? [] : canonicalizeObservations(state.observations.filter(o =>

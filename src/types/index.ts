@@ -298,7 +298,17 @@ export type ArchetypeId =
   | 'grow-tent'
   | 'grow-room'
   | 'warehouse-vertical'
-  | 'container-farm';
+  | 'container-farm'
+  | 'shrimp-ras'
+  | 'aquaponics-house'
+  | 'aquaculture-pond'
+  | 'garage'
+  | 'mushroom-house'
+  | 'shade-house'
+  | 'passive-solar-greenhouse'
+  | 'urban-terrace'
+  | 'orchard-food-forest'
+  | 'houseplant-zone';
 export type EnvKind = 'open' | 'protected' | 'sealed';
 export type PlanningProfileId =
   | 'field'
@@ -309,7 +319,17 @@ export type PlanningProfileId =
   | 'compact-enclosed'
   | 'grow-room'
   | 'vertical'
-  | 'container';
+  | 'container'
+  | 'shrimp-ras'
+  | 'aquaponics'
+  | 'aquaculture-pond'
+  | 'garage'
+  | 'mushroom-house'
+  | 'shade-house'
+  | 'passive-solar'
+  | 'urban-terrace'
+  | 'orchard'
+  | 'houseplant-zone';
 export type GrowingSystem = 'soil-beds' | 'containers' | 'hydro' | 'racks';
 export type SiteEdge = 'north' | 'east' | 'south' | 'west';
 
@@ -354,7 +374,23 @@ export interface EnvironmentArchetype {
   rainEnters: boolean;
   dliMode: 'natural' | 'natural+supplement' | 'supplement-only';
   floorTile: string | null;
-  shell: 'none' | 'greenhouse' | 'hoophouse' | 'cold-frame' | 'tent' | 'room' | 'warehouse' | 'container';
+  shell:
+    | 'none'
+    | 'greenhouse'
+    | 'hoophouse'
+    | 'cold-frame'
+    | 'tent'
+    | 'room'
+    | 'warehouse'
+    | 'container'
+    | 'shrimp-ras'
+    | 'aquaponics-house'
+    | 'garage'
+    | 'mushroom-house'
+    | 'shade-house'
+    | 'passive-solar-greenhouse'
+    | 'urban-terrace'
+    | 'houseplant-zone';
   bg: { dark: string; light: string };
   planningProfile: PlanningProfileId;
   palette: AssetCategory[];
@@ -391,6 +427,77 @@ export interface GrowingSpaceLevel {
   plantedAt?: Record<string, string>;
 }
 
+export type GrowingMediumKind =
+  | 'living-soil'
+  | 'peat-soil'
+  | 'coco-perlite'
+  | 'rockwool'
+  | 'dwc-rdwc'
+  | 'nft'
+  | 'aeroponic'
+  | 'aquaponic-raft'
+  | 'substrate-block'
+  | 'aroid-bark'
+  | 'semi-hydro-leca';
+
+export type PlantTrainingMethod = 'none' | 'lst' | 'scrog' | 'trellis' | 'pruned';
+
+export interface VesselConfig {
+  medium?: GrowingMediumKind;
+  volumeL?: number;
+  regimenId?: string;
+  drybackPct?: number;
+  training?: PlantTrainingMethod;
+  /** Optional ISO YYYY-MM-DD photoperiod flip date (e.g. 18/6 -> 12/12). */
+  flipDate?: string;
+  cultivarId?: string;
+  /** Optional aquaculture / aquaponics species & water coupling overrides. */
+  speciesId?: string;
+  salinityPpt?: number;
+  stockingCount?: number;
+}
+
+export type ExhaustRouting = 'parent-room' | 'outdoor';
+
+export interface EquipmentInstanceConfig {
+  /** Brand-neutral hardware archetype/variant ID from hardwareCatalog. */
+  variantId?: string;
+  /** Optional custom display label for this device instance. */
+  label?: string;
+  /** LED dimmer 0..100%. */
+  dimmerPct?: number;
+  /** Daily photoperiod hours (0..24). */
+  photoperiodH?: number;
+  /** Optional ISO YYYY-MM-DD auto-flip schedule trigger. */
+  autoFlipDate?: string;
+  /** Climate & controller setpoints. */
+  dayTempC?: number;
+  nightTempC?: number;
+  targetRhPct?: number;
+  targetVpdKPa?: number;
+  leafTempOffsetC?: number;
+  /** Inline exhaust routing for nested Russian-doll spaces. */
+  exhaustRouting?: ExhaustRouting;
+  /** Reservoir / hydro / aquaculture targets. */
+  targetEcMsCm?: number;
+  targetPh?: number;
+  waterTempC?: number;
+  salinityPpt?: number;
+  targetDoMgL?: number;
+  feedingRatePctBw?: number;
+  /** User-tuned physics overrides (compact numbers only). */
+  watts?: number;
+  ppfUmolS?: number;
+  efficacyUmolJ?: number;
+  cfm?: number;
+  litresPerDay?: number;
+  heatingKw?: number;
+  coolingKw?: number;
+  reservoirL?: number;
+  /** Provenance tag for imported or custom hardware specs. */
+  specSource?: 'default' | 'custom' | 'json-import';
+}
+
 export interface GrowingSpace {
   id: string;
   label: string;
@@ -400,6 +507,8 @@ export interface GrowingSpace {
   widthM: number;
   depthM: number;
   levels: GrowingSpaceLevel[];
+  /** Optional root-zone vessel / medium configuration for this growing space. */
+  vessel?: VesselConfig;
 }
 
 export interface EnvironmentLayout {
@@ -440,10 +549,12 @@ export interface EnvironmentAssetInstance {
   widthM: number;
   depthM: number;
   mount: EnvironmentAssetMount;
+  /** Optional compact hardware variant ID + setpoint/physics overrides (omitted when default). */
+  config?: EquipmentInstanceConfig;
 }
 
 export interface EnvironmentParentAnchor {
-  /** Asset slug of the structure on the parent plan (e.g. 'greenhouse', 'polytunnel', 'shed'). */
+  /** Asset slug of the structure on the parent plan (e.g. 'greenhouse', 'polytunnel', 'shed', 'grow-tent'). */
   slug: string;
   /** Top-left footprint corner on the parent plan, in metres. */
   xM: number;
@@ -451,8 +562,12 @@ export interface EnvironmentParentAnchor {
   /** Exterior structure footprint dimensions on the parent plan, in metres. */
   widthM: number;
   heightM: number;
-  /** Deterministic contiguous-region identifier (`${slug}@${minCx},${minCz}`). */
+  /** Deterministic contiguous-region identifier (`${slug}@${minCx},${minCz}` or `instance:${id}`). */
   regionKey: string;
+  /** Whether the portal comes from `plan.ground` cells or a placed `environment.instances` entry. */
+  sourceKind?: 'ground' | 'instance';
+  /** Backing instance id when `sourceKind === 'instance'`. */
+  instanceId?: string;
 }
 
 export type BrainstormAccent = 'amber' | 'sky' | 'emerald' | 'rose';
@@ -515,7 +630,21 @@ export interface Environment {
   brainstorm?: EnvironmentBrainstorm;
 }
 
-export type EnvironmentSnapshot = Omit<Environment, 'plan'>;
+export interface EnvironmentSnapshot extends Omit<Environment, 'plan'> {}
+
+export interface EnvironmentTreeAlert {
+  severity: 'error' | 'warning' | 'info';
+  label: string;
+}
+
+export interface EnvironmentTreeNode {
+  environment: Environment;
+  depth: number;
+  plantedCount: number;
+  equipmentCount: number;
+  alerts: EnvironmentTreeAlert[];
+  children: EnvironmentTreeNode[];
+}
 
 export interface CreateEnvironmentInput {
   archetype: ArchetypeId;
@@ -629,4 +758,6 @@ export interface PlanState {
   updatedAt: string;
   // Optional: when each cell was planted (ISO date). Fallback: derive from calendar.
   plantedAt?: Record<string, string>;
+  // Optional compact per-region / per-cell vessel & root-zone medium config (omitted when empty).
+  vesselConfigs?: Record<string, VesselConfig>;
 }

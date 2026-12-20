@@ -67,12 +67,18 @@ const SEALED_ARCHETYPES: ReadonlySet<ArchetypeId> = new Set([
   'grow-room',
   'warehouse-vertical',
   'container-farm',
+  'shrimp-ras',
+  'garage',
+  'mushroom-house',
+  'houseplant-zone',
 ]);
 
 const GLAZED_ARCHETYPES: ReadonlySet<ArchetypeId> = new Set([
   'greenhouse-glass',
   'hoophouse',
   'cold-frame',
+  'aquaponics-house',
+  'passive-solar-greenhouse',
 ]);
 
 export function resolveArchetypeId(surface: PlanSurface, archetype?: ArchetypeId | null): ArchetypeId {
@@ -90,9 +96,10 @@ export function partitionEnclosureWeather(
 ): PartitionedEnclosureWeather {
   const archetypeId = resolveArchetypeId(surface, archetype);
   const arch = archetypes[archetypeId];
-  const sealedOpaque = SEALED_ARCHETYPES.has(archetypeId) || surface === 'tent' || surface === 'indoor' || surface === 'warehouse';
-  const glazedTranslucent = !sealedOpaque && (GLAZED_ARCHETYPES.has(archetypeId) || surface === 'greenhouse' || surface === 'hoophouse');
-  const isOpen = !sealedOpaque && !glazedTranslucent;
+  const rainPermeable = arch.rainEnters;
+  const sealedOpaque = !rainPermeable && (SEALED_ARCHETYPES.has(archetypeId) || surface === 'tent' || surface === 'indoor' || surface === 'warehouse');
+  const glazedTranslucent = !rainPermeable && !sealedOpaque && (GLAZED_ARCHETYPES.has(archetypeId) || surface === 'greenhouse' || surface === 'hoophouse');
+  const isOpen = rainPermeable || (!sealedOpaque && !glazedTranslucent);
 
   // Estimate interior microclimate when explicit telemetry/Vanthoor day isn't passed
   const defaultIndoorTempC = isOpen

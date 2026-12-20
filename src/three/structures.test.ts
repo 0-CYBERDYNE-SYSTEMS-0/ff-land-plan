@@ -13,6 +13,7 @@ import { makeRealGrowBench, makeRealHydroChannel, makeRealHydroRaft } from '@/th
 import { makeGrowBench, makeHydroChannel } from '@/creative/structures/equipment';
 import { makeHydroRaftAsset } from '@/creative/structures/envEquipment';
 import { seedDemoSites } from '@/data/demoWorlds';
+import { ENTERABLE_STRUCTURE_SPECS } from '@/lib/structurePortals';
 import type {
   Environment,
   EnvironmentAssetInstance,
@@ -586,5 +587,56 @@ describe('buildStructures linear intersections', () => {
     expect(box.isEmpty()).toBe(false);
     expect(box.max.y).toBeGreaterThan(2.0);
     disposeStructures(groups);
+  });
+
+  it('renders every ENTERABLE_STRUCTURE_SPECS portal slug via both floor ground cells and environment instances', () => {
+    for (const slug of Object.keys(ENTERABLE_STRUCTURE_SPECS)) {
+      const floorScene = new THREE.Scene();
+      const ground: Record<string, string> = {};
+      for (let x = 2; x < 10; x++) {
+        for (let z = 2; z < 10; z++) ground[`${x},${z}`] = slug;
+      }
+      const floorGroups = buildStructures({ ...plan, widthM: 12, heightM: 12, surface: 'outdoor', ground }, floorScene);
+      const floorBox = new THREE.Box3();
+      let floorMeshes = 0;
+      for (const g of floorGroups) {
+        for (const root of g.roots) {
+          root.updateMatrixWorld(true);
+          root.traverse((obj) => {
+            if (obj instanceof THREE.Mesh) {
+              floorMeshes += 1;
+              floorBox.expandByObject(obj);
+            }
+          });
+        }
+      }
+      expect(floorMeshes, `${slug} floor buildStructures meshes`).toBeGreaterThan(0);
+      expect(floorBox.isEmpty(), `${slug} floor bbox non-empty`).toBe(false);
+      expect(floorBox.max.y, `${slug} floor height`).toBeGreaterThan(0.3);
+      disposeStructures(floorGroups);
+
+      const instScene = new THREE.Scene();
+      const env = makeEnvironment([
+        { id: `portal:${slug}`, slug, x: 1, y: 1, widthM: 2.5, depthM: 2.5, mount: { kind: 'floor' } },
+      ]);
+      const instGroups = buildEnvironmentAssets(env, env.plan, instScene);
+      const instBox = new THREE.Box3();
+      let instMeshes = 0;
+      for (const g of instGroups) {
+        for (const root of g.roots) {
+          root.updateMatrixWorld(true);
+          root.traverse((obj) => {
+            if (obj instanceof THREE.Mesh) {
+              instMeshes += 1;
+              instBox.expandByObject(obj);
+            }
+          });
+        }
+      }
+      expect(instMeshes, `${slug} instance buildEnvironmentAssets meshes`).toBeGreaterThan(0);
+      expect(instBox.isEmpty(), `${slug} instance bbox non-empty`).toBe(false);
+      expect(instBox.max.y, `${slug} instance height`).toBeGreaterThan(0.3);
+      disposeStructures(instGroups);
+    }
   });
 });

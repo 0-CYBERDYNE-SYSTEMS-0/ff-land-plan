@@ -24,6 +24,7 @@ import type { Crop } from '@/types';
 import { cropAssetMap, type ArchetypeId } from '@/creative/crops/map';
 import { STATE_HEIGHT_FACTOR, type PlantStateVisual } from '@/creative/crops/shared';
 import { stageCountFor } from '@/lib/sim/view';
+import { buildRealPlantV5, findExtendedCropV5, isExtendedPlantV5 } from '@/three/realPlantsV5';
 
 export type PhotorealPlantState = PlantStateVisual | 'bolting' | 'wilted' | 'dormant';
 
@@ -3026,6 +3027,11 @@ export function buildPhotorealCrop(
   targetWorldHeight: number,
   state?: PhotorealPlantState,
 ): PhotorealCropResult {
+  const extendedCrop = findExtendedCropV5(cropName);
+  if (extendedCrop && isExtendedPlantV5(extendedCrop)) {
+    const extResult = buildRealPlantV5(extendedCrop, stage, state, targetWorldHeight);
+    if (extResult) return extResult;
+  }
   const nameLower = cropName.trim().toLowerCase();
   const mapping = cropAssetMap[cropName];
   const archetype = mapping?.archetype;

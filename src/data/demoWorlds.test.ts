@@ -1,3 +1,4 @@
+import { extractStructurePortals } from '@/lib/structurePortals';
 import { describe, expect, it } from 'vitest';
 
 import { ARCHETYPE_FOR_SURFACE, archetypes, planningProfiles } from '@/creative/archetypes';
@@ -296,4 +297,19 @@ describe('demo environment geometry readiness', () => {
     expect(tray!.x + tray!.widthM).toBeLessThanOrEqual(warehouse.widthM);
     expect(tray!.y + tray!.depthM).toBeLessThanOrEqual(warehouse.heightM);
   });
+});
+
+it('links North Meadow to a planted, proportionate greenhouse with valid benches', () => {
+  const environments = seedDemoSites()[1]!.environments;
+  const parent = environments[0]!;
+  const child = environments.find((env) => env.id === 'demo:v3:1:greenhouse')!;
+  const portal = extractStructurePortals(parent.plan, parent.id, environments)
+    .find((p) => p.regionKey === 'greenhouse@39,5')!;
+  expect(child.parentEnvironmentId).toBe('demo:v3:1:base');
+  expect(child.parentAnchor?.regionKey).toBe(portal.regionKey);
+  expect(portal.linkedEnvironmentId).toBe(child.id);
+  expect([child.widthM, child.heightM]).toEqual([portal.widthM, portal.heightM]);
+  expect(child.layout?.growingSpaces).toHaveLength(2);
+  expect(portal.linkedPlantedCount).toBeGreaterThan(0);
+  expect(auditEnvironmentGeometry(child).filter((issue) => issue.severity === 'error')).toEqual([]);
 });

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { makeEnvironment, normalizeEnvironment } from '@/lib/environment-model';
 import {
+  buildEnvironmentTree, buildPortalAnchor, canNestInEnvironment, environmentNestingDepth,
   buildPortalEnvironmentInput,
   extractStructurePortals,
   findLinkedPortalEnvironment,
@@ -155,4 +156,44 @@ describe('structurePortals', () => {
     expect(input.heightM).toBe(2.5);
     expect(input.parentEnvironmentId).toBe('env:field');
   });
+});
+
+it('links instance portals by stable ID, region or overlapping footprint', () => {
+  const parent = makeEnvironment(1, { archetype: 'warehouse-vertical' }, 'hall');
+  parent.instances = ['container-farm', 'grow-light'].map((slug) => ({
+    id: slug, slug, x: 1, y: 2, widthM: 6, depthM: 2, mount: { kind: 'floor' },
+  }));
+  expect(extractStructurePortals(parent.plan, parent.id)).toEqual([]);
+  const portals = extractStructurePortals(parent.plan, parent.id, [], parent);
+  expect(portals).toHaveLength(1);
+  const portal = portals[0]!;
+  const anchor = buildPortalAnchor(portal);
+  expect(anchor).toMatchObject({
+    sourceKind: 'instance', instanceId: 'container-farm', regionKey: 'instance:container-farm',
+    xM: 1, yM: 2, widthM: 6, heightM: 2,
+  });
+  const child = makeEnvironment(1, buildPortalEnvironmentInput(parent, portal), 'box');
+  const moved = { ...child, parentAnchor: { ...anchor, regionKey: 'old', xM: 20 } };
+  const region = { ...child, id: 'region', parentAnchor: { ...anchor, instanceId: undefined, xM: 20 } };
+  const overlap = { ...child, id: 'overlap', parentAnchor: { ...anchor, instanceId: undefined, regionKey: 'old' } };
+  for (const children of [[overlap], [overlap, region], [overlap, region, moved]]) {
+    expect(extractStructurePortals(parent.plan, parent.id, children, parent)[0]?.linkedEnvironmentId)
+      .toBe(children.at(-1)!.id);
+  }
+});
+
+it('counts nesting from one, limits new children and reports readiness', () => {
+  const envs = ['a', 'b', 'c', 'd'].map((id, i, ids) =>
+    makeEnvironment(1, { archetype: 'grow-room', parentEnvironmentId: ids[i - 1] }, id));
+  expect(envs.map((env) => environmentNestingDepth(env, envs))).toEqual([1, 2, 3, 4]);
+  expect(envs.map((env) => canNestInEnvironment(env, envs))).toEqual([true, true, true, false]);
+  envs[0]!.plan.planting['0,0'] = 1;
+  envs[0]!.widthM = -1;
+  const [root] = buildEnvironmentTree([...envs].reverse());
+  expect(root).toMatchObject({ depth: 1, plantedCount: 1, equipmentCount: 0 });
+  expect(root!.alerts.map((a) => a.severity)).toEqual(['error', 'warning', 'warning']);
+  expect(root!.children[0]!.children[0]!.children[0]!.depth).toBe(4);
+  envs[0]!.parentEnvironmentId = 'b';
+  expect(buildEnvironmentTree(envs)).toEqual(buildEnvironmentTree([...envs].reverse()));
+  expect(buildEnvironmentTree(envs)[0]!.children[0]!.environment.id).toBe('b');
 });

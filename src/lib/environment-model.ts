@@ -24,14 +24,19 @@ export interface EnvironmentStoreShape {
 }
 
 function planWithoutSurface(plan: PlanState): PlanState {
+  const vesselConfigs = plan.vesselConfigs && Object.keys(plan.vesselConfigs).length > 0
+    ? structuredClone(plan.vesselConfigs)
+    : undefined;
   const next: PlanState = {
     ...plan,
     planting: { ...plan.planting },
     ground: { ...plan.ground },
     ...(plan.targets ? { targets: structuredClone(plan.targets) } : {}),
     ...(plan.plantedAt ? { plantedAt: { ...plan.plantedAt } } : {}),
+    ...(vesselConfigs ? { vesselConfigs } : {}),
   };
   delete next.surface;
+  if (!vesselConfigs) delete next.vesselConfigs;
   return next;
 }
 

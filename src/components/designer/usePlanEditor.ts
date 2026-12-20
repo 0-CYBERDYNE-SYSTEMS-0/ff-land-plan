@@ -46,10 +46,13 @@ import { growingTargetKey, planForTarget, planWithTarget } from '@/lib/growingTa
 import { auditEnvironmentGeometry } from '@/lib/environmentPhysics';
 import { emptyBrainstorm, hasBrainstormContent, type GhostArchitectProposal } from '@/lib/brainstorm';
 import {
+  buildEnvironmentTree,
   buildPortalAnchor,
   buildPortalEnvironmentInput,
+  canNestInEnvironment,
   extractStructurePortals,
   findLinkedPortalEnvironment,
+  MAX_ENVIRONMENT_NESTING_DEPTH,
   portalDimensionsForEnvironment,
   resolveEnvironmentAncestry,
   type StructurePortalCandidate,
@@ -61,6 +64,9 @@ import {
   moveOrResizeEquipmentInstance,
   resizeGroundRegionInPlan,
   rotateGroundRegionInPlan,
+  updateEquipmentInstanceConfigInEnv,
+  updateGrowingSpaceVesselInEnv,
+  updateVesselConfigInPlan,
   type GridBounds,
 } from '@/lib/spatialMutations';
 import { fetchSiteTerrainAndAerial as fetchLandData } from '@/lib/geo/terrainFetch';
@@ -82,12 +88,14 @@ import type {
   CreateEnvironmentInput,
   Crop,
   Environment,
+  EquipmentInstanceConfig,
   GardenAsset,
   GrowingTargetKey,
   GrowingTargetRef,
   PlanState,
   PlanSurface,
   SitePlan,
+  VesselConfig,
 } from '@/types';
 
 export type Tool = 'select' | 'brush' | 'rect' | 'asset' | 'erase' | 'pick' | 'fill' | 'line';
@@ -2104,6 +2112,24 @@ export function usePlanEditor(farmId: number) {
     return additions.length;
   }, [commitSite, farmId]);
 
+  const loadSitePreset = useCallback(async (
+    siteOrBuilder: SitePlan | ((farmId: number) => SitePlan),
+    label = 'Master Homestead & CEA Compound',
+  ) => {
+    if (!ENV_RECORDS_ENABLED) return null;
+    try {
+      const nextSite = typeof siteOrBuilder === 'function' ? siteOrBuilder(farmId) : siteOrBuilder;
+      const saved = await commitSite({ ...nextSite, farmId }, true);
+      const rootId = saved.environments[0]?.id ?? null;
+      if (rootId) selectEnvironment(rootId);
+      toast.success(`Loaded ${label} (${saved.environments.length} linked worlds).`);
+      return saved;
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Could not load compound preset.');
+      return null;
+    }
+  }, [commitSite, farmId, selectEnvironment]);
+
   const moveWorld = useCallback(async (environmentId: string, x: number, y: number) => {
     const site = siteRef.current;
     if (!site) return;
@@ -3264,11 +3290,16 @@ export function usePlanEditor(farmId: number) {
     [environment, sitePlan?.environments],
   );
 
+  const environmentTree = useMemo(
+    () => buildEnvironmentTree(sitePlan?.environments ?? []),
+    [sitePlan?.environments],
+  );
+
   const structurePortals = useMemo(() => {
     const basePlan = canonicalPlanRef.current ?? planRef.current;
     if (!basePlan) return [];
-    return extractStructurePortals(basePlan, environment?.id, sitePlan?.environments ?? []);
-  }, [environment?.id, sitePlan?.environments, planVersion]);
+    return extractStructurePortals(basePlan, environment?.id, sitePlan?.environments ?? [], environment);
+  }, [environment, sitePlan?.environments, planVersion]);
 
   const movableStructures = useMemo(() => {
     const basePlan = canonicalPlanRef.current ?? planRef.current;
@@ -3371,6 +3402,11 @@ export function usePlanEditor(farmId: number) {
       }
       selectEnvironment(existing.id);
       return existing;
+    }
+
+    if (!canNestInEnvironment(parent, site?.environments ?? [])) {
+      toast.warning(`Maximum environment nesting depth (${MAX_ENVIRONMENT_NESTING_DEPTH}) reached.`);
+      return null;
     }
 
     const input = buildPortalEnvironmentInput(parent, candidate);
@@ -3550,6 +3586,72 @@ export function usePlanEditor(farmId: number) {
     return result;
   }, [commitEnvironment]);
 
+  const updateEquipmentInstanceConfig = useCallback(async (
+    instanceId: string,
+    patch: Partial<EquipmentInstanceConfig>,
+  ) => {
+    await environmentMutationRef.current?.catch(() => undefined);
+    const current = environmentRef.current;
+    if (!ENV_RECORDS_ENABLED || !current) return;
+    await commitEnvironment(updateEquipmentInstanceConfigInEnv(current, instanceId, patch));
+  }, [commitEnvironment]);
+
+  const updateVesselConfig = useCallback(async (
+    target: { spaceId?: string | null; vesselKey?: string | null },
+    patch: Partial<VesselConfig>,
+  ) => {
+    await environmentMutationRef.current?.catch(() => undefined);
+    const current = environmentRef.current;
+    if (ENV_RECORDS_ENABLED && scopeRef.current.kind === 'env' && current) {
+      if (target.spaceId) {
+        await commitEnvironment(updateGrowingSpaceVesselInEnv(current, target.spaceId, patch));
+        return;
+      }
+      if (target.vesselKey) {
+        await commitEnvironment({ ...current, plan: updateVesselConfigInPlan(current.plan, target.vesselKey, patch) });
+        return;
+      }
+    }
+    const basePlan = canonicalPlanRef.current ?? planRef.current;
+    if (!basePlan || !target.vesselKey) return;
+    replacePlan(updateVesselConfigInPlan(basePlan, target.vesselKey, patch), { save: true, recordHistory: clonePlan(basePlan) });
+  }, [commitEnvironment, replacePlan]);
+
+  const plantCropAtCell = useCallback(async (
+    cellKeyStr: string,
+    cropId: number | null,
+    targetRef: GrowingTargetRef = { kind: 'floor' },
+  ) => {
+    await environmentMutationRef.current?.catch(() => undefined);
+    const basePlan = canonicalPlanRef.current ?? planRef.current;
+    if (!basePlan) return;
+    const before = clonePlan(basePlan);
+    const next = clonePlan(basePlan);
+    const todayIso = new Date().toISOString().slice(0, 10);
+    if (targetRef.kind === 'growing-level') {
+      const tKey = growingTargetKey(targetRef);
+      const plane = (next.targets ??= {})[tKey] ?? (next.targets[tKey] = {
+        growingSpaceId: targetRef.growingSpaceId,
+        levelId: targetRef.levelId,
+        planting: {},
+      });
+      if (cropId === null) {
+        delete plane.planting[cellKeyStr];
+        if (plane.plantedAt) delete plane.plantedAt[cellKeyStr];
+      } else {
+        plane.planting[cellKeyStr] = cropId;
+        (plane.plantedAt ??= {})[cellKeyStr] = todayIso;
+      }
+    } else if (cropId === null) {
+      delete next.planting[cellKeyStr];
+      if (next.plantedAt) delete next.plantedAt[cellKeyStr];
+    } else {
+      next.planting[cellKeyStr] = cropId;
+      (next.plantedAt ??= {})[cellKeyStr] = todayIso;
+    }
+    await commitFloorStructurePlan(next, before);
+  }, [commitFloorStructurePlan]);
+
   // --- Non-Destructive Brainstorming Layer (Phase 3 / Slice 03) ---
   const [legacyBrainstorm, setLegacyBrainstorm] = useState(emptyBrainstorm);
   const brainstorm = useMemo(
@@ -3667,7 +3769,7 @@ export function usePlanEditor(farmId: number) {
   const reconcileOrphanedPortalChildren = useCallback(async (parentEnv: Environment, nextPlan: PlanState) => {
     const site = siteRef.current;
     if (!site) return;
-    const nextPortals = extractStructurePortals(nextPlan, parentEnv.id, site.environments);
+    const nextPortals = extractStructurePortals(nextPlan, parentEnv.id, site.environments, parentEnv);
     const children = site.environments.filter(
       (e) => e.parentEnvironmentId === parentEnv.id && Boolean(e.parentAnchor),
     );
@@ -3863,6 +3965,7 @@ export function usePlanEditor(farmId: number) {
     antagonists,
     companions,
     environmentAncestry,
+    environmentTree,
     structurePortals,
     movableStructures,
     environmentIssues,
@@ -3917,11 +4020,15 @@ export function usePlanEditor(farmId: number) {
     growingSpaceRemovalPreview,
     removeGrowingSpace,
     removeEquipmentInstance,
+    updateEquipmentInstanceConfig,
+    updateVesselConfig,
+    plantCropAtCell,
     updateEnvironmentSetpoints,
     startNextPlan,
     commitExternalEnvironmentMutation,
     createWorld,
     loadUpdatedDemoWorlds,
+    loadSitePreset,
     moveWorld,
     saveWorld,
     duplicateWorld,

@@ -36,6 +36,9 @@ test('R-01 S-01 nine seeded worlds in Blueprint and World', async ({ page }) => 
   expect(new Set(fixture.cases.map((c: { archetype: string }) => c.archetype))).toEqual(new Set([
     'open-field', 'garden-beds', 'greenhouse-glass', 'hoophouse', 'cold-frame',
     'grow-tent', 'grow-room', 'warehouse-vertical', 'container-farm',
+    'shrimp-ras', 'aquaponics-house', 'aquaculture-pond',
+    'garage', 'mushroom-house', 'shade-house', 'passive-solar-greenhouse',
+    'urban-terrace', 'orchard-food-forest', 'houseplant-zone',
   ]));
   for (let id = 1; id <= 9; id++) {
     const url = base + '/farms/' + id + '/map';

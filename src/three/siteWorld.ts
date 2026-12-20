@@ -25,6 +25,9 @@ export interface SiteBuildingHitbox {
 const heights: Record<ArchetypeId, number> = {
   'open-field': 0.5, 'garden-beds': 0.5, 'greenhouse-glass': 3, hoophouse: 2.8,
   'cold-frame': 0.65, 'grow-tent': 2, 'grow-room': 2.6, 'warehouse-vertical': 4.2, 'container-farm': 2.6,
+  'shrimp-ras': 3.6, 'aquaponics-house': 3.0, 'aquaculture-pond': 0.5,
+  garage: 2.8, 'mushroom-house': 3.0, 'shade-house': 2.8, 'passive-solar-greenhouse': 3.2,
+  'urban-terrace': 1.3, 'orchard-food-forest': 0.5, 'houseplant-zone': 2.2,
 };
 
 export function computeSiteCampusLayout(environments: readonly Environment[]) {

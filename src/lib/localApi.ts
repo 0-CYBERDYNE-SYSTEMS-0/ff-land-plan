@@ -28,6 +28,7 @@ import type {
   WeatherHistoryPoint,
 } from '@/types';
 import { cropLibrary } from '@/data/crops';
+import { extendedCropLibrary } from '@/data/cropsV5';
 import { seedFarms } from '@/data/seed';
 import { assetLibrary } from '@/data/assets';
 import { ARCHETYPE_FOR_SURFACE, archetypes } from '@/creative/archetypes';
@@ -780,7 +781,8 @@ export const localApi: Api = {
     const environments = [...site.environments];
     environments[index] = normalized;
     state.sites[environment.farmId] = siteForEnvironments(environment.farmId, environments, site);
-    if (environments.length === 1) state.plans[environment.farmId] = legacyPlanForEnvironment(normalized);
+    const singleRoot = index === 0 && environments.every((e, i) => i === 0 || Boolean(e.parentEnvironmentId));
+    if (singleRoot) state.plans[environment.farmId] = legacyPlanForEnvironment(normalized);
     await persistWithAck();
     return structuredClone(normalized);
   },
@@ -853,7 +855,9 @@ export const localApi: Api = {
     }
     const environment = environmentId
       ? site.environments.find((entry) => entry.id === environmentId)
-      : site.environments.length === 1 ? site.environments[0] : undefined;
+      : site.environments.length === 1 || (site.environments.length > 0 && site.environments.every((entry, idx) => idx === 0 || Boolean(entry.parentEnvironmentId)))
+        ? site.environments[0]
+        : undefined;
     return environment ? legacyPlanForEnvironment(environment) : null;
   },
   savePlan: async (plan, environmentId) => {
@@ -901,7 +905,9 @@ export const localApi: Api = {
     }
     const environment = environmentId
       ? site.environments.find((entry) => entry.id === environmentId)
-      : site.environments.length === 1 ? site.environments[0] : undefined;
+      : site.environments.length === 1 || (site.environments.length > 0 && site.environments.every((entry, idx) => idx === 0 || Boolean(entry.parentEnvironmentId)))
+        ? site.environments[0]
+        : undefined;
     if (!environment) {
       throw new Error(site.environments.length > 1
         ? 'Choose a growing world before saving this plan.'
@@ -1044,7 +1050,7 @@ export const localApi: Api = {
     const effectiveSoil = config.cropModelVersion === 'crop-model-v1'
       ? resolveSoilDefaults(soil, farm.soilType, effectiveSoilOverride)
       : soil;
-    const runCtx = { soil: effectiveSoil, crops: [...cropLibrary, ...state.customCrops] };
+    const runCtx = { soil: effectiveSoil, crops: [...cropLibrary, ...extendedCropLibrary, ...state.customCrops] };
     config.modelInputs = freezeRunModelInputs(config, runCtx);
     const endDate = envSeries[envSeries.length - 1]?.date;
     const frozenObs = TWIN_ENABLED && input.assimilateObservations !== false && endDate
@@ -1164,7 +1170,7 @@ export const localApi: Api = {
   },
 
   // Crops
-  listCrops: async () => [...cropLibrary, ...state.customCrops],
+  listCrops: async () => [...cropLibrary, ...extendedCropLibrary, ...state.customCrops],
   createCrop: async (input) => {
     assertStoreWritable();
     const crop: Crop = { ...input, id: state.counters.crop++, isCustom: true };
