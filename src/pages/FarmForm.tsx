@@ -44,6 +44,12 @@ import { estimateFrostDates, isValidMonthDay } from '@/lib/frost';
 import { formatLocationLabel, requestBrowserLocation, sanitizeLocationLabel } from '@/lib/geolocation';
 import { searchPlaces, type GeocodeResult } from '@/lib/geocode';
 import { fetchSoilProfile } from '@/lib/soil';
+import { ParcelMapPicker } from '@/components/farm/ParcelMapPicker';
+import type { ClimatePreset } from '@/lib/geo/climatePresets';
+import { fetchUsTerrainAndAerial } from '@/lib/geo/terrainFetch';
+import { saveTerrain } from '@/lib/geo/terrainStore';
+import { maxDimForSurface, recommendedCellM } from '@/lib/plan';
+import { saveUnderlayBlobWithStatus } from '@/lib/underlayStore';
 import type { PlanSurface, SoilType } from '@/types';
 
 const soilTypes: SoilType[] = ['loam', 'clay', 'sandy', 'silt', 'peat', 'chalky'];
@@ -63,6 +69,13 @@ const SURFACE_OPTIONS: Array<{
   { value: 'tent', label: 'Grow Tent', icon: Tent, widthM: 1.25, heightM: 1.25 },
   { value: 'indoor', label: 'Indoor Grow Room', icon: Factory, widthM: 4, heightM: 3 },
   { value: 'warehouse', label: 'Vertical Farm', icon: Warehouse, widthM: 12, heightM: 8 },
+];
+
+const OUTDOOR_QUICK_SIZES: Array<{ label: string; widthM: number; heightM: number }> = [
+  { label: 'Backyard', widthM: 10, heightM: 8 },
+  { label: 'Homestead', widthM: 24, heightM: 16 },
+  { label: 'Small Farm', widthM: 80, heightM: 60 },
+  { label: 'Acreage', widthM: 160, heightM: 120 },
 ];
 
 const QUICK_SIZES: Array<{ label: string; widthM: number; heightM: number }> = [
@@ -104,14 +117,22 @@ const schema = z.object({
     .refine((v) => v === '' || isValidMonthDay(v), 'Use MM-DD, e.g. 10-15')
     .optional()
     .nullable(),
-  widthM: z.coerce.number().min(0.5, 'Min 0.5 m').max(60, 'Max 60 m'),
-  heightM: z.coerce.number().min(0.5, 'Min 0.5 m').max(60, 'Max 60 m'),
+  widthM: z.coerce.number().min(0.5, 'Min 0.5 m'),
+  heightM: z.coerce.number().min(0.5, 'Min 0.5 m'),
   surface: z.enum(SURFACES as [PlanSurface, ...PlanSurface[]]),
+}).superRefine((data, ctx) => {
+  const maxDim = maxDimForSurface(data.surface);
+  if (data.widthM > maxDim) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['widthM'], message: `Max ${maxDim} m` });
+  }
+  if (data.heightM > maxDim) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['heightM'], message: `Max ${maxDim} m` });
+  }
 });
 
 type FormValues = z.infer<typeof schema>;
 
-const clampDim = (v: number): number => Math.min(60, Math.max(0.5, v));
+const clampDim = (v: number, surface: PlanSurface): number => Math.min(maxDimForSurface(surface), Math.max(0.5, v));
 
 export function FarmForm({ farmId }: { farmId?: number }) {
   const navigate = useNavigation();
@@ -138,6 +159,10 @@ export function FarmForm({ farmId }: { farmId?: number }) {
   // True once the user edits the plot size (inputs or quick-picks), so later
   // space-type picks stop overwriting their chosen dimensions.
   const [dimsTouched, setDimsTouched] = useState(false);
+  const [flatBlankSandbox, setFlatBlankSandbox] = useState(false);
+  const [autoFetchTerrain, setAutoFetchTerrain] = useState(true);
+  const [openInWorld, setOpenInWorld] = useState(true);
+  const [fetchingSite, setFetchingSite] = useState(false);
 
   const defaultFrost = estimateFrostDates(45.5231, 0);
 
@@ -201,25 +226,49 @@ export function FarmForm({ farmId }: { farmId?: number }) {
   }, [farm?.id]);
 
   const watchSurface = form.watch('surface');
+  const watchLat = form.watch('lat');
+  const watchLng = form.watch('lng');
   const watchWidthM = form.watch('widthM');
   const watchHeightM = form.watch('heightM');
   const watchSoil = form.watch('soilType');
   const watchLastFrost = form.watch('lastFrost');
   const watchFirstFrost = form.watch('firstFrost');
   const watchLocationLabel = form.watch('locationLabel');
+  const activeMaxDimM = maxDimForSurface(watchSurface);
+  const activeCellM = recommendedCellM(watchWidthM, watchHeightM, watchSurface);
 
   const applySurface = (surface: PlanSurface) => {
     form.setValue('surface', surface);
+    const maxForNext = maxDimForSurface(surface);
     if (!dimsTouched) {
       const preset = SURFACE_OPTIONS.find((s) => s.value === surface)!;
       form.setValue('widthM', preset.widthM);
       form.setValue('heightM', preset.heightM);
+    } else {
+      if (form.getValues('widthM') > maxForNext) form.setValue('widthM', maxForNext);
+      if (form.getValues('heightM') > maxForNext) form.setValue('heightM', maxForNext);
     }
   };
 
   const setDims = (widthM: number, heightM: number) => {
-    form.setValue('widthM', clampDim(widthM));
-    form.setValue('heightM', clampDim(heightM));
+    const surface = form.getValues('surface');
+    form.setValue('widthM', clampDim(widthM, surface));
+    form.setValue('heightM', clampDim(heightM, surface));
+  };
+
+  const handleSelectClimatePreset = (preset: ClimatePreset) => {
+    form.setValue('lat', Number(preset.lat.toFixed(4)));
+    form.setValue('lng', Number(preset.lng.toFixed(4)));
+    form.setValue('locationLabel', preset.region);
+    if (!form.getValues('name')) form.setValue('name', preset.label);
+    setDims(preset.suggestedWidthM, preset.suggestedHeightM);
+    setDimsTouched(true);
+    setFlatBlankSandbox(false);
+    setAutoFetchTerrain(true);
+    setPlaceQuery(preset.region);
+    setPlaceResults([]);
+    applyFrostEstimate(preset.lat, form.getValues('elevationM') ?? 0);
+    hydrateLocationFromServices(preset.lat, preset.lng);
   };
 
   const applyFrostEstimate = (lat = form.getValues('lat'), elevationM = form.getValues('elevationM') ?? 0) => {
@@ -521,11 +570,12 @@ export function FarmForm({ farmId }: { farmId?: number }) {
         navigate('/');
       } else {
         const created = await createFarm.mutateAsync(payload);
+        const cellM = recommendedCellM(values.widthM, values.heightM, values.surface);
         await apiFetch.savePlan({
           farmId: created.id,
           widthM: values.widthM,
           heightM: values.heightM,
-          cellM: 0.25,
+          cellM,
           surface: values.surface,
           allowOutsideBeds: values.surface === 'outdoor',
           planting: {},
@@ -535,7 +585,49 @@ export function FarmForm({ farmId }: { farmId?: number }) {
         qc.invalidateQueries({ queryKey: ['plan', created.id] });
         qc.invalidateQueries({ queryKey: ['site-plan', created.id] });
         qc.invalidateQueries({ queryKey: ['selected-environment', created.id] });
-        toast.success('Garden created — start placing beds and plants!');
+
+        const shouldFetchTerrain = values.surface === 'outdoor' && autoFetchTerrain && !flatBlankSandbox;
+        if (shouldFetchTerrain) {
+          setFetchingSite(true);
+          const toastId = toast.loading('Fetching real 3D terrain, satellite imagery & treeline…');
+          try {
+            const siteResult = await fetchUsTerrainAndAerial(
+              {
+                farmId: created.id,
+                lat: values.lat,
+                lng: values.lng,
+                widthM: values.widthM,
+                heightM: values.heightM,
+              },
+              { signal: AbortSignal.timeout(28_000) },
+            );
+            if (siteResult.terrain) await saveTerrain(siteResult.terrain);
+            if (siteResult.aerial) {
+              await saveUnderlayBlobWithStatus(created.id, siteResult.aerial.blob, siteResult.aerial.meta);
+            }
+            if (siteResult.status === 'ok') {
+              toast.success('Real terrain, satellite & landscape features ready!', { id: toastId });
+            } else if (siteResult.status === 'partial') {
+              toast.warning(`Created farm with partial site data (${siteResult.errors[0] ?? 'check connection'}).`, { id: toastId });
+            } else {
+              toast.warning('Created farm — terrain/satellite unavailable offline. Refresh anytime in Land Studio.', { id: toastId });
+            }
+          } catch {
+            toast.warning('Created farm — terrain/satellite fetch timed out or offline. Refresh anytime in Land Studio.', { id: toastId });
+          } finally {
+            setFetchingSite(false);
+          }
+
+          if (openInWorld) {
+            try {
+              sessionStorage.setItem('ff-open-world-once', String(created.id));
+            } catch {
+              // Ignore storage restrictions in private/headless browsers.
+            }
+          }
+        } else {
+          toast.success('Garden created — start placing beds and plants!');
+        }
         navigate(`/farms/${created.id}/map`);
       }
     } catch (e) {
@@ -748,9 +840,9 @@ export function FarmForm({ farmId }: { farmId?: number }) {
                     <Input
                       id="widthM"
                       type="number"
-                      step="0.25"
+                      step={watchSurface === 'outdoor' && watchWidthM >= 40 ? '1' : '0.25'}
                       min={dimInput(0.5)}
-                      max={dimInput(60)}
+                      max={dimInput(activeMaxDimM)}
                       className="h-8 text-sm"
                       data-testid="input-width"
                       value={dimInput(watchWidthM)}
@@ -770,9 +862,9 @@ export function FarmForm({ farmId }: { farmId?: number }) {
                     <Input
                       id="heightM"
                       type="number"
-                      step="0.25"
+                      step={watchSurface === 'outdoor' && watchHeightM >= 40 ? '1' : '0.25'}
                       min={dimInput(0.5)}
-                      max={dimInput(60)}
+                      max={dimInput(activeMaxDimM)}
                       className="h-8 text-sm"
                       data-testid="input-length"
                       value={dimInput(watchHeightM)}
@@ -801,7 +893,7 @@ export function FarmForm({ farmId }: { farmId?: number }) {
                 <span className="text-[10px] uppercase tracking-wider text-muted-foreground">
                   {watchSurface === 'tent' ? 'Grow tent sizes:' : 'Quick pick:'}
                 </span>
-                {(watchSurface === 'tent' ? TENT_PRESETS : QUICK_SIZES).map((size) => {
+                {(watchSurface === 'tent' ? TENT_PRESETS : watchSurface === 'outdoor' ? OUTDOOR_QUICK_SIZES : QUICK_SIZES).map((size) => {
                   const activePreset = Math.abs(watchWidthM - size.widthM) < 0.05 && Math.abs(watchHeightM - size.heightM) < 0.05;
                   return (
                     <button
@@ -825,7 +917,7 @@ export function FarmForm({ farmId }: { farmId?: number }) {
                 })}
               </div>
               <p className="text-xs text-muted-foreground">
-                Editable garden footprint: {formatArea(watchWidthM * watchHeightM, units)} · stored in metres · 25 cm grid cells (dashboard site hectares are metadata derived from this footprint)
+                Editable parcel footprint: {formatArea(watchWidthM * watchHeightM, units)} · {Math.round(activeCellM * 100)} cm grid cells (max {activeMaxDimM} m per side)
               </p>
             </CardContent>
           </Card>
@@ -905,6 +997,78 @@ export function FarmForm({ farmId }: { farmId?: number }) {
                   </Badge>
                 ) : null}
               </div>
+
+              <ParcelMapPicker
+                lat={Number.isFinite(watchLat) ? watchLat : 45.5231}
+                lng={Number.isFinite(watchLng) ? watchLng : -122.6765}
+                widthM={watchWidthM}
+                heightM={watchHeightM}
+                maxDimM={activeMaxDimM}
+                units={units}
+                onChangeLocation={(next) => {
+                  form.setValue('lat', Number(next.lat.toFixed(6)));
+                  form.setValue('lng', Number(next.lng.toFixed(6)));
+                  if (next.label !== undefined) {
+                    form.setValue('locationLabel', next.label);
+                    setPlaceQuery(next.label);
+                  } else {
+                    form.setValue('locationLabel', '');
+                  }
+                  if (next.elevationM !== undefined && next.elevationM !== null) {
+                    form.setValue('elevationM', Math.round(next.elevationM));
+                  }
+                  applyFrostEstimate(next.lat, next.elevationM ?? form.getValues('elevationM') ?? 0);
+                  hydrateLocationFromServices(next.lat, next.lng);
+                }}
+                onChangeDimensions={(w, h) => {
+                  setDims(w, h);
+                  setDimsTouched(true);
+                }}
+                onSelectPreset={handleSelectClimatePreset}
+              />
+
+              {!isEdit && watchSurface === 'outdoor' && (
+                <div className="space-y-2 rounded-md border border-border/80 bg-muted/25 p-3 text-xs">
+                  <label className="flex cursor-pointer items-center gap-2 font-medium text-foreground">
+                    <input
+                      type="checkbox"
+                      checked={flatBlankSandbox}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        setFlatBlankSandbox(checked);
+                        if (checked) setAutoFetchTerrain(false);
+                        else setAutoFetchTerrain(true);
+                      }}
+                      className="h-3.5 w-3.5 accent-primary"
+                    />
+                    <span>Flat Blank Sandbox (skip terrain fetch)</span>
+                  </label>
+                  <label className={`flex cursor-pointer items-center gap-2 ${flatBlankSandbox ? 'opacity-50' : 'text-foreground'}`}>
+                    <input
+                      type="checkbox"
+                      checked={autoFetchTerrain && !flatBlankSandbox}
+                      disabled={flatBlankSandbox}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        setAutoFetchTerrain(checked);
+                        if (!checked) setOpenInWorld(false);
+                      }}
+                      className="h-3.5 w-3.5 accent-primary"
+                    />
+                    <span>Fetch real 3D terrain, satellite &amp; treeline on create</span>
+                  </label>
+                  <label className={`flex cursor-pointer items-center gap-2 ${!autoFetchTerrain || flatBlankSandbox ? 'opacity-50' : 'text-foreground'}`}>
+                    <input
+                      type="checkbox"
+                      checked={openInWorld && autoFetchTerrain && !flatBlankSandbox}
+                      disabled={!autoFetchTerrain || flatBlankSandbox}
+                      onChange={(e) => setOpenInWorld(e.target.checked)}
+                      className="h-3.5 w-3.5 accent-primary"
+                    />
+                    <span>Open directly in 3D World</span>
+                  </label>
+                </div>
+              )}
             </div>
           </CardContent>
         </Card>
@@ -1019,11 +1183,11 @@ export function FarmForm({ farmId }: { farmId?: number }) {
           <Button
             type="submit"
             className="gap-1.5"
-            disabled={form.formState.isSubmitting}
+            disabled={form.formState.isSubmitting || fetchingSite}
             data-testid="btn-save-farm"
           >
-            <Save className="w-4 h-4" />
-            {form.formState.isSubmitting ? 'Saving…' : isEdit ? 'Save changes' : 'Create garden'}
+            {fetchingSite ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
+            {fetchingSite ? 'Fetching terrain…' : form.formState.isSubmitting ? 'Saving…' : isEdit ? 'Save changes' : 'Create garden'}
           </Button>
           <Button type="button" variant="outline" onClick={() => navigate('/')}>
             Cancel

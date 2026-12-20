@@ -442,7 +442,15 @@ export function PlotDesigner({ farmId }: { farmId: number }) {
   const [viewMode, setViewMode] = useState<'blueprint' | 'world'>(() => {
     // Test hook for headless verification (tools/appshot.mjs): ?ffview=world
     // opens the 3D view immediately, no click required. Harmless in normal use.
-    if (new URLSearchParams(window.location.search).get('ffview') === 'world') return 'world';
+    const ffview = new URLSearchParams(window.location.search).get('ffview');
+    if (ffview === 'world') return 'world';
+    if (ffview === 'blueprint') return 'blueprint';
+    try {
+      if (sessionStorage.getItem('ff-open-world-once') === String(farmId)) {
+        sessionStorage.removeItem('ff-open-world-once');
+        return 'world';
+      }
+    } catch { /* ignore private/restricted storage */ }
     return 'blueprint';
   });
 

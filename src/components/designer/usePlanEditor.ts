@@ -31,6 +31,10 @@ import {
   conflictCellSet,
   createDefaultPlan,
   findPairings,
+  MAX_DIM_M,
+  MAX_OUTDOOR_DIM_M,
+  maxDimForSurface,
+  recommendedCellM,
   parseKey,
   planCols,
   planRows,
@@ -59,7 +63,7 @@ import {
   rotateGroundRegionInPlan,
   type GridBounds,
 } from '@/lib/spatialMutations';
-import { fetchUsTerrainAndAerial } from '@/lib/geo/terrainFetch';
+import { fetchSiteTerrainAndAerial as fetchLandData } from '@/lib/geo/terrainFetch';
 import { deleteTerrain, isTerrainStale, loadTerrain, saveTerrain, TERRAIN_UPDATED_EVENT, type StoredTerrain } from '@/lib/geo/terrainStore';
 import type { SoilProfile } from '@/lib/soil';
 import { drawPlanInteractive, drawPlanStatic, renderPlanToPng, type RenderOptions, type SimOverlayChannels, type UnderlayRenderOptions } from '@/lib/renderPlan';
@@ -272,7 +276,7 @@ const ZOOM_LEVELS = [4, 8, 12, 18, 26, 36];
 const ZOOM_BASE_PX = 12; // reference for the zoom-percentage display
 const MIN_FIT_PX = 6; // P0-3: fit-to-view never drops below legible mobile floor
 const MIN_DIM_M = 2;
-const MAX_DIM_M = 60;
+export { MAX_OUTDOOR_DIM_M, maxDimForSurface };
 const HISTORY_LIMIT = 50;
 const FLOOD_CAP = 5000; // P1-2: fill tool safety ceiling
 let assetInstanceSequence = 0;
@@ -336,7 +340,51 @@ const clearPlantedAt = (plan: PlanState, key: string) => {
   if (plan.plantedAt) delete plan.plantedAt[key];
 };
 
-const clampMeters = (value: number) => Math.min(MAX_DIM_M, Math.max(MIN_DIM_M, value));
+function resizeGrid(plan: PlanState, width: number, height: number, surface: PlanSurface) {
+  const max = maxDimForSurface(surface);
+  const w = Number.isFinite(width) ? Math.min(width, max) : plan.widthM;
+  const h = Number.isFinite(height) ? Math.min(height, max) : plan.heightM;
+  // Only coarsen an existing grid. Refining would multiply individual assets.
+  const cellM = Math.max(plan.cellM, recommendedCellM(w, h, surface));
+  const snap = (m: number) => Math.max(cellM, Math.round(m / cellM) * cellM);
+  const widthM = snap(w);
+  const heightM = snap(h);
+  const next = { ...plan, widthM, heightM, cellM };
+  if (cellM !== plan.cellM) {
+    // Keep the northwest origin fixed. When cells merge, keep the first
+    // occupied sample, including its planting date.
+    const remap = <T,>(cells: Record<string, T>, dates?: Record<string, string>) => {
+      const values: Record<string, T> = {};
+      const plantedAt: Record<string, string> = {};
+      for (const [key, value] of Object.entries(cells)) {
+        const [x, y] = parseKey(key);
+        const col = Math.floor((x + 0.5) * plan.cellM / cellM);
+        const row = Math.floor((y + 0.5) * plan.cellM / cellM);
+        const dest = cellKey(col, row);
+        if (dest in values) continue;
+        values[dest] = value;
+        if (dates?.[key]) plantedAt[dest] = dates[key];
+      }
+      return { values, plantedAt };
+    };
+    next.ground = remap(plan.ground).values;
+    const crops = remap(plan.planting, plan.plantedAt);
+    next.planting = crops.values;
+    if (plan.plantedAt) next.plantedAt = crops.plantedAt;
+    if (plan.targets) {
+      next.targets = { ...plan.targets };
+      for (const [key, target] of Object.entries(plan.targets)) {
+        const mapped = remap(target.planting, target.plantedAt);
+        next.targets[key] = { ...target, planting: mapped.values, plantedAt: mapped.plantedAt };
+      }
+    }
+  }
+  const resized = clampPlan(next);
+  if (resized.plantedAt) {
+    resized.plantedAt = Object.fromEntries(Object.entries(resized.plantedAt).filter(([key]) => key in resized.planting));
+  }
+  return resized;
+}
 
 function isTypingTarget(target: EventTarget | null): boolean {
   return target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement;
@@ -488,6 +536,8 @@ export const DESIGNER_CONSTANTS = {
   ZOOM_LEVELS,
   MIN_DIM_M,
   MAX_DIM_M,
+  MAX_OUTDOOR_DIM_M,
+  maxDimForSurface,
 };
 
 export function usePlanEditor(farmId: number) {
@@ -2071,16 +2121,13 @@ export function usePlanEditor(farmId: number) {
   const saveWorld = useCallback(async (proposed: Environment) => {
     const current = siteRef.current?.environments.find((entry) => entry.id === proposed.id) ?? environmentRef.current;
     if (!current) return;
-    const snap = (value: number, fallback: number) => {
-      const finite = Number.isFinite(value) ? value : fallback;
-      return Math.max(current.cellM, Math.round(Math.min(MAX_DIM_M, Math.max(current.cellM, finite)) / current.cellM) * current.cellM);
-    };
-    const widthM = snap(proposed.widthM, current.widthM);
-    const heightM = snap(proposed.heightM, current.heightM);
+    const surface = LEGACY_SURFACE_FOR_ARCHETYPE[current.archetype];
+    let plan = resizeGrid(current.plan, proposed.widthM, proposed.heightM, surface);
+    const { widthM, heightM, cellM } = plan;
     const layout = layoutWithinBounds(proposed.layout ?? current.layout, widthM, heightM);
-    const candidate = { ...current, widthM, heightM, layout };
-    const layoutChanged = JSON.stringify(layout) !== JSON.stringify(current.layout);
-    let plan = clampPlan({ ...current.plan, widthM, heightM });
+    const candidate = { ...current, widthM, heightM, cellM, layout };
+    if (cellM !== current.cellM) plan = stripInvalidPlants(plan);
+    const layoutChanged = cellM !== current.cellM || JSON.stringify(layout) !== JSON.stringify(current.layout);
     if (layoutChanged) {
       const ground = { ...plan.ground };
       for (const key of Object.keys(ground)) {
@@ -2102,6 +2149,7 @@ export function usePlanEditor(farmId: number) {
       label: proposed.label.trim() || archetypes[current.archetype].label,
       widthM,
       heightM,
+      cellM,
       plan,
       layout,
       ...(proposed.parentAnchor
@@ -2501,13 +2549,20 @@ export function usePlanEditor(farmId: number) {
     if (!current) return;
     if (!ENV_RECORDS_ENABLED || scopeRef.current.kind === 'legacy') {
       const before = clonePlan(current);
-      const next = stripInvalidPlants(clampPlan({
-        ...current,
-        widthM: clampMeters(draftWidth),
-        heightM: clampMeters(draftHeight),
+      const next = stripInvalidPlants({
+        ...resizeGrid(current, Math.max(MIN_DIM_M, draftWidth), Math.max(MIN_DIM_M, draftHeight), draftSurface),
         allowOutsideBeds: draftAllowOutsideBeds,
         surface: draftSurface,
-      }));
+      });
+      const crops = cropCellCount(current) - cropCellCount(next);
+      const ground = Object.keys(current.ground).length - Object.keys(next.ground).length;
+      if ((crops || ground) && !confirmResize) {
+        setPendingResize({ widthM: next.widthM, heightM: next.heightM, crops, ground, equipment: 0 });
+        return;
+      }
+      setPendingResize(null);
+      setDraftWidth(next.widthM);
+      setDraftHeight(next.heightM);
       replacePlan(next, { save: true, recordHistory: before });
       setSettingsOpen(false);
       fitToView();
@@ -2515,21 +2570,13 @@ export function usePlanEditor(farmId: number) {
     }
     const active = environmentRef.current;
     if (!active) return;
-    const snap = (value: number, fallback: number) => {
-      const finite = Number.isFinite(value) ? value : fallback;
-      return Math.max(active.cellM, Math.round(Math.min(MAX_DIM_M, Math.max(active.cellM, finite)) / active.cellM) * active.cellM);
-    };
-    const widthM = snap(draftWidth, active.widthM);
-    const heightM = snap(draftHeight, active.heightM);
     const beforePlan = canonicalPlanRef.current ?? active.plan;
+    const surface = LEGACY_SURFACE_FOR_ARCHETYPE[active.archetype];
+    const resized = resizeGrid(beforePlan, draftWidth, draftHeight, surface);
+    const { widthM, heightM, cellM } = resized;
     const layout = layoutWithinBounds(active.layout, widthM, heightM);
-    const candidate = { ...active, widthM, heightM, layout };
-    let nextPlan = stripInvalidPlants(clampPlan({
-      ...beforePlan,
-      widthM,
-      heightM,
-      allowOutsideBeds: draftAllowOutsideBeds,
-    }));
+    const candidate = { ...active, widthM, heightM, cellM, layout };
+    let nextPlan = stripInvalidPlants({ ...resized, allowOutsideBeds: draftAllowOutsideBeds });
     const groundMap = { ...nextPlan.ground };
     const plantingMap = { ...nextPlan.planting };
     const plantedAtMap = nextPlan.plantedAt ? { ...nextPlan.plantedAt } : undefined;
@@ -2565,6 +2612,7 @@ export function usePlanEditor(farmId: number) {
       ...active,
       widthM,
       heightM,
+      cellM,
       plan: nextPlan,
       layout,
       ...(active.instances ? { instances: active.instances.filter((item) => {
@@ -2576,7 +2624,9 @@ export function usePlanEditor(farmId: number) {
       }) } : {}),
     };
     setPendingResize(null);
-    void commitEnvironment(nextEnvironment).then(() => {
+    void commitEnvironment(nextEnvironment).then((saved) => {
+      setDraftWidth(saved.widthM);
+      setDraftHeight(saved.heightM);
       setSettingsOpen(false);
       fitToView();
     }).catch((error) => toast.error((error as Error).message));
@@ -3024,7 +3074,7 @@ export function usePlanEditor(farmId: number) {
     try {
       const { lat, lng } = farm;
       const soil = queryClient.getQueryData<SoilProfile>(['soil-profile', lat, lng]);
-      const result = await fetchUsTerrainAndAerial({
+      const result = await fetchLandData({
         farmId, lat, lng, widthM: plan.widthM, heightM: plan.heightM,
         restrictionDepthCm: soil ? soil.bedrockDepthMinCm ?? null : cachedBedrockDepth(lat, lng),
       }, { signal });
@@ -3032,13 +3082,13 @@ export function usePlanEditor(farmId: number) {
       if (result.terrain) await saveTerrain(result.terrain);
       signal.throwIfAborted();
       if (result.aerial) {
-        await applyUnderlayBlob(result.aerial.blob, result.aerial.meta, 'Loaded USGS NAIP Plus aerial.', signal);
+        await applyUnderlayBlob(result.aerial.blob, result.aerial.meta, `Loaded ${result.aerial.meta.filename}.`, signal);
       }
       signal.throwIfAborted();
       const prefix = result.terrain ? 'Terrain loaded. ' : result.aerial ? 'Aerial loaded. ' : '';
       if (result.errors.length) setTerrainError(prefix + result.errors.join(' '));
     } catch (error) {
-      if (!signal.aborted) setTerrainError(error instanceof Error ? error.message : 'Could not load US site data.');
+      if (!signal.aborted) setTerrainError(error instanceof Error ? error.message : 'Could not load land data.');
     } finally {
       if (terrainRequest.current === controller) {
         terrainRequest.current = null;
@@ -3046,6 +3096,68 @@ export function usePlanEditor(farmId: number) {
       }
     }
   }, [applyUnderlayBlob, farm, farmId, queryClient]);
+
+  const importDetectedFeaturesToBlueprint = useCallback(() => {
+    const counts = { trees: 0, paths: 0 };
+    const plan = planRef.current;
+    const active = environmentRef.current;
+    const surface = active ? LEGACY_SURFACE_FOR_ARCHETYPE[active.archetype] : plan?.surface;
+    if (!plan || !terrain?.features || terrain.farmId !== farmId || terrainStale ||
+        (surface && surface !== 'outdoor') || activeTargetRef.current.kind !== 'floor') return counts;
+
+    const next = clonePlan(plan);
+    const { cellM, widthM, heightM } = plan;
+    const cols = planCols(plan), rows = planRows(plan);
+    const stamp = (x: number, y: number, slug: 'fruit-tree' | 'path-gravel') => {
+      if (!(x >= 0 && x < cols && y >= 0 && y < rows)) return;
+      const key = cellKey(x, y);
+      if (key in next.ground || key in next.planting) return;
+      if (active) {
+        const cell = { x: x * cellM, y: y * cellM, widthM: cellM, depthM: cellM };
+        if (cellOverlapsReservedArea(active, key) || instanceAtTargetCell(active, key, { kind: 'floor' }) ||
+            active.layout?.growingSpaces.some(space => rectangleOverlaps(cell, space))) return;
+      }
+      next.ground[key] = slug;
+      if (slug === 'fruit-tree') counts.trees++;
+      else counts.paths++;
+    };
+
+    // Clip before rasterizing. Overpass ways can have endpoints far outside the parcel.
+    for (const { points } of terrain.features.roads) {
+      for (let i = 1; i < points.length; i++) {
+        const [x, z] = points[i - 1];
+        const dx = points[i][0] - x, dz = points[i][1] - z;
+        if (![x, z, dx, dz].every(Number.isFinite)) continue;
+        let start = 0, end = 1;
+        for (const [origin, delta, span] of [[x, dx, widthM], [z, dz, heightM]]) {
+          if (delta === 0) {
+            if (origin < -span / 2 || origin >= span / 2) end = -1;
+            continue;
+          }
+          const a = (-span / 2 - origin) / delta;
+          const b = (span / 2 - origin) / delta;
+          start = Math.max(start, Math.min(a, b));
+          end = Math.min(end, Math.max(a, b));
+        }
+        if (!(start <= end)) continue;
+        const col = (t: number) => Math.floor((x + t * dx + widthM / 2) / cellM);
+        const row = (t: number) => Math.floor((z + t * dz + heightM / 2) / cellM);
+        for (const [cx, cy] of bresenhamCells(col(start), row(start), col(end), row(end))) {
+          stamp(cx, cy, 'path-gravel');
+        }
+      }
+    }
+    for (const { xM, zM } of terrain.features.treeClusters) {
+      stamp(Math.floor((xM + widthM / 2) / cellM), Math.floor((zM + heightM / 2) / cellM), 'fruit-tree');
+    }
+    if (counts.trees + counts.paths) {
+      replacePlan(next, { save: true, recordHistory: plan });
+      toast.success(`Added ${counts.trees} tree${counts.trees === 1 ? '' : 's'} and ${counts.paths} gravel path cell${counts.paths === 1 ? '' : 's'}. Undo once to remove them.`);
+    } else {
+      toast.info('No empty cells matched the detected trees or paths.');
+    }
+    return counts;
+  }, [farmId, replacePlan, terrain, terrainStale]);
 
   const clearSiteTerrain = useCallback(async () => {
     cancelSiteTerrainFetch();
@@ -3725,6 +3837,7 @@ export function usePlanEditor(farmId: number) {
     fetchSiteTerrainAndAerial,
     cancelSiteTerrainFetch,
     clearSiteTerrain,
+    importDetectedFeaturesToBlueprint,
     // 2D photo / sketch tracing underlay
     underlayMeta,
     underlayVisible,

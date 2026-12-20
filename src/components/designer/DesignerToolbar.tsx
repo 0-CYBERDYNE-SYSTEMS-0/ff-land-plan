@@ -39,7 +39,8 @@ import { ASSET_PHYSICS_ENABLED } from '@/lib/featureFlags';
 import type { PlanSurface } from '@/types';
 import { DESIGNER_CONSTANTS, type EraseLayer, type PlanEditor, type RectMode, type Tool } from './usePlanEditor';
 
-const { MIN_DIM_M, MAX_DIM_M } = DESIGNER_CONSTANTS;
+const { MIN_DIM_M, maxDimForSurface } = DESIGNER_CONSTANTS;
+const featureCount = (count: number, label: string) => `${count} ${label}${count === 1 ? '' : 's'}`;
 
 const SURFACE_OPTIONS: { value: PlanSurface; label: string }[] = [
   { value: 'outdoor', label: 'Backyard / Outdoor' },
@@ -122,7 +123,7 @@ export function DesignerToolbar({
     showSimReady, toggleSimReady,
     simChannels,
     terrain, terrainLoading, terrainError, terrainStale,
-    fetchSiteTerrainAndAerial, cancelSiteTerrainFetch, clearSiteTerrain,
+    fetchSiteTerrainAndAerial, cancelSiteTerrainFetch, clearSiteTerrain, importDetectedFeaturesToBlueprint,
     underlayMeta,
     underlayVisible,
     setUnderlayVisible,
@@ -133,6 +134,9 @@ export function DesignerToolbar({
     startUnderlayCalibration,
   } = editor;
 
+  const maxDim = maxDimForSurface(scope.kind === 'legacy' ? draftSurface : editor.surface);
+  const features = terrain?.features;
+  const aerialSource = underlayMeta?.source;
   const simActive = simChannels !== undefined;
   const undoRef = editor.undoRef;
   const redoRef = editor.redoRef;
@@ -445,7 +449,7 @@ export function DesignerToolbar({
                 {(editor.surface ?? 'outdoor') === 'outdoor' && (
                   <section className="space-y-2 border-y py-2">
                     <div className="flex items-center justify-between gap-1">
-                      <span className="font-semibold">US Site Data</span>
+                      <span className="font-semibold">Real Land Data</span>
                       {terrainStale && <span className="rounded-full bg-muted px-2 py-0.5 text-[10px]">Stale — refetch</span>}
                     </div>
                     <div className="flex items-center gap-1">
@@ -453,7 +457,7 @@ export function DesignerToolbar({
                         type="button" size="sm" variant="outline" className="h-7 flex-1 px-2 text-xs"
                         onClick={() => terrainLoading ? cancelSiteTerrainFetch() : void fetchSiteTerrainAndAerial()}
                       >
-                        {terrainLoading ? 'Cancel' : 'Fetch US aerial & terrain'}
+                        {terrainLoading ? 'Cancel' : 'Fetch Satellite & Terrain'}
                       </Button>
                       {terrain && (
                         <Button type="button" size="sm" variant="ghost" className="h-7 px-1 text-xs"
@@ -463,9 +467,21 @@ export function DesignerToolbar({
                       )}
                     </div>
                     {underlayMeta && !terrainLoading && (
-                      <p className="text-[11px] text-muted-foreground">Fetching an aerial replaces the current trace photo.</p>
+                      <p className="text-[11px] text-muted-foreground">Fetching replaces the current trace photo.</p>
                     )}
                     {terrainError && <p role="status" className="text-[11px] leading-snug">{terrainError}</p>}
+                    <div className="flex flex-wrap gap-1 text-[10px] font-medium empty:hidden">
+                      {terrain && (
+                        <span className="rounded-full bg-muted px-2 py-0.5">
+                          {terrain.source === 'usgs-3dep' ? 'USGS 3DEP' : terrain.source === 'open-meteo-dem' ? 'Open-Meteo DEM' : 'Demo terrain'}
+                        </span>
+                      )}
+                      {(aerialSource === 'usgs-naip' || aerialSource === 'esri-world-imagery') && (
+                        <span className="rounded-full bg-muted px-2 py-0.5">
+                          {aerialSource === 'usgs-naip' ? 'NAIP' : 'Esri Satellite'}
+                        </span>
+                      )}
+                    </div>
                     {terrain && (
                       <p className="text-[10px] tracking-tight tabular-nums">
                         Elev {terrain.minElevationM.toFixed(1)}–{terrain.maxElevationM.toFixed(1)} m · Max slope {Math.round(terrain.hydrology.maxSlopeDeg)}° · Max ponding {Math.round(terrain.hydrology.maxPondingM * 100)} cm
@@ -473,8 +489,27 @@ export function DesignerToolbar({
                     )}
                     {terrain?.resolutionWarning === 'small-plot' && (
                       <p className="rounded-lg bg-muted px-2 py-1 text-[10px] leading-snug">
-                        USGS 3DEP · Best for plots ≥ 40 m. Vertical RMSE ~10 cm where LiDAR was flown.
+                        {terrain.source === 'usgs-3dep'
+                          ? 'Best for plots ≥ 40 m. Vertical RMSE ~10 cm where LiDAR was flown.'
+                          : 'Small plot · Interpolated elevation may miss local slopes and low spots.'}
                       </p>
+                    )}
+                    {features && (
+                      <p className="text-[11px] text-muted-foreground">
+                        {featureCount(features.treeClusters.length, 'tree stand')} · {featureCount(features.roads.length, 'road')}
+                        {features.waterways.length > 0 && ` · ${featureCount(features.waterways.length, 'waterway')}`}
+                        {features.buildings.length > 0 && ` · ${featureCount(features.buildings.length, 'building')}`}
+                      </p>
+                    )}
+                    {features && (features.treeClusters.length > 0 || features.roads.length > 0) && (
+                      <Button
+                        type="button" size="sm" variant="outline" className="h-7 w-full text-xs"
+                        disabled={terrainLoading || terrainStale || editor.activeTarget.kind !== 'floor'}
+                        title="Add fruit trees and gravel paths to empty floor cells in one undoable edit"
+                        onClick={importDetectedFeaturesToBlueprint}
+                      >
+                        Import trees &amp; paths
+                      </Button>
                     )}
                   </section>
                 )}
@@ -601,7 +636,7 @@ export function DesignerToolbar({
                   </>
                 ) : (
                   <p className="text-[11px] text-muted-foreground">
-                    Upload a yard photo, aerial map screenshot, or rough sketch. Scale it with 2 points on a known edge and trace your beds right onto the 25 cm grid. Stored in this browser only (excluded from JSON backups).
+                    Upload a yard photo, aerial map screenshot, or rough sketch. Scale it with 2 points on a known edge and trace your beds right onto the plot grid. Stored in this browser only (excluded from JSON backups).
                   </p>
                 )}
               </div>
@@ -748,7 +783,7 @@ export function DesignerToolbar({
               <Input
                 type="number"
                 min={units === 'imperial' ? Math.round(metersToFeet(MIN_DIM_M)) : MIN_DIM_M}
-                max={units === 'imperial' ? Math.round(metersToFeet(MAX_DIM_M)) : MAX_DIM_M}
+                max={units === 'imperial' ? Math.round(metersToFeet(maxDim)) : maxDim}
                 step="0.25"
                 value={displayLength(draftWidth)}
                 onChange={(e) => {
@@ -763,7 +798,7 @@ export function DesignerToolbar({
               <Input
                 type="number"
                 min={units === 'imperial' ? Math.round(metersToFeet(MIN_DIM_M)) : MIN_DIM_M}
-                max={units === 'imperial' ? Math.round(metersToFeet(MAX_DIM_M)) : MAX_DIM_M}
+                max={units === 'imperial' ? Math.round(metersToFeet(maxDim)) : maxDim}
                 step="0.25"
                 value={displayLength(draftHeight)}
                 onChange={(e) => {
@@ -799,7 +834,7 @@ export function DesignerToolbar({
             <Button size="sm" className="h-8 sm:col-span-2" onClick={() => applySettings()}>Apply</Button>
             {pendingResize && (
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-600/40 bg-amber-500/10 p-2 text-xs sm:col-span-2" role="alert">
-                <span>Resize to {pendingResize.widthM} × {pendingResize.heightM} m removes {pendingResize.crops} crop cells, {pendingResize.ground} ground cells and {pendingResize.equipment} equipment footprints. Apply as one undoable change?</span>
+                <span>Resize to {pendingResize.widthM} × {pendingResize.heightM} m merges or removes {pendingResize.crops} crop cells, {pendingResize.ground} ground cells and {pendingResize.equipment} equipment footprints. Apply as one undoable change?</span>
                 <span className="flex gap-2">
                   <Button size="sm" variant="ghost" onClick={cancelResize}>Cancel</Button>
                   <Button size="sm" onClick={confirmResize}>Confirm resize</Button>

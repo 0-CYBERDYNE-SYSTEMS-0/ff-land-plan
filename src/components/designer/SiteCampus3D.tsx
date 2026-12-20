@@ -3,6 +3,9 @@ import * as THREE from 'three';
 import { DoorOpen, RotateCcw } from 'lucide-react';
 
 import { archetypes } from '@/creative/archetypes';
+import { computeEffectiveTerrainState } from '@/lib/geo/earthworks';
+import { loadTerrain, TERRAIN_UPDATED_EVENT, type StoredTerrain } from '@/lib/geo/terrainStore';
+import { loadUnderlayBlob } from '@/lib/underlayStore';
 import { createEngine } from '@/three/engine';
 import { createSky } from '@/three/sky';
 import {
@@ -10,6 +13,7 @@ import {
   raycastSiteCampus,
   type SiteBuildingHitbox,
 } from '@/three/siteWorld';
+import { createTerrainElevationField, FLAT_TERRAIN_FIELD } from '@/three/terrainField';
 import type { Environment } from '@/types';
 
 export interface SiteCampus3DProps {
@@ -44,6 +48,48 @@ export default function SiteCampus3D({
   const envSig = environments
     .map((e) => `${e.id}:${e.label}:${e.archetype}:${e.x}:${e.y}:${e.widthM}x${e.heightM}:${e.layout?.usableHeightM ?? ''}:${e.parentEnvironmentId ?? ''}`)
     .join('|');
+  const farmId = environments[0]?.farmId;
+  const [storedTerrain, setStoredTerrain] = useState<StoredTerrain | null>(null);
+  const [satelliteBlob, setSatelliteBlob] = useState<Blob | null>(null);
+
+  useEffect(() => {
+    if (farmId === undefined) {
+      setStoredTerrain(null);
+      setSatelliteBlob(null);
+      return;
+    }
+    let cancelled = false;
+    const refresh = () => {
+      void loadTerrain(farmId)
+        .then((rec) => {
+          if (!cancelled) setStoredTerrain(rec);
+        })
+        .catch(() => {
+          if (!cancelled) setStoredTerrain(null);
+        });
+      void loadUnderlayBlob(farmId)
+        .then((stored) => {
+          if (!cancelled) setSatelliteBlob(stored?.blob ?? null);
+        })
+        .catch(() => {
+          if (!cancelled) setSatelliteBlob(null);
+        });
+    };
+    refresh();
+    const onUpdated = (event: Event) => {
+      const detail = (event as CustomEvent<{ farmId?: number }>).detail;
+      if (detail?.farmId === farmId) refresh();
+    };
+    window.addEventListener(TERRAIN_UPDATED_EVENT, onUpdated);
+    return () => {
+      cancelled = true;
+      window.removeEventListener(TERRAIN_UPDATED_EVENT, onUpdated);
+    };
+  }, [farmId]);
+
+  const terrainSig = storedTerrain
+    ? `${storedTerrain.farmId}|${storedTerrain.fetchedAt}|${storedTerrain.width}x${storedTerrain.height}|${storedTerrain.earthworks?.strokes.length ?? 0}|${storedTerrain.earthworks?.updatedAt ?? ''}`
+    : '';
 
   useEffect(() => {
     const container = containerRef.current;
@@ -62,7 +108,49 @@ export default function SiteCampus3D({
     const sky = createSky(engine.scene, {
       shadowMapSize: engine.isSoftwareRenderer ? 1024 : 2048,
     });
-    const campus = buildSiteCampusScene(environments, engine.scene);
+
+    const terrainField = storedTerrain
+      ? (() => {
+          const strokes = storedTerrain.earthworks?.strokes ?? [];
+          const eff = strokes.length > 0
+            ? computeEffectiveTerrainState(storedTerrain, strokes).effectiveHeights
+            : storedTerrain.heights;
+          return createTerrainElevationField({
+            heights: eff,
+            width: storedTerrain.width,
+            height: storedTerrain.height,
+            widthM: storedTerrain.georef.widthM,
+            heightM: storedTerrain.georef.heightM,
+            baseElevationM: storedTerrain.minElevationM,
+            exaggeration: 1,
+            key: `campus:${terrainSig}`,
+          });
+        })()
+      : FLAT_TERRAIN_FIELD;
+
+    let satTexture: THREE.Texture | null = null;
+    let satUrl: string | null = null;
+    let disposed = false;
+    if (satelliteBlob && typeof URL !== 'undefined' && typeof Image !== 'undefined') {
+      satUrl = URL.createObjectURL(satelliteBlob);
+      const tex = new THREE.Texture();
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.wrapS = THREE.ClampToEdgeWrapping;
+      tex.wrapT = THREE.ClampToEdgeWrapping;
+      const img = new Image();
+      img.onload = () => {
+        if (disposed) return;
+        tex.image = img;
+        tex.needsUpdate = true;
+      };
+      img.src = satUrl;
+      satTexture = tex;
+    }
+
+    const campus = buildSiteCampusScene(environments, engine.scene, {
+      terrainField,
+      satelliteTexture: satTexture,
+    });
     campusRef.current = campus;
     setBuildingCount(campus.items.length);
     campus.setSelected(selectedIdRef.current);
@@ -161,6 +249,7 @@ export default function SiteCampus3D({
     ro.observe(container);
 
     return () => {
+      disposed = true;
       resetViewRef.current = null;
       engine.controls.removeEventListener('update', syncShadow);
       ro.disconnect();
@@ -170,11 +259,13 @@ export default function SiteCampus3D({
       canvas.removeEventListener('pointerleave', onPointerLeave);
       campus.dispose();
       campusRef.current = null;
+      satTexture?.dispose();
+      if (satUrl) URL.revokeObjectURL(satUrl);
       sky.dispose();
       engine.dispose();
       if (canvas.parentNode) canvas.parentNode.removeChild(canvas);
     };
-  }, [envSig]);
+  }, [envSig, terrainSig, satelliteBlob]);
 
   useEffect(() => {
     campusRef.current?.setSelected(selectedEnvironmentId);
