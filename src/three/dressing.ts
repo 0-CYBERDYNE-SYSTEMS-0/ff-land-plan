@@ -342,8 +342,11 @@ export function buildDressing(
   });
 
   // --- Bed edges: seed bag / hoe alternately, resting against the border ----
+  // Skip full-size outdoor bed props inside compact micro-plots (e.g. 2×1.5 m cold frames)
+  // so 45 cm burlap sacks / 1.5 m hoes never clip through low glazed lids.
+  const allowBedProps = plan.widthM > 2.5 && plan.heightM > 2.0;
   let bedIndex = 0;
-  for (const region of regionsOf(plan, (s) => BED_SLUGS.has(s))) {
+  for (const region of allowBedProps ? regionsOf(plan, (s) => BED_SLUGS.has(s)) : []) {
     if (system.props.length >= MAX_PROPS) break;
     const box = regionBox(region);
     const side = pickSide(box, box.minCx, box.minCz);

@@ -2273,10 +2273,15 @@ function buildColdFrame(widthM: number, depthM: number): RealStructurePart[] {
     const frontEdgeY = rearH - Math.sin(openPitch) * lidLen + 0.02;
     const frontEdgeZ = -halfD + Math.cos(openPitch) * lidLen;
     b.box('cedar', sashW, 0.036, 0.042, cx, frontEdgeY, frontEdgeZ, COL.cedarDark, { rx: openPitch });
-    // Clear reflective glass sheet
-    b.box('glass', sashW - 0.06, 0.01, lidLen - 0.06, cx, midY, midZ, COL.glassClear, { rx: openPitch, groundAO: false });
-    // Wooden ventilation prop stick at front edge + rear hinges
-    b.beam('cedar', [cx + sashW * 0.32, frontH, halfD - 0.03], [cx + sashW * 0.32, frontEdgeY, frontEdgeZ - 0.02], 0.022, 0.022, COL.cedarMid);
+    // Clear fluted twin-wall polycarbonate glazing + subtle longitudinal fluting ribs
+    b.box('glass', sashW - 0.06, 0.012, lidLen - 0.06, cx, midY, midZ, COL.glassClear, { rx: openPitch, groundAO: false });
+    const ribCount = Math.max(2, Math.round(sashW / 0.22));
+    for (let r = 1; r < ribCount; r++) {
+      const rxOff = -sashW * 0.5 + (r / ribCount) * sashW;
+      b.box('metal', 0.008, 0.014, lidLen - 0.08, cx + rxOff, midY + 0.004, midZ, COL.roofGalv, { rx: openPitch, groundAO: false });
+    }
+    // Galvanized notched ventilation prop arm at front edge + rear strap hinges
+    b.beam('metal', [cx + sashW * 0.32, frontH, halfD - 0.03], [cx + sashW * 0.32, frontEdgeY - 0.015, frontEdgeZ - 0.02], 0.016, 0.016, COL.roofGalv);
     b.box('metal', 0.035, 0.016, 0.06, cx - sashW * 0.3, rearH + 0.025, -halfD + 0.01, COL.ironDark);
     b.box('metal', 0.035, 0.016, 0.06, cx + sashW * 0.3, rearH + 0.025, -halfD + 0.01, COL.ironDark);
   }
@@ -2779,13 +2784,20 @@ function buildShadeHouse(widthM: number, depthM: number): RealStructurePart[] {
   const halfW = w * 0.5;
   const halfD = d * 0.5;
 
-  // Perimeter cedar/galvanized structural posts (-0.04 .. h)
+  // Perimeter cedar structural posts (-0.04 .. h), skipping center south entry doorway
   const cols = Math.max(2, Math.min(5, Math.round(w / 2.2) + 1));
   const rows = Math.max(2, Math.min(5, Math.round(d / 2.2) + 1));
   for (let ix = 0; ix < cols; ix++) {
     const x = -halfW + (ix / (cols - 1)) * w;
     for (const sz of [-1, 1]) {
+      if (sz === 1 && Math.abs(x) < 0.72) continue;
       b.box('cedar', 0.1, h + 0.04, 0.1, x, (h - 0.04) * 0.5, sz * halfD, COL.cedarDark);
+    }
+  }
+  // Framed south doorway jambs flanking central nursery entry
+  for (const dx of [-0.62, 0.62]) {
+    if (Math.abs(dx) < halfW - 0.18) {
+      b.box('cedar', 0.085, h + 0.04, 0.085, dx, (h - 0.04) * 0.5, halfD, COL.cedarMid);
     }
   }
   for (let iz = 1; iz < rows - 1; iz++) {

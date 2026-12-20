@@ -5,12 +5,48 @@ import { archetypes } from '@/creative/archetypes';
 import { environmentForTemplate } from '@/lib/template-plan';
 import { growingTargetKey } from '@/lib/growingTargets';
 import { makeEnvironment, siteForEnvironments } from '@/lib/environment-model';
-import type { ArchetypeId, Environment, EnvironmentAssetInstance, GrowingSpace, GrowingTargetPlan, PlanState, SitePlan } from '@/types';
+import type { ArchetypeId, BrainstormPin, Environment, EnvironmentAssetInstance, GrowingSpace, GrowingTargetPlan, PlanState, SitePlan } from '@/types';
 import { ARCHETYPE_FOR_SURFACE } from '@/creative/archetypes';
 import { seedPlans } from '@/data/seed';
 import { buildShowcaseDemoSites } from '@/data/showcaseDemos';
 
 const DEMO_PREFIX = 'demo:v3';
+const DEMO_PIN_STAMP = '2026-12-20T00:00:00.000Z';
+
+function makePin(
+  id: string,
+  xM: number,
+  yM: number,
+  elevationM: number,
+  color: BrainstormPin['color'],
+  text: string,
+): BrainstormPin {
+  return { id, xM, yM, elevationM, color, text, createdAt: DEMO_PIN_STAMP };
+}
+
+const FARM7_PINS: BrainstormPin[] = [
+  makePin('pin:gh:vents', 10.0, 7.0, 2.65, 'sky', 'Ridge Vent Drive — Hinged Venlo sashes open above 22 °C or VPD <0.45 kPa, and lock shut below 12 °C, in >45 km/h wind, or moderate/heavy rain (>0.25).'),
+  makePin('pin:gh:haf', 9.0, 2.2, 2.25, 'sky', 'HAF Racetrack Loop — 8 truss-hung 650 CFM circulators (2 CFM/ft²) hold 0.35 m/s canopy flow and ΔT ≤1.1 °C.'),
+  makePin('pin:gh:nft', 5.5, 4.1, 0.35, 'emerald', 'NFT Gully Slope — 1:60 fall at 0.75 L/min per channel (EC 1.3 mS/cm, pH 5.8) turns 150 g butterhead in 35 days.'),
+  makePin('pin:gh:sump', 0.7, 5.8, 0.9, 'amber', '600 L Chilled Sump — Central EC/pH dosing tank holds 19.5 °C root-zone water to prevent Pythium across 8 gullies.'),
+  makePin('pin:gh:highwire', 14.5, 9.5, 1.55, 'emerald', 'High-Wire Fruiting — Indeterminate tomatoes & cucumbers train to overhead wires; 24% coco dryback steers generative set.'),
+  makePin('pin:gh:mist', 15.0, 11.2, 2.4, 'rose', 'High-VPD Mist Rail — Fog pulses fire above 1.65 kPa & 25 °C while keeping foliage dry before dusk to block Botrytis.'),
+];
+
+const FARM8_PINS: BrainstormPin[] = [
+  makePin('pin:ht:curtain', 15.0, 0.35, 1.35, 'sky', 'Roll-Up Side Curtain — Manual crank opens 1.4 m sidewall above 22 °C to flush heat without creating tunnel dead zones.'),
+  makePin('pin:ht:header', 29.2, 15.4, 0.55, 'sky', 'Filtered Drip Header — 12-psi pressure reducer + injector feeds 0.5 GPM/100 ft drip tape down all 18 in-ground beds.'),
+  makePin('pin:ht:trellis', 12.0, 3.4, 1.95, 'emerald', 'Overhead Crop Wire — Gothic purlin wire supports indeterminate tomato strings clear of the 1.2 m walking aisles.'),
+  makePin('pin:ht:salinity', 15.0, 9.2, 0.3, 'amber', 'Salt-Leach Monitor — Rain-excluded beds accumulate fertility salts; flush 60 mm water each winter when EC >2.0 mS/cm.'),
+  makePin('pin:ht:exhaust', 0.35, 8.0, 2.55, 'rose', 'Gable Exhaust Fan — 1,200 CFM shuttered fan kicks on above 28 °C to prevent pollen-sterilizing heat spikes.'),
+];
+
+const FARM3_COLDFRAME_PINS: BrainstormPin[] = [
+  makePin('pin:cf:lid', 1.0, 0.75, 0.52, 'sky', 'Twin-Wall Vent Lid — Sloped ribs shed winter rain; prop open above 16 °C so sunny midday heat never cooks greens.'),
+  makePin('pin:cf:soil', 1.65, 0.30, 0.25, 'amber', 'Soil Thermal Sink — Banked earth & cedar box hold 10 cm soil 4–6 °C warmer than open ground through -8 °C frosts.'),
+  makePin('pin:cf:back', 0.75, 0.35, 0.32, 'emerald', 'Tall Back Row — 0.48 m headroom fits winter butterhead lettuce & mature Savoy spinach without touching chilled glazing.'),
+  makePin('pin:cf:front', 1.25, 0.85, 0.24, 'emerald', 'Low Front Edge — 0.35 m clearance strictly reserved for crisp 28-day radishes and baby-cut arugula.'),
+];
 const RACK_GROUND_ASSETS = new Set([
   'plant-rack', 'grow-light', 'clip-fan', 'hvac-unit', 'co2-tank', 'seedling-tray',
   'hydro-raft', 'crate-stack',
@@ -72,31 +108,49 @@ function seededEnvironment(
  * the shipped plan instead of hard-coding coordinates.
  */
 export function groundRectangles(plan: PlanState, slug: string) {
-  const remaining = new Set(Object.entries(plan.ground).filter(([, value]) => value === slug).map(([key]) => key));
+  const remaining = new Map<string, [number, number]>();
+  for (const [key, value] of Object.entries(plan.ground)) {
+    if (value !== slug) continue;
+    const comma = key.indexOf(',');
+    if (comma < 0) continue;
+    const cx = Number(key.slice(0, comma));
+    const cy = Number(key.slice(comma + 1));
+    if (!Number.isFinite(cx) || !Number.isFinite(cy)) continue;
+    remaining.set(key, [cx, cy]);
+  }
   const rectangles: Array<{ cells: string[]; x: number; y: number; width: number; height: number }> = [];
   while (remaining.size > 0) {
-    const start = [...remaining].sort((a, b) => {
-      const [ax, ay] = a.split(',').map(Number);
-      const [bx, by] = b.split(',').map(Number);
-      return ay! - by! || ax! - bx!;
-    })[0]!;
-    const cells: string[] = [];
-    const queue = [start];
-    remaining.delete(start);
-    while (queue.length > 0) {
-      const key = queue.pop()!;
-      cells.push(key);
-      const [x, y] = key.split(',').map(Number);
-      for (const neighbor of [`${x! - 1},${y}`, `${x! + 1},${y}`, `${x},${y! - 1}`, `${x},${y! + 1}`]) {
-        if (remaining.delete(neighbor)) queue.push(neighbor);
+    let start = '';
+    let startX = Infinity;
+    let startY = Infinity;
+    for (const [key, [cx, cy]] of remaining) {
+      if (start === '' || cy < startY || (cy === startY && cx < startX)) {
+        start = key;
+        startX = cx;
+        startY = cy;
       }
     }
-    const coords = cells.map((key) => key.split(',').map(Number));
-    const x = Math.min(...coords.map(([column]) => column!));
-    const y = Math.min(...coords.map(([, row]) => row!));
-    const maxX = Math.max(...coords.map(([column]) => column!));
-    const maxY = Math.max(...coords.map(([, row]) => row!));
-    rectangles.push({ cells, x, y, width: maxX - x + 1, height: maxY - y + 1 });
+    const cells: string[] = [];
+    const queue: Array<[string, number, number]> = [[start, startX, startY]];
+    remaining.delete(start);
+    let minX = startX;
+    let minY = startY;
+    let maxX = startX;
+    let maxY = startY;
+    while (queue.length > 0) {
+      const [key, x, y] = queue.pop()!;
+      cells.push(key);
+      if (x < minX) minX = x;
+      if (y < minY) minY = y;
+      if (x > maxX) maxX = x;
+      if (y > maxY) maxY = y;
+      const neighbors: Array<[number, number]> = [[x - 1, y], [x + 1, y], [x, y - 1], [x, y + 1]];
+      for (const [nx, ny] of neighbors) {
+        const nk = `${nx},${ny}`;
+        if (remaining.delete(nk)) queue.push([nk, nx, ny]);
+      }
+    }
+    rectangles.push({ cells, x: minX, y: minY, width: maxX - minX + 1, height: maxY - minY + 1 });
   }
   return rectangles;
 }
@@ -177,10 +231,13 @@ function enrichSeededEnvironment(farmId: number, environment: Environment, sourc
     return rect;
   };
 
+  const presentSlugs = new Set(Object.values(plan.ground));
   for (const slug of Object.keys(SPACE_ASSETS)) {
+    if (!presentSlugs.has(slug)) continue;
     for (const rect of groundRectangles(plan, slug)) addSpace(slug, rect);
   }
   for (const slug of EQUIPMENT_ASSETS) {
+    if (!presentSlugs.has(slug)) continue;
     for (const rect of groundRectangles(plan, slug)) {
       for (const key of rect.cells) delete plan.ground[key];
       if (slug === 'grow-light') continue;
@@ -197,9 +254,57 @@ function enrichSeededEnvironment(farmId: number, environment: Environment, sourc
     }
   }
   plan.targets = targets;
+  // Enrich Farm 7 (Venlo glasshouse) & Farm 8 (Gothic high tunnel) with real CEA
+  // fertigation, HAF truss fans, climate controllers, vessel regimens, and 3D pins.
+  let brainstorm: Environment['brainstorm'];
+  if (farmId === 7) {
+    for (const space of spaces) {
+      if (space.kind === 'hydro') {
+        space.vessel = { medium: 'nft', regimenId: 'dwc-rdwc-bucket', training: 'none', volumeL: 600 };
+      } else if (space.kind === 'bench') {
+        const innerFruiting = (space.y % 7) > 1.8;
+        space.vessel = innerFruiting
+          ? { medium: 'coco-perlite', regimenId: 'mineral-coco-steering', training: 'trellis', volumeL: 18, drybackPct: 24 }
+          : { medium: 'peat-soil', regimenId: 'organic-dry-amendments', training: 'none', volumeL: 12, drybackPct: 14 };
+      }
+    }
+    for (const inst of instances) {
+      if (inst.slug === 'clip-fan') {
+        inst.mount = { kind: 'environment', elevationM: 2.35 };
+        inst.config = { variantId: 'fan-wall-circulator', watts: 45, cfm: 650 };
+      } else if (inst.slug === 'grow-light') {
+        inst.config = { variantId: 'led-strip-rack', watts: 42, ppfUmolS: 113, efficacyUmolJ: 2.7, dimmerPct: 75, photoperiodH: 14 };
+      }
+    }
+    instances.push(
+      { id: `${DEMO_PREFIX}:7:sump:1`, slug: 'nutrient-reservoir', x: 0.25, y: 5.5, widthM: 0.9, depthM: 0.7, mount: { kind: 'floor' }, config: { variantId: 'reservoir-bulk-600', reservoirL: 600, targetEcMsCm: 1.3, targetPh: 5.8, waterTempC: 19.5, watts: 850 } },
+      { id: `${DEMO_PREFIX}:7:co2:1`, slug: 'co2-tank', x: 0.25, y: 6.4, widthM: 0.5, depthM: 0.5, mount: { kind: 'floor' }, config: { variantId: 'co2-cylinder-regulator' } },
+      { id: `${DEMO_PREFIX}:7:heater:nw`, slug: 'heater-unit', x: 0.25, y: 0.4, widthM: 0.6, depthM: 0.5, mount: { kind: 'environment', elevationM: 2.2 }, config: { variantId: 'heater-forced-air-5k', heatingKw: 5.0, nightTempC: 16 } },
+      { id: `${DEMO_PREFIX}:7:heater:sw`, slug: 'heater-unit', x: 0.25, y: 12.8, widthM: 0.6, depthM: 0.5, mount: { kind: 'environment', elevationM: 2.2 }, config: { variantId: 'heater-forced-air-5k', heatingKw: 5.0, nightTempC: 16 } },
+      { id: `${DEMO_PREFIX}:7:hub:1`, slug: 'sensor-node', x: 18.8, y: 5.2, widthM: 0.2, depthM: 0.2, mount: { kind: 'environment', elevationM: 1.45 }, config: { variantId: 'controller-vpd-hub', dayTempC: 23, nightTempC: 17, targetRhPct: 70, targetVpdKPa: 0.95 } },
+      { id: `${DEMO_PREFIX}:7:probe:canopy`, slug: 'sensor-node', x: 10.0, y: 9.2, widthM: 0.25, depthM: 0.25, mount: { kind: 'environment', elevationM: 1.15 }, config: { variantId: 'sensor-canopy-probe' } },
+    );
+    brainstorm = { pins: FARM7_PINS, strokes: [], variants: [] };
+  } else if (farmId === 8) {
+    for (const space of spaces) {
+      space.vessel = { medium: 'living-soil', regimenId: 'living-soil-knf', training: 'trellis', drybackPct: 12 };
+    }
+    instances.push(
+      { id: `${DEMO_PREFIX}:8:haf:nw`, slug: 'clip-fan', x: 7.5, y: 4.0, widthM: 0.35, depthM: 0.35, mount: { kind: 'environment', elevationM: 2.45 }, config: { variantId: 'fan-wall-circulator', watts: 45, cfm: 650 } },
+      { id: `${DEMO_PREFIX}:8:haf:ne`, slug: 'clip-fan', x: 22.5, y: 4.0, widthM: 0.35, depthM: 0.35, mount: { kind: 'environment', elevationM: 2.45 }, config: { variantId: 'fan-wall-circulator', watts: 45, cfm: 650 } },
+      { id: `${DEMO_PREFIX}:8:haf:se`, slug: 'clip-fan', x: 22.5, y: 12.0, widthM: 0.35, depthM: 0.35, mount: { kind: 'environment', elevationM: 2.45 }, config: { variantId: 'fan-wall-circulator', watts: 45, cfm: 650 } },
+      { id: `${DEMO_PREFIX}:8:haf:sw`, slug: 'clip-fan', x: 7.5, y: 12.0, widthM: 0.35, depthM: 0.35, mount: { kind: 'environment', elevationM: 2.45 }, config: { variantId: 'fan-wall-circulator', watts: 45, cfm: 650 } },
+      { id: `${DEMO_PREFIX}:8:exhaust:n`, slug: 'exhaust-fan', x: 0.1, y: 3.5, widthM: 0.5, depthM: 0.4, mount: { kind: 'environment', elevationM: 2.55 }, config: { variantId: 'fan-louver-exhaust', watts: 120, cfm: 1200, exhaustRouting: 'outdoor', dayTempC: 28 } },
+      { id: `${DEMO_PREFIX}:8:exhaust:s`, slug: 'exhaust-fan', x: 0.1, y: 12.0, widthM: 0.5, depthM: 0.4, mount: { kind: 'environment', elevationM: 2.55 }, config: { variantId: 'fan-louver-exhaust', watts: 120, cfm: 1200, exhaustRouting: 'outdoor', dayTempC: 28 } },
+      { id: `${DEMO_PREFIX}:8:hub:1`, slug: 'sensor-node', x: 29.6, y: 7.2, widthM: 0.2, depthM: 0.2, mount: { kind: 'environment', elevationM: 1.45 }, config: { variantId: 'controller-vpd-hub', dayTempC: 25, nightTempC: 12, targetRhPct: 68 } },
+      { id: `${DEMO_PREFIX}:8:probe:soil`, slug: 'sensor-node', x: 15.0, y: 8.5, widthM: 0.2, depthM: 0.2, mount: { kind: 'environment', elevationM: 0.25 }, config: { variantId: 'sensor-canopy-probe' } },
+    );
+    brainstorm = { pins: FARM8_PINS, strokes: [], variants: [] };
+  }
   return {
     ...environment,
     plan,
+    ...(brainstorm ? { brainstorm } : {}),
     layout: {
       ...(farmId === 5 ? { usableHeightM: 2.1 } : {}),
       access: [],
@@ -432,9 +537,9 @@ function tieredWarehouse(): Environment {
   // Wall and service equipment derived from the painted equipment rectangles:
   // fans, HVAC and CO2 keep their mounts (environment) and floors stay floors.
   const environmentMounted = new Set(['clip-fan', 'hvac-unit', 'co2-tank', 'signpost']);
+  const warehouseSlugs = new Set(Object.values(plan.ground));
   for (const slug of EQUIPMENT_ASSETS) {
-    if (slug === 'grow-light') continue; // per-level lights, built above
-    if (slug === 'hydro-raft') continue; // the relocated raft, built above
+    if (slug === 'grow-light' || slug === 'hydro-raft' || !warehouseSlugs.has(slug)) continue;
     for (const rect of groundRectangles(plan, slug)) {
       addInstance(
         instances,
@@ -478,10 +583,13 @@ function tieredWarehouse(): Environment {
   };
 }
 
+const farm3ColdFrame = templateEnvironment(3, `${DEMO_PREFIX}:3:cold-frame`, 'Backyard Cold Frame', 'cold-frame', 'cold-frame-salads');
+farm3ColdFrame.brainstorm = { pins: FARM3_COLDFRAME_PINS, strokes: [], variants: [] };
+
 const farm3Updates = [
   templateEnvironment(3, `${DEMO_PREFIX}:3:garden`, 'Backyard Garden Beds', 'garden-beds', 'salad-garden'),
   templateEnvironment(3, `${DEMO_PREFIX}:3:greenhouse`, 'Backyard Glasshouse', 'greenhouse-glass', 'greenhouse-benches'),
-  templateEnvironment(3, `${DEMO_PREFIX}:3:cold-frame`, 'Backyard Cold Frame', 'cold-frame', 'cold-frame-salads'),
+  farm3ColdFrame,
 ];
 
 const farm9Updates = [
@@ -541,7 +649,11 @@ export function seedDemoSites(): Record<number, SitePlan> {
   for (const [key, plan] of Object.entries(seedPlans)) {
     const farmId = Number(key);
     if (farmId >= 9) continue;
-    environmentsByFarm.set(farmId, [baseDemoEnvironment(farmId, plan)]);
+    const prebuilt = farmId >= 5 ? updatedDemoWorlds[farmId] : undefined;
+    environmentsByFarm.set(
+      farmId,
+      prebuilt ? prebuilt.map((env) => structuredClone(env)) : [baseDemoEnvironment(farmId, plan)],
+    );
   }
   const meadow = environmentsByFarm.get(1)!;
   meadow.push(meadowGreenhouse(meadow[0]!));
@@ -557,7 +669,7 @@ export function seedDemoSites(): Record<number, SitePlan> {
   ]);
   // Farm 9 holds the vertical-farm hall plus the container farm beside it; the
   // container's x follows the hall's real width so a bigger hall cannot overlap.
-  const warehouse = tieredWarehouse();
+  const warehouse = structuredClone(farm9Updates[0]!);
   environmentsByFarm.set(9, [
     warehouse,
     { ...structuredClone(farm9Updates[1]!), x: warehouse.x + warehouse.widthM + 0.25, y: 0 },

@@ -765,12 +765,32 @@ function buildGreenhousePlan(): PlanState {
   };
 
   // Glass range: bench rows of tender crops, NFT channels of greens,
-  // supplemental LED runs, airflow fans at every bay corner. Bench crops
-  // rotate bay to bay so the range reads as a working glasshouse.
+  // supplemental LED runs, and perimeter truss-aligned HAF airflow fans.
+  // Bench crops rotate and stagger bay to bay so the range shows live waves.
   const benchXs = [2, 9, 16, 23, 30];
   const benchCrops = [TOMATO, PEPPER, BASIL, CUCUMBER, STRAWBERRY];
   const benchCrops2 = [LETTUCE, ARUGULA, PARSLEY, CILANTRO, SPINACH];
+  const ghPlantedAt: Record<string, string> = {};
+  const ghBaseAge: Record<number, number> = {
+    [TOMATO]: 64, [PEPPER]: 58, [BASIL]: 42, [CUCUMBER]: 46, [STRAWBERRY]: 76,
+    [LETTUCE]: 30, [ARUGULA]: 24, [PARSLEY]: 46, [CILANTRO]: 32, [SPINACH]: 29,
+  };
+  const ghNow = Date.now();
+  const ghDayMs = 86_400_000;
+  const ghDaysAgo = (d: number) => new Date(ghNow - Math.max(8, d) * ghDayMs).toISOString().slice(0, 10);
+  const stampBayCrop = (x: number, y: number, w: number, h: number, cropId: number, bayIdx: number) => {
+    const age = (ghBaseAge[cropId] ?? 30) - bayIdx * 6;
+    const date = ghDaysAgo(age);
+    for (let dx = 0; dx < w; dx++) {
+      for (let dy = 0; dy < h; dy++) {
+        ghPlantedAt[`${x + dx},${y + dy}`] = date;
+      }
+    }
+  };
+
   eachBay(plan, grid, (p, ox, oy, index) => {
+    const bxBay = index % grid.cols;
+    const byBay = Math.floor(index / grid.cols);
     for (const bx of benchXs) {
       fillGround(p, ox + bx, oy + 4, 5, 2, 'grow-bench');
       fillGround(p, ox + bx, oy + 9, 5, 2, 'grow-bench');
@@ -779,27 +799,37 @@ function buildGreenhousePlan(): PlanState {
     fillGround(p, ox + 2, oy + 12, 33, 1, 'grow-light');
     fillGround(p, ox + 2, oy + 15, 36, 1, 'hydro-channel');
     fillGround(p, ox + 2, oy + 17, 36, 1, 'hydro-channel');
-    fillGround(p, ox + 0, oy + 0, 1, 1, 'clip-fan');
-    fillGround(p, ox + 39, oy + 0, 1, 1, 'clip-fan');
-    fillGround(p, ox + 0, oy + 26, 1, 1, 'clip-fan');
-    fillGround(p, ox + 39, oy + 26, 1, 1, 'clip-fan');
-    fillGround(p, ox + 37, oy + 20, 2, 2, 'water-tap');
-    fillGround(p, ox + 30, oy + 20, 1, 1, 'signpost');
+    // Perimeter & outer truss line HAF fans only (never floating at inner aisle corners)
+    if (byBay === 0) {
+      fillGround(p, ox + 12, oy + 0, 1, 1, 'clip-fan');
+      fillGround(p, ox + 30, oy + 0, 1, 1, 'clip-fan');
+    }
+    if (byBay === grid.rows - 1) {
+      fillGround(p, ox + 10, oy + 26, 1, 1, 'clip-fan');
+      fillGround(p, ox + 28, oy + 26, 1, 1, 'clip-fan');
+    }
+    if (bxBay === 0 && byBay === 1) {
+      fillGround(p, ox + 2, oy + 21, 2, 2, 'water-tap');
+      fillGround(p, ox + 6, oy + 21, 1, 1, 'signpost');
+    }
 
     // Compact salads & herbs front the central walkway so sightlines stay wide open;
     // tall fruiting tomatoes, peppers and cucumbers rise on the inner bench row.
     benchXs.forEach((bx, i) => {
-      fillCrop(p, ox + bx, oy + 4, 5, 2, benchCrops2[(i + index) % benchCrops2.length]!);
-      fillCrop(p, ox + bx, oy + 9, 5, 2, benchCrops[(i + index) % benchCrops.length]!);
+      const c2 = benchCrops2[(i + index) % benchCrops2.length]!;
+      const c1 = benchCrops[(i + index) % benchCrops.length]!;
+      fillCrop(p, ox + bx, oy + 4, 5, 2, c2);
+      stampBayCrop(ox + bx, oy + 4, 5, 2, c2, index);
+      fillCrop(p, ox + bx, oy + 9, 5, 2, c1);
+      stampBayCrop(ox + bx, oy + 9, 5, 2, c1, index);
     });
     fillCrop(p, ox + 2, oy + 15, 36, 1, LETTUCE);
+    stampBayCrop(ox + 2, oy + 15, 36, 1, LETTUCE, index);
     fillCrop(p, ox + 2, oy + 17, 36, 1, SPINACH);
+    stampBayCrop(ox + 2, oy + 17, 36, 1, SPINACH, index);
   });
 
-  stampPlantedAt(plan, {
-    [TOMATO]: 55, [PEPPER]: 50, [BASIL]: 35, [CUCUMBER]: 40, [STRAWBERRY]: 70,
-    [LETTUCE]: 24, [ARUGULA]: 20, [PARSLEY]: 40, [CILANTRO]: 28, [SPINACH]: 27,
-  }, 30);
+  plan.plantedAt = ghPlantedAt;
   return plan;
 }
 
@@ -822,26 +852,50 @@ function buildHoophousePlan(): PlanState {
     [PEPPER, LETTUCE],
     [TOMATO, SPINACH],
   ];
+  const htPlantedAt: Record<string, string> = {};
+  const htBaseAge: Record<number, number> = {
+    [TOMATO]: 68, [BASIL]: 44, [PEPPER]: 58, [LETTUCE]: 30, [SPINACH]: 32,
+  };
+  const htNow = Date.now();
+  const htDayMs = 86_400_000;
+  const htDaysAgo = (d: number) => new Date(htNow - Math.max(10, d) * htDayMs).toISOString().slice(0, 10);
+  const stampHtBay = (x: number, y: number, w: number, h: number, cropId: number, colBay: number) => {
+    const age = (htBaseAge[cropId] ?? 28) - colBay * 12;
+    const date = htDaysAgo(age);
+    for (let dx = 0; dx < w; dx++) {
+      for (let dy = 0; dy < h; dy++) {
+        htPlantedAt[`${x + dx},${y + dy}`] = date;
+      }
+    }
+  };
+
   eachBay(plan, grid, (p, ox, oy, index) => {
+    const colBay = index % grid.cols;
+    const rowBay = Math.floor(index / grid.cols);
     for (const bedRow of bedRows) {
       fillGround(p, ox + 1, oy + bedRow, 38, 7, 'inground-bed');
       fillGround(p, ox + 1, oy + bedRow, 38, 1, 'trellis');
-      fillGround(p, ox + 0, oy + bedRow + 2, 1, 4, 'irrigation-line');
+      // Full-length lateral drip header along the bed access walkway (keeps bed rectangle contiguous)
+      fillGround(p, ox + 1, oy + bedRow + 7, 38, 1, 'irrigation-line');
     }
-    fillGround(p, ox + 36, oy + 0, 2, 1, 'seedling-tray');
-    // Corner service tap sits in the south aisle below the last bed.
-    fillGround(p, ox + 38, oy + 31, 1, 1, 'water-tap');
+    // Consolidate seedling staging & main pressurized tap at the East service gable
+    if (colBay === grid.cols - 1 && rowBay === 0) {
+      fillGround(p, ox + 36, oy + 0, 2, 1, 'seedling-tray');
+    }
+    if (colBay === grid.cols - 1 && rowBay === grid.rows - 1) {
+      fillGround(p, ox + 38, oy + 31, 1, 1, 'water-tap');
+    }
 
     bedRows.forEach((bedRow, bedIndex) => {
       const [primary, secondary] = bedCrops[(bedIndex + index) % bedCrops.length]!;
       fillCrop(p, ox + 2, oy + bedRow + 1, 36, 1, primary);
+      stampHtBay(ox + 2, oy + bedRow + 1, 36, 1, primary, colBay);
       fillCrop(p, ox + 2, oy + bedRow + 4, 36, 2, secondary);
+      stampHtBay(ox + 2, oy + bedRow + 4, 36, 2, secondary, colBay);
     });
   });
 
-  stampPlantedAt(plan, {
-    [TOMATO]: 60, [BASIL]: 30, [PEPPER]: 45, [LETTUCE]: 18, [SPINACH]: 22,
-  }, 25);
+  plan.plantedAt = htPlantedAt;
   return plan;
 }
 

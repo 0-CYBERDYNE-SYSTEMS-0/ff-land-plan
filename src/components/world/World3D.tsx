@@ -2010,7 +2010,7 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
   // their own LED photoperiod and climate conditioning year-round.
   const growthCtxForBuilders = (): typeof growthCtxRef.current => {
     const arch = sceneArchetype ? archetypes[sceneArchetype] : undefined;
-    if (arch?.dliMode === 'supplement-only') {
+    if (arch?.dliMode === 'supplement-only' || sceneArchetype === 'houseplant-zone') {
       return {
         ...growthCtxRef.current,
         baselineTempC: 22,
@@ -2541,8 +2541,8 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
       ? editor.brainstorm.variants.find((v) => v.id === compareVariantId) ?? null
       : null;
 
-    overlay.syncPins(editor.brainstorm.pins, plan, baseY, brainstormOpen || editor.brainstorm.pins.length > 0);
-    overlay.syncStrokes(strokes, plan, baseY, brainstormOpen || strokes.length > 0);
+    overlay.syncPins(editor.brainstorm.pins, plan, baseY, brainstormOpen);
+    overlay.syncStrokes(strokes, plan, baseY, brainstormOpen);
     overlay.syncCompanionAuras(plan, editor.cropById, showCompanionAuras, baseY);
     overlay.syncGhostProposal(ghostProposal, plan, baseY);
     overlay.syncVariantCompare(activeVariant?.plan ?? null, plan, baseY, wipeSplit01);
@@ -3965,7 +3965,10 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
     // under virtual-time headless captures the demo's re-apply would never
     // get a rendered frame (the round-1/2 critic failures).
     if (visStressDemo || visLifecycleDemo || visDroughtDemo || visRainDemo) return;
-    const isSupplementOnly = Boolean(sceneArchetype && archetypes[sceneArchetype]?.dliMode === 'supplement-only');
+    const isSupplementOnly = Boolean(
+      sceneArchetype &&
+      (archetypes[sceneArchetype]?.dliMode === 'supplement-only' || sceneArchetype === 'houseplant-zone'),
+    );
     const ctx: GrowthModCtx = isSupplementOnly
       ? { ambientTempC: ambientTempC ?? undefined, baselineTempC: 22, dliMol: undefined }
       : {
@@ -4598,7 +4601,10 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
     const plan = editor.planRef.current;
     if (!plan) return [];
     const date = new Date(scrubDate);
-    const isSupplementOnly = Boolean(sceneArchetype && archetypes[sceneArchetype]?.dliMode === 'supplement-only');
+    const isSupplementOnly = Boolean(
+      sceneArchetype &&
+      (archetypes[sceneArchetype]?.dliMode === 'supplement-only' || sceneArchetype === 'houseplant-zone'),
+    );
     const ctx: GrowthModCtx = isSupplementOnly
       ? { ambientTempC: ambientTempC ?? undefined, baselineTempC: 22, dliMol: undefined }
       : {
@@ -4835,6 +4841,11 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
         >
           <Sparkles className="h-3.5 w-3.5 shrink-0" />
           <span className="hidden md:inline">Brainstorm</span>
+          {editor.brainstorm.pins.length > 0 && (
+            <span className={`rounded-full px-1 text-[10px] font-semibold leading-tight ${brainstormOpen ? 'bg-white/25 text-white' : 'bg-amber-500/20 text-amber-700 dark:text-amber-300'}`}>
+              {editor.brainstorm.pins.length}
+            </span>
+          )}
         </button>
         {activeSurface === 'outdoor' && (
           <button

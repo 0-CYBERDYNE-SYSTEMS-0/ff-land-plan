@@ -14,12 +14,54 @@ import { templates } from '@/data/templates';
 import { legacyPlanForEnvironment, makeEnvironment, siteForEnvironments } from '@/lib/environment-model';
 import { buildPortalEnvironmentInput, extractStructurePortals } from '@/lib/structurePortals';
 import { environmentForTemplate } from '@/lib/template-plan';
-import type { ArchetypeId, Crop, Environment, EnvironmentAssetInstance, Farm, PlanState, SitePlan } from '@/types';
+import type { ArchetypeId, BrainstormPin, Crop, Environment, EnvironmentAssetInstance, Farm, PlanState, SitePlan } from '@/types';
 
 const ALL_CROPS: Crop[] = [...cropLibrary, ...extendedCropLibrary];
 const CROP_BY_ID = new Map(ALL_CROPS.map((crop) => [crop.id, crop]));
 const DAY_MS = 86_400_000;
 const SHOWCASE_STAMP = '2026-12-20T00:00:00.000Z';
+
+function makeShowcasePin(
+  id: string,
+  xM: number,
+  yM: number,
+  elevationM: number,
+  color: BrainstormPin['color'],
+  text: string,
+): BrainstormPin {
+  return { id, xM, yM, elevationM, color, text, createdAt: SHOWCASE_STAMP };
+}
+
+const SHOWCASE_PINS: Partial<Record<number, BrainstormPin[]>> = {
+  107: [
+    makeShowcasePin('pin:sh:cloth', 5.0, 3.0, 2.65, 'sky', '50% Knitted HDPE — Transmits 52% PAR (~29 mol/d Valley summer), trims air temp 5.5 °C and ET 28% while passing rain.'),
+    makeShowcasePin('pin:sh:mist', 2.35, 1.6, 0.95, 'sky', 'Intermittent Mist Bench — Phase 1 cuttings fire 5 s every 6 min (78% RH); wean to 30 min by Day 14 before hardening.'),
+    makeShowcasePin('pin:sh:bloom', 7.4, 1.6, 0.95, 'emerald', 'Apothecary Stock — Chamomile, Calendula & Echinacea stock benches hold cool root media (<24 °C) for continuous flushes.'),
+    makeShowcasePin('pin:sh:harden', 2.35, 3.85, 0.85, 'amber', 'Hardening-Off Zone — Reduced irrigation & open south breeze toughen Valerian & Lemon Balm cuticles prior to field planting.'),
+    makeShowcasePin('pin:sh:valve', 0.45, 0.45, 0.7, 'rose', 'Mist Header Shutoff — Accessible ball valve + 150-mesh filter prevents Valley hard-water mineral clogging in fog nozzles.'),
+  ],
+  108: [
+    makeShowcasePin('pin:wal:wall', 5.0, 0.45, 1.65, 'amber', 'North Thermal Mass — Insulated masonry wall + black 208 L barrels (~110 L/m² glazing) store 140 kWh daytime solar heat.'),
+    makeShowcasePin('pin:wal:glaze', 5.0, 4.75, 1.45, 'sky', '52° South Glazing — Steep polycarbonate pitch matches 40°N winter sun altitude and sheds Front Range snow fast.'),
+    makeShowcasePin('pin:wal:northbed', 4.5, 1.35, 0.65, 'emerald', 'Warm Microzone Bed — Re-radiated barrel warmth keeps root soil ≥11 °C for early trellised tomatoes & peppers.'),
+    makeShowcasePin('pin:wal:southbed', 5.5, 3.65, 0.3, 'emerald', 'Cold-Hardy Greens — Spinach, kale, winter lettuce & arugula thrive at 6–18 °C under full low-angle south sun.'),
+    makeShowcasePin('pin:wal:louver', 9.4, 2.1, 2.3, 'rose', 'Chinook Dump Louver — Auto exhaust above 25 °C prevents mid-winter cooking during sudden +15 °C downslope winds.'),
+  ],
+  109: [
+    makeShowcasePin('pin:urb:pots', 1.1, 0.75, 0.65, 'emerald', '15-Gal Fabric Pots — Breathable walls air-prune tomato roots; 2×/day drip pulses counter 26% windy rooftop dryback.'),
+    makeShowcasePin('pin:urb:trellis', 1.5, 0.35, 1.2, 'amber', 'Parapet Wind Trellis — Anchored cable trellis protects tall stems against 1.32× accelerated rooftop gusts.'),
+    makeShowcasePin('pin:urb:barrel', 5.4, 0.9, 0.95, 'sky', '200 L Rain Barrel — Harvests rooftop runoff for drip lines and mitigates Brooklyn Combined Sewer Overflow (CSO) peaks.'),
+    makeShowcasePin('pin:urb:cf', 4.35, 0.85, 0.55, 'sky', 'Rooftop Cold Frame — Portal box extends spinach & arugula harvest through NYC winter, boosted +2.6 °C by urban heat island.'),
+    makeShowcasePin('pin:urb:scupper', 5.75, 3.75, 0.25, 'rose', 'Corner Roof Scupper — Keep parapet drainage throats 100% clear of pots and soil spills to avoid standing roof membrane loads.'),
+  ],
+  111: [
+    makeShowcasePin('pin:hp:led', 1.25, 0.48, 1.05, 'amber', 'Under-Shelf LEDs — 24 W full-spectrum bars (14 h) deliver 115–210 µmol/m²/s per tier (6–11 mol DLI) with rear drip-loop wiring.'),
+    makeShowcasePin('pin:hp:hum', 0.25, 0.45, 0.55, 'sky', 'Mineral-Free Wick — Evaporative humidifier holds 70% RH (0.8 kPa VPD) for Calathea without white dust on glass panes.'),
+    makeShowcasePin('pin:hp:leca', 0.95, 0.55, 0.72, 'emerald', 'LECA & Bark Tiers — Tier 2 pairs semi-hydro LECA Pothos (EC 0.7) with coarse-bark Phalaenopsis orchids on saucer trays.'),
+    makeShowcasePin('pin:hp:se', 2.25, 1.0, 1.15, 'emerald', 'SE Sunlit Corner — Architectural Fiddle-Leaf Fig stands on the floor outside the rack for 12–16 mol window DLI & full height.'),
+    makeShowcasePin('pin:hp:vent', 1.75, 0.55, 1.65, 'rose', 'Dry Top Vent Zone — Jade succulent sits in the brightest, driest upper SE vent zone (60% RH) to prevent root rot & edema.'),
+  ],
+};
 
 function daysAgoIso(days: number): string {
   return new Date(Date.now() - Math.round(days) * DAY_MS).toISOString().slice(0, 10);
@@ -171,10 +213,10 @@ function buildDualMedicalGarageSite(farmId: number): SitePlan {
   rdwcTent.plan.planting['0,2'] = autoId;
   rdwcTent.plan.planting['2,2'] = autoId;
   rdwcTent.plan.vesselConfigs = {
-    'rdwc-bucket@0,0': { medium: 'dwc-rdwc', volumeL: 20, regimenId: 'rdwc-hydro', training: 'lst' },
-    'rdwc-bucket@2,0': { medium: 'dwc-rdwc', volumeL: 20, regimenId: 'rdwc-hydro', training: 'lst' },
-    'rdwc-bucket@0,2': { medium: 'dwc-rdwc', volumeL: 20, regimenId: 'rdwc-hydro', training: 'lst' },
-    'rdwc-bucket@2,2': { medium: 'dwc-rdwc', volumeL: 20, regimenId: 'rdwc-hydro', training: 'lst' },
+    'rdwc-bucket@0,0': { medium: 'dwc-rdwc', volumeL: 20, regimenId: 'dwc-rdwc-bucket', training: 'lst' },
+    'rdwc-bucket@2,0': { medium: 'dwc-rdwc', volumeL: 20, regimenId: 'dwc-rdwc-bucket', training: 'lst' },
+    'rdwc-bucket@0,2': { medium: 'dwc-rdwc', volumeL: 20, regimenId: 'dwc-rdwc-bucket', training: 'lst' },
+    'rdwc-bucket@2,2': { medium: 'dwc-rdwc', volumeL: 20, regimenId: 'dwc-rdwc-bucket', training: 'lst' },
   };
 
   // Refine Tent 1 rigging: sleek pole-mounted VPD hub + diagonal oscillating canopy clip fans
@@ -226,6 +268,10 @@ function buildTemplateShowcaseSite(
     SHOWCASE_STAMP,
   );
   const env = environmentForTemplate(empty, template, ALL_CROPS, new Date(SHOWCASE_STAMP)).environment;
+  const pins = SHOWCASE_PINS[farmId];
+  if (pins && pins.length > 0) {
+    env.brainstorm = { pins, strokes: [], variants: [] };
+  }
   return siteForEnvironments(farmId, [stampMidSeasonDates(env)]);
 }
 

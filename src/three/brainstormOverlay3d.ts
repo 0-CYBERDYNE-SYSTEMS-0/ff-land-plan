@@ -144,6 +144,7 @@ export function createBrainstormOverlay3D(scene: THREE.Scene) {
       heads.frustumCulled = false;
       const matrix = new THREE.Matrix4();
       const color = new THREE.Color();
+      const spriteScale = Math.max(0.32, Math.min(1.0, Math.min(plan.widthM, plan.heightM) / 6.0));
       items.forEach((pin, i) => {
         const x = pin.xM - plan.widthM / 2;
         const z = pin.yM - plan.heightM / 2;
@@ -154,7 +155,8 @@ export function createBrainstormOverlay3D(scene: THREE.Scene) {
         heads.setColorAt(i, color.setHex(hex));
         const label = makePinLabelSprite(pin.text, hex);
         if (label) {
-          label.position.set(x, y + 0.88, z);
+          label.scale.set(1.38 * spriteScale, 0.31 * spriteScale, 1);
+          label.position.set(x, y + 0.55 + 0.33 * spriteScale, z);
           pins.add(label);
         }
       });
