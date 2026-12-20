@@ -1,3 +1,10 @@
+import type {
+  AerialSource,
+  EarthworkPlanState,
+  LandscapeFeatureSet,
+  TerrainSource,
+} from './landTypes';
+
 // Refetchable IndexedDB cache (`ff-pro-terrain`, schema v1) with automatic
 // in-memory Map fallback for Node/Vitest and blocked-IDB browsers.
 
@@ -27,17 +34,20 @@ export interface TerrainGeoref {
 export interface StoredTerrain {
   version: 1;
   farmId: number;
-  source: 'usgs-3dep';
+  source: TerrainSource;
+  aerialSource?: AerialSource;
   fetchedAt: string;
   georef: TerrainGeoref;
   width: number;
   height: number;
-  /** Row-major (row 0 = north), absolute meters (NAVD88/3DEP), NaN for nodata. */
+  /** Row-major (row 0 = north), absolute meters (NAVD88/3DEP or Copernicus DEM), NaN for nodata. */
   heights: Float32Array;
   minElevationM: number;
   maxElevationM: number;
   nodataCount: number;
   resolutionWarning: 'small-plot' | null;
+  features?: LandscapeFeatureSet | null;
+  earthworks?: EarthworkPlanState | null;
   hydrology: {
     slopeDeg: Float32Array;
     aspectDeg: Float32Array;

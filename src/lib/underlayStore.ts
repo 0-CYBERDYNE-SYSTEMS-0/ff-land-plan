@@ -12,7 +12,7 @@ type MediaStoreName = 'underlays' | 'voiceNotes' | 'photos';
 const MEDIA_STORES: MediaStoreName[] = ['underlays', 'voiceNotes', 'photos'];
 
 export interface UnderlayMeta {
-  source?: 'upload' | 'usgs-naip';
+  source?: 'upload' | 'usgs-naip' | 'esri-world-imagery';
   georefEpsg?: number;
   fetchedAt?: string;
   filename: string;
