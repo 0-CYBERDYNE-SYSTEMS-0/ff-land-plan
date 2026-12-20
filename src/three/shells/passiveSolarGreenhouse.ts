@@ -24,7 +24,7 @@ import {
 
 export function makeArchPassiveSolarGreenhouseShell(spec: ShellSpec): THREE.Group {
   const H = resolveShellHeight(spec, 3.2, 1.4);
-  const asm = createShellAssembly('arch:passive-solar-greenhouse', spec, H, 'south');
+  const asm = createShellAssembly('arch:passive-solar-greenhouse', spec, H, 'west');
   const { frame, wallNorth, wallSouth, wallEast, wallWest, roof, widthM, depthM, halfW, halfD, scale } = asm;
   const stoneTex = getPbrTextureSet('stone', 1, 1);
   const cedarTex = getPbrTextureSet('cedar', 1, 1);
@@ -48,6 +48,7 @@ export function makeArchPassiveSolarGreenhouseShell(spec: ShellSpec): THREE.Grou
   });
   const northRoofMat = new THREE.MeshStandardMaterial({
     color: '#4f5752',
+    side: THREE.DoubleSide,
     normalMap: roofTex.normalMap,
     roughness: 0.66,
     metalness: 0.32,
@@ -65,7 +66,7 @@ export function makeArchPassiveSolarGreenhouseShell(spec: ShellSpec): THREE.Grou
   });
   const thermalBarrelMat = new THREE.MeshStandardMaterial({
     color: '#20262c',
-    roughness: 0.42,
+    roughness: 0.72,
     metalness: 0.24,
   });
   const glassMat = new THREE.MeshPhysicalMaterial({
@@ -93,17 +94,22 @@ export function makeArchPassiveSolarGreenhouseShell(spec: ShellSpec): THREE.Grou
   }
   addBox(frame, widthM, mullionW * 1.1, mullionW * 1.1, 0, H - mullionW * 0.55, ridgeZ, timberMat);
 
-  // Black thermal water-mass sill rail hugging north interior edge ONLY
-  if (scale >= 0.45 && depthM >= 2.0) {
-    const tankR = Math.min(0.24, depthM * 0.08);
-    const tankZ = -halfD + northWallT + tankR + 0.04;
-    const count = Math.max(2, Math.floor((widthM - 0.8) / 1.4));
-    for (let t = 0; t < count; t++) {
-      const tx = -halfW + 0.55 + (t + 0.5) * ((widthM - 1.1) / count);
-      addCylinder(frame, tankR, tankR, Math.min(0.85, H * 0.35), 14, tx, Math.min(0.85, H * 0.35) / 2, tankZ, thermalBarrelMat);
+  // 55-gallon drums with rolled chimes, stiffening hoops and offset bungs.
+  if (depthM >= 2.4 && widthM >= 1.6) {
+    const z = -halfD + northWallT + 0.31;
+    const count = Math.min(80, Math.floor((widthM - 0.4) / 0.61));
+    for (let i = 0; i < count; i++) {
+      const x = (i - (count - 1) / 2) * 0.61;
+      addCylinder(frame, 0.286, 0.286, 0.88, 32, x, 0.44, z, thermalBarrelMat);
+      for (const y of [0.012, 0.29, 0.59, 0.873]) {
+        addCylinder(frame, 0.296, 0.296, 0.022, 32, x, y, z, thermalBarrelMat);
+      }
+      addCylinder(frame, 0.032, 0.032, 0.02, 12, x + 0.18, 0.89, z, alumMat);
     }
   }
 
+  const bounce = new THREE.MeshStandardMaterial({ color: '#faf8ed', roughness: 0.78 });
+  addPlane(wallNorth, widthM, northEaveH * 0.57, 0, northEaveH * 0.715, -halfD + northWallT + 0.003, bounce);
   // --- 2. Cutaway Walls -----------------------------------------------------
   // Thick insulated rammed-earth / masonry north thermal wall
   addBox(wallNorth, widthM, northEaveH, northWallT, 0, northEaveH / 2, -halfD + northWallT / 2, earthWallMat, { tilesPerMeter: 0.4 });
@@ -112,31 +118,67 @@ export function makeArchPassiveSolarGreenhouseShell(spec: ShellSpec): THREE.Grou
   addDoubleFaceWallPanel(wallSouth, 'south', 0, widthM, 0, southSillH, halfD, wallT, earthWallMat, earthWallMat, 0.5, 0.5);
   addDoubleFaceWallPanel(wallSouth, 'south', 0, widthM, southSillH, southEaveH, halfD, wallT * 0.5, glassMat, glassMat, 0.5, 0.5);
 
-  // Tapered end walls matching passive solar asymmetric profile (west has timber door)
-  const addEndProfile = (parent: THREE.Object3D, x: number, faceDir: number) => {
+  // Both ends use local X = world Z. Trace the opening into the bottom
+  // boundary so the threshold has no coincident triangles.
+  const entry = widthM >= 1.5 && depthM >= 2.2;
+  const jamb = Math.min(0.55, depthM * 0.18);
+  const lintel = Math.min(2.1, H - (H - southEaveH) * (jamb + 0.07 - ridgeZ) / (halfD - ridgeZ) - 0.1);
+  const ventW = Math.min(0.84, depthM * 0.22);
+  const ventY = H * 0.78;
+  const ventH = H * 0.14;
+  const gableMat = earthWallMat.clone();
+  gableMat.side = THREE.DoubleSide;
+  const addEndProfile = (parent: THREE.Group, x: number) => {
     const shape = new THREE.Shape();
     shape.moveTo(-halfD, 0);
+    if (x < 0 && entry) {
+      shape.lineTo(-jamb, 0);
+      shape.lineTo(-jamb, lintel);
+      shape.lineTo(jamb, lintel);
+      shape.lineTo(jamb, 0);
+    }
     shape.lineTo(halfD, 0);
     shape.lineTo(halfD, southEaveH);
-    shape.lineTo(ridgeZ, H - 0.01);
+    shape.lineTo(ridgeZ, H);
     shape.lineTo(-halfD, northEaveH);
     shape.closePath();
-    const geo = new THREE.ShapeGeometry(shape);
-    const mesh = new THREE.Mesh(geo, earthWallMat);
-    mesh.position.set(x, 0, 0);
-    mesh.rotation.y = faceDir > 0 ? Math.PI / 2 : -Math.PI / 2;
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
+    if (x > 0 && depthM >= 2) {
+      const cut = new THREE.Path();
+      cut.moveTo(ridgeZ - ventW / 2, ventY - ventH / 2);
+      cut.lineTo(ridgeZ - ventW / 2, ventY + ventH / 2);
+      cut.lineTo(ridgeZ + ventW / 2, ventY + ventH / 2);
+      cut.lineTo(ridgeZ + ventW / 2, ventY - ventH / 2);
+      cut.closePath();
+      shape.holes.push(cut);
+    }
+    const mesh = new THREE.Mesh(new THREE.ShapeGeometry(shape), gableMat);
+    mesh.position.x = x;
+    mesh.rotation.y = -Math.PI / 2;
+    mesh.castShadow = mesh.receiveShadow = true;
     parent.add(mesh);
   };
-  addEndProfile(wallEast, halfW - wallT * 0.5, 1);
-  addEndProfile(wallWest, -halfW + wallT * 0.5, -1);
+  const endX = halfW - wallT / 2;
+  addEndProfile(wallEast, endX);
+  addEndProfile(wallWest, -endX);
 
-  // West timber entry door inset on outer end wall
-  if (scale >= 0.45 && depthM >= 2.2) {
-    const dW = Math.min(0.95, depthM * 0.25);
-    const dH = Math.min(northEaveH * 0.78, 2.05);
-    addBox(wallWest, wallT + 0.02, dH, dW, -halfW + wallT * 0.5, dH / 2, -halfD * 0.2, timberMat);
+  if (entry) {
+    for (const side of [-1, 1]) {
+      addBox(wallWest, wallT, lintel, 0.06, -endX, lintel / 2, side * (jamb + 0.03), timberMat);
+    }
+    addBox(wallWest, wallT, 0.06, 2 * jamb + 0.12, -endX, lintel + 0.03, 0, timberMat);
+    // Inward swing, parked perpendicular to the opening against the south jamb.
+    addBox(wallWest, jamb * 2, lintel - 0.03, 0.062, -halfW + wallT + jamb, lintel / 2, jamb + 0.03, timberMat);
+    addBox(wallWest, jamb * 2 - 0.1, lintel - 0.14, 0.065, -halfW + wallT + jamb, lintel / 2, jamb + 0.03, bounce);
+    addBox(wallWest, 0.035, 0.21, 0.11, -halfW + 2 * jamb - 0.07, lintel / 2, jamb + 0.03, alumMat);
+  }
+  if (depthM >= 2) {
+    for (const side of [-1, 1]) {
+      addBox(wallEast, wallT, ventH, 0.026, endX, ventY, ridgeZ + side * ventW / 2, thermalBarrelMat);
+      addBox(wallEast, wallT, 0.026, ventW + 0.026, endX, ventY + side * ventH / 2, ridgeZ, thermalBarrelMat);
+    }
+    for (let i = -2; i <= 2; i++) {
+      addBox(wallEast, 0.064, 0.012, ventW, endX, ventY + i * H * 0.026, ridgeZ, alumMat, { rotZ: -0.55 });
+    }
   }
 
   // --- 3. Asymmetric Roof (Opaque Insulated North + Clear Glazed South) -----
@@ -158,5 +200,15 @@ export function makeArchPassiveSolarGreenhouseShell(spec: ShellSpec): THREE.Grou
     tilesPerMeter: 0.4,
   });
 
+  const ribs = Math.min(120, Math.ceil(widthM / 0.12));
+  for (let i = 1; i < ribs; i++) {
+    const x = -halfW + i * widthM / ribs;
+    const cap = i % 6 === 0;
+    addBox(roof, cap ? 0.032 : 0.004, cap ? 0.025 : 0.012, southLen,
+      x, (southEaveH + H) / 2, (ridgeZ + halfD) / 2, cap ? alumMat : glassMat, { rotX: southAng });
+  }
+  addBox(roof, widthM, 0.038, 0.115, 0, H, ridgeZ, alumMat);
+  addBox(roof, widthM, 0.058, 0.045, 0, southEaveH, halfD - 0.021, alumMat);
+  addBox(roof, widthM, 0.012, 0.036, 0, southEaveH - 0.03, halfD, alumMat);
   return asm.root;
 }

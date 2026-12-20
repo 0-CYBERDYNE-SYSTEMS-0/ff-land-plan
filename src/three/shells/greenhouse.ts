@@ -238,8 +238,12 @@ export function makeArchGreenhouseShell(spec: ShellSpec): THREE.Group {
     const isOuter = b === 0 || b === bays;
     const beamS = isOuter ? gs + (b === 0 ? colSz / 2 : -colSz / 2) : gs;
 
-    // Longitudinal eave / Venlo valley gutter beam
+    // Longitudinal eave / Venlo valley gutter beam + folded anodized lip flanges
     boxSR(frame, isOuter ? colSz : 0.11, 0.078, runM, beamS, eaveH, 0, isOuter ? aluMat : darkAluMat);
+    if (!isOuter) {
+      boxSR(frame, 0.014, 0.036, runM, beamS - 0.056, eaveH + 0.044, 0, aluMat);
+      boxSR(frame, 0.014, 0.036, runM, beamS + 0.056, eaveH + 0.044, 0, aluMat);
+    }
 
     // Structural stanchion columns along the gutter line (outer walls & bay boundaries, NEVER center aisle)
     const postStep = isOuter ? Math.max(1, Math.floor((rafterCount - 1) / 6)) : Math.max(2, Math.floor((rafterCount - 1) / 3));
@@ -250,6 +254,16 @@ export function makeArchGreenhouseShell(spec: ShellSpec): THREE.Group {
       boxSR(frame, colSz, eaveH, colSz, beamS, eaveH / 2, pr, aluMat);
       // Anodized steel baseplate anchor
       boxSR(frame, colSz + 0.04, 0.016, colSz + 0.04, beamS, 0.008, pr, darkAluMat);
+      // Galvanized rainwater downspout on the service-end outer & valley columns
+      if (i === 0 && eaveH >= 1.5 && runM >= 4) {
+        const pipeS = isOuter ? beamS + (b === 0 ? colSz * 0.65 : -colSz * 0.65) : beamS + colSz * 0.65;
+        const pipeR = pr + colSz * 0.45;
+        if (alongX) {
+          addCylinder(frame, 0.022, 0.022, eaveH - 0.08, 8, pipeR, (eaveH - 0.08) / 2, pipeS, darkAluMat);
+        } else {
+          addCylinder(frame, 0.022, 0.022, eaveH - 0.08, 8, pipeS, (eaveH - 0.08) / 2, pipeR, darkAluMat);
+        }
+      }
     }
   }
 
@@ -308,8 +322,16 @@ export function makeArchGreenhouseShell(spec: ShellSpec): THREE.Group {
     rig.shades.push(shade);
     roof.add(shade);
 
-    // Ridge beam running along `runM`
+    // Ridge beam + galvanized rack-and-pinion ridge-vent torque drive shaft running along `runM`
     boxSR(frame, 0.06, 0.072, runM, bayCs, H - 0.02, 0, aluMat);
+    if (runM >= 4 && actualRise >= 0.3) {
+      runCyl(frame, 0.011, runM - 0.24, 8, bayCs, H - 0.095, 0, darkAluMat);
+      // High-wire tomato/cucumber crop-support tension cables stretched under truss tie-chord
+      if (baySpan >= 2.6 && eaveH >= 1.9) {
+        runCyl(frame, 0.005, runM - 0.16, 6, bayCs - baySpan * 0.14, eaveH - 0.02, 0, darkAluMat);
+        runCyl(frame, 0.005, runM - 0.16, 6, bayCs + baySpan * 0.14, eaveH - 0.02, 0, darkAluMat);
+      }
+    }
 
     // Slender overhead galvanized Dutch Venlo heating/irrigation rail pipes tucked high under eave
     if (rig.mist) {

@@ -295,23 +295,27 @@ class VesselBuilder {
 
 function buildFabricPot(): THREE.Group {
   const b = new VesselBuilder();
-  // Breathable dark-charcoal geotextile pot cylinder (5.0 × 5.0 × 3.8 units)
-  b.cyl('fabric', 2.32, 2.18, 3.45, 22, 0, 1.725, 0, COL.fabricCharcoal);
-  // Rolled double-stitched fabric top rim collar
-  b.torus('fabric', 2.30, 0.16, 8, 22, 0, 3.42, 0, COL.fabricRim, { rx: Math.PI * 0.5 });
-  // Stitched vertical side seam ribs + lower base seam
-  b.torus('darkAnodized', 2.20, 0.05, 6, 22, 0, 0.10, 0, COL.webbing, { rx: Math.PI * 0.5 });
+  // Rigid rooftop/indoor drainage saucer tray + pot-elevator standoffs protecting deck membrane
+  b.cyl('darkAnodized', 2.52, 2.42, 0.24, 22, 0, 0.12, 0, COL.bucketBlack);
+  b.torus('darkAnodized', 2.48, 0.08, 6, 22, 0, 0.25, 0, COL.bucketRib, { rx: Math.PI * 0.5 });
+  // Breathable dark-charcoal geotextile pot cylinder (5.0 × 5.0 × 3.8 units) seated inside saucer
+  b.cyl('fabric', 2.32, 2.18, 3.35, 22, 0, 1.88, 0, COL.fabricCharcoal);
+  // Rolled double-stitched fabric top rim collar + upper fold crease
+  b.torus('fabric', 2.30, 0.16, 8, 22, 0, 3.52, 0, COL.fabricRim, { rx: Math.PI * 0.5 });
+  b.torus('darkAnodized', 2.31, 0.035, 6, 22, 0, 3.18, 0, COL.webbing, { rx: Math.PI * 0.5 });
+  // Stitched vertical side seam ribs + webbing handles on opposing sides
   for (const sx of [-1, 1]) {
-    b.box('darkAnodized', 0.12, 3.25, 0.24, sx * 2.24, 1.65, 0, COL.webbing);
-    // Stitched nylon webbing loop handles on opposing sides
-    b.torus('darkAnodized', 0.44, 0.08, 6, 12, sx * 2.42, 2.86, 0, COL.webbing, {
+    b.box('darkAnodized', 0.12, 3.20, 0.24, sx * 2.24, 1.80, 0, COL.webbing);
+    b.torus('darkAnodized', 0.44, 0.08, 6, 12, sx * 2.42, 2.98, 0, COL.webbing, {
       ry: Math.PI * 0.5,
       arc: Math.PI,
     });
   }
-  // Rich dark humus living-soil top disc nestled slightly inside rim
-  b.disc('soil', 2.22, 22, 0, 3.24, 0, COL.humusRich);
-  b.cyl('soil', 1.85, 2.18, 0.16, 20, 0, 3.26, 0, COL.humusTop);
+  // Rich dark humus living-soil top disc + straw mulch ring & drip emitter ring nestled inside rim
+  b.disc('soil', 2.22, 22, 0, 3.34, 0, COL.humusRich);
+  b.torus('mulch', 1.72, 0.34, 6, 20, 0, 3.36, 0, COL.strawGold, { rx: Math.PI * 0.5 });
+  b.cyl('soil', 1.48, 1.72, 0.16, 20, 0, 3.38, 0, COL.humusTop);
+  b.torus('darkAnodized', 1.56, 0.055, 6, 18, 0, 3.45, 0, COL.webbing, { rx: Math.PI * 0.5 });
   return b.buildGroup('real-vessel:fabric-pot', 'fabric-pot');
 }
 

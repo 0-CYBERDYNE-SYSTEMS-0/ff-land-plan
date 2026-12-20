@@ -93,10 +93,14 @@ export function buildMasterHomesteadCompound(farmId: number): SitePlan {
   rack(warehouse, 'rack', 10, 4, [2, 5, 2, 5]);
   const walipini = child(root, 'greenhouse', 'walipini', 'passive-solar-greenhouse', 'Winter walipini');
   bed(walipini, 2, 1, 1);
-  bed(walipini, 5, 3, 5);
+  bed(walipini, 4.5, 1, 18);
+  bed(walipini, 2, 3.25, 15);
+  bed(walipini, 4.5, 3.25, 5);
   const shade = child(root, 'shade-house', 'shade', 'shade-house', '50% shade medicinal nursery');
   bed(shade, 1, 1, 56);
   bed(shade, 5, 1, 59);
+  bed(shade, 1, 3, 58);
+  bed(shade, 5, 3, 60);
 
   const shrimp = makeEnvironment(farmId, {
     archetype: 'shrimp-ras', label: 'Whiteleg shrimp RAS', x: root.widthM + 1, y: 0,

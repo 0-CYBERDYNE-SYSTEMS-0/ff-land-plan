@@ -586,7 +586,7 @@ export function buildGround(
   // (2-triangle instanced quads, 1 draw call, zero cell seams).
   const enclosedKind = resolveEnclosedFloorKind(surface, floorOverride);
   if (enclosedKind) {
-    return buildPhotorealEnclosedGround(plan, scene, enclosedKind);
+    return buildPhotorealEnclosedGround(plan, scene, enclosedKind, archetypeId);
   }
 
   const cols = Math.round(plan.widthM / plan.cellM);

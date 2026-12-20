@@ -250,9 +250,12 @@ export function makeArchHoophouseShell(spec: ShellSpec): THREE.Group {
   // Outer sidewalls ONLY: cedar baseboard, cedar hipboard, and rolled-up poly side curtains on crank pipes
   for (const side of [-1, 1]) {
     const ws = side * (halfSpan - 0.025);
-    // Cedar baseboard & roll-up ventilation hipboard
+    // Cedar baseboard & roll-up ventilation hipboard + anodized aluminum wiggle-wire lock channels
     boxSR(frame, 0.042, baseH, runM, ws, baseH / 2, 0, cedarMat, 0.85);
     boxSR(frame, 0.042, 0.085, runM, ws, curtainTopH, 0, cedarMat, 0.85);
+    const channelS = ws + side * 0.022;
+    boxSR(frame, 0.014, 0.026, runM - 0.04, channelS, baseH - 0.012, 0, galvMat);
+    boxSR(frame, 0.014, 0.026, runM - 0.04, channelS, curtainTopH + 0.024, 0, galvMat);
     // Top eave rail when hipH sits above the roll-up hipboard
     if (hipH - curtainTopH > 0.22) {
       boxSR(frame, 0.048, 0.055, runM, ws, hipH, 0, galvMat);
@@ -262,8 +265,15 @@ export function makeArchHoophouseShell(spec: ShellSpec): THREE.Group {
     const curtainS = side * (halfSpan - 0.055);
     runCyl(frame, 0.044 * (0.7 + 0.3 * scale), runM - 0.08, 12, curtainS, curtainY, 0, rolledPolyMat);
     runCyl(frame, 0.014, runM, 8, curtainS, curtainY, 0, galvMat);
-    // Hand-crank handle tucked neatly at far end
+    // Hand-crank handle + anti-billow vertical curtain retainer ropes spaced along the sidewall
     boxSR(frame, 0.016, 0.14, 0.016, curtainS, curtainY - 0.06, halfRun - 0.03, galvMat);
+    if (runM >= 4 && curtainTopH - baseH > 0.35) {
+      const cordCount = Math.max(2, Math.min(8, Math.round(runM / 3.8)));
+      for (let c = 1; c < cordCount; c++) {
+        const cr = -halfRun + (c / cordCount) * runM;
+        vertCyl(frame, 0.005, curtainTopH - baseH, 5, ws - side * 0.014, (curtainTopH + baseH) * 0.5, cr, wireMat);
+      }
+    }
   }
 
   // High overhead valley gutters & interior steel posts between multi-bay arches
@@ -304,9 +314,15 @@ export function makeArchHoophouseShell(spec: ShellSpec): THREE.Group {
       const br = -halfRun + (i / (bowCount - 1)) * runM;
       const rAdj = i === 0 ? br + bowR : i === bowCount - 1 ? br - bowR : br;
 
-      // Vertical straight ground-post legs on the two outer sidewalls (0..hipH)
-      if (b === 0) vertCyl(frame, bowR, hipH, 8, negS + bowR, hipH / 2, rAdj, galvMat);
-      if (b === bays - 1) vertCyl(frame, bowR, hipH, 8, posS - bowR, hipH / 2, rAdj, galvMat);
+      // Vertical straight ground-post legs + swaged anchor sleeves on the two outer sidewalls (0..hipH)
+      if (b === 0) {
+        vertCyl(frame, bowR, hipH, 8, negS + bowR, hipH / 2, rAdj, galvMat);
+        vertCyl(frame, bowR * 1.28, Math.min(0.28, baseH + 0.12), 8, negS + bowR, Math.min(0.14, (baseH + 0.12) / 2), rAdj, wireMat);
+      }
+      if (b === bays - 1) {
+        vertCyl(frame, bowR, hipH, 8, posS - bowR, hipH / 2, rAdj, galvMat);
+        vertCyl(frame, bowR * 1.28, Math.min(0.28, baseH + 0.12), 8, posS - bowR, Math.min(0.14, (baseH + 0.12) / 2), rAdj, wireMat);
+      }
 
       // Smooth curved Gothic tubular steel arch bow
       const pts: THREE.Vector3[] = [];
@@ -315,6 +331,15 @@ export function makeArchHoophouseShell(spec: ShellSpec): THREE.Group {
         pts.push(pt(bayCs + ls, y, rAdj));
       }
       addTube(frame, pts, bowR, 20, 7, galvMat);
+
+      // Galvanized ridge & shoulder U-bolt cross-connector clamps on every second bow
+      if (i % 2 === 0 && baySpan >= 2.2) {
+        boxSR(frame, 0.06, 0.055, 0.055, bayCs, H - bowR * 1.1, rAdj, wireMat);
+        for (const ptFrac of [0.26, 0.74]) {
+          const [ps, py] = gothicArchXY(ptFrac, baySpan, hipH, H);
+          boxSR(frame, 0.05, 0.048, 0.048, bayCs + ps, py - bowR * 0.65, rAdj, wireMat);
+        }
+      }
 
       // High collar-tie chord across wide bays (well above eye height) for structural authenticity
       if (baySpan >= 3.8 && hipH >= 1.85 && i > 0 && i < bowCount - 1 && i % 2 === 0) {
@@ -391,13 +416,22 @@ export function makeArchHoophouseShell(spec: ShellSpec): THREE.Group {
         boxSR(frame, 0.055, doorH, 0.055, bayCs - doorW / 2, doorH / 2, rPos, cedarMat, 0.85);
         boxSR(frame, 0.055, doorH, 0.055, bayCs + doorW / 2, doorH / 2, rPos, cedarMat, 0.85);
         boxSR(frame, doorW + 0.11, 0.06, 0.055, bayCs, doorH, rPos, cedarMat, 0.85);
-        // Vertical studs rising from door posts up to the Gothic arch
+        // Vertical studs rising from door posts up to the Gothic arch + peak gable exhaust shutter
         for (const side of [-1, 1]) {
           const ss = side * (doorW / 2);
           const tArch = (ss / baySpan) + 0.5;
           const [, topY] = gothicArchXY(tArch, baySpan, hipH, H);
           if (topY > doorH + 0.05) {
             boxSR(parent, 0.045, topY - doorH, 0.045, bayCs + ss, (topY + doorH) / 2, rPos, cedarMat, 0.85);
+          }
+        }
+        const louverH = Math.min(0.42, (H - doorH) * 0.48);
+        const louverW = Math.min(0.75, doorW * 0.55);
+        if (louverH >= 0.22 && louverW >= 0.32) {
+          const ly = doorH + 0.08 + louverH * 0.5;
+          boxSR(parent, louverW, louverH, 0.04, bayCs, ly, rPos, galvMat);
+          for (let sl = -1; sl <= 1; sl++) {
+            boxSR(parent, louverW - 0.06, 0.018, 0.052, bayCs, ly + sl * (louverH * 0.24), rPos, wireMat);
           }
         }
         // Twin polycarbonate doors propped open cleanly inward (stays strictly inside footprint!)

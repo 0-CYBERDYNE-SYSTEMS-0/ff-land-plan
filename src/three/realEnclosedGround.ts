@@ -19,7 +19,7 @@
  * per-plan DataTextures — never cached `pbrAssets` textures.
  */
 import * as THREE from 'three';
-import type { PlanState, PlanSurface } from '@/types';
+import type { ArchetypeId, PlanState, PlanSurface } from '@/types';
 import { CLOUD_SHADOW_GLSL_PARS, WORLD_SHADER_UNIFORMS } from '@/three/materials';
 import { getPbrTextureSet } from '@/three/pbrAssets';
 import type { GroundBatch } from '@/three/ground';
@@ -206,7 +206,12 @@ function buildOpenFloorMask(plan: PlanState, cols: number, rows: number): THREE.
  * yet, defaults R = 1 across the interior bed area so empty tunnels read as
  * warm tilled loam ready to plant.
  */
-function buildHoophouseMask(plan: PlanState, cols: number, rows: number): THREE.DataTexture {
+function buildHoophouseMask(
+  plan: PlanState,
+  cols: number,
+  rows: number,
+  archetypeId?: ArchetypeId | null,
+): THREE.DataTexture {
   const w = Math.max(8, Math.min(512, cols * 4));
   const h = Math.max(8, Math.min(512, rows * 4));
   const total = w * h;
@@ -214,8 +219,12 @@ function buildHoophouseMask(plan: PlanState, cols: number, rows: number): THREE.
   // Collect bed footprints & planted rootline cells from BOTH legacy `plan.ground`/
   // `plan.planting` AND canonical `plan.targets` (demoWorlds.ts lifts `inground-bed`
   // cells into `GrowingSpace` + `plan.targets[...].planting`).
+  // On elevated-bench nursery shade houses (`shade-house`), raised wire benches sit
+  // cleanly over full black woven polypropylene weed-mat — only paint ground soil
+  // for explicit ground beds, never under elevated bench targets!
   const bedCells = new Set<string>();
   const plantedCells = new Set<string>();
+  const weedMatOnlyTargets = archetypeId === 'shade-house';
 
   for (const [key, slug] of Object.entries(plan.ground)) {
     if (BED_SLUGS.has(slug)) bedCells.add(key);
@@ -224,7 +233,7 @@ function buildHoophouseMask(plan: PlanState, cols: number, rows: number): THREE.
     bedCells.add(key);
     plantedCells.add(key);
   }
-  if (plan.targets) {
+  if (plan.targets && !weedMatOnlyTargets) {
     for (const target of Object.values(plan.targets)) {
       let minX = Infinity;
       let maxX = -Infinity;
@@ -259,7 +268,7 @@ function buildHoophouseMask(plan: PlanState, cols: number, rows: number): THREE.
     }
   }
 
-  const hasAnyBedOrCrop = bedCells.size > 0;
+  const hasAnyBedOrCrop = bedCells.size > 0 || weedMatOnlyTargets;
 
   const chBed = new Float32Array(total);
   const chDrip = new Float32Array(total);
@@ -920,6 +929,184 @@ void main() {`,
 }
 
 // ---------------------------------------------------------------------------
+// 5. Urban Rooftop Pedestal Terrace Pavers (`urban-terrace`)
+// ---------------------------------------------------------------------------
+
+function createTerracePaverMaterial(): THREE.MeshStandardMaterial {
+  const concrete = getPbrTextureSet('concrete', 1, 1);
+  const hasPbr = Boolean(concrete.map && concrete.normalMap && concrete.roughnessMap);
+
+  const mat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    map: concrete.map,
+    normalMap: concrete.normalMap,
+    normalScale: new THREE.Vector2(0.82, 0.82),
+    roughnessMap: concrete.roughnessMap,
+    roughness: 0.72,
+    metalness: 0.02,
+    envMapIntensity: 0.56,
+  });
+
+  if (!hasPbr) {
+    mat.color.set('#b9b4aa');
+    return mat;
+  }
+
+  mat.customProgramCacheKey = () => 'ff-enclosed-terrace-paver-v1';
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uCloudTime = WORLD_SHADER_UNIFORMS.uCloudTime;
+    shader.uniforms.uCloudShadowStrength = WORLD_SHADER_UNIFORMS.uCloudShadowStrength;
+
+    shader.vertexShader = shader.vertexShader
+      .replace('void main() {', `${ENCLOSED_VERTEX_PARS}\nvoid main() {`)
+      .replace('#include <begin_vertex>', ENCLOSED_VERTEX_BODY);
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        'void main() {',
+        `varying vec3 vWorldTanX;
+varying vec3 vWorldTanZ;
+${CLOUD_SHADOW_GLSL_PARS}
+void main() {`,
+      )
+      .replace(
+        '#include <map_fragment>',
+        `
+  // Architectural 60 × 60 cm pedestal-mounted porcelain/cast-stone rooftop deck pavers
+  vec2 ffUvA = vCloudXZ / 1.8;
+  vec2 ffUvB = (mat2(0.8, -0.6, 0.6, 0.8) * vCloudXZ) / 3.7 + vec2(0.27, 0.61);
+  vec3 ffRaw = mix(texture2D(map, ffUvA).rgb, texture2D(map, ffUvB).rgb, 0.42);
+  float ffLum = dot(ffRaw, vec3(0.30, 0.58, 0.12));
+
+  vec2 ffPaverUv = fract(vCloudXZ / 0.60);
+  vec2 ffPaverId = floor(vCloudXZ / 0.60);
+  float ffGapX = smoothstep(0.0, 0.015, ffPaverUv.x) * smoothstep(0.0, 0.015, 1.0 - ffPaverUv.x);
+  float ffGapZ = smoothstep(0.0, 0.015, ffPaverUv.y) * smoothstep(0.0, 0.015, 1.0 - ffPaverUv.y);
+  float ffGapMask = ffGapX * ffGapZ;
+  float ffTileTone = 0.93 + ffHash2(ffPaverId) * 0.14;
+  float ffWarmGrain = 0.96 + ffNoise2(vCloudXZ * 24.0) * 0.08;
+
+  vec3 ffStoneBase = vec3(0.56, 0.535, 0.495);
+  vec3 ffPaver = mix(ffRaw * 1.38, ffStoneBase * clamp(0.76 + ffLum * 1.35, 0.70, 1.18), 0.72) * ffTileTone * ffWarmGrain;
+  // Dark waterproof EPDM membrane shows faintly inside 6 mm open pedestal drainage joints
+  vec3 ffOut = mix(vec3(0.055, 0.058, 0.062), ffPaver, ffGapMask);
+  diffuseColor.rgb *= ffOut;
+`,
+      )
+      .replace(
+        '#include <roughnessmap_fragment>',
+        `
+  float ffRoughTex = texture2D(roughnessMap, vCloudXZ / 1.8).g;
+  float roughnessFactor = clamp(0.58 + ffRoughTex * 0.26, 0.45, 0.86);
+  vec3 ffDNx = dFdx(vNormal);
+  vec3 ffDNy = dFdy(vNormal);
+  float ffSpecVar = max(dot(ffDNx, ffDNx), dot(ffDNy, ffDNy));
+  roughnessFactor = clamp(sqrt(roughnessFactor * roughnessFactor + ffSpecVar * 0.35), 0.35, 0.95);
+`,
+      )
+      .replace(
+        '#include <normal_fragment_maps>',
+        `
+#ifdef USE_NORMALMAP_TANGENTSPACE
+  vec3 ffN1 = texture2D(normalMap, vCloudXZ / 1.8).xyz * 2.0 - 1.0;
+  vec3 mapN = normalize(ffN1);
+  mapN.xy *= normalScale;
+  normal = normalize(tbn * mapN);
+#endif
+`,
+      )
+      .replace(
+        '#include <lights_fragment_end>',
+        `#include <lights_fragment_end>
+  reflectedLight.directDiffuse *= mix(1.0, ffCloudFactor(vCloudXZ), 0.65);`,
+      );
+  };
+  return mat;
+}
+
+// ---------------------------------------------------------------------------
+// 6. Living-Room Natural White-Oak Hardwood Floor (`houseplant-zone`)
+// ---------------------------------------------------------------------------
+
+function createHouseplantFloorMaterial(): THREE.MeshStandardMaterial {
+  const cedar = getPbrTextureSet('cedar', 1, 1);
+  const hasPbr = Boolean(cedar.map && cedar.normalMap && cedar.roughnessMap);
+
+  const mat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    map: cedar.map,
+    normalMap: cedar.normalMap,
+    normalScale: new THREE.Vector2(0.42, 0.42),
+    roughnessMap: cedar.roughnessMap,
+    roughness: 0.46,
+    metalness: 0.02,
+    envMapIntensity: 0.62,
+  });
+
+  if (!hasPbr) {
+    mat.color.set('#bfa07a');
+    return mat;
+  }
+
+  mat.customProgramCacheKey = () => 'ff-enclosed-houseplant-oak-v1';
+  mat.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace('void main() {', `${ENCLOSED_VERTEX_PARS}\nvoid main() {`)
+      .replace('#include <begin_vertex>', ENCLOSED_VERTEX_BODY);
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        'void main() {',
+        `varying vec3 vWorldTanX;
+varying vec3 vWorldTanZ;
+${CLOUD_SHADOW_GLSL_PARS}
+void main() {`,
+      )
+      .replace(
+        '#include <map_fragment>',
+        `
+  // Staggered wide-plank satin natural white oak (18 cm wide × 1.15 m length)
+  float ffRowId = floor(vCloudXZ.y / 0.18);
+  float ffStagger = fract(sin(ffRowId * 78.233) * 43758.5453) * 1.15;
+  vec2 ffPlankPos = vec2(vCloudXZ.x + ffStagger, vCloudXZ.y);
+  vec2 ffPlankId = vec2(floor(ffPlankPos.x / 1.15), ffRowId);
+  vec2 ffPlankUv = vec2(fract(ffPlankPos.x / 1.15), fract(vCloudXZ.y / 0.18));
+
+  float ffSeamX = smoothstep(0.0, 0.008, ffPlankUv.x) * smoothstep(0.0, 0.008, 1.0 - ffPlankUv.x);
+  float ffSeamZ = smoothstep(0.0, 0.022, ffPlankUv.y) * smoothstep(0.0, 0.022, 1.0 - ffPlankUv.y);
+  float ffSeam = mix(0.60, 1.0, ffSeamX * ffSeamZ);
+
+  vec2 ffWoodUv = vec2(ffPlankPos.x * 0.85 + ffHash2(ffPlankId) * 0.4, ffPlankPos.y * 2.2 + ffRowId * 0.19);
+  vec3 ffRawWood = texture2D(map, ffWoodUv).rgb;
+  float ffWoodLum = dot(ffRawWood, vec3(0.30, 0.58, 0.12));
+  float ffBoardTone = 0.91 + ffHash2(ffPlankId) * 0.18;
+  vec3 ffOakTint = vec3(0.68, 0.56, 0.42);
+  vec3 ffOut = mix(ffRawWood * vec3(1.15, 1.02, 0.86), ffOakTint * clamp(0.75 + ffWoodLum * 1.25, 0.68, 1.20), 0.62) * ffBoardTone * ffSeam;
+  diffuseColor.rgb *= ffOut;
+`,
+      )
+      .replace(
+        '#include <roughnessmap_fragment>',
+        `
+  float ffRoughTex = texture2D(roughnessMap, vec2(vCloudXZ.x * 0.85, vCloudXZ.y * 2.2)).g;
+  float roughnessFactor = clamp(0.36 + ffRoughTex * 0.24, 0.28, 0.62);
+`,
+      )
+      .replace(
+        '#include <normal_fragment_maps>',
+        `
+#ifdef USE_NORMALMAP_TANGENTSPACE
+  vec3 mapN = texture2D(normalMap, vec2(vCloudXZ.x * 0.85, vCloudXZ.y * 2.2)).xyz * 2.0 - 1.0;
+  mapN.xy *= normalScale;
+  normal = normalize(tbn * normalize(mapN));
+#endif
+`,
+      );
+  };
+  return mat;
+}
+
+// ---------------------------------------------------------------------------
 // Public enclosed ground entry point
 // ---------------------------------------------------------------------------
 
@@ -931,6 +1118,7 @@ export function buildPhotorealEnclosedGround(
   plan: PlanState,
   scene: THREE.Scene,
   floorKind: EnclosedFloorKind,
+  archetypeId?: ArchetypeId | null,
 ): GroundBatch[] {
   const cols = Math.max(1, Math.round(plan.widthM / plan.cellM));
   const rows = Math.max(1, Math.round(plan.heightM / plan.cellM));
@@ -947,7 +1135,11 @@ export function buildPhotorealEnclosedGround(
   const ownedTextures: THREE.DataTexture[] = [];
   let material: THREE.MeshStandardMaterial;
 
-  if (floorKind === 'floor-greenhouse') {
+  if (archetypeId === 'urban-terrace') {
+    material = createTerracePaverMaterial();
+  } else if (archetypeId === 'houseplant-zone') {
+    material = createHouseplantFloorMaterial();
+  } else if (floorKind === 'floor-greenhouse') {
     material = createGreenhouseFloorMaterial(plan);
   } else if (floorKind === 'floor-concrete') {
     const openMask = buildOpenFloorMask(plan, cols, rows);
@@ -956,7 +1148,7 @@ export function buildPhotorealEnclosedGround(
   } else if (floorKind === 'floor-mylar') {
     material = createMylarFloorMaterial(plan);
   } else {
-    const hoopMask = buildHoophouseMask(plan, cols, rows);
+    const hoopMask = buildHoophouseMask(plan, cols, rows, archetypeId);
     ownedTextures.push(hoopMask);
     material = createHoophouseFloorMaterial(plan, hoopMask);
   }

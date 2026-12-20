@@ -12,6 +12,7 @@ import * as THREE from 'three';
 import { getPbrTextureSet } from '@/three/pbrAssets';
 import {
   addBox,
+  addCylinder,
   addDoubleFaceWallPanel,
   addPlane,
   createShellAssembly,
@@ -51,8 +52,8 @@ export function makeArchHouseplantZoneShell(spec: ShellSpec): THREE.Group {
   });
   const blackSteelMat = new THREE.MeshStandardMaterial({
     color: '#1e2124',
-    roughness: 0.34,
-    metalness: 0.84,
+    roughness: 0.55,
+    metalness: 0.32,
     envMapIntensity: 1.0,
   });
   const glassMat = new THREE.MeshPhysicalMaterial({
@@ -81,7 +82,11 @@ export function makeArchHouseplantZoneShell(spec: ShellSpec): THREE.Group {
   addBox(frame, frameW, frameW, depthM, -halfW + frameW / 2, H - frameW / 2, 0, blackSteelMat);
   addBox(frame, frameW, frameW, depthM, halfW - frameW / 2, H - frameW / 2, 0, blackSteelMat);
 
-  // Oak baseboard trim along north & west walls ONLY (zero center floor slab)
+  // Perimeter plinth with a narrow stepped oak bead.
+  addBox(frame, widthM, baseH, frameW, 0, baseH / 2, halfD - frameW / 2, oakMat);
+  addBox(frame, frameW, baseH, depthM - frameW, halfW - frameW / 2, baseH / 2, -frameW / 2, oakMat);
+  addBox(frame, widthM, 0.018, frameW + 0.014, 0, baseH - 0.018, halfD - frameW / 2, oakMat);
+  addBox(frame, frameW + 0.014, 0.018, depthM, halfW - frameW / 2, baseH - 0.018, 0, oakMat);
   addBox(frame, innerW, baseH, 0.018, 0, baseH / 2, -halfD + wallT + 0.009, oakMat);
   addBox(frame, 0.018, baseH, innerD, -halfW + wallT + 0.009, baseH / 2, 0, oakMat);
 
@@ -94,15 +99,56 @@ export function makeArchHouseplantZoneShell(spec: ShellSpec): THREE.Group {
   addDoubleFaceWallPanel(wallNorth, 'north', 0, widthM, 0, H - frameW, -halfD, wallT, extPlasterMat, creamWallMat, 0.4, 0.4);
   addDoubleFaceWallPanel(wallWest, 'west', 0, depthM, 0, H - frameW, -halfW, wallT, extPlasterMat, creamWallMat, 0.4, 0.4);
 
-  // South & East large framed glass window panels
-  addDoubleFaceWallPanel(wallSouth, 'south', 0, widthM - frameW, baseH, H - frameW, halfD, wallT * 0.4, glassMat, glassMat, 0.5, 0.5);
-  addBox(wallSouth, widthM, baseH, frameW, 0, baseH / 2, halfD - frameW / 2, blackSteelMat);
-  if (widthM >= 1.2) {
-    addBox(wallSouth, frameW * 0.65, H - baseH - frameW, frameW * 0.7, 0, baseH + (H - baseH - frameW) / 2, halfD - frameW / 2, blackSteelMat);
+  const gasket = new THREE.MeshStandardMaterial({ color: '#090c0d', roughness: 0.94 });
+  const brass = new THREE.MeshStandardMaterial({ color: '#d4a75b', roughness: 0.28, metalness: 0.76 });
+  const ventH = Math.min(0.09, H * 0.06);
+  const doorH = H - baseH - frameW - ventH;
+  const doorW = halfW - frameW - 0.003;
+  const z = halfD - frameW / 2;
+  const y = baseH + doorH / 2;
+  const stile = frameW * 0.72;
+  for (const sign of [-1, 1]) {
+    const x = sign * (doorW / 2 + 0.003);
+    addPlane(wallSouth, doorW - stile, doorH - stile, x, y, z, glassMat);
+    for (const edge of [-1, 1]) {
+      const sx = x + edge * (doorW - stile) / 2;
+      const sy = y + edge * (doorH - stile) / 2;
+      addBox(wallSouth, stile, doorH, frameW, sx, y, z, blackSteelMat);
+      addBox(wallSouth, doorW - 2 * stile, stile, frameW, x, sy, z, blackSteelMat);
+      addBox(wallSouth, 0.007, doorH - stile, 0.012, sx - edge * (stile / 2 + 0.003), y, z, gasket);
+      addBox(wallSouth, doorW - stile, 0.007, 0.012, x, sy - edge * (stile / 2 + 0.003), z, gasket);
+      addCylinder(wallSouth, 0.007, 0.007, 0.032, 12, sign * (stile / 2 + 0.003), y + edge * 0.107, halfD + 0.014, brass, { rotX: Math.PI / 2 });
+    }
+    addCylinder(wallSouth, 0.008, 0.008, 0.24, 16, sign * (stile / 2 + 0.003), y, halfD + 0.03, brass);
   }
 
-  addDoubleFaceWallPanel(wallEast, 'east', 0, depthM - frameW, baseH, H - frameW, halfW, wallT * 0.4, glassMat, glassMat, 0.5, 0.5);
-  addBox(wallEast, frameW, baseH, depthM, halfW - frameW / 2, baseH / 2, 0, blackSteelMat);
+  // Repeated circular cutouts keep the perforations to one draw per panel.
+  const perforated = (w: number, h: number, pitch: number, color: string) => {
+    const pixels = new Uint8Array(16 * 16 * 4);
+    for (let i = 0; i < 256; i++) {
+      const open = Math.hypot(i % 16 - 7.5, Math.floor(i / 16) - 7.5) < 4;
+      pixels.fill(open ? 0 : 255, i * 4, i * 4 + 4);
+    }
+    const map = new THREE.DataTexture(pixels, 16, 16);
+    map.wrapS = map.wrapT = THREE.RepeatWrapping;
+    map.repeat.set(Math.round(w / pitch), Math.round(h / pitch));
+    map.generateMipmaps = true;
+    map.minFilter = THREE.LinearMipmapLinearFilter;
+    map.needsUpdate = true;
+    return new THREE.MeshStandardMaterial({ color, alphaMap: map, alphaTest: 0.5,
+      side: THREE.DoubleSide, metalness: 0.58, roughness: 0.46 });
+  };
+  const ventY = H - frameW - ventH / 2;
+  addPlane(wallSouth, widthM - 2 * frameW, ventH, 0, ventY, z, perforated(widthM, ventH, 0.014, '#899196'));
+  const rear = -halfD + wallT + 0.018;
+  const boardH = doorH * 0.24;
+  addBox(wallNorth, innerW, boardH, 0.012, 0, y, rear, gasket);
+  addPlane(wallNorth, innerW, boardH, 0, y, rear + 0.008, perforated(innerW, boardH, 0.033, '#384144'));
+  addBox(wallNorth, innerW, 0.055, 0.03, 0, y - boardH / 2, rear, blackSteelMat);
+  for (const sign of [-1, 1]) {
+    addCylinder(wallNorth, 0.022, 0.022, 0.012, 20, sign * innerW * 0.4, y - boardH / 2, rear + 0.016, gasket, { rotX: Math.PI / 2 });
+  }
+  addPlane(wallEast, innerD, H - baseH - frameW, halfW - frameW / 2, (baseH + H - frameW) / 2, 0, glassMat, { rotY: Math.PI / 2 });
   if (depthM >= 1.2) {
     addBox(wallEast, frameW * 0.7, H - baseH - frameW, frameW * 0.65, halfW - frameW / 2, baseH + (H - baseH - frameW) / 2, 0, blackSteelMat);
   }
