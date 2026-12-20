@@ -579,7 +579,7 @@ export function buildGround(
   // 3D meadow grass, sculpted cedar raised beds, furrowed in-ground beds, and
   // natural river-stone ponds.
   if (surface === 'outdoor' && !floorOverride) {
-    return buildPhotorealOutdoorGround(plan, scene, options);
+    return buildPhotorealOutdoorGround(plan, scene, { ...options, archetypeId });
   }
 
   // Enclosed surfaces render with continuous world-space CC0 PBR floors

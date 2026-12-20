@@ -93,12 +93,11 @@ export function makeArchShrimpRasShell(spec: ShellSpec): THREE.Group {
     metalness: 0.76,
   });
   const doorMat = new THREE.MeshStandardMaterial({
-    color: '#cfd8df',
-    map: tex.corrugatedSteel.map,
+    color: '#e2ebf2',
     bumpMap: tex.corrugatedSteel.bumpMap,
     bumpScale: 0.006,
-    roughness: 0.40,
-    metalness: 0.54,
+    roughness: 0.42,
+    metalness: 0.5,
   });
   const ledHousingMat = new THREE.MeshStandardMaterial({
     color: '#313a44',
@@ -128,6 +127,7 @@ export function makeArchShrimpRasShell(spec: ShellSpec): THREE.Group {
   for (let i = 0; i <= bayCount; i++) {
     const px = -halfW + colW / 2 + (i / bayCount) * (widthM - colW);
     for (const sz of [-1, 1]) {
+      if (sz > 0 && Math.abs(px) < (doorW + colW) / 2) continue;
       const pz = sz * (halfD - colW / 2);
       addBox(frame, colW, deckY, colW, px, deckY / 2, pz, galvMat);
     }
@@ -179,11 +179,21 @@ export function makeArchShrimpRasShell(spec: ShellSpec): THREE.Group {
   const pipeY = deckY - Math.min(0.38, H * 0.14);
   const headerZ = -halfD + wallT + Math.min(0.35, depthM * 0.22);
   addCylinder(frame, pipeR, pipeR, Math.max(0.2, innerW - 0.1), 10, 0, pipeY, headerZ, airPipeMat, { rotZ: Math.PI / 2 });
-  if (scale >= 0.5) {
-    for (let i = 1; i < bayCount; i++) {
-      const dx = -halfW + (i / bayCount) * widthM;
-      const dropH = Math.max(0.4, pipeY - 1.1);
-      addCylinder(frame, pipeR * 0.65, pipeR * 0.65, dropH, 8, dx, 1.1 + dropH / 2, headerZ + 0.02, stainlessMat);
+  const oxygen = new THREE.MeshStandardMaterial({ color: '#168458', roughness: 0.38, metalness: 0.32 });
+  const pvc = new THREE.MeshStandardMaterial({ color: '#dde6ed', roughness: 0.4 });
+  addCylinder(frame, pipeR * 0.7, pipeR * 0.7, innerW - 0.1, 12, 0, pipeY, headerZ + 0.12 * scale, oxygen, { rotZ: Math.PI / 2 });
+  if (widthM >= 2 && depthM >= 2) {
+    const z = -halfD + wallT + 0.104;
+    const y = Math.min(1.1, pipeY * 0.66);
+    addCylinder(frame, 0.036, 0.036, innerW - 0.1, 16, 0, y, z, pvc, { rotZ: Math.PI / 2 });
+    for (let i = 0; i <= bayCount; i++) {
+      const x = THREE.MathUtils.clamp(-halfW + colW / 2 + i * (widthM - colW) / bayCount, -halfW + 0.16, halfW - 0.16);
+      addBox(frame, 0.044, deckY - pipeY, 0.044, x, (deckY + pipeY) / 2, headerZ + 0.06, galvMat);
+      addBox(frame, 0.044, 0.036, headerZ + halfD + 0.12, x, pipeY + pipeR, (headerZ - halfD + 0.12) / 2, galvMat);
+      addCylinder(frame, 0.022, 0.022, headerZ - z, 12, x, pipeY, (z + headerZ) / 2, airPipeMat, { rotX: Math.PI / 2 });
+      addCylinder(frame, 0.022, 0.022, pipeY - y, 12, x, (pipeY + y) / 2, z, airPipeMat);
+      addCylinder(frame, 0.042, 0.042, 0.12, 12, x, y + 0.034, z, pvc);
+      addBox(frame, 0.13, 0.024, 0.04, x, y + 0.15, z + 0.03, accentStripeMat);
     }
   }
 
@@ -222,8 +232,69 @@ export function makeArchShrimpRasShell(spec: ShellSpec): THREE.Group {
   }
   addDoubleFaceWallPanel(wallSouth, 'south', 0, doorW, doorH, deckY, halfD, wallT, extCladMat, frpMat, 0.35, 0.5);
   addBox(wallSouth, doorW, doorH, wallT * 0.55, 0, doorH / 2, halfD - wallT * 0.5, doorMat);
+  // Ribbed insulated slats, with the same cool finish on both faces.
+  for (let y = 0.1; y < doorH; y += 0.13) {
+    addBox(wallSouth, doorW, 0.022, wallT * 0.8, 0, y, halfD - wallT / 2, doorMat);
+  }
+  if (widthM >= 2 && depthM >= 2) {
+    const w = Math.min(0.98, doorW * 0.92);
+    const z = halfD - wallT - 0.42;
+    addBox(wallSouth, w, 0.014, 0.68, 0, 0.007, z, ledHousingMat);
+    addBox(wallSouth, w - 0.06, 0.002, 0.62, 0, 0.015, z, accentStripeMat);
+    for (let i = -4; i <= 4; i++) addBox(wallSouth, w - 0.08, 0.004, 0.015, 0, 0.016, z + i * 0.064, drainMat);
+  }
+  if (widthM >= 4 && depthM >= 3 && deckY >= 2.35) {
+    // Washdown cabinet on the west wall. The green lens is the live one.
+    const x = -halfW + wallT;
+    const z = -halfD + 1.18;
+    addBox(wallWest, 0.22, 0.84, 0.65, x + 0.11, 1.39, z, galvMat);
+    addBox(wallWest, 0.03, 0.8, 0.61, x + 0.23, 1.39, z, doorMat);
+    addBox(wallWest, 0.025, 0.31, 0.46, x + 0.25, 1.51, z, ledHousingMat);
+    for (let i = 0; i < 3; i++) {
+      addBox(wallWest, 0.008, 0.035, 0.33 - i * 0.067, x + 0.264, 1.58 - i * 0.073, z + i * 0.033, i === 0 ? oxygen : accentStripeMat);
+    }
+    addCylinder(wallWest, 0.019, 0.019, 0.78, 12, x + 0.1, 0.59, z, stainlessMat);
+    addCylinder(wallWest, 0.032, 0.032, 0.4, 12, x + 0.11, 2, z, drainMat);
+    ['#29ec85', '#fbae19', '#d62e27'].forEach((color, i) => {
+      const lens = new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: i ? 0.04 : 0.75 });
+      addCylinder(wallWest, 0.05, 0.05, 0.079, 16, x + 0.11, 1.96 + i * 0.09, z, lens);
+    });
+
+    // Recessed sample basin, drainboard and gooseneck on the north return.
+    const sinkX = (widthM - colW) / (2 * bayCount) - halfW + colW / 2;
+    const back = -halfD + wallT;
+    addBox(wallNorth, 1.32, 0.08, 0.15, sinkX, 0.86, back + 0.075, stainlessMat);
+    addBox(wallNorth, 1.32, 0.08, 0.06, sinkX, 0.86, back + 0.53, stainlessMat);
+    addBox(wallNorth, 0.11, 0.08, 0.35, sinkX - 0.605, 0.86, back + 0.325, stainlessMat);
+    addBox(wallNorth, 0.69, 0.08, 0.35, sinkX + 0.315, 0.86, back + 0.325, stainlessMat);
+    const basin = sinkX - 0.29;
+    addBox(wallNorth, 0.54, 0.025, 0.37, basin, 0.701, back + 0.325, galvMat);
+    addCylinder(wallNorth, 0.037, 0.037, 0.01, 16, basin, 0.714, back + 0.325, drainMat);
+    for (const side of [-1, 1]) {
+      addBox(wallNorth, 0.012, 0.19, 0.36, basin + side * 0.26, 0.8, back + 0.325, stainlessMat);
+      addBox(wallNorth, 0.52, 0.19, 0.012, basin, 0.8, back + 0.325 + side * 0.175, stainlessMat);
+    }
+    for (const side of [-1, 1]) {
+      addBox(wallNorth, 0.045, 0.82, 0.045, sinkX + side * 0.59, 0.41, back + 0.51, stainlessMat);
+    }
+    addCylinder(wallNorth, 0.019, 0.019, 0.4, 12, basin, 1.1, back + 0.035, stainlessMat);
+    addCylinder(wallNorth, 0.019, 0.019, 0.28, 12, basin, 1.3, back + 0.17, stainlessMat, { rotX: Math.PI / 2 });
+    addCylinder(wallNorth, 0.019, 0.019, 0.09, 12, basin, 1.26, back + 0.3, stainlessMat);
+
+    for (const side of [-1, 1]) {
+      const wall = side < 0 ? wallWest : wallEast;
+      const cx = side * (halfW - wallT / 2);
+      addBox(wall, wallT + 0.01, 0.61, 1.04, cx, deckY - 0.62, 0.36, drainMat);
+      for (let i = -3; i <= 3; i++) {
+        addBox(wall, 0.11, 0.012, 0.99, cx, deckY - 0.62 + i * 0.078, 0.36, galvMat, { rotZ: -side * 0.48 });
+      }
+    }
+  }
   // Roll-up hood box & side tracks (kept inside outer footprint)
   if (scale >= 0.4) {
+    for (const side of [-1, 1]) {
+      addBox(wallSouth, 0.055, doorH, wallT, side * (doorW / 2 + 0.022), doorH / 2, halfD - wallT, galvMat);
+    }
     addBox(wallSouth, doorW + 0.12, Math.min(0.24, Math.max(0.08, deckY - doorH)), 0.16 * scale, 0, doorH + Math.min(0.12, (deckY - doorH) * 0.5), halfD - wallT - 0.08 * scale, galvMat);
     addBox(wallSouth, widthM, bandH, 0.012, 0, deckY - bandH / 2, halfD - 0.006, accentStripeMat, { castShadow: false });
   }

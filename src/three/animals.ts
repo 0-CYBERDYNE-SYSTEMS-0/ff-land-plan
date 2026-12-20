@@ -19,7 +19,7 @@
  * are stable.
  */
 import * as THREE from 'three';
-import type { PlanState } from '@/types';
+import type { ArchetypeId, PlanState } from '@/types';
 import { parseKey } from '@/lib/plan';
 import { rng } from '@/creative/voxel';
 import { INGROUND_BED_SOIL_LIFT_M, outdoorGradeY, RAISED_BED_SOIL_LIFT_M } from '@/three/pbrAssets';
@@ -164,6 +164,7 @@ export function buildAnimals(
   plan: PlanState,
   scene: THREE.Scene,
   terrainField: TerrainElevationField = FLAT_TERRAIN_FIELD,
+  archetypeId?: ArchetypeId | null,
 ): AnimalSystem {
   const rand = rng(20260824); // deterministic spawns and wandering
   const isOutdoor = (plan.surface ?? 'outdoor') === 'outdoor';
@@ -213,11 +214,12 @@ export function buildAnimals(
 
   // Ducks at pond edges (ponds are contiguous regions; one pair on the
   // middle cell of the first region keeps placement deterministic).
+  // Commercial biosecure aquaculture ponds exclude ducks via overhead bird netting.
   const pondKeys = Object.entries(plan.ground)
     .filter(([, slug]) => slug === 'pond')
     .map(([k]) => k)
     .sort(); // stable order regardless of key insertion order
-  if (pondKeys.length > 0) {
+  if (pondKeys.length > 0 && archetypeId !== 'aquaculture-pond') {
     const [px, pz] = cellCenter(pondKeys[Math.floor(pondKeys.length / 2)]);
     const dOff = terrainOffAt(px, pz);
     spawn(system, 'duck', px + 0.1, duckY + dOff, pz, scene, rand, 0);
