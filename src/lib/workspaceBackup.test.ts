@@ -164,7 +164,8 @@ describe('workspaceBackup protocol (B-01..B-10, synthetic/fault tests)', () => {
     expect(exported.bundle.authoritativeStoresManifest.map((m) => m.store)).toEqual([
       'runs', 'seasons', 'ensembles', 'observations', 'calibrations',
     ]);
-    expect(exported.bundle.appState.farms.length).toBe(9);
+    const { seedFarms } = await import('@/data/seed');
+    expect(exported.bundle.appState.farms.length).toBe(seedFarms.length);
     expect(exported.bundle.stores.runs[0]!.key).toBe('custom-key-run-alpha');
     expect(exported.bundle.stores.ensembles[0]!.key).toBe('ens:45.5:-122.6');
 

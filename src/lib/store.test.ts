@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { seedFarms } from '@/data/seed';
 
 class MemoryStorage implements Storage {
   private values = new Map<string, string>();
@@ -26,7 +27,7 @@ afterEach(() => {
 describe('demo seed persistence', () => {
   it('keeps edited demo records through first migration and never reseeds after initialization', async () => {
     const first = await import('./store');
-    expect(first.state.farms).toHaveLength(9);
+    expect(first.state.farms).toHaveLength(seedFarms.length);
     first.state.farms.find((farm) => farm.id === 1)!.name = 'My North Meadow';
     first.state.plans[1] = {
       ...first.state.plans[1]!,
@@ -41,7 +42,7 @@ describe('demo seed persistence', () => {
     const migrated = await import('./store');
     expect(migrated.state.farms.find((farm) => farm.id === 1)?.name).toBe('My North Meadow');
     expect(migrated.state.plans[1]?.planting['0,0']).toBe(1000);
-    expect(migrated.state.demoSeedsVersion).toBe(1);
+    expect(migrated.state.demoSeedsVersion).toBe(2);
 
     migrated.state.farms = migrated.state.farms.filter((farm) => farm.id !== 9);
     delete migrated.state.plans[9];

@@ -286,7 +286,7 @@ test('R-11 modest network cold and warm loads and durable local save', async ({ 
   await button(page, 'Settings').click();
   await page.getByRole('spinbutton').first().fill('19');
   const before = await page.evaluate(() => localStorage['ff-pro:v1']);
-  expect(JSON.parse(before).farms).toHaveLength(9);
+  expect(JSON.parse(before).farms).toHaveLength(21);
   const start = Date.now();
   await button(page, 'Apply').click();
   await page.waitForFunction(() => JSON.parse(localStorage['ff-pro:v1']).sites[1]?.environments[0].widthM === 19);

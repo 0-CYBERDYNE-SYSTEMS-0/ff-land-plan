@@ -8,6 +8,7 @@ import { makeEnvironment, siteForEnvironments } from '@/lib/environment-model';
 import type { ArchetypeId, Environment, EnvironmentAssetInstance, GrowingSpace, GrowingTargetPlan, PlanState, SitePlan } from '@/types';
 import { ARCHETYPE_FOR_SURFACE } from '@/creative/archetypes';
 import { seedPlans } from '@/data/seed';
+import { buildShowcaseDemoSites } from '@/data/showcaseDemos';
 
 const DEMO_PREFIX = 'demo:v3';
 const RACK_GROUND_ASSETS = new Set([
@@ -527,7 +528,7 @@ export function seedDemoSites(): Record<number, SitePlan> {
   const environmentsByFarm = new Map<number, Environment[]>();
   for (const [key, plan] of Object.entries(seedPlans)) {
     const farmId = Number(key);
-    if (farmId === 9) continue;
+    if (farmId >= 9) continue;
     environmentsByFarm.set(farmId, [baseDemoEnvironment(farmId, plan)]);
   }
   const meadow = environmentsByFarm.get(1)!;
@@ -550,8 +551,11 @@ export function seedDemoSites(): Record<number, SitePlan> {
     { ...structuredClone(farm9Updates[1]!), x: warehouse.x + warehouse.widthM + 0.25, y: 0 },
   ]);
 
-  return Object.fromEntries([...environmentsByFarm].map(([farmId, environments]) => [
-    farmId,
-    siteForEnvironments(farmId, environments),
-  ]));
+  return {
+    ...Object.fromEntries([...environmentsByFarm].map(([farmId, environments]) => [
+      farmId,
+      siteForEnvironments(farmId, environments),
+    ])),
+    ...buildShowcaseDemoSites(),
+  };
 }

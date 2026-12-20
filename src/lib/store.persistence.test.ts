@@ -100,7 +100,7 @@ describe('BETA-01 local persistence', () => {
     const farms = seeded.farms.filter((farm) => farm.id !== 9);
     const plans = { ...seeded.plans };
     delete plans[9];
-    const mainFormatStore = { demoSeedsVersion: 1, farms, plans };
+    const mainFormatStore = { demoSeedsVersion: 2, farms, plans };
     const original = JSON.stringify(mainFormatStore);
     storage.setItem('ff-pro:v1', original);
     vi.resetModules();
@@ -110,6 +110,25 @@ describe('BETA-01 local persistence', () => {
     expect(state.plans[9]).toBeUndefined();
     expect(state.sampleDataInitialized).toBe(true);
     expect(storage.getItem('ff-pro:v1')).toBe(original);
+  });
+
+  it('upgrades a v1 profile with new v2 showcase demos (101..112) without resurrecting removed v1 farms', async () => {
+    const storage = installStorage();
+    const { state: seeded } = await import('@/lib/store');
+    const v1Farms = seeded.farms.filter((farm) => farm.id <= 8);
+    const v1Plans = Object.fromEntries(Object.entries(seeded.plans).filter(([id]) => Number(id) <= 8));
+    storage.setItem('ff-pro:v1', JSON.stringify({ demoSeedsVersion: 1, farms: v1Farms, plans: v1Plans }));
+    vi.resetModules();
+
+    const { state } = await import('@/lib/store');
+    expect(state.farms.some((farm) => farm.id === 9)).toBe(false);
+    expect(state.plans[9]).toBeUndefined();
+    expect(state.farms.some((farm) => farm.id === 101)).toBe(true);
+    expect(state.farms.some((farm) => farm.id === 102)).toBe(true);
+    expect(state.farms.some((farm) => farm.id === 112)).toBe(true);
+    expect(state.sites[101]?.environments.length).toBe(9);
+    expect(state.sites[102]?.environments.length).toBe(3);
+    expect(state.demoSeedsVersion).toBe(2);
   });
 
   it('preserves canonical v2 worlds and selected-world preference when flag-off', async () => {

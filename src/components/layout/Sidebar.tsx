@@ -4,6 +4,7 @@ import { ChevronRight, LayoutDashboard, Leaf, Plus, Sun, Moon } from 'lucide-rea
 import { useTheme } from '@/hooks/useTheme';
 import { useFarms } from '@/hooks/useFarms';
 import { useUnits } from '@/hooks/useUnits';
+import { isSeedDemoFarm } from '@/data/seed';
 import type { Farm } from '@/types';
 import { Button } from '@/components/ui/button';
 import { Logo } from './Logo';
@@ -15,9 +16,9 @@ const PRIMARY_LINKS = [
   { href: '/crops', icon: Leaf, label: 'Crop Library' },
 ] as const;
 
-// Seeded showcase farms ship with fixed ids 1..9 (src/data/seed.ts); anything
-// else belongs to the user.
-const isDemoFarm = (farm: Farm) => farm.id <= 9;
+// Seeded showcase farms live in src/data/seed.ts (1..9 core + 101..112 showcase);
+// anything else belongs to the user.
+const isDemoFarm = (farm: Farm) => isSeedDemoFarm(farm.id);
 
 export function Sidebar() {
   const { theme, toggle } = useTheme();

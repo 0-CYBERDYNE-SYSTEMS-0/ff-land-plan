@@ -11,6 +11,7 @@ import type {
   Simulation,
   PlanState,
 } from '@/types';
+import { buildShowcaseSeedPlans, SHOWCASE_DEMO_FARMS } from '@/data/showcaseDemos';
 
 // --- Farms ---------------------------------------------------------------
 
@@ -105,7 +106,14 @@ export const seedFarms: Farm[] = [
     soilType: null,
     createdAt: new Date(Date.now() - 1000 * 60 * 60 * 24 * 40).toISOString(),
   },
+  ...SHOWCASE_DEMO_FARMS,
 ];
+
+export const SEED_DEMO_FARM_IDS: ReadonlySet<number> = new Set(seedFarms.map((farm) => farm.id));
+
+export function isSeedDemoFarm(farmId: number): boolean {
+  return SEED_DEMO_FARM_IDS.has(farmId);
+}
 
 // --- Plot plans (designer showcase) -----------------------------------------
 
@@ -874,6 +882,7 @@ export const seedPlans: Record<number, PlanState> = {
   7: buildGreenhousePlan(),
   8: buildHoophousePlan(),
   9: buildWarehousePlan(),
+  ...buildShowcaseSeedPlans(),
 };
 
 // --- Cells (legacy voxel grid; Monitoring still reads these) --------------

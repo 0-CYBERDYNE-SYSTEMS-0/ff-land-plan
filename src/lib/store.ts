@@ -48,7 +48,8 @@ export const STORE_STORAGE_KEY = STORAGE_KEY;
 export const STORE_RUN_MIGRATION_KEY = RUN_MIGRATION_KEY;
 export const RESTORE_MARKER_KEY = 'ff-pro:restore-journal:v1';
 const LOCAL_STORAGE_OPERATION = 'localStorage persist';
-const DEMO_SEEDS_VERSION = 1;
+const DEMO_SEEDS_VERSION = 2;
+const V1_DEMO_SEED_MAX_ID = 9;
 
 export interface StoreRecoveryState {
   message: string;
@@ -532,7 +533,7 @@ function seedState(): AppState {
     alertReads: {},
     simRuns: [],
     counters: {
-      farm: farms.length + 1,
+      farm: Math.max(0, ...farms.map((f) => f.id)) + 1,
       crop: 1000, // custom crops start above the static library range
       sensor: seedSensors.length + 1,
       reading: 100,
@@ -615,16 +616,27 @@ function load(): AppState {
           selectedEnvironmentIds: rehydrated.selectedEnvironmentIds ?? {},
         };
     const parsed = { ...rehydrated, ...migrated } as AppState;
-    const storedDemoSeedsVersion = typeof parsed.demoSeedsVersion === 'number' && Number.isInteger(parsed.demoSeedsVersion)
-      ? parsed.demoSeedsVersion
-      : 0;
-    const demoSeedMigrationPending = typeof parsed.demoSeedsVersion === 'number' && storedDemoSeedsVersion < DEMO_SEEDS_VERSION;
-    const seedMissingSamples = demoSeedMigrationPending ||
-      (parsed.sampleDataInitialized !== true && storedDemoSeedsVersion < DEMO_SEEDS_VERSION);
     const deletedSampleFarmIds = Array.isArray(parsed.deletedSampleFarmIds)
       ? parsed.deletedSampleFarmIds.filter((id): id is number => Number.isInteger(id))
       : [];
     const deletedSamples = new Set(deletedSampleFarmIds);
+    const allV1SamplesDeleted = Array.from({ length: V1_DEMO_SEED_MAX_ID }, (_, idx) => idx + 1)
+      .every((id) => deletedSamples.has(id));
+    const storedDemoSeedsVersion = typeof parsed.demoSeedsVersion === 'number' && Number.isInteger(parsed.demoSeedsVersion)
+      ? parsed.demoSeedsVersion
+      : 0;
+    const demoSeedMigrationPending = typeof parsed.demoSeedsVersion === 'number'
+      && storedDemoSeedsVersion < DEMO_SEEDS_VERSION
+      && !allV1SamplesDeleted;
+    const seedMissingSamples = demoSeedMigrationPending ||
+      (parsed.sampleDataInitialized !== true && storedDemoSeedsVersion < DEMO_SEEDS_VERSION && !allV1SamplesDeleted);
+    const shouldSeedMissingFarm = (seedFarmId: number): boolean => {
+      if (!seedMissingSamples) return false;
+      // Existing v1 profiles (that still keep sample demos) receive newly introduced
+      // v2 showcase demos (>9) without resurrecting any v1 sample farms (1..9) removed earlier.
+      if (storedDemoSeedsVersion >= 1) return seedFarmId > V1_DEMO_SEED_MAX_ID;
+      return true;
+    };
     const seedFarmIds = new Set(fresh.farms.map((farm) => farm.id));
     const storedFarms = Array.isArray(parsed.farms) ? parsed.farms : [];
     const storedFarmById = new Map(storedFarms.map((farm) => [farm.id, farm]));
@@ -636,24 +648,24 @@ function load(): AppState {
       if (deletedSamples.has(seedFarm.id)) return [];
       const stored = storedFarmById.get(seedFarm.id);
       if (stored) return [{ ...seedFarm, ...stored }];
-      return seedMissingSamples ? [seedFarm] : [];
+      return shouldSeedMissingFarm(seedFarm.id) ? [seedFarm] : [];
     });
     for (const stored of storedFarms) {
       if (!seedFarmIds.has(stored.id)) farms.push(stored);
     }
 
-    const plans = {
-      ...(seedMissingSamples ? fresh.plans : {}),
-      ...(parsed.plans ?? {}),
-    };
-    const sites = {
-      ...(seedMissingSamples && ENV_RECORDS_ENABLED ? fresh.sites : {}),
-      ...(parsed.sites ?? {}),
-    };
-    const selectedEnvironmentIds = {
-      ...(seedMissingSamples && ENV_RECORDS_ENABLED ? fresh.selectedEnvironmentIds : {}),
-      ...(parsed.selectedEnvironmentIds ?? {}),
-    };
+    const plans: Record<number, PlanState> = { ...(parsed.plans ?? {}) };
+    const sites: Record<number, SitePlan> = { ...(parsed.sites ?? {}) };
+    const selectedEnvironmentIds: Record<number, string> = { ...(parsed.selectedEnvironmentIds ?? {}) };
+    for (const seedFarm of fresh.farms) {
+      const id = seedFarm.id;
+      if (deletedSamples.has(id) || !shouldSeedMissingFarm(id)) continue;
+      if (plans[id] === undefined && fresh.plans[id]) plans[id] = fresh.plans[id]!;
+      if (ENV_RECORDS_ENABLED && sites[id] === undefined && fresh.sites[id]) sites[id] = fresh.sites[id]!;
+      if (ENV_RECORDS_ENABLED && selectedEnvironmentIds[id] === undefined && fresh.selectedEnvironmentIds[id]) {
+        selectedEnvironmentIds[id] = fresh.selectedEnvironmentIds[id]!;
+      }
+    }
     for (const [key, site] of Object.entries(parsed.sites ?? {})) {
       if (parsed.selectedEnvironmentIds?.[Number(key)] === undefined) {
         delete selectedEnvironmentIds[Number(key)];
