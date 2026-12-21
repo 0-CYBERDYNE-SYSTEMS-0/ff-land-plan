@@ -33,6 +33,7 @@ import { seedFarms } from '@/data/seed';
 import { assetLibrary } from '@/data/assets';
 import { ARCHETYPE_FOR_SURFACE, archetypes } from '@/creative/archetypes';
 import { assertStoreWritable, state, persistWithAck, ensureLegacySimRunsMigrated } from '@/lib/store';
+import { DEMO_RUN_ID_PREFIX, DEMO_SYNTHETIC_DATASET_ID, ensureDemoHistoryHydrated } from '@/lib/demoHistoryHydration';
 import { sanitizeLocationLabel } from '@/lib/geolocation';
 import { deleteFarmRecords, deleteRecord, getAllRecords, getRecord, putRecord } from '@/lib/db';
 import { deriveAlerts, fetchFarmWeather, type FarmWeather } from '@/lib/weather';
@@ -140,8 +141,13 @@ async function storeRunWithCap(run: RunRecord, mode: 'indexeddb' | 'localstorage
     return;
   }
   const existing = await getAllRecords<RunRecord>('runs');
+  const retainOrder = (a: RunRecord, b: RunRecord) => {
+    const aDemo = a.id.startsWith(DEMO_RUN_ID_PREFIX) ? 1 : 0;
+    const bDemo = b.id.startsWith(DEMO_RUN_ID_PREFIX) ? 1 : 0;
+    return aDemo - bDemo || newestRunFirst(a, b);
+  };
   const retained = [run, ...existing.filter((entry) => entry.id !== run.id)]
-    .sort(newestRunFirst)
+    .sort(retainOrder)
     .slice(0, 40);
   const retainedIds = new Set(retained.map((entry) => entry.id));
   assertStoreWritable();
@@ -248,19 +254,21 @@ function soillessCellsForTarget(
     }
   }
 
+  const space = target.kind === 'growing-level'
+    ? environment.layout?.growingSpaces.find((entry) => entry.id === target.growingSpaceId)
+    : undefined;
+  const singleLevelHydro = space?.kind === 'hydro' && space.levels.length === 1;
   const bounds = target.kind === 'floor'
     ? { x: 0, y: 0, widthM: plan.widthM, depthM: plan.heightM }
-    : (() => {
-      const space = environment.layout?.growingSpaces.find((entry) => entry.id === target.growingSpaceId);
-      return space && space.levels.some((level) => level.id === target.levelId)
-        ? { x: space.x, y: space.y, widthM: space.widthM, depthM: space.depthM }
-        : null;
-    })();
+    : (space && space.levels.some((level) => level.id === target.levelId)
+      ? { x: space.x, y: space.y, widthM: space.widthM, depthM: space.depthM }
+      : null);
   if (!bounds) return [...covered].sort();
 
   const instances: EnvironmentAssetInstance[] = (environment.instances ?? []).filter((instance) => {
     if (assetBySlug.get(instance.slug)?.physics?.kind !== 'soilless') return false;
     if (target.kind === 'floor') return instance.mount.kind === 'floor';
+    if (singleLevelHydro && instance.mount.kind === 'floor') return true;
     return instance.mount.kind === 'growing-level'
       && instance.mount.growingSpaceId === target.growingSpaceId
       && instance.mount.levelId === target.levelId;
@@ -269,6 +277,14 @@ function soillessCellsForTarget(
   const y0 = Math.max(0, Math.floor(bounds.y / cellM));
   const x1 = Math.ceil((bounds.x + bounds.widthM) / cellM);
   const y1 = Math.ceil((bounds.y + bounds.depthM) / cellM);
+  if (singleLevelHydro) {
+    for (let y = y0; y < y1; y += 1) {
+      for (let x = x0; x < x1; x += 1) {
+        const key = `${x},${y}`;
+        if (assetBySlug.get(plan.ground[key] ?? '')?.physics?.kind === 'soilless') covered.add(key);
+      }
+    }
+  }
   for (const instance of instances) {
     const ix1 = instance.x + instance.widthM;
     const iy1 = instance.y + instance.depthM;
@@ -659,6 +675,7 @@ export const localApi: Api = {
   listObservations: async (farmId, environmentId) => {
     if (!TWIN_ENABLED) throw new Error('Twin features are disabled. Set VITE_FF_TWIN=true to enable observations.');
     farmOrThrow(farmId);
+    await ensureDemoHistoryHydrated(farmId);
     return (await getAllRecords<Observation>('observations'))
       .filter((observation) => observation.farmId === farmId
         && (environmentId === undefined || observation.environmentId === environmentId))
@@ -1055,7 +1072,8 @@ export const localApi: Api = {
     const endDate = envSeries[envSeries.length - 1]?.date;
     const frozenObs = TWIN_ENABLED && input.assimilateObservations !== false && endDate
       ? canonicalizeObservations((await getAllRecords<Observation>('observations')).filter(o =>
-        o.date >= config.startDate && o.date <= endDate && observationMatchesRun(o, config)))
+        o.datasetId !== DEMO_SYNTHETIC_DATASET_ID
+        && o.date >= config.startDate && o.date <= endDate && observationMatchesRun(o, config)))
       : [];
     const { summary } = simulateRun(config, envSeries, runCtx, frozenObs);
     const record: RunRecord = {
@@ -1082,6 +1100,7 @@ export const localApi: Api = {
     return record;
   },
   listSimRuns: async (farmId) => {
+    await ensureDemoHistoryHydrated(farmId);
     const mode = await ensureLegacySimRunsMigrated();
     const runs = mode === 'indexeddb' ? await getAllRecords<RunRecord>('runs') : state.simRuns;
     return runs
@@ -1120,6 +1139,7 @@ export const localApi: Api = {
 
   listSeasons: async (farmId) => {
     if (!CAMPAIGN_ENABLED) throw new Error('Campaign features are disabled. Set VITE_FF_CAMPAIGN=true to enable seasons.');
+    await ensureDemoHistoryHydrated(farmId);
     return (await getAllRecords<SeasonRecord>('seasons'))
       .filter((season) => season.farmId === farmId)
       .map(normalizeSeasonRecord)

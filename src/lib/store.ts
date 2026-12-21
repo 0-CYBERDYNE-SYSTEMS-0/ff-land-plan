@@ -49,6 +49,7 @@ export const STORE_RUN_MIGRATION_KEY = RUN_MIGRATION_KEY;
 export const RESTORE_MARKER_KEY = 'ff-pro:restore-journal:v1';
 const LOCAL_STORAGE_OPERATION = 'localStorage persist';
 const DEMO_SEEDS_VERSION = 2;
+const TELEMETRY_SEEDS_VERSION = 1;
 const V1_DEMO_SEED_MAX_ID = 9;
 
 export interface StoreRecoveryState {
@@ -81,6 +82,10 @@ export interface AppState {
   sampleDataInitialized: true;
   /** Version of the one-time demo farm/plan seed migration applied to this store. */
   demoSeedsVersion: number;
+  /** Version of non-destructive demo telemetry/simulation seed backfill. */
+  telemetrySeedsVersion?: number;
+  /** Set atomically during workspace restore so lazy demo hydration never alters restored data. */
+  demoHistoryRestored?: true;
   /** Seed farm IDs explicitly removed by the user. */
   deletedSampleFarmIds: number[];
   farms: Farm[];
@@ -118,11 +123,20 @@ interface CompactSeedSiteRef {
   environments?: CompactSeedPlanOverride[];
 }
 
+interface CompactSeedData {
+  cellFarmIds?: number[];
+  ndvi?: Array<{ farmId: number; timestamp?: string }>;
+  sensors?: Array<{ id: number; lastReadingAt?: string | null }>;
+  readings?: Array<{ sensorId: number; endAt?: string; stepMs?: number }>;
+  simulationIds?: Array<{ id: number; createdAt?: string }>;
+}
+
 interface StoredAppState extends Omit<AppState, 'siteWeatherBiasByFarm'> {
   siteWeatherBiasByFarm?: AppState['siteWeatherBiasByFarm'];
   omittedSeedPlans?: CompactSeedPlanRef[];
   omittedSeedSites?: CompactSeedSiteRef[];
   dedupedPlanIds?: number[];
+  omittedSeedData?: CompactSeedData;
 }
 
 const KNOWN_PLAN_KEYS = new Set([
@@ -474,6 +488,124 @@ function applySeedSiteOverrides(seedSite: SitePlan, ref: CompactSeedSiteRef): Si
   return site;
 }
 
+interface CanonicalSeedTelemetry {
+  cellsByFarm: Map<number, FarmCell[]>;
+  sensorById: Map<number, Sensor>;
+  sensorsByFarm: Map<number, Sensor[]>;
+  simulationById: Map<number, Simulation>;
+  simulationsByFarm: Map<number, Simulation[]>;
+}
+
+let canonicalTelemetryCache: CanonicalSeedTelemetry | null = null;
+
+function getCanonicalSeedTelemetry(): CanonicalSeedTelemetry {
+  if (!canonicalTelemetryCache) {
+    const cellsByFarm = new Map<number, FarmCell[]>();
+    for (const cell of seedCells) {
+      let arr = cellsByFarm.get(cell.farmId);
+      if (!arr) {
+        arr = [];
+        cellsByFarm.set(cell.farmId, arr);
+      }
+      arr.push(cell);
+    }
+    const sensorById = new Map<number, Sensor>();
+    const sensorsByFarm = new Map<number, Sensor[]>();
+    for (const sensor of seedSensors) {
+      sensorById.set(sensor.id, sensor);
+      let arr = sensorsByFarm.get(sensor.farmId);
+      if (!arr) {
+        arr = [];
+        sensorsByFarm.set(sensor.farmId, arr);
+      }
+      arr.push(sensor);
+    }
+    const simulationById = new Map<number, Simulation>();
+    const simulationsByFarm = new Map<number, Simulation[]>();
+    for (const sim of seedSimulations) {
+      simulationById.set(sim.id, sim);
+      let arr = simulationsByFarm.get(sim.farmId);
+      if (!arr) {
+        arr = [];
+        simulationsByFarm.set(sim.farmId, arr);
+      }
+      arr.push(sim);
+    }
+    canonicalTelemetryCache = {
+      cellsByFarm,
+      sensorById,
+      sensorsByFarm,
+      simulationById,
+      simulationsByFarm,
+    };
+  }
+  return canonicalTelemetryCache;
+}
+
+function farmCellsEqual(a: FarmCell[], b: FarmCell[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    const ca = a[i]!;
+    const cb = b[i]!;
+    if (
+      ca.id !== cb.id || ca.farmId !== cb.farmId || ca.x !== cb.x || ca.y !== cb.y || ca.z !== cb.z
+      || ca.cropId !== cb.cropId || ca.soilMoisture !== cb.soilMoisture || ca.nitrogenLevel !== cb.nitrogenLevel
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function ndviGridEqual(a: NdviEstimate['ndviGrid'], b: NdviEstimate['ndviGrid']): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i]!.x !== b[i]!.x || a[i]!.y !== b[i]!.y || a[i]!.ndvi !== b[i]!.ndvi) return false;
+  }
+  return true;
+}
+
+function sensorBodyEqual(a: Sensor, b: Sensor): boolean {
+  return (
+    a.id === b.id && a.farmId === b.farmId && a.name === b.name && a.sensorType === b.sensorType
+    && a.isActive === b.isActive && a.lastValue === b.lastValue && a.lastUnit === b.lastUnit
+    && (a.environmentId ?? undefined) === (b.environmentId ?? undefined)
+  );
+}
+
+function simulationBodyEqual(a: Simulation, b: Simulation): boolean {
+  return (
+    a.id === b.id && a.farmId === b.farmId && a.name === b.name && a.scenarioType === b.scenarioType
+    && a.durationDays === b.durationDays && a.tempDeltaC === b.tempDeltaC
+    && a.precipMultiplier === b.precipMultiplier && a.fertilizerBoost === b.fertilizerBoost
+    && a.status === b.status && a.results === b.results
+  );
+}
+
+function matchSeedReadings(
+  sensorId: number,
+  readings: SensorReading[],
+  seedList: SensorReading[] | undefined,
+): { sensorId: number; endAt: string; stepMs: number } | null {
+  if (!seedList || readings.length !== seedList.length || readings.length === 0) return null;
+  for (let i = 0; i < readings.length; i += 1) {
+    const r = readings[i]!;
+    const s = seedList[i]!;
+    if (r.id !== s.id || r.sensorId !== s.sensorId || r.value !== s.value) return null;
+  }
+  const lastMs = Date.parse(readings[readings.length - 1]!.recordedAt);
+  if (!Number.isFinite(lastMs)) return null;
+  if (readings.length === 1) return { sensorId, endAt: readings[0]!.recordedAt, stepMs: 0 };
+  const prevMs = Date.parse(readings[readings.length - 2]!.recordedAt);
+  const stepMs = lastMs - prevMs;
+  if (!Number.isFinite(stepMs) || stepMs <= 0) return null;
+  for (let i = 0; i < readings.length; i += 1) {
+    const expectedIso = new Date(lastMs - (readings.length - 1 - i) * stepMs).toISOString();
+    if (readings[i]!.recordedAt !== expectedIso) return null;
+  }
+  return { sensorId, endAt: readings[readings.length - 1]!.recordedAt, stepMs };
+}
+
 function serializeStateForStorage(current: AppState): StoredAppState {
   const compactSites: Record<number, SitePlan> = {};
   const omittedSeedSites: CompactSeedSiteRef[] = [];
@@ -503,19 +635,99 @@ function serializeStateForStorage(current: AppState): StoredAppState {
     else compactPlans[farmId] = plan;
   }
 
+  // Lossless compaction of untouched seeded telemetry (cells, NDVI, sensors, readings,
+  // and non-Farm-1 simulations — Farm 1 simulations always remain inline for legacy raw checks).
+  const telemetry = getCanonicalSeedTelemetry();
+  const omittedSeedData: CompactSeedData = {};
+
+  const cellsByFarm = new Map<number, FarmCell[]>();
+  for (const cell of current.cells) {
+    let arr = cellsByFarm.get(cell.farmId);
+    if (!arr) {
+      arr = [];
+      cellsByFarm.set(cell.farmId, arr);
+    }
+    arr.push(cell);
+  }
+  const compactCells: FarmCell[] = [];
+  const omittedCellFarmIds: number[] = [];
+  for (const [farmId, list] of cellsByFarm) {
+    // Keep legacy Farms 1..2 cells inline to preserve v1/v2 baseline blob semantics;
+    // compact all expanded demo farms (>2) losslessly into omittedSeedData.
+    const seedList = farmId > 2 ? telemetry.cellsByFarm.get(farmId) : undefined;
+    if (seedList && farmCellsEqual(list, seedList)) omittedCellFarmIds.push(farmId);
+    else compactCells.push(...list);
+  }
+  if (omittedCellFarmIds.length > 0) omittedSeedData.cellFarmIds = omittedCellFarmIds;
+
+  const compactNdvi: Record<number, NdviEstimate> = {};
+  const omittedNdvi: Array<{ farmId: number; timestamp?: string }> = [];
+  for (const [key, est] of Object.entries(current.ndvi)) {
+    const farmId = Number(key);
+    const seedEst = farmId > 2 ? seedNdvi[farmId] : undefined;
+    if (seedEst && est.farmId === seedEst.farmId && ndviGridEqual(est.ndviGrid, seedEst.ndviGrid)) {
+      omittedNdvi.push({ farmId, timestamp: est.timestamp });
+    } else {
+      compactNdvi[farmId] = est;
+    }
+  }
+  if (omittedNdvi.length > 0) omittedSeedData.ndvi = omittedNdvi;
+
+  const compactSensors: Sensor[] = [];
+  const omittedSensors: Array<{ id: number; lastReadingAt?: string | null }> = [];
+  for (const sensor of current.sensors) {
+    const seedSensor = telemetry.sensorById.get(sensor.id);
+    if (seedSensor && sensorBodyEqual(sensor, seedSensor)) {
+      omittedSensors.push({ id: sensor.id, lastReadingAt: sensor.lastReadingAt });
+    } else {
+      compactSensors.push(sensor);
+    }
+  }
+  if (omittedSensors.length > 0) omittedSeedData.sensors = omittedSensors;
+
+  const compactReadings: Record<number, SensorReading[]> = {};
+  const omittedReadings: Array<{ sensorId: number; endAt?: string; stepMs?: number }> = [];
+  for (const [key, list] of Object.entries(current.readings)) {
+    const sensorId = Number(key);
+    const match = matchSeedReadings(sensorId, list, seedReadings[sensorId]);
+    if (match) omittedReadings.push(match);
+    else compactReadings[sensorId] = list;
+  }
+  if (omittedReadings.length > 0) omittedSeedData.readings = omittedReadings;
+
+  const compactSimulations: Simulation[] = [];
+  const omittedSims: Array<{ id: number; createdAt?: string }> = [];
+  for (const sim of current.simulations) {
+    const seedSim = sim.farmId !== 1 ? telemetry.simulationById.get(sim.id) : undefined;
+    if (seedSim && simulationBodyEqual(sim, seedSim)) {
+      omittedSims.push({ id: sim.id, createdAt: sim.createdAt });
+    } else {
+      compactSimulations.push(sim);
+    }
+  }
+  if (omittedSims.length > 0) omittedSeedData.simulationIds = omittedSims;
+
+  const hasOmittedData = Object.keys(omittedSeedData).length > 0;
+
   return {
     ...current,
     siteWeatherBiasByFarm: Object.keys(current.siteWeatherBiasByFarm).length ? current.siteWeatherBiasByFarm : undefined,
+    cells: compactCells,
+    ndvi: compactNdvi,
+    sensors: compactSensors,
+    readings: compactReadings,
+    simulations: compactSimulations,
     plans: compactPlans,
     sites: compactSites,
     ...(omittedSeedPlans.length > 0 ? { omittedSeedPlans } : {}),
     ...(omittedSeedSites.length > 0 ? { omittedSeedSites } : {}),
     ...(dedupedPlanIds.length > 0 ? { dedupedPlanIds } : {}),
+    ...(hasOmittedData ? { omittedSeedData } : {}),
   };
 }
 
 function rehydrateCompactState(raw: Partial<StoredAppState>): Partial<AppState> {
-  if (!raw.omittedSeedPlans && !raw.omittedSeedSites && !raw.dedupedPlanIds) {
+  if (!raw.omittedSeedPlans && !raw.omittedSeedSites && !raw.dedupedPlanIds && !raw.omittedSeedData) {
     return raw;
   }
   const presentFarmIds = Array.isArray(raw.farms)
@@ -559,12 +771,100 @@ function rehydrateCompactState(raw: Partial<StoredAppState>): Partial<AppState> 
     }
   }
 
-  const { omittedSeedPlans: _p, omittedSeedSites: _s, dedupedPlanIds: _d, ...rest } = raw;
+  let cells = Array.isArray(raw.cells) ? [...raw.cells] : undefined;
+  let ndvi = isRecord(raw.ndvi) ? { ...raw.ndvi } : undefined;
+  let sensors = Array.isArray(raw.sensors) ? [...raw.sensors] : undefined;
+  let readings = isRecord(raw.readings) ? { ...raw.readings } : undefined;
+  let simulations = Array.isArray(raw.simulations) ? [...raw.simulations] : undefined;
+
+  const omitted = raw.omittedSeedData;
+  if (omitted) {
+    const telemetry = getCanonicalSeedTelemetry();
+    if (Array.isArray(omitted.cellFarmIds) && omitted.cellFarmIds.length > 0) {
+      cells ??= [];
+      const presentCellFarms = new Set(cells.map((c) => c.farmId));
+      for (const farmId of omitted.cellFarmIds) {
+        if (presentCellFarms.has(farmId) || !canRehydrateFarm(farmId)) continue;
+        const seedList = telemetry.cellsByFarm.get(farmId);
+        if (seedList) cells.push(...clonePlain(seedList));
+      }
+    }
+    if (Array.isArray(omitted.ndvi) && omitted.ndvi.length > 0) {
+      ndvi ??= {};
+      for (const ref of omitted.ndvi) {
+        if (ndvi[ref.farmId] !== undefined || !canRehydrateFarm(ref.farmId)) continue;
+        const seedEst = seedNdvi[ref.farmId];
+        if (seedEst) {
+          ndvi[ref.farmId] = {
+            ...clonePlain(seedEst),
+            ...(ref.timestamp !== undefined ? { timestamp: ref.timestamp } : {}),
+          };
+        }
+      }
+    }
+    if (Array.isArray(omitted.sensors) && omitted.sensors.length > 0) {
+      sensors ??= [];
+      const presentSensorIds = new Set(sensors.map((s) => s.id));
+      for (const ref of omitted.sensors) {
+        if (presentSensorIds.has(ref.id)) continue;
+        const seedSensor = telemetry.sensorById.get(ref.id);
+        if (!seedSensor || !canRehydrateFarm(seedSensor.farmId)) continue;
+        sensors.push({
+          ...clonePlain(seedSensor),
+          ...(ref.lastReadingAt !== undefined ? { lastReadingAt: ref.lastReadingAt } : {}),
+        });
+      }
+      sensors.sort((a, b) => a.id - b.id);
+    }
+    if (Array.isArray(omitted.readings) && omitted.readings.length > 0) {
+      readings ??= {};
+      const activeSensorIds = sensors ? new Set(sensors.map((s) => s.id)) : null;
+      for (const ref of omitted.readings) {
+        if (readings[ref.sensorId] !== undefined) continue;
+        const seedSensor = telemetry.sensorById.get(ref.sensorId);
+        if (seedSensor && !canRehydrateFarm(seedSensor.farmId)) continue;
+        if (activeSensorIds && !activeSensorIds.has(ref.sensorId)) continue;
+        const seedList = seedReadings[ref.sensorId];
+        if (!seedList) continue;
+        if (ref.endAt !== undefined && ref.stepMs !== undefined && Number.isFinite(Date.parse(ref.endAt))) {
+          const endMs = Date.parse(ref.endAt);
+          readings[ref.sensorId] = seedList.map((r, idx) => ({
+            ...r,
+            recordedAt: new Date(endMs - (seedList.length - 1 - idx) * ref.stepMs!).toISOString(),
+          }));
+        } else {
+          readings[ref.sensorId] = clonePlain(seedList);
+        }
+      }
+    }
+    if (Array.isArray(omitted.simulationIds) && omitted.simulationIds.length > 0) {
+      simulations ??= [];
+      const presentSimIds = new Set(simulations.map((s) => s.id));
+      for (const ref of omitted.simulationIds) {
+        if (presentSimIds.has(ref.id)) continue;
+        const seedSim = telemetry.simulationById.get(ref.id);
+        if (!seedSim || !canRehydrateFarm(seedSim.farmId)) continue;
+        simulations.push({
+          ...clonePlain(seedSim),
+          ...(ref.createdAt !== undefined ? { createdAt: ref.createdAt } : {}),
+        });
+      }
+      simulations.sort((a, b) => a.id - b.id);
+    }
+  }
+
+  const { omittedSeedPlans: _p, omittedSeedSites: _s, dedupedPlanIds: _d, omittedSeedData: _t, ...rest } = raw;
   void _p;
   void _s;
   void _d;
+  void _t;
   return {
     ...rest,
+    ...(cells !== undefined ? { cells } : {}),
+    ...(ndvi !== undefined ? { ndvi } : {}),
+    ...(sensors !== undefined ? { sensors } : {}),
+    ...(readings !== undefined ? { readings } : {}),
+    ...(simulations !== undefined ? { simulations } : {}),
     plans,
     sites,
   };
@@ -580,23 +880,24 @@ function seedBaseState(): Omit<AppState, 'plans' | 'sites' | 'selectedEnvironmen
     ...(ENV_RECORDS_ENABLED ? { version: 2 as const } : {}),
     sampleDataInitialized: true,
     demoSeedsVersion: DEMO_SEEDS_VERSION,
+    telemetrySeedsVersion: TELEMETRY_SEEDS_VERSION,
     deletedSampleFarmIds: [],
     siteWeatherBiasByFarm: {},
     farms,
     customCrops: [],
-    cells: [...seedCells],
-    sensors: [...seedSensors],
-    readings: { ...seedReadings },
-    simulations: [...seedSimulations],
-    ndvi: { ...seedNdvi },
+    cells: clonePlain(seedCells),
+    sensors: clonePlain(seedSensors),
+    readings: clonePlain(seedReadings),
+    simulations: clonePlain(seedSimulations),
+    ndvi: clonePlain(seedNdvi),
     alertReads: {},
     simRuns: [],
     counters: {
       farm: Math.max(0, ...farms.map((f) => f.id)) + 1,
       crop: 1000, // custom crops start above the static library range
-      sensor: seedSensors.length + 1,
-      reading: 100,
-      sim: seedSimulations.length + 1,
+      sensor: Math.max(0, ...seedSensors.map((s) => s.id)) + 1,
+      reading: Math.max(99, ...Object.values(seedReadings).flat().map((r) => r.id)) + 1,
+      sim: Math.max(0, ...seedSimulations.map((s) => s.id)) + 1,
     },
   };
 }
@@ -661,6 +962,28 @@ function assertStoredBlob(value: unknown): asserts value is Partial<StoredAppSta
     value.omittedSeedSites.some((ref) => !isRecord(ref) || !Number.isInteger(ref.id) || (ref.source !== undefined && ref.source !== 'legacy'))
   ) {
     throw new Error('Stored seed site markers are invalid.');
+  }
+  if (value.demoHistoryRestored !== undefined && value.demoHistoryRestored !== true) {
+    throw new Error('Stored restore hydration marker is invalid.');
+  }
+  if (value.omittedSeedData !== undefined) {
+    if (!isRecord(value.omittedSeedData)) throw new Error('Stored seed telemetry markers are invalid.');
+    const o = value.omittedSeedData;
+    if (o.cellFarmIds !== undefined && (!Array.isArray(o.cellFarmIds) || o.cellFarmIds.some((id) => !Number.isInteger(id)))) {
+      throw new Error('Stored seed cell markers are invalid.');
+    }
+    if (o.ndvi !== undefined && (!Array.isArray(o.ndvi) || o.ndvi.some((r) => !isRecord(r) || !Number.isInteger(r.farmId)))) {
+      throw new Error('Stored seed NDVI markers are invalid.');
+    }
+    if (o.sensors !== undefined && (!Array.isArray(o.sensors) || o.sensors.some((r) => !isRecord(r) || !Number.isInteger(r.id)))) {
+      throw new Error('Stored seed sensor markers are invalid.');
+    }
+    if (o.readings !== undefined && (!Array.isArray(o.readings) || o.readings.some((r) => !isRecord(r) || !Number.isInteger(r.sensorId)))) {
+      throw new Error('Stored seed reading markers are invalid.');
+    }
+    if (o.simulationIds !== undefined && (!Array.isArray(o.simulationIds) || o.simulationIds.some((r) => !isRecord(r) || !Number.isInteger(r.id)))) {
+      throw new Error('Stored seed simulation markers are invalid.');
+    }
   }
   if (isRecord(value.plans) && Object.values(value.plans).some((plan) => !isRecord(plan))) {
     throw new Error('Stored plan data is invalid.');
@@ -786,11 +1109,87 @@ function load(): AppState {
       for (const farmId of deletedSamples) delete merged.ndvi[farmId];
     }
 
-    // Keep the farm-id counter ahead of every present farm so it can never
-    // collide with the seed range or itself.
+    // Non-destructive telemetry backfill for existing initialized profiles upgrading to
+    // full 21-farm telemetry without bumping DEMO_SEEDS_VERSION or resurrecting deleted farms.
+    const storedTelemetryVersion = typeof parsed.telemetrySeedsVersion === 'number' && Number.isInteger(parsed.telemetrySeedsVersion)
+      ? parsed.telemetrySeedsVersion
+      : 0;
+    let telemetryBackfilled = false;
+    if ((parsed.sampleDataInitialized === true || seedMissingSamples) && storedTelemetryVersion < TELEMETRY_SEEDS_VERSION) {
+      const telemetry = getCanonicalSeedTelemetry();
+      const liveSeedFarmIds = farms.map((f) => f.id).filter((id) => SEED_FARM_IDS.has(id) && !deletedSamples.has(id));
+      const existingCellFarms = new Set(merged.cells.map((c) => c.farmId));
+      const existingSensorFarms = new Set(merged.sensors.map((s) => s.farmId));
+      const existingSensorIds = new Set(merged.sensors.map((s) => s.id));
+      const existingSimFarms = new Set(merged.simulations.map((s) => s.farmId));
+      const existingSimIds = new Set(merged.simulations.map((s) => s.id));
+      for (const farmId of liveSeedFarmIds) {
+        // Farms 1..2 already had seeded cells/NDVI/sensors before Wave 4, and Farm 1
+        // already had seeded simulations; empty arrays there indicate intentional deletion.
+        if (farmId > 2) {
+          if (!existingCellFarms.has(farmId)) {
+            const seedList = telemetry.cellsByFarm.get(farmId);
+            if (seedList) {
+              merged.cells.push(...clonePlain(seedList));
+              telemetryBackfilled = true;
+            }
+          }
+          if (merged.ndvi[farmId] === undefined && seedNdvi[farmId]) {
+            merged.ndvi[farmId] = clonePlain(seedNdvi[farmId]!);
+            telemetryBackfilled = true;
+          }
+          if (!existingSensorFarms.has(farmId)) {
+            const seedList = telemetry.sensorsByFarm.get(farmId);
+            const site = merged.sites[farmId];
+            const validEnvIds = site ? new Set(site.environments.map((e) => e.id)) : null;
+            if (seedList) {
+              for (const sensor of seedList) {
+                if (existingSensorIds.has(sensor.id)) continue;
+                if (validEnvIds && sensor.environmentId && !validEnvIds.has(sensor.environmentId)) continue;
+                merged.sensors.push(clonePlain(sensor));
+                existingSensorIds.add(sensor.id);
+                telemetryBackfilled = true;
+                if (merged.readings[sensor.id] === undefined && seedReadings[sensor.id]) {
+                  merged.readings[sensor.id] = clonePlain(seedReadings[sensor.id]!);
+                }
+              }
+            }
+          }
+        }
+        if (farmId !== 1 && !existingSimFarms.has(farmId)) {
+          const seedList = telemetry.simulationsByFarm.get(farmId);
+          if (seedList) {
+            for (const sim of seedList) {
+              if (existingSimIds.has(sim.id)) continue;
+              merged.simulations.push(clonePlain(sim));
+              existingSimIds.add(sim.id);
+              telemetryBackfilled = true;
+            }
+          }
+        }
+      }
+      merged.telemetrySeedsVersion = TELEMETRY_SEEDS_VERSION;
+    } else if (storedTelemetryVersion > 0) {
+      merged.telemetrySeedsVersion = Math.max(TELEMETRY_SEEDS_VERSION, storedTelemetryVersion);
+    } else {
+      delete merged.telemetrySeedsVersion;
+    }
+    if (parsed.demoHistoryRestored === true) merged.demoHistoryRestored = true;
+
+    // Keep counters ahead of every present record so new records never collide
+    // with expanded seed IDs or user edits.
     const maxFarmId = merged.farms.reduce((m, f) => Math.max(m, f.id), 0);
+    const maxSensorId = merged.sensors.reduce((m, s) => Math.max(m, s.id), 0);
+    const maxReadingId = Object.values(merged.readings).reduce(
+      (m, list) => list.reduce((lm, r) => Math.max(lm, r.id), m),
+      99,
+    );
+    const maxSimId = merged.simulations.reduce((m, s) => Math.max(m, s.id), 0);
     merged.counters.farm = Math.max(merged.counters.farm, maxFarmId + 1);
-    if (seedMissingSamples) needsInitializationPersist = true;
+    merged.counters.sensor = Math.max(merged.counters.sensor, maxSensorId + 1);
+    merged.counters.reading = Math.max(merged.counters.reading, maxReadingId + 1);
+    merged.counters.sim = Math.max(merged.counters.sim, maxSimId + 1);
+    if (seedMissingSamples || telemetryBackfilled) needsInitializationPersist = true;
     return ENV_RECORDS_ENABLED ? { ...merged, version: 2 } : merged;
   } catch (err) {
     // Quarantine is best-effort, but the original raw value remains untouched.
@@ -961,6 +1360,10 @@ export function normalizeImportedAppState(rawValue: unknown): AppState {
     demoSeedsVersion: typeof parsed.demoSeedsVersion === 'number' && Number.isInteger(parsed.demoSeedsVersion)
       ? Math.max(DEMO_SEEDS_VERSION, parsed.demoSeedsVersion)
       : DEMO_SEEDS_VERSION,
+    telemetrySeedsVersion: typeof parsed.telemetrySeedsVersion === 'number' && Number.isInteger(parsed.telemetrySeedsVersion)
+      ? Math.max(TELEMETRY_SEEDS_VERSION, parsed.telemetrySeedsVersion)
+      : TELEMETRY_SEEDS_VERSION,
+    demoHistoryRestored: true,
     deletedSampleFarmIds,
     counters,
   };
@@ -973,6 +1376,10 @@ export function pauseStoreMutations(): void {
 
 export function resumeStoreMutations(): void {
   restorePaused = false;
+}
+
+export function isStoreMutationsPaused(): boolean {
+  return restorePaused;
 }
 
 export function cancelPendingStorePersist(): void {

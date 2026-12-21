@@ -41,8 +41,9 @@ function seed(): ServerState {
     cells: seedCells, ndvi: seedNdvi, sensors: seedSensors, readings: seedReadings, simulations: seedSimulations,
     siteWeatherBiasByFarm: {}, observations: [], calibrations: [], seasons: [], simRuns: [], customCrops: [], alertReads: {},
     counters: {
-      farm: 1 + Math.max(...seedFarms.map(f => f.id)), crop: 1000, sim: 1,
-      sensor: 1 + Math.max(...seedSensors.map(s => s.id)),
+      farm: 1 + Math.max(0, ...seedFarms.map(f => f.id)), crop: 1000,
+      sim: 1 + Math.max(0, ...seedSimulations.map(s => s.id)),
+      sensor: 1 + Math.max(0, ...seedSensors.map(s => s.id)),
       reading: 1 + Math.max(99, ...Object.values(seedReadings).flat().map(r => r.id)),
     },
   });

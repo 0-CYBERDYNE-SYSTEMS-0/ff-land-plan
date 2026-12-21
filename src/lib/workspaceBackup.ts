@@ -64,6 +64,7 @@ import {
   storeRecovery,
   type AppState,
 } from '@/lib/store';
+import { drainDemoHistoryHydration, markDemoHistoryRestored } from '@/lib/demoHistoryHydration';
 
 export const BACKUP_FORMAT_ID = 'farmfriend-workspace' as const;
 export const LEGACY_BACKUP_FORMAT_ID = 'farmfriend-workspace-backup' as const;
@@ -1013,9 +1014,11 @@ export async function exportWorkspaceBundle(): Promise<{
   if (storeRecovery) {
     throw new Error('Current workspace store is in recovery mode; download the original raw data or a raw recovery bundle instead.');
   }
+  await drainDemoHistoryHydration();
   const rawLocalBefore = readLocalSafe(STORE_STORAGE_KEY);
   pauseStoreMutations();
   pauseSimMutations();
+  await drainDemoHistoryHydration();
   try {
     const pendingPlans = getPendingPlanWorkSnapshot();
     const pendingSim = capturePendingSimWorkSnapshot();
@@ -1258,6 +1261,7 @@ export async function restoreWorkspaceBackup(
   if (!options.skipLockCheck) acquireRestoreLock(tabId);
   pauseStoreMutations();
   pauseSimMutations();
+  await drainDemoHistoryHydration();
   simWorkerGeneration.invalidateAll();
   cancelPendingStorePersist();
   cancelPendingPlanSaves();
@@ -1347,6 +1351,7 @@ export async function restoreWorkspaceBackup(
 
     // 5. Replace in-memory state only after verified durable commit.
     applyRestoredAppState(normalized.appState);
+    markDemoHistoryRestored();
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('ff-workspace-restored', { detail: { summary: normalized.summary } }));
     }
@@ -1401,6 +1406,7 @@ export async function recoverInterruptedRestore(): Promise<{
 
   pauseStoreMutations();
   pauseSimMutations();
+  await drainDemoHistoryHydration();
   simWorkerGeneration.invalidateAll();
   cancelPendingStorePersist();
   cancelPendingPlanSaves();
