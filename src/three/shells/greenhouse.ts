@@ -27,6 +27,7 @@ import {
   addPlane,
   addStrut,
   createShellAssembly,
+  mergeShellAssembly,
   resolveShellHeight,
   type ShellSpec,
 } from './common';
@@ -622,6 +623,16 @@ export function makeArchGreenhouseShell(spec: ShellSpec): THREE.Group {
       }
     }
   }
+
+  // Merge static repeated mullions/rafters/roof bars while preserving animated actuators.
+  const animated = new Set<THREE.Object3D>();
+  for (const v of rig.vents) {
+    animated.add(v.pivot);
+    animated.add(v.stay);
+  }
+  for (const s of rig.shades) animated.add(s);
+  if (rig.mist) animated.add(rig.mist);
+  mergeShellAssembly(asm, animated);
 
   return root;
 }

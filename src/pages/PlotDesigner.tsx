@@ -650,76 +650,100 @@ export function PlotDesigner({ farmId }: { farmId: number }) {
   const railWidthPx = clampPaneSize('designerRailWidthPx', layout.designerRailWidthPx, railDynamicMax);
 
   return (
-    <div className="flex flex-col p-4 lg:p-6 space-y-4 xl:h-full xl:min-h-0">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <Button variant="ghost" size="icon" aria-label="Back to dashboard" onClick={() => navigate('/')}>
-          <ArrowLeft className="w-4 h-4" />
-        </Button>
-        <div className="min-w-[180px] flex-1 basis-[calc(100%-3rem)] sm:basis-auto overflow-hidden">
-          <h1 className="flex items-center gap-2 text-xl font-bold">
-            <MapIcon className="w-5 h-5 shrink-0 text-primary" />
-            <span className="truncate">{editor.environment?.label ?? 'Plot Designer'}</span>
-          </h1>
-          <p className="text-sm text-muted-foreground truncate">
-            {editor.environment
-              ? `${farm.name} · ${archetypes[editor.environment.archetype].label} · ${formatDim(editor.environment.widthM, editor.environment.heightM, units)} · ${editor.activeTargetLabel} · ${editor.environment.cellM * 100} cm cells`
-              : `${farm.name} · ${formatDim(currentPlan.widthM, currentPlan.heightM, units)} · 25 cm cells`}
-            {editor.environment && !editor.environment.layout?.growingSpaces.length &&
-              (editor.archetype === 'warehouse-vertical' || editor.archetype === 'container-farm') && ' · Tier planning unavailable'}
-            {cinemaOn && ' · Cinema (H to exit)'}
-            {studioOn && ' · 3D Edit Mode (Tab to exit)'}
-          </p>
-        </div>
-        {editor.featureEnabled && editor.scope.kind === 'env' && editor.environment && (
-          <>
-            <Button size="sm" variant="outline" onClick={editor.showSite}>Site</Button>
-            <Select value={editor.environment.id} onValueChange={editor.selectEnvironment}>
-              <SelectTrigger className="h-9 w-full sm:w-[190px] text-xs [&>span]:truncate" aria-label="Selected growing world">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {editor.environments.map((environment) => (
-                  <SelectItem key={environment.id} value={environment.id}>{environment.label} · {archetypes[environment.archetype].label}</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <Select value={editor.activeTargetKey} onValueChange={editor.selectTarget}>
-              <SelectTrigger className="h-9 w-full sm:w-[190px] text-xs [&>span]:truncate" aria-label="Selected growing level">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {editor.targetOptions.map((option) => (
-                  <SelectItem key={option.key} value={option.key}>{option.label}</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <Button size="sm" variant="outline" onClick={() => { editor.showSite(); setSetupArchetype('open-field'); setSetupOpen(true); }}>Add world</Button>
-          </>
-        )}
-        <Button
-          size="sm"
-          variant="outline"
-          className="h-9 gap-1.5"
-          onClick={openSimulation}
-          title={viewMode === 'world' ? 'Open simulation controls' : 'Open the Simulations page'}
-        >
-          <Play className="h-3.5 w-3.5" /> Simulate
-        </Button>
-        <ViewToggle mode={viewMode} onChange={setViewMode} />
-        <div className="flex items-center gap-2">
-          <Badge
-            variant={saveState === 'error' ? 'destructive' : 'secondary'}
-            role={saveState === 'error' ? 'alert' : undefined}
-            className="gap-1"
-          >
-            {saveState === 'saving' ? 'Saving…' : saveState === 'saved' ? `Saved ${savedAt ?? ''}` : saveState === 'dirty' ? 'Unsaved' : saveState === 'error' ? 'Save failed' : 'Ready'}
-            {saveState === 'saved' && <Check className="w-3 h-3" />}
-          </Badge>
-          {saveState === 'error' && (
-            <Button size="sm" variant="outline" title={editor.saveError ?? undefined} onClick={() => { void editor.flushAutosave(); }}>
-              Retry save
+    <div className="flex flex-col space-y-3 p-3 sm:space-y-4 sm:p-4 lg:p-6 xl:h-full xl:min-h-0">
+      <div className="flex flex-col gap-2">
+        {/* Row 1: Identity + Primary View Switcher & Save Status (fixed left/right anchors across worlds) */}
+        <div className="flex flex-wrap items-center gap-2 sm:flex-nowrap">
+          <div className="flex min-w-0 flex-1 items-center gap-2">
+            <Button variant="ghost" size="icon" className="h-8 w-8 shrink-0 sm:h-9 sm:w-9" aria-label="Back to dashboard" onClick={() => navigate('/')}>
+              <ArrowLeft className="w-4 h-4" />
             </Button>
+            <div className="min-w-0 flex-1 overflow-hidden">
+              <h1 className="flex items-center gap-1.5 text-lg font-bold leading-tight sm:gap-2 sm:text-xl">
+                <MapIcon className="h-4 w-4 shrink-0 text-primary sm:h-5 sm:w-5" />
+                <span className="truncate">{editor.environment?.label ?? 'Plot Designer'}</span>
+              </h1>
+              <p className="truncate text-xs text-muted-foreground sm:text-sm">
+                {editor.environment
+                  ? `${farm.name} · ${archetypes[editor.environment.archetype].label} · ${formatDim(editor.environment.widthM, editor.environment.heightM, units)} · ${editor.activeTargetLabel} · ${editor.environment.cellM * 100} cm cells`
+                  : `${farm.name} · ${formatDim(currentPlan.widthM, currentPlan.heightM, units)} · 25 cm cells`}
+                {editor.environment && !editor.environment.layout?.growingSpaces.length &&
+                  (editor.archetype === 'warehouse-vertical' || editor.archetype === 'container-farm') && ' · Tier planning unavailable'}
+                {cinemaOn && ' · Cinema (H to exit)'}
+                {studioOn && ' · 3D Edit Mode (Tab to exit)'}
+              </p>
+            </div>
+          </div>
+          <div className="flex w-full shrink-0 items-center justify-between gap-2 sm:w-auto sm:justify-end">
+            <ViewToggle mode={viewMode} onChange={setViewMode} />
+            <div className="flex items-center gap-2">
+              <Badge
+                variant={saveState === 'error' ? 'destructive' : 'secondary'}
+                role={saveState === 'error' ? 'alert' : undefined}
+                className="gap-1 whitespace-nowrap"
+              >
+                {saveState === 'saving' ? 'Saving…' : saveState === 'saved' ? `Saved ${savedAt ?? ''}` : saveState === 'dirty' ? 'Unsaved' : saveState === 'error' ? 'Save failed' : 'Ready'}
+                {saveState === 'saved' && <Check className="w-3 h-3" />}
+              </Badge>
+              {saveState === 'error' && (
+                <Button size="sm" variant="outline" title={editor.saveError ?? undefined} onClick={() => { void editor.flushAutosave(); }}>
+                  Retry save
+                </Button>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Row 2: Disciplined Context & Action Strip (Site/World/Level left · Add world/Simulate right) */}
+        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+          {editor.featureEnabled && editor.scope.kind === 'env' && editor.environment && (
+            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5 sm:flex-nowrap sm:gap-2">
+              <Button size="sm" variant="outline" className="h-8 shrink-0 px-2.5 text-xs sm:h-9 sm:px-3" onClick={editor.showSite}>
+                Site
+              </Button>
+              <Select value={editor.environment.id} onValueChange={editor.selectEnvironment}>
+                <SelectTrigger className="h-8 min-w-0 flex-1 text-xs sm:h-9 sm:w-[200px] sm:flex-none [&>span]:truncate" aria-label="Selected growing world">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {editor.environments.map((environment) => (
+                    <SelectItem key={environment.id} value={environment.id}>{environment.label} · {archetypes[environment.archetype].label}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <Select value={editor.activeTargetKey} onValueChange={editor.selectTarget}>
+                <SelectTrigger className="h-8 w-[108px] shrink-0 text-xs sm:h-9 sm:w-[160px] [&>span]:truncate" aria-label="Selected growing level">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {editor.targetOptions.map((option) => (
+                    <SelectItem key={option.key} value={option.key}>{option.label}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
           )}
+          <div className="ml-auto flex shrink-0 items-center gap-1.5 sm:gap-2">
+            {editor.featureEnabled && editor.scope.kind === 'env' && editor.environment && (
+              <Button
+                size="sm"
+                variant="outline"
+                className="h-8 px-2.5 text-xs sm:h-9 sm:px-3"
+                onClick={() => { editor.showSite(); setSetupArchetype('open-field'); setSetupOpen(true); }}
+              >
+                Add world
+              </Button>
+            )}
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-8 gap-1.5 px-2.5 text-xs sm:h-9 sm:px-3"
+              onClick={openSimulation}
+              title={viewMode === 'world' ? 'Open simulation controls' : 'Open the Simulations page'}
+            >
+              <Play className="h-3.5 w-3.5" /> Simulate
+            </Button>
+          </div>
         </div>
       </div>
 

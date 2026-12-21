@@ -17,6 +17,7 @@ import {
   addDoubleFaceWallPanel,
   addPlane,
   createShellAssembly,
+  mergeShellAssembly,
   resolveShellHeight,
   type ShellSpec,
 } from './common';
@@ -37,13 +38,13 @@ export function makeArchMushroomHouseShell(spec: ShellSpec): THREE.Group {
 
   // --- Materials ------------------------------------------------------------
   const frpMat = new THREE.MeshStandardMaterial({
-    color: tex.frpPanel.map ? '#f5f8fb' : '#eef3f7',
+    color: tex.frpPanel.map ? '#eaf0f4' : '#e5ebf0',
     map: tex.frpPanel.map,
     bumpMap: tex.frpPanel.bumpMap,
     bumpScale: 0.005,
-    roughness: 0.40,
-    metalness: 0.05,
-    envMapIntensity: 0.58,
+    roughness: 0.56,
+    metalness: 0.04,
+    envMapIntensity: 0.40,
   });
   const extMat = new THREE.MeshStandardMaterial({
     color: '#4c545c',
@@ -73,13 +74,13 @@ export function makeArchMushroomHouseShell(spec: ShellSpec): THREE.Group {
     metalness: 0.45,
   });
   const hepaMat = new THREE.MeshStandardMaterial({
-    color: '#6b757f',
-    roughness: 0.45,
-    metalness: 0.68,
+    color: '#46505a',
+    roughness: 0.48,
+    metalness: 0.62,
   });
-  // Soft cool-daylight 6500K pinning LED strips (selective bloom without whiteout)
+  // Balanced cool-daylight 6500K pinning LED diffuser strips (crisp without whiteout glare)
   const pinningLedMat = new THREE.MeshBasicMaterial({
-    color: new THREE.Color(0.88, 1.24, 1.46),
+    color: new THREE.Color(0.76, 1.00, 1.12),
     toneMapped: false,
   });
   const pvcWhiteMat = new THREE.MeshStandardMaterial({
@@ -164,8 +165,8 @@ export function makeArchMushroomHouseShell(spec: ShellSpec): THREE.Group {
   const ledWid = Math.min(0.08, depthM * 0.05);
   const ledOffsets = widthM >= 4.5 ? [-halfW * 0.44, 0, halfW * 0.44] : [0];
   for (const lx of ledOffsets) {
-    addBox(frame, ledLen * 0.86, 0.024, ledWid, lx, ledY, 0, stainlessMat, { castShadow: false });
-    addBox(frame, ledLen * 0.80, 0.010, ledWid * 0.65, lx, ledY - 0.016, 0, pinningLedMat, { castShadow: false, receiveShadow: false });
+    addBox(frame, ledLen * 0.86, 0.026, ledWid + 0.024, lx, ledY, 0, stainlessMat, { castShadow: false });
+    addBox(frame, ledLen * 0.78, 0.009, ledWid * 0.62, lx, ledY - 0.015, 0, pinningLedMat, { castShadow: false, receiveShadow: false });
   }
   // Vertical IP65 side-wall photoperiod strips illuminating lower mushroom fruiting tiers
   if (scale >= 0.5 && H >= 2.0 && widthM >= 4.0) {
@@ -190,14 +191,31 @@ export function makeArchMushroomHouseShell(spec: ShellSpec): THREE.Group {
     }
   }
 
-  // North HEPA intake louver assembly
+  // North HEPA intake louver assembly framed cleanly with stainless casing, sill & supply duct riser
   if (scale >= 0.4) {
-    const hepaW = Math.min(1.2, widthM * 0.36);
-    const hepaH = Math.min(0.85, deckY * 0.4);
-    const hepaY = Math.min(deckY - hepaH / 2 - 0.12, Math.max(hepaH / 2 + 0.18, deckY * 0.62));
-    addBox(wallNorth, hepaW, hepaH, 0.05, 0, hepaY, -halfD + wallT + 0.02, hepaMat);
-    for (let i = 0; i < 4; i++) {
-      addBox(wallNorth, hepaW - 0.08, 0.02, 0.06, 0, hepaY - hepaH * 0.3 + (i / 3) * (hepaH * 0.6), -halfD + wallT + 0.04, stainlessMat, { rotX: 0.3, castShadow: false });
+    const hepaW = Math.min(1.55, widthM * 0.24);
+    const hepaH = Math.min(0.68, deckY * 0.28);
+    const hepaY = Math.min(deckY - hepaH / 2 - 0.22, Math.max(hepaH / 2 + 0.22, deckY * 0.66));
+    const wallInnerZ = -halfD + wallT;
+    const frameT = 0.052;
+    // Dark recessed plenum backing
+    addBox(wallNorth, hepaW, hepaH, 0.036, 0, hepaY, wallInnerZ + 0.018, darkPortMat);
+    // Flanged brushed-stainless perimeter bezel frame & overhanging sill trim
+    addBox(wallNorth, hepaW + frameT * 2, frameT, 0.058, 0, hepaY + hepaH / 2 + frameT / 2, wallInnerZ + 0.028, stainlessMat);
+    addBox(wallNorth, hepaW + frameT * 2.4, frameT * 1.15, 0.072, 0, hepaY - hepaH / 2 - frameT / 2, wallInnerZ + 0.034, stainlessMat);
+    addBox(wallNorth, frameT, hepaH, 0.058, -hepaW / 2 - frameT / 2, hepaY, wallInnerZ + 0.028, stainlessMat);
+    addBox(wallNorth, frameT, hepaH, 0.058, hepaW / 2 + frameT / 2, hepaY, wallInnerZ + 0.028, stainlessMat);
+    // 6 crisp evenly spaced anodized airfoil louver blades
+    const blades = 6;
+    for (let i = 0; i < blades; i++) {
+      const by = hepaY - hepaH * 0.38 + (i / (blades - 1)) * (hepaH * 0.76);
+      addBox(wallNorth, hepaW - 0.04, 0.016, 0.056, 0, by, wallInnerZ + 0.036, hepaMat, { rotX: 0.38, castShadow: false });
+    }
+    // Vertical stainless duct collar riser connecting HEPA hood cleanly into ceiling deck
+    const riserBot = hepaY + hepaH / 2 + frameT;
+    const riserH = deckY - riserBot;
+    if (riserH > 0.06) {
+      addBox(wallNorth, Math.min(0.68, hepaW * 0.56), riserH, 0.14, 0, riserBot + riserH / 2, wallInnerZ + 0.07, stainlessMat);
     }
   }
 
@@ -222,5 +240,6 @@ export function makeArchMushroomHouseShell(spec: ShellSpec): THREE.Group {
   addBox(roof, widthM, roofT, depthM, 0, deckY + roofT / 2, 0, roofDeckMat, { tilesPerMeter: 0.35 });
   addPlane(roof, innerW, innerD, 0, deckY - 0.002, 0, frpMat, { rotX: Math.PI / 2 });
 
+  mergeShellAssembly(asm);
   return asm.root;
 }

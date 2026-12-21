@@ -231,8 +231,9 @@ export function DesignerToolbar({
 
   return (
     <div ref={toolbarRef} className="relative" data-testid="designer-toolbar">
-      <div className="flex flex-wrap items-center gap-1.5 border-b border-border bg-card/80 px-2 py-1.5">
-        {/* Primary tools — four everyday actions, always labelled. */}
+      {/* Row 1: Create & Edit tools (left) + Photo Trace / Capture (right) */}
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 border-b border-border/60 bg-card/90 px-2 py-1.5">
+        {/* Primary tools — four everyday actions, always labelled on desktop. */}
         <div className="flex items-center gap-0.5 rounded-md border border-border/80 bg-muted/30 p-0.5" role="group" aria-label="Tools">
           {PRIMARY_TOOLS.map((option) => {
             const active = tool === option.tool;
@@ -241,7 +242,7 @@ export function DesignerToolbar({
                 key={option.tool}
                 variant={active ? 'default' : 'ghost'}
                 size="sm"
-                className={cn('h-7 gap-1 px-2 text-xs', !active && 'text-muted-foreground hover:text-foreground')}
+                className={cn('h-7 gap-1 px-1.5 text-xs sm:px-2', !active && 'text-muted-foreground hover:text-foreground')}
                 title={`${option.label} (${option.key})`}
                 aria-label={option.label}
                 aria-pressed={active}
@@ -261,7 +262,7 @@ export function DesignerToolbar({
           variant={powerTool ? 'secondary' : 'ghost'}
           size="sm"
           className={cn(
-            'h-7 gap-1 px-2 text-xs',
+            'h-7 gap-1 px-1.5 text-xs sm:px-2',
             powerTool
               ? 'border border-primary/40 bg-primary/10 text-foreground'
               : 'text-muted-foreground hover:text-foreground',
@@ -289,20 +290,23 @@ export function DesignerToolbar({
 
         {/* Contextual tool modifier — appears only when active tool uses it */}
         {(tool === 'brush' || tool === 'erase') && (
-          <div className="flex items-center gap-0.5 rounded-md border border-border/80 bg-muted/30 p-0.5" role="group" aria-label="Brush size">
-            {([1, 3, 5] as const).map((sz) => (
-              <Button
-                key={sz}
-                variant={brushSize === sz ? 'secondary' : 'ghost'}
-                size="sm"
-                className="h-7 px-1.5 text-[11px] tabular-nums"
-                title={`Brush ${sz}×${sz} ([ / ] cycles)`}
-                onClick={() => setBrushSize(sz)}
-              >
-                {sz}×{sz}
-              </Button>
-            ))}
-          </div>
+          <>
+            <span aria-hidden className="hidden h-4 w-px bg-border/80 sm:block" />
+            <div className="flex items-center gap-0.5 rounded-md border border-border/80 bg-muted/30 p-0.5" role="group" aria-label="Brush size">
+              {([1, 3, 5] as const).map((sz) => (
+                <Button
+                  key={sz}
+                  variant={brushSize === sz ? 'secondary' : 'ghost'}
+                  size="sm"
+                  className="h-7 px-1 text-[11px] tabular-nums sm:px-1.5"
+                  title={`Brush ${sz}×${sz} ([ / ] cycles)`}
+                  onClick={() => setBrushSize(sz)}
+                >
+                  {sz}×{sz}
+                </Button>
+              ))}
+            </div>
+          </>
         )}
 
         {tool === 'erase' && (
@@ -331,9 +335,13 @@ export function DesignerToolbar({
           </Select>
         )}
 
+      </div>
+
+      {/* Row 2: Overlays + Photo Trace/Capture (left) + History, Export, Settings, Shortcuts (right) */}
+      <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 border-b border-border bg-muted/20 px-2 py-1 sm:gap-x-2">
         {/* 2D Overlays — hidden in 3D World mode where 2D overlays don't apply */}
         {!isWorld && (
-          <div className="flex items-center gap-0.5 rounded-md border border-border/80 bg-muted/30 p-0.5" role="group" aria-label="Overlays">
+          <div className="flex flex-wrap items-center gap-0.5 rounded-md border border-border/80 bg-background/80 p-0.5" role="group" aria-label="Overlays">
             <Button
               variant="outline"
               size="sm"
@@ -414,10 +422,11 @@ export function DesignerToolbar({
               variant={traceOpen || underlayMeta || calibratingUnderlay ? 'secondary' : 'outline'}
               size="sm"
               className={cn(
-                'h-7 gap-1 px-2 text-xs',
+                'h-7 gap-1 px-1.5 text-xs sm:px-2',
                 underlayMeta && 'border-sky-500/40 bg-sky-500/10 text-sky-700 dark:text-sky-300',
               )}
               aria-expanded={traceOpen}
+              aria-label="Trace Photo"
               title="Trace over a yard, aerial, or grow-tent photo"
               onClick={() => {
                 const next = !traceOpen;
@@ -427,7 +436,7 @@ export function DesignerToolbar({
                 setMoreOpen(false);
                 if (next) {
                   setSettingsOpen(false);
-                  setPopoverLeftPx(computeSafeLeft(traceBtnRef.current, 288, false));
+                  setPopoverLeftPx(computeSafeLeft(traceBtnRef.current, 288, true));
                 }
               }}
             >
@@ -438,8 +447,9 @@ export function DesignerToolbar({
               <Button
                 variant={captureOpen ? 'secondary' : 'outline'}
                 size="sm"
-                className="h-7 gap-1 px-2 text-xs"
+                className="h-7 gap-1 px-1.5 text-xs sm:px-2"
                 aria-pressed={captureOpen}
+                aria-label="Capture"
                 title="Capture from photo EXIF, voice note, or sensor CSV"
                 onClick={onToggleCapture}
               >
@@ -463,9 +473,9 @@ export function DesignerToolbar({
           </div>
         )}
 
-        {/* Right utility cluster — history, fit, export/import dropdown, settings, shortcuts */}
-        <div className="ml-auto flex items-center gap-1">
-          <div className="flex items-center rounded-md border border-border/80 bg-muted/30 p-0.5">
+        {/* Right utility cluster — history, export/import dropdown, settings, shortcuts */}
+        <div className="ml-auto flex items-center gap-1.5">
+          <div className="flex items-center rounded-md border border-border/80 bg-background/80 p-0.5">
             <Button variant="ghost" size="sm" className="h-7 w-7 p-0" onClick={undo} disabled={undoRef.current.length === 0} title="Undo (Ctrl+Z)" aria-label="Undo">
               <Undo2 className="w-3.5 h-3.5" />
             </Button>
@@ -473,6 +483,8 @@ export function DesignerToolbar({
               <Redo2 className="w-3.5 h-3.5" />
             </Button>
           </div>
+
+          <span aria-hidden className="hidden h-4 w-px bg-border/80 sm:block" />
 
           <Button
             ref={ioBtnRef}
@@ -504,6 +516,7 @@ export function DesignerToolbar({
             size="sm"
             className="h-7 gap-1 px-2 text-xs"
             aria-expanded={settingsOpen}
+            aria-label="Settings"
             onClick={() => {
               const next = !settingsOpen;
               setSettingsOpen(next);

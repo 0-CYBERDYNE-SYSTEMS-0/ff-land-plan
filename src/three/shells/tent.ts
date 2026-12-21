@@ -44,30 +44,30 @@ export function makeArchTentShell(spec: ShellSpec): THREE.Group {
 
   // --- Calibrated PBR Materials ---------------------------------------------
   const steelMat = new THREE.MeshStandardMaterial({
-    color: '#252a32',
-    roughness: 0.48,
-    metalness: 0.65,
-    envMapIntensity: 0.55,
+    color: '#363d48',
+    roughness: 0.44,
+    metalness: 0.68,
+    envMapIntensity: 0.72,
   });
   const cornerMat = new THREE.MeshStandardMaterial({
-    color: '#171a20',
-    roughness: 0.56,
-    metalness: 0.32,
+    color: '#252a32',
+    roughness: 0.52,
+    metalness: 0.36,
   });
   const canvasOuterMat = new THREE.MeshStandardMaterial({
-    color: tex.oxfordCanvas.map ? '#ffffff' : '#1b1d22',
+    color: tex.oxfordCanvas.map ? '#ffffff' : '#282c34',
     map: tex.oxfordCanvas.map,
     bumpMap: tex.oxfordCanvas.bumpMap,
-    bumpScale: 0.004,
+    bumpScale: 0.005,
     roughness: 0.90,
     metalness: 0.04,
-    envMapIntensity: 0.35,
+    envMapIntensity: 0.45,
   });
   const canvasDoubleMat = new THREE.MeshStandardMaterial({
-    color: tex.oxfordCanvas.map ? '#ffffff' : '#1b1d22',
+    color: tex.oxfordCanvas.map ? '#ffffff' : '#282c34',
     map: tex.oxfordCanvas.map,
     bumpMap: tex.oxfordCanvas.bumpMap,
-    bumpScale: 0.004,
+    bumpScale: 0.005,
     roughness: 0.90,
     metalness: 0.04,
     side: THREE.DoubleSide,
@@ -80,12 +80,12 @@ export function makeArchTentShell(spec: ShellSpec): THREE.Group {
     roughnessMap: tex.mylar.roughnessMap,
     metalness: 0.68,
     roughness: 0.42,
-    envMapIntensity: 0.92,
+    envMapIntensity: 0.80,
   });
   const pipingMat = new THREE.MeshStandardMaterial({
-    color: '#2f855a',
-    roughness: 0.68,
-    metalness: 0.08,
+    color: '#3b8466',
+    roughness: 0.62,
+    metalness: 0.12,
   });
   const zipperMat = new THREE.MeshStandardMaterial({
     color: '#9ca3af',
@@ -468,7 +468,7 @@ export function makeArchTentShell(spec: ShellSpec): THREE.Group {
   }
 
   // --- 7. Double-Layer Fabric Walls & Cutaway Panels ------------------------
-  const pipeW = 0.014;
+  const pipeW = 0.018;
   const bootH = Math.min(0.16, H * 0.12);
   const bootW = Math.min(0.14, Math.min(widthM, depthM) * 0.12);
 

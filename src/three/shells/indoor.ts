@@ -21,6 +21,7 @@ import {
   addDoubleFaceWallPanel,
   addPlane,
   createShellAssembly,
+  mergeShellAssembly,
   resolveShellHeight,
   type ShellSpec,
 } from './common';
@@ -38,13 +39,13 @@ export function makeArchIndoorShell(spec: ShellSpec): THREE.Group {
 
   // --- Calibrated PBR Materials ---------------------------------------------
   const frpMat = new THREE.MeshStandardMaterial({
-    color: tex.frpPanel.map ? '#f7f9fc' : '#f1f4f8',
+    color: tex.frpPanel.map ? '#eef2f6' : '#e8edf2',
     map: tex.frpPanel.map,
     bumpMap: tex.frpPanel.bumpMap,
     bumpScale: 0.004,
-    roughness: 0.46,
-    metalness: 0.06,
-    envMapIntensity: 0.56,
+    roughness: 0.56,
+    metalness: 0.04,
+    envMapIntensity: 0.42,
   });
   const exteriorMat = new THREE.MeshStandardMaterial({
     color: '#49525e',
@@ -96,7 +97,7 @@ export function makeArchIndoorShell(spec: ShellSpec): THREE.Group {
     envMapIntensity: 0.90,
   });
   const ledGlowMat = new THREE.MeshBasicMaterial({
-    color: new THREE.Color(1.30, 1.34, 1.38),
+    color: new THREE.Color(1.06, 1.10, 1.14),
     toneMapped: false,
   });
   const airSockMat = new THREE.MeshStandardMaterial({
@@ -313,5 +314,6 @@ export function makeArchIndoorShell(spec: ShellSpec): THREE.Group {
   addPlane(roof, widthM, depthM, 0, H, 0, exteriorMat, { rotX: -Math.PI / 2 });
   addPlane(roof, innerW, innerD, 0, H - 0.025, 0, frpMat, { rotX: Math.PI / 2, tilesPerMeter: 0.6 });
 
+  mergeShellAssembly(asm);
   return root;
 }

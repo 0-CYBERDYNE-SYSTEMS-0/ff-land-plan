@@ -27,6 +27,7 @@ import {
   addPlane,
   addStrut,
   createShellAssembly,
+  mergeShellAssembly,
   resolveShellHeight,
   type ShellSpec,
 } from './common';
@@ -134,7 +135,7 @@ export function makeArchWarehouseShell(spec: ShellSpec): THREE.Group {
     envMapIntensity: 0.95,
   });
   const highBayGlowMat = new THREE.MeshBasicMaterial({
-    color: new THREE.Color(1.48, 1.50, 1.58),
+    color: new THREE.Color(1.12, 1.14, 1.20),
     toneMapped: false,
   });
   const dockDoorMat = new THREE.MeshStandardMaterial({
@@ -441,5 +442,6 @@ export function makeArchWarehouseShell(spec: ShellSpec): THREE.Group {
   addPlane(roof, widthM, depthM, 0, H, 0, extPanelMat, { rotX: -Math.PI / 2, tilesPerMeter: 0.45 });
   addPlane(roof, innerW, innerD, 0, H - 0.02, 0, intPanelMat, { rotX: Math.PI / 2, tilesPerMeter: 0.5 });
 
+  mergeShellAssembly(asm);
   return root;
 }

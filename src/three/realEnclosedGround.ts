@@ -860,21 +860,26 @@ void main() {`,
   float ffDripTape = (1.0 - smoothstep(0.032, 0.052, ffRowCenter)) * smoothstep(0.68, 0.90, ffMask.g) * wSoil;
   ffSoilCol = mix(ffSoilCol, vec3(0.022, 0.025, 0.028), ffDripTape * 0.78);
 
-  // --- Commercial black woven polypropylene landscape fabric / weed barrier on aisles ---
-  vec2 ffFabUv = vCloudXZ / 0.26;
+  // --- Weathered dark-charcoal woven polypropylene landscape fabric / weed barrier ---
+  vec2 ffFabUv = vCloudXZ / 0.22;
   vec3 ffRawFab = texture2D(uFabricMap, ffFabUv).rgb;
   float ffFabLum = dot(ffRawFab, vec3(0.30, 0.58, 0.12));
-  float ffWovenMacro = 0.90 + ffNoise2(vCloudXZ * 0.85 + 7.4) * 0.18;
-  vec3 ffWeedMat = vec3(0.020, 0.023, 0.028) * clamp(0.60 + ffFabLum * 1.25, 0.55, 1.35) * ffWovenMacro;
+  // Crisp warp/weft ribbon modulation + subtle 1.8 m roll overlap seam variation
+  float ffWeaveX = 0.5 + 0.5 * sin(vCloudXZ.x * 165.0);
+  float ffWeaveZ = 0.5 + 0.5 * sin(vCloudXZ.y * 165.0);
+  float ffBasket = mix(0.84, 1.16, (ffWeaveX + ffWeaveZ) * 0.5);
+  float ffRollSeam = 1.0 - smoothstep(0.018, 0.0, abs(fract(vCloudXZ.x / 1.8) - 0.5)) * 0.14;
+  float ffWovenMacro = (0.86 + ffNoise2(vCloudXZ * 0.72 + 7.4) * 0.24) * ffRollSeam;
+  vec3 ffWeedMat = vec3(0.068, 0.072, 0.078) * clamp(0.68 + ffFabLum * 1.15, 0.62, 1.38) * ffBasket * ffWovenMacro;
 
-  // Crisp commercial 30 cm woven alignment guideline stripes (subtle horticultural green & muted grey)
+  // Commercial 30 cm woven alignment guideline stripes (muted horticultural green & pale grey)
   vec2 ffGuideUv = fract(vCloudXZ / 0.30);
-  float ffLineX = 1.0 - smoothstep(0.008, 0.017, min(ffGuideUv.x, 1.0 - ffGuideUv.x));
-  float ffLineZ = 1.0 - smoothstep(0.008, 0.017, min(ffGuideUv.y, 1.0 - ffGuideUv.y));
-  vec3 ffGreenGuide = vec3(0.055, 0.145, 0.055);
-  vec3 ffPaleGuide = vec3(0.115, 0.125, 0.125);
-  ffWeedMat = mix(ffWeedMat, ffGreenGuide, ffLineZ * 0.62);
-  ffWeedMat = mix(ffWeedMat, ffPaleGuide, ffLineX * 0.38);
+  float ffLineX = 1.0 - smoothstep(0.008, 0.018, min(ffGuideUv.x, 1.0 - ffGuideUv.x));
+  float ffLineZ = 1.0 - smoothstep(0.008, 0.018, min(ffGuideUv.y, 1.0 - ffGuideUv.y));
+  vec3 ffGreenGuide = vec3(0.088, 0.195, 0.095);
+  vec3 ffPaleGuide = vec3(0.185, 0.195, 0.200);
+  ffWeedMat = mix(ffWeedMat, ffGreenGuide, ffLineZ * 0.48);
+  ffWeedMat = mix(ffWeedMat, ffPaleGuide, ffLineX * 0.30);
 
   // Light tracked soil dust dusting the weed-mat right beside soil bed borders
   float ffDust = smoothstep(0.02, 0.32, ffMask.b) * (1.0 - wSoil) * (0.35 + ffNoise2(vCloudXZ * 4.5) * 0.45);
@@ -894,9 +899,9 @@ void main() {`,
   float wSoilR = smoothstep(0.24, 0.72, ffMaskR.r);
   float wDripR = smoothstep(0.18, 0.82, ffMaskR.g) * wSoilR;
   float ffSoilR = texture2D(roughnessMap, vCloudXZ / 1.15).g;
-  // Dry loam ~0.92, drip-moistened rootline ~0.46, deep matte woven polypropylene ~0.76
+  // Dry loam ~0.92, drip-moistened rootline ~0.46, weathered woven polypropylene ~0.64..0.78
   float ffBedRough = clamp(0.84 + ffSoilR * 0.14 - wDripR * 0.40, 0.42, 0.96);
-  float ffMatRough = 0.74 + ffNoise2(vCloudXZ * 3.8) * 0.10;
+  float ffMatRough = 0.64 + ffNoise2(vCloudXZ * 3.8) * 0.14;
   float roughnessFactor = mix(ffMatRough, ffBedRough, wSoilR);
   vec3 ffDNx = dFdx(vNormal);
   vec3 ffDNy = dFdy(vNormal);
@@ -980,16 +985,24 @@ void main() {`,
 
   vec2 ffPaverUv = fract(vCloudXZ / 0.60);
   vec2 ffPaverId = floor(vCloudXZ / 0.60);
-  float ffGapX = smoothstep(0.0, 0.015, ffPaverUv.x) * smoothstep(0.0, 0.015, 1.0 - ffPaverUv.x);
-  float ffGapZ = smoothstep(0.0, 0.015, ffPaverUv.y) * smoothstep(0.0, 0.015, 1.0 - ffPaverUv.y);
+  float ffEdgeX = min(ffPaverUv.x, 1.0 - ffPaverUv.x);
+  float ffEdgeZ = min(ffPaverUv.y, 1.0 - ffPaverUv.y);
+  float ffGapX = smoothstep(0.004, 0.022, ffEdgeX);
+  float ffGapZ = smoothstep(0.004, 0.022, ffEdgeZ);
   float ffGapMask = ffGapX * ffGapZ;
-  float ffTileTone = 0.93 + ffHash2(ffPaverId) * 0.14;
-  float ffWarmGrain = 0.96 + ffNoise2(vCloudXZ * 24.0) * 0.08;
+  // Subtle chamfer highlight lip right along open pedestal slab edges
+  float ffBevelLip = (smoothstep(0.018, 0.032, ffEdgeX) * (1.0 - smoothstep(0.032, 0.060, ffEdgeX))
+    + smoothstep(0.018, 0.032, ffEdgeZ) * (1.0 - smoothstep(0.032, 0.060, ffEdgeZ))) * 0.06;
+  float ffTileTone = 0.85 + ffHash2(ffPaverId) * 0.28;
+  vec3 ffSlabTint = mix(vec3(0.94, 0.95, 0.99), vec3(1.05, 1.00, 0.94), ffHash2(ffPaverId + vec2(17.3, 9.1)));
+  float ffMineral = 0.94 + ffNoise2(vCloudXZ * 38.0) * 0.12;
+  float ffWeather = 0.92 + ffNoise2(vCloudXZ * 1.15 + 4.2) * 0.14;
 
-  vec3 ffStoneBase = vec3(0.56, 0.535, 0.495);
-  vec3 ffPaver = mix(ffRaw * 1.38, ffStoneBase * clamp(0.76 + ffLum * 1.35, 0.70, 1.18), 0.72) * ffTileTone * ffWarmGrain;
-  // Dark waterproof EPDM membrane shows faintly inside 6 mm open pedestal drainage joints
-  vec3 ffOut = mix(vec3(0.055, 0.058, 0.062), ffPaver, ffGapMask);
+  vec3 ffStoneBase = vec3(0.45, 0.43, 0.395);
+  vec3 ffPaver = mix(ffRaw * 1.18, ffStoneBase * clamp(0.74 + ffLum * 1.38, 0.68, 1.22), 0.72) * ffTileTone * ffSlabTint * ffMineral * ffWeather;
+  ffPaver *= (1.0 + ffBevelLip);
+  // Dark waterproof EPDM membrane shows inside open pedestal drainage joints
+  vec3 ffOut = mix(vec3(0.042, 0.046, 0.050), ffPaver, ffGapMask);
   diffuseColor.rgb *= ffOut;
 `,
       )

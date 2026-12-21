@@ -169,11 +169,11 @@ function buildOxfordCanvasTextures(): TexturePair {
       const hSeam = y >= 126 && y <= 130 ? 1 : 0;
       const stitch = ((x === 3 || x === 5) && (y % 8 < 4)) || ((y === 127 || y === 129) && (x % 8 < 4)) ? 1 : 0;
 
-      const base = 24 + strand * 8 + ripstop * 5 + micro - (vSeam || hSeam ? 6 : 0) + stitch * 16;
+      const base = 42 + strand * 10 + ripstop * 7 + micro - (vSeam || hSeam ? 7 : 0) + stitch * 22;
       const idx = (y * size + x) * 4;
       aImg.data[idx + 0] = Math.max(0, Math.min(255, Math.round(base)));
-      aImg.data[idx + 1] = Math.max(0, Math.min(255, Math.round(base + 2)));
-      aImg.data[idx + 2] = Math.max(0, Math.min(255, Math.round(base + 6)));
+      aImg.data[idx + 1] = Math.max(0, Math.min(255, Math.round(base + 3)));
+      aImg.data[idx + 2] = Math.max(0, Math.min(255, Math.round(base + 8)));
       aImg.data[idx + 3] = 255;
 
       const bVal = Math.max(0, Math.min(255, Math.round(88 + strand * 105 + ripstop * 28 + (vSeam || hSeam ? 32 : 0) + stitch * 32)));

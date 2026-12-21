@@ -13,6 +13,7 @@ import { getPbrTextureSet } from '@/three/pbrAssets';
 import {
   addBox,
   createShellAssembly,
+  mergeShellAssembly,
   resolveShellHeight,
   type ShellSpec,
 } from './common';
@@ -31,16 +32,28 @@ export function makeArchUrbanTerraceShell(spec: ShellSpec): THREE.Group {
 
   // --- Materials ------------------------------------------------------------
   const parapetMat = new THREE.MeshStandardMaterial({
-    color: '#8e9296',
+    color: '#86898d',
     normalMap: concreteTex.normalMap,
     roughnessMap: concreteTex.roughnessMap,
-    roughness: 0.86,
+    roughness: 0.88,
     metalness: 0.03,
   });
   const copingMat = new THREE.MeshStandardMaterial({
-    color: '#c2c4be',
-    roughness: 0.68,
+    color: '#b8b9b1',
+    normalMap: concreteTex.normalMap,
+    normalScale: new THREE.Vector2(0.35, 0.35),
+    roughness: 0.72,
     metalness: 0.04,
+  });
+  const jointMat = new THREE.MeshStandardMaterial({
+    color: '#52575c',
+    roughness: 0.90,
+    metalness: 0.04,
+  });
+  const dripFlashMat = new THREE.MeshStandardMaterial({
+    color: '#3f454c',
+    roughness: 0.44,
+    metalness: 0.72,
   });
   const darkSteelMat = new THREE.MeshStandardMaterial({
     color: '#2b3036',
@@ -48,10 +61,15 @@ export function makeArchUrbanTerraceShell(spec: ShellSpec): THREE.Group {
     metalness: 0.82,
     envMapIntensity: 0.95,
   });
+  const boltMat = new THREE.MeshStandardMaterial({
+    color: '#9aa4ad',
+    roughness: 0.32,
+    metalness: 0.86,
+  });
   const scupperMat = new THREE.MeshStandardMaterial({
-    color: '#a7b1b8',
+    color: '#9da6ae',
     roughness: 0.42,
-    metalness: 0.75,
+    metalness: 0.76,
   });
 
   const opening = Math.min(0.58, widthM * 0.24);
@@ -62,7 +80,19 @@ export function makeArchUrbanTerraceShell(spec: ShellSpec): THREE.Group {
   const recess = new THREE.MeshStandardMaterial({ color: '#11181c', roughness: 0.9 });
   for (const sx of [-1, 1]) {
     for (const sz of [-1, 1]) {
-      addBox(frame, postW, H, postW, sx * (halfW - postW / 2), H / 2, sz * (halfD - postW / 2), darkSteelMat);
+      const px = sx * (halfW - postW / 2);
+      const pz = sz * (halfD - postW / 2);
+      addBox(frame, postW, H, postW, px, H / 2, pz, darkSteelMat);
+      // Recessed steel anchor baseplate + 4 bolt heads grounding each corner post onto the deck
+      const bpSz = Math.min(0.14, postW * 1.9);
+      const bpX = sx * (halfW - bpSz / 2);
+      const bpZ = sz * (halfD - bpSz / 2);
+      addBox(frame, bpSz, 0.014, bpSz, bpX, 0.007, bpZ, dripFlashMat);
+      for (const bx of [-0.32, 0.32]) {
+        for (const bz of [-0.32, 0.32]) {
+          addBox(frame, 0.012, 0.010, 0.012, bpX + bx * bpSz, 0.018, bpZ + bz * bpSz, boltMat);
+        }
+      }
       if (halfW - opening > 0.55 && depthM >= 1) {
         const wall = sz > 0 ? wallSouth : wallNorth;
         const x = sx * (halfW - wallT - 0.16);
@@ -87,13 +117,32 @@ export function makeArchUrbanTerraceShell(spec: ShellSpec): THREE.Group {
     wall.add(section);
     const top = parapetH + copingH;
     addBox(section, len, parapetH, wallT, 0, parapetH / 2, 0, parapetMat, { tilesPerMeter: 0.4 });
-    addBox(section, len, copingH, wallT + 0.034, 0, top - copingH / 2, 0, copingMat);
-    for (const side of [-1, 1]) {
-      addBox(section, len, 0.019, 0.009, 0, parapetH, side * (wallT / 2 + 0.016), scupperMat);
+    // Dark-zinc perimeter base flashing reveal where parapet meets rooftop deck pavers
+    addBox(section, len, 0.055, wallT + 0.014, 0, 0.028, 0, dripFlashMat);
+    // Vertical architectural concrete control-joint reveals
+    const cjCount = Math.floor(len / 1.8);
+    for (let j = 1; j <= cjCount; j++) {
+      const cx = -len / 2 + (j / (cjCount + 1)) * len;
+      addBox(section, 0.016, parapetH - 0.06, wallT + 0.006, cx, 0.055 + (parapetH - 0.06) / 2, 0, jointMat);
     }
+    // Cast-stone coping cap + subtle expansion seam joints + dark-zinc drip-edge flashing lip
+    addBox(section, len, copingH, wallT + 0.034, 0, top - copingH / 2, 0, copingMat, { tilesPerMeter: 0.5 });
+    const seamCount = Math.floor(len / 1.2);
+    for (let s = 1; s <= seamCount; s++) {
+      const sx = -len / 2 + (s / (seamCount + 1)) * len;
+      addBox(section, 0.010, copingH + 0.002, wallT + 0.036, sx, top - copingH / 2, 0, jointMat);
+    }
+    for (const side of [-1, 1]) {
+      addBox(section, len, 0.022, 0.012, 0, parapetH - 0.004, side * (wallT / 2 + 0.016), dripFlashMat);
+    }
+    // Weathering shadow band directly below drip edge
+    addBox(section, len, 0.032, wallT + 0.004, 0, parapetH - 0.028, 0, jointMat);
     const posts = Math.ceil(len / 1.45);
     for (let i = 0; i <= posts; i++) {
-      addBox(section, railPostW, railH, railPostW, (i / posts - 0.5) * (len - railPostW), top + railH / 2, 0, darkSteelMat);
+      const px = (i / posts - 0.5) * (len - railPostW);
+      addBox(section, railPostW, railH, railPostW, px, top + railH / 2, 0, darkSteelMat);
+      // Recessed mounting baseplate where each guardrail post bolts onto the coping
+      addBox(section, railPostW * 1.9, 0.012, railPostW * 1.9, px, top + 0.006, 0, dripFlashMat);
     }
     if (wall !== wallSouth) {
       for (const fy of [0.32, 0.64]) {
@@ -113,5 +162,6 @@ export function makeArchUrbanTerraceShell(spec: ShellSpec): THREE.Group {
     addBox(wallSouth, 0.036, H, wallT + 0.044, x, H / 2, south, darkSteelMat);
     addBox(wallSouth, 0.024, H - 0.08, 0.016, x, H / 2, south - wallT / 2 - 0.027, glass);
   }
+  mergeShellAssembly(asm);
   return asm.root;
 }

@@ -14,6 +14,7 @@
  *   racks (`0.20 m`) own the floor plane.
  */
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { ShellSpec } from '@/creative/environments/shells/spec';
 
 export type { ShellSpec };
@@ -407,4 +408,187 @@ export function addStrut(
   mesh.receiveShadow = false;
   parent.add(mesh);
   return mesh;
+}
+
+/**
+ * Deterministically batch repeated static meshes sharing the exact same material
+ * and shadow/render state inside one cutaway group (`frame`, `wallNorth`, etc.).
+ * Preserves exact group-local vertex positions, cutaway boundaries, named nodes,
+ * non-mesh primitives (`THREE.Line`, `InstancedMesh`), and any animated subtrees
+ * listed in `skip`.
+ */
+export function mergeGroupMeshesByMaterial(
+  group: THREE.Group,
+  skip?: ReadonlySet<THREE.Object3D>,
+): void {
+  interface Candidate {
+    mesh: THREE.Mesh;
+    relMatrix: THREE.Matrix4;
+  }
+
+  const geomRefCount = new Map<THREE.BufferGeometry, number>();
+  const countRefs = (obj: THREE.Object3D) => {
+    const asMesh = obj as THREE.Mesh;
+    if ((asMesh as { isMesh?: boolean }).isMesh && asMesh.geometry) {
+      geomRefCount.set(asMesh.geometry, (geomRefCount.get(asMesh.geometry) ?? 0) + 1);
+    }
+    for (const child of obj.children) countRefs(child);
+  };
+  countRefs(group);
+
+  const candidates: Candidate[] = [];
+  const ancestorChain: THREE.Object3D[] = [];
+
+  const collect = (node: THREE.Object3D) => {
+    if (skip?.has(node)) return;
+    if (node instanceof THREE.InstancedMesh) return;
+
+    const asMesh = node as THREE.Mesh;
+    if ((asMesh as { isMesh?: boolean }).isMesh && node !== group) {
+      if (
+        !node.name &&
+        node.children.length === 0 &&
+        !Array.isArray(asMesh.material) &&
+        asMesh.geometry &&
+        asMesh.visible
+      ) {
+        asMesh.updateMatrix();
+        const relMatrix = asMesh.matrix.clone();
+        for (let i = ancestorChain.length - 1; i >= 0; i--) {
+          const anc = ancestorChain[i]!;
+          anc.updateMatrix();
+          relMatrix.premultiply(anc.matrix);
+        }
+        candidates.push({ mesh: asMesh, relMatrix });
+      }
+      return;
+    }
+
+    if (node !== group) ancestorChain.push(node);
+    for (const child of node.children) collect(child);
+    if (node !== group) ancestorChain.pop();
+  };
+  collect(group);
+
+  if (candidates.length < 2) return;
+
+  type Bucket = {
+    material: THREE.Material;
+    castShadow: boolean;
+    receiveShadow: boolean;
+    renderOrder: number;
+    hasUv: boolean;
+    hasNormal: boolean;
+    items: Candidate[];
+  };
+
+  const buckets = new Map<string, Bucket>();
+  const localBox = new THREE.Box3();
+  for (const item of candidates) {
+    const mat = item.mesh.material as THREE.Material;
+    const hasUv = Boolean(item.mesh.geometry.getAttribute('uv'));
+    const hasNormal = Boolean(item.mesh.geometry.getAttribute('normal'));
+    // Partition floor-touching meshes by half-space so a merged perimeter mesh's
+    // AABB never bridges across the center floor plane (0, 0) (`shells.test.ts`
+    // and accurate frustum culling). Overhead meshes (min.y >= 0.30) merge freely.
+    item.mesh.geometry.computeBoundingBox();
+    let region = 'HI';
+    if (item.mesh.geometry.boundingBox) {
+      localBox.copy(item.mesh.geometry.boundingBox).applyMatrix4(item.relMatrix);
+      if (localBox.min.y < 0.30) {
+        if (localBox.max.z < -0.02) region = 'N';
+        else if (localBox.min.z > 0.02) region = 'S';
+        else if (localBox.max.x < -0.02) region = 'W';
+        else if (localBox.min.x > 0.02) region = 'E';
+        else continue; // Keep any centered low mesh unmerged
+      }
+    }
+    const key = `${mat.uuid}|${region}|${item.mesh.castShadow ? 1 : 0}|${item.mesh.receiveShadow ? 1 : 0}|${item.mesh.renderOrder}|${hasUv ? 1 : 0}|${hasNormal ? 1 : 0}`;
+    let bucket = buckets.get(key);
+    if (!bucket) {
+      bucket = {
+        material: mat,
+        castShadow: item.mesh.castShadow,
+        receiveShadow: item.mesh.receiveShadow,
+        renderOrder: item.mesh.renderOrder,
+        hasUv,
+        hasNormal,
+        items: [],
+      };
+      buckets.set(key, bucket);
+    }
+    bucket.items.push(item);
+  }
+
+  const removedParents = new Set<THREE.Object3D>();
+  const mergedGeomUses = new Map<THREE.BufferGeometry, number>();
+
+  for (const bucket of buckets.values()) {
+    if (bucket.items.length < 2) continue;
+
+    const prepared: THREE.BufferGeometry[] = [];
+    for (const { mesh, relMatrix } of bucket.items) {
+      const geo = mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry.clone();
+      // Keep only standard attributes shared across the bucket so mergeGeometries never rejects.
+      for (const attrName of Object.keys(geo.attributes)) {
+        const keep =
+          attrName === 'position' ||
+          (attrName === 'normal' && bucket.hasNormal) ||
+          (attrName === 'uv' && bucket.hasUv);
+        if (!keep) geo.deleteAttribute(attrName);
+      }
+      geo.applyMatrix4(relMatrix);
+      if (!bucket.hasNormal) geo.computeVertexNormals();
+      prepared.push(geo);
+    }
+
+    const merged = mergeGeometries(prepared, false);
+    for (const g of prepared) g.dispose();
+    if (!merged) continue;
+
+    const mergedMesh = new THREE.Mesh(merged, bucket.material);
+    mergedMesh.castShadow = bucket.castShadow;
+    mergedMesh.receiveShadow = bucket.receiveShadow;
+    mergedMesh.renderOrder = bucket.renderOrder;
+    group.add(mergedMesh);
+
+    for (const { mesh } of bucket.items) {
+      if (mesh.parent) {
+        if (mesh.parent !== group) removedParents.add(mesh.parent);
+        mesh.parent.remove(mesh);
+      }
+      mergedGeomUses.set(mesh.geometry, (mergedGeomUses.get(mesh.geometry) ?? 0) + 1);
+    }
+  }
+
+  for (const [geo, uses] of mergedGeomUses) {
+    if (uses === (geomRefCount.get(geo) ?? 0)) {
+      geo.dispose();
+    }
+  }
+
+  // Prune intermediate groups left completely empty by merging.
+  for (const p of removedParents) {
+    let cur: THREE.Object3D | null = p;
+    while (cur && cur !== group) {
+      const next: THREE.Object3D | null = cur.parent;
+      if (cur.children.length === 0 && !skip?.has(cur) && next) {
+        next.remove(cur);
+      }
+      cur = next;
+    }
+  }
+}
+
+/** Batch static same-material meshes independently inside each cutaway group of an assembly. */
+export function mergeShellAssembly(
+  asm: ShellAssembly,
+  skip?: ReadonlySet<THREE.Object3D>,
+): void {
+  mergeGroupMeshesByMaterial(asm.frame, skip);
+  mergeGroupMeshesByMaterial(asm.wallNorth, skip);
+  mergeGroupMeshesByMaterial(asm.wallSouth, skip);
+  mergeGroupMeshesByMaterial(asm.wallEast, skip);
+  mergeGroupMeshesByMaterial(asm.wallWest, skip);
+  mergeGroupMeshesByMaterial(asm.roof, skip);
 }

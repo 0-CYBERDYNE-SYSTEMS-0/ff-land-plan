@@ -118,6 +118,17 @@ function parsePos(posStr) {
   return parts;
 }
 
+async function ensureWorldToggle(page, testId) {
+  const target = page.locator(`[data-testid="${testId}"]`);
+  if (await target.isVisible()) return target;
+  const toolsBtn = page.locator('[data-testid="world-mobile-tools-toggle"]');
+  if (await toolsBtn.isVisible()) {
+    await toolsBtn.click();
+    await page.waitForTimeout(150);
+  }
+  return target;
+}
+
 async function run() {
   const opts = parseArgs(process.argv.slice(2));
   mkdirSync(opts.outDir, { recursive: true });
@@ -242,7 +253,7 @@ async function run() {
     // ------------------------------------------------------------------
     // G3: Brainstorm Overlay — 3D Pin Drop, Companion Auras, Solstice Sweep
     // ------------------------------------------------------------------
-    await page.locator('[data-testid="world-brainstorm-toggle"]').click();
+    await (await ensureWorldToggle(page, 'world-brainstorm-toggle')).click();
     await page.waitForTimeout(400);
     const panelVisible = await page.locator('[data-testid="world-brainstorm-panel"]').isVisible();
     await page.locator('[data-testid="world-brainstorm-panel"] input[type="text"]').first().fill('Frost pocket');
@@ -364,7 +375,7 @@ async function run() {
     if (foundPortal) {
       await page.locator('[data-testid="world-portal-hover-card"] button').click();
       await page.waitForTimeout(1900);
-      await page.locator('[data-testid="world-brainstorm-toggle"]').click();
+      await (await ensureWorldToggle(page, 'world-brainstorm-toggle')).click();
       await page.waitForTimeout(450);
       const p5 = await readFramingProbe(page);
       enteredInterior = p5?.attrs?.['data-framing'] === 'interior';
@@ -395,7 +406,7 @@ async function run() {
     });
     await page.waitForSelector('canvas', { timeout: 20000 });
     await page.waitForTimeout(opts.settleMs);
-    const tiersToggle = page.locator('[data-testid="world-tiers-toggle"]');
+    const tiersToggle = await ensureWorldToggle(page, 'world-tiers-toggle');
     const hasTiersToggle = await tiersToggle.isVisible();
     let tierBarVisible = false;
     let tierSwitched = false;

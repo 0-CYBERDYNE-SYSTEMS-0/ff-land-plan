@@ -674,16 +674,19 @@ function buildHouseplantOrMicrogreens(
 
   if (kind === 'fiddle-leaf-fig') {
     b.stem([[0, 0, 0], [H * 0.03, H * 0.45, 0], [0, H * 0.85, 0]], H * 0.055, H * 0.028, 6, 0x6b4f3a, 0x5c4632);
-    const leaves = Math.max(4, 3 + stage * 2);
+    const leaves = Math.max(5, 4 + stage * 2);
     for (let i = 0; i < leaves; i++) {
       const f = i / Math.max(1, leaves - 1);
       const yaw = i * 2.39996 + rnd() * 0.2;
+      const leafTone = 0.88 + rnd() * 0.24;
       b.leaf({
-        ox: 0, oy: H * (0.34 + f * 0.52), oz: 0,
-        yaw, pitch: 0.35 + f * 0.22,
-        len: H * 0.38, wid: H * 0.28,
-        arch: 0.2, cup: 0.18,
-        cBase: 0x1e4c28, cTip: 0x3b7d42,
+        ox: 0, oy: H * (0.32 + f * 0.54), oz: 0,
+        yaw, pitch: 0.42 + f * 0.24,
+        len: H * (0.38 + (i % 3) * 0.03), wid: H * (0.28 + (i % 2) * 0.025),
+        arch: 0.22, cup: 0.20,
+        cBase: lerpHex(0x23622e, 0x2e7538, Math.min(1, leafTone - 0.88)),
+        cMid: 0x3b8c42,
+        cTip: lerpHex(0x4c9c4a, 0x62b85b, Math.min(1, leafTone - 0.82)),
         segs: 3,
       });
     }

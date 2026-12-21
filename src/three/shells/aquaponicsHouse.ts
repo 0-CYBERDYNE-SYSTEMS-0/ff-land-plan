@@ -19,6 +19,7 @@ import {
   addPlane,
   addStrut,
   createShellAssembly,
+  mergeShellAssembly,
   resolveShellHeight,
   type ShellSpec,
 } from './common';
@@ -151,9 +152,9 @@ export function makeArchAquaponicsHouseShell(spec: ShellSpec): THREE.Group {
 
   const fullBay = widthM >= 2.5 && depthM >= 2 && eaveH >= 1.5;
   if (fullBay) {
-    // Cellulose pack with alternating pleats, feed gutter and recovery sump.
-    const kraft = new THREE.MeshStandardMaterial({ color: '#946b42', roughness: 0.94 });
-    const flute = new THREE.MeshStandardMaterial({ color: '#bd945c', roughness: 0.89 });
+    // Cool mineral-weathered cellulose evaporative cooling pad framed in anodized aluminum
+    const kraft = new THREE.MeshStandardMaterial({ color: '#6e756f', roughness: 0.90, metalness: 0.04 });
+    const flute = new THREE.MeshStandardMaterial({ color: '#858d84', roughness: 0.86, metalness: 0.05 });
     const padW = widthM * 0.62;
     const padH = eaveH - kneeH - 0.42;
     const y = kneeH + 0.21 + padH / 2;
@@ -163,9 +164,11 @@ export function makeArchAquaponicsHouseShell(spec: ShellSpec): THREE.Group {
     for (let i = 0; i < folds; i++) {
       addBox(wallNorth, padW / folds * 0.65, padH, 0.028, ((i + 0.5) / folds - 0.5) * padW, y, z + 0.067, flute, { rotY: 0.58 });
     }
+    // Perimeter aluminum casing & mid-height retaining bar matching glasshouse mullions
     for (let i = 0; i <= trussCount; i++) {
-      addBox(wallNorth, 0.04, padH, 0.17, (i / trussCount - 0.5) * padW, y, z + 0.015, alumMat);
+      addBox(wallNorth, 0.044, padH + 0.04, 0.18, (i / trussCount - 0.5) * padW, y, z + 0.015, alumMat);
     }
+    addBox(wallNorth, padW + 0.08, 0.032, 0.175, 0, y, z + 0.022, alumMat);
     addBox(wallNorth, padW + 0.08, 0.096, 0.19, 0, y + padH / 2 + 0.042, z + 0.03, alumMat);
     addBox(wallNorth, padW + 0.1, 0.13, 0.26, 0, y - padH / 2 - 0.061, z + 0.065, stainlessMat);
     addBox(wallNorth, padW, 0.008, 0.081, 0, y - padH / 2 + 0.004, z + 0.139, tealTrimMat);
@@ -274,5 +277,6 @@ export function makeArchAquaponicsHouseShell(spec: ShellSpec): THREE.Group {
   // Thin anodized ridge cap running flush at y = H
   addBox(roof, widthM, 0.022, 0.09 * (0.5 + 0.5 * scale), 0, H - 0.011, 0, tealTrimMat, { castShadow: false });
 
+  mergeShellAssembly(asm);
   return asm.root;
 }

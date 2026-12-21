@@ -168,10 +168,16 @@ const fragmentShader = /* glsl */ `
     // Directional twilight horizon belt along sun azimuth (also stripped during PMREM capture)
     vec2 dirH = normalize(vec2(dir.x, dir.z) + vec2(1e-5));
     vec2 sunH = normalize(vec2(sunDir.x, sunDir.z) + vec2(1e-5));
-    float azGlow = pow(max(dot(dirH, sunH), 0.0), 3.2);
-    float twilBand = exp(-abs(dir.y) * 6.5) * azGlow * (1.0 - smoothstep(0.05, 0.52, sunDir.y)) * (1.0 - uCloudCover * 0.65) * glowKeep;
+    float azGlow = pow(max(dot(dirH, sunH), 0.0), 2.4);
+    float twilElevEnv = smoothstep(-0.14, 0.02, sunDir.y) * (1.0 - smoothstep(0.08, 0.48, sunDir.y));
+    float twilBand = exp(-abs(dir.y) * 5.2) * (0.28 + 0.72 * azGlow) * twilElevEnv * (1.0 - uCloudCover * 0.44) * glowKeep * (1.0 - uConvective * 0.65);
 
-    vec3 sunContribution = (sunDisc * 2.4 + aureole + twilBand * 0.26) * uSunColor * sunVis * (1.0 - uSealed);
+    // Subtle opposite-horizon cobalt-violet belt during dusk/dawn so ridges never sit against flat brown-grey
+    float duskZenithBreath = twilElevEnv * smoothstep(0.04, 0.42, dir.y) * (1.0 - uConvective * 0.75) * (1.0 - uSealed);
+    skyColor = mix(skyColor, vec3(0.14, 0.22, 0.42), duskZenithBreath * 0.26 * (1.0 - uCloudCover * 0.35));
+
+    vec3 sunContribution = (sunDisc * 2.4 + aureole) * uSunColor * sunVis * (1.0 - uSealed);
+    vec3 twilContribution = mix(uSunColor, vec3(0.95, 0.56, 0.34), 0.38) * twilBand * 0.30 * (1.0 - uSealed);
 
     // Illuminated lunar disc & subtle cool halo at night
     vec3 moonContribution = vec3(0.0);
@@ -209,7 +215,7 @@ const fragmentShader = /* glsl */ `
     // Transient thunderstorm sheet-lightning sky scatter
     vec3 stormFlash = vec3(0.62, 0.74, 1.0) * uLightningFlash * (0.28 + 0.48 * elev) * (1.0 - uSealed);
 
-    gl_FragColor = vec4(skyColor + sunContribution + moonContribution + stars + stormFlash, 1.0);
+    gl_FragColor = vec4(skyColor + sunContribution + twilContribution + moonContribution + stars + stormFlash, 1.0);
   }
 `;
 
@@ -261,7 +267,11 @@ const scratch = {
 };
 const overcastGrey = new THREE.Color();
 const stormSlate = new THREE.Color('#19222d');
-const rainCloudDark = new THREE.Color('#2c3745');
+const rainCloudDark = new THREE.Color('#5a6b7d');
+const overcastHorizonSilver = new THREE.Color('#b8cadb');
+const overcastTopCool = new THREE.Color('#8396ab');
+const duskCobalt = new THREE.Color('#273d68');
+const duskAmber = new THREE.Color('#b67855');
 const snowBounce = new THREE.Color('#9aa8ba');
 const dustWarm = new THREE.Color('#e0b97a');
 const heatSunColor = new THREE.Color('#ffe5a8');
@@ -461,21 +471,36 @@ export function createSky(scene: THREE.Scene, opts?: { shadowMapSize?: number })
     blendInto(scratch.hemiGround, PAL_NIGHT.hemiGround, wNight, PAL_MORN.hemiGround, wMorn, PAL_EVE.hemiGround, wEve, PAL_DAY.hemiGround, wDay);
     blendInto(scratch.cloud, PAL_NIGHT.cloud, wNight, PAL_MORN.cloud, wMorn, PAL_EVE.cloud, wEve, PAL_DAY.cloud, wDay);
 
-    // Overcast desaturation + moody rain/storm slate darkening
+    // Overcast cool-silver lift + twilight cobalt/amber retention (storms stay dark)
     if (cloudCover01 > 0.01) {
       const k = cloudCover01 * cloudCover01 * (1 - 0.14 * cloudCover01);
+      // Let subtle cobalt-to-amber twilight warmth breathe through cloudy dusk/dawn skies
+      const desatStrength = Math.min(0.86, k * (1 - wTwil * 0.36));
       for (const c of [scratch.top, scratch.horizon, scratch.bottom, scratch.cloud] as const) {
         const lum = 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
-        overcastGrey.setRGB(lum, lum, lum);
-        c.lerp(overcastGrey, Math.min(0.92, k * 1.05));
+        overcastGrey.setRGB(lum * 0.96, lum * 0.99, lum * 1.05);
+        c.lerp(overcastGrey, desatStrength);
       }
-      // Thick rain-bearing overcast darkens toward brooding slate instead of pastel grey
+      // Subtle daytime overcast horizon lift so valley ridges separate cleanly against silver mist
+      const dayOvercast = Math.max(0, (cloudCover01 - 0.35) / 0.65) * dayF * (1 - convective01 * 0.85);
+      if (dayOvercast > 0.01) {
+        scratch.horizon.lerp(overcastHorizonSilver, dayOvercast * 0.42);
+        scratch.top.lerp(overcastTopCool, dayOvercast * 0.28);
+      }
+      // Thick rain-bearing overcast cools gently without collapsing into a dark flat lid
       const thickOvercast = Math.max(0, (cloudCover01 - 0.72) / 0.28) * (1 - snowCoverage01 * 0.55) * (1 - fogDensity01 * 0.7);
       if (thickOvercast > 0.01) {
-        scratch.top.lerp(rainCloudDark, thickOvercast * 0.62);
-        scratch.horizon.lerp(rainCloudDark, thickOvercast * 0.42);
-        scratch.cloud.lerp(rainCloudDark, thickOvercast * 0.45);
-        scratch.ambient.lerp(rainCloudDark, thickOvercast * 0.35);
+        scratch.top.lerp(rainCloudDark, thickOvercast * 0.34);
+        scratch.horizon.lerp(rainCloudDark, thickOvercast * 0.18);
+        scratch.cloud.lerp(rainCloudDark, thickOvercast * 0.22);
+        scratch.ambient.lerp(rainCloudDark, thickOvercast * 0.16);
+      }
+      // Subtle dusk/dawn cobalt zenith & warm horizon glow even under cloud cover
+      const cloudyTwil = wTwil * cloudCover01 * (1 - convective01 * 0.82);
+      if (cloudyTwil > 0.01) {
+        scratch.top.lerp(duskCobalt, cloudyTwil * 0.42);
+        scratch.horizon.lerp(duskAmber, cloudyTwil * 0.28);
+        scratch.cloud.lerp(duskAmber, cloudyTwil * 0.18);
       }
     }
     if (convective01 > 0.05) {
@@ -516,19 +541,20 @@ export function createSky(scene: THREE.Scene, opts?: { shadowMapSize?: number })
     // Clear noon / heatwave => strong direct sun + low diffuse fill => crisp dark shadows;
     // Heavy rain / convective storm => brooding low light; transient lightning => vivid flash!
     const heavyOvercast = Math.max(0, (cloudCover01 - 0.78) / 0.22);
-    const stormAtten = 1 - 0.38 * heavyOvercast * (1 - snowCoverage01 * 0.5) - 0.44 * convective01;
-    const overcastAtten = 1 - 0.74 * cloudCover01 - 0.20 * convective01;
-    const fogAtten = 1 - 0.62 * fogDensity01;
+    const stormAtten = 1 - 0.28 * heavyOvercast * (1 - snowCoverage01 * 0.5) - 0.46 * convective01;
+    const overcastAtten = 1 - 0.64 * cloudCover01 - 0.22 * convective01;
+    const fogAtten = 1 - 0.58 * fogDensity01;
     const heatBoost = 1 + droughtDust01 * 0.22;
-    const baseSunI = Math.max(5.2 * dayF * heatBoost, 1.25 * glow * glow) * Math.max(0.10, overcastAtten * fogAtten);
+    const baseSunI = Math.max(5.2 * dayF * heatBoost, 1.25 * glow * glow) * Math.max(0.14, overcastAtten * fogAtten);
     const sunI = baseSunI + lightningFlash * 5.8;
 
     const nightFillFloor = wNight * (0.045 + 0.085 * moonPhase);
+    const overcastBounceLift = cloudCover01 * (1 - 0.60 * convective01);
     const ambientI =
-      Math.max(nightFillFloor, (0.018 + 0.010 * dayF) * (1 + 0.42 * cloudCover01) * Math.max(0.45, stormAtten)) +
+      Math.max(nightFillFloor, (0.019 + 0.011 * dayF) * (1 + 1.05 * overcastBounceLift) * Math.max(0.55, stormAtten)) +
       lightningFlash * 0.75;
     const hemiI =
-      Math.max(wNight * (0.08 + 0.14 * moonPhase), (0.11 + 0.12 * dayF) * (1 + 0.24 * cloudCover01) * (1 + 0.28 * snowCoverage01) * Math.max(0.45, stormAtten)) +
+      Math.max(wNight * (0.08 + 0.14 * moonPhase), (0.11 + 0.12 * dayF) * (1 + 0.85 * overcastBounceLift) * (1 + 0.28 * snowCoverage01) * Math.max(0.55, stormAtten)) +
       lightningFlash * 0.85;
     const moonElevWeight = THREE.MathUtils.smoothstep(moonDir.y, -0.05, 0.25);
     const moonI = (0.16 + 0.38 * moonPhase * moonElevWeight) * (1 - THREE.MathUtils.smoothstep(yn, -0.08, 0.10)) * (1 - cloudCover01 * 0.55);

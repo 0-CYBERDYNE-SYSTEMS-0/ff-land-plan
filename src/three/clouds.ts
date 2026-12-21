@@ -301,17 +301,17 @@ const cumulusFragmentShader = /* glsl */ `
 
     vec3 topDay = uTint * vec3(1.06, 1.04, 1.00);
     vec3 topGolden = mix(topDay, vec3(1.22, 0.80, 0.56), warmth * 0.68);
-    vec3 topCol = mix(topGolden, vec3(0.76, 0.81, 0.88) * max(tintLum, 0.24), overcast * 0.48);
-    topCol = mix(topCol, vec3(0.36, 0.42, 0.50) * max(tintLum, 0.20), uConvective * 0.62);
+    vec3 topCol = mix(topGolden, vec3(0.84, 0.88, 0.93) * max(tintLum, 0.26), overcast * 0.44);
+    topCol = mix(topCol, vec3(0.36, 0.42, 0.50) * max(tintLum, 0.20), uConvective * 0.64);
     topCol = mix(topCol, uTint * vec3(0.80, 0.86, 1.02), nightF * 0.82);
 
     // Sky + ground/snow bounce on shaded cloud undersides (winters lift cloud bases naturally!)
     vec3 envBounce = mix(uSkyTop * 0.62, uSkyBottom * 0.78, 0.52);
     vec3 baseDay = mix(uTint * vec3(0.56, 0.66, 0.80), envBounce * 1.15, 0.42);
     vec3 baseGolden = mix(baseDay, vec3(0.46, 0.38, 0.50), warmth * 0.72);
-    vec3 baseCol = mix(baseGolden, vec3(0.40, 0.48, 0.58) * max(tintLum, 0.24), overcast * 0.55);
+    vec3 baseCol = mix(baseGolden, vec3(0.52, 0.58, 0.66) * max(tintLum, 0.26), overcast * 0.50);
     // Deep brooding slate-indigo storm bases in cumulonimbus
-    baseCol = mix(baseCol, vec3(0.08, 0.11, 0.16) * max(tintLum, 0.22), uConvective * 0.86);
+    baseCol = mix(baseCol, vec3(0.08, 0.11, 0.16) * max(tintLum, 0.22), uConvective * 0.88);
     baseCol = mix(baseCol, uTint * vec3(0.42, 0.48, 0.62), nightF * 0.85);
 
     vec3 col = mix(baseCol, topCol, smoothstep(0.08, 0.92, litFactor));

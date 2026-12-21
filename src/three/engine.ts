@@ -161,7 +161,7 @@ function buildSealedIndoorPmremScene(): { scene: THREE.Scene; dispose: () => voi
 const CinemaGradeShader = {
   uniforms: {
     tDiffuse: { value: null },
-    uVignette: { value: 0.10 },
+    uVignette: { value: 0.08 },
   },
   vertexShader: /* glsl */ `
     varying vec2 vUv;
@@ -200,9 +200,9 @@ const CinemaGradeShader = {
     void main() {
       vec4 tex = texture2D(tDiffuse, vUv);
       vec3 lin = srgbToLinear(clamp(tex.rgb, 0.0, 1.0));
-      // Gentle AgX Punchy power/slope lift in linear space (sharpens micro-contrast without crushing shadows)
-      vec3 punched = pow(max(lin, vec3(0.0)), vec3(1.07)) * 1.045;
-      lin = saturateInGamut(clamp(punched, 0.0, 1.0), 1.16);
+      // Gentle AgX Punchy power/slope lift in linear space (keeps overcast midtones luminous without crushing shadows)
+      vec3 punched = pow(max(lin, vec3(0.0)), vec3(1.03)) * 1.055;
+      lin = saturateInGamut(clamp(punched, 0.0, 1.0), 1.14);
       // Soft optical lens vignette applied in linear exposure space
       vec2 centered = (vUv - 0.5) * vec2(1.10, 1.0);
       float vig = smoothstep(0.52, 1.18, length(centered));

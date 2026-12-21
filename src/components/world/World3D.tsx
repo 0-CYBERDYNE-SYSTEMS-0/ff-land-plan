@@ -16,6 +16,7 @@ import {
   Layers,
   Maximize2,
   Moon,
+  MoreHorizontal,
   Mountain,
   Pause,
   PenTool,
@@ -29,6 +30,7 @@ import {
   Sunset,
   Volume2,
   VolumeX,
+  X,
 } from 'lucide-react';
 
 import type { PlanEditor } from '@/components/designer/usePlanEditor';
@@ -1148,9 +1150,12 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
   const leftSecondaryRef = useRef<HTMLDivElement>(null);
   const bottomBarRef = useRef<HTMLDivElement>(null);
   const studioDockRef = useRef<HTMLDivElement>(null);
+  const mobileToolsRef = useRef<HTMLDivElement>(null);
+  const mobileToolsBtnRef = useRef<HTMLButtonElement>(null);
   const audioRef = useRef<AudioAtmosphere | null>(null);
   const { layout: paneLayout, setPaneSize, resetPaneSize } = usePaneLayout();
   const [studioPaletteTab, setStudioPaletteTab] = useState<'crops' | 'assets' | null>(null);
+  const [mobileToolsOpen, setMobileToolsOpen] = useState(false);
   const [hudLayout, setHudLayout] = useState({
     containerW: 1280,
     containerH: 720,
@@ -2154,6 +2159,7 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
   );
 
   const handleInspectSpace = useCallback((space: GrowingSpace | null) => {
+    setMobileToolsOpen(false);
     setInspectedSpaceId(space?.id ?? null);
     if (!space) return;
     setSelectedStructureId(null);
@@ -3707,16 +3713,17 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
       const containerW = Math.round(cRect.width);
       const containerH = Math.round(cRect.height);
       const topBand = topBandRef.current;
-      const topBandH = topBand ? Math.ceil(topBand.getBoundingClientRect().height) : 0;
-      const topPx = topBandH > 0 ? 12 + topBandH + 8 : 12;
+      const topBandBottom = topBand ? Math.ceil(topBand.getBoundingClientRect().bottom - cRect.top) : 0;
+      const topPx = topBandBottom > 0 ? topBandBottom + 8 : 12;
 
       const hud = container.querySelector<HTMLElement>('#ff-perf-hud');
       let perfBottomPx = topPx;
       if (hud && showDebug) {
-        hud.style.top = `${topPx}px`;
+        const perfTopPx = topPx + 8;
+        hud.style.top = `${perfTopPx}px`;
         hud.style.right = '12px';
         const perfH = Math.ceil(hud.getBoundingClientRect().height);
-        if (perfH > 0) perfBottomPx = topPx + perfH + 8;
+        if (perfH > 0) perfBottomPx = perfTopPx + perfH + 8;
       }
 
       const leftSec = leftSecondaryRef.current;
@@ -4915,8 +4922,50 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
     return Number.isInteger(r) ? `${r}` : r.toFixed(2).replace(/0$/, '');
   };
 
+  // Close mobile utility tools popover on Escape, outside click, or widening to desktop.
+  useEffect(() => {
+    if (!mobileToolsOpen) return;
+    if (hudLayout.containerW >= 1040) {
+      setMobileToolsOpen(false);
+      return;
+    }
+    const onDown = (e: MouseEvent) => {
+      const target = e.target as Node | null;
+      if (mobileToolsRef.current?.contains(target)) return;
+      if (mobileToolsBtnRef.current?.contains(target)) return;
+      setMobileToolsOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMobileToolsOpen(false);
+    };
+    window.addEventListener('mousedown', onDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('mousedown', onDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [mobileToolsOpen, hudLayout.containerW]);
+
   // Mutual-exclusion panel toggles
+  const toggleMobileTools = () => {
+    setMobileToolsOpen((prev) => {
+      const next = !prev;
+      if (next) {
+        setLandStudioOpen(false);
+        setActiveEarthworkTool(null);
+        setBrainstormOpen(false);
+        setDrawerOpen(false);
+        setInspectedPick(null);
+        setWorldTreeOpen(false);
+        setStudioPaletteTab(null);
+        setInspectedSpaceId(null);
+      }
+      return next;
+    });
+  };
+
   const toggleLandStudio = () => {
+    setMobileToolsOpen(false);
     setLandStudioOpen((prev) => {
       const next = !prev;
       if (next) {
@@ -4938,6 +4987,7 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
   };
 
   const toggleBrainstorm = () => {
+    setMobileToolsOpen(false);
     setBrainstormOpen((prev) => {
       const next = !prev;
       if (next) {
@@ -4962,6 +5012,7 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
   };
 
   const toggleWorldTree = () => {
+    setMobileToolsOpen(false);
     setWorldTreeOpen((prev) => {
       const next = !prev;
       if (next) {
@@ -4979,6 +5030,7 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
   };
 
   const changeStudioPaletteTab = (tab: 'crops' | 'assets' | null) => {
+    if (tab !== null) setMobileToolsOpen(false);
     setStudioPaletteTab(tab);
     if (tab !== null) {
       setWorldTreeOpen(false);
@@ -5008,6 +5060,7 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
   const anyLeftDrawerOpen = !dimmed && (worldTreeOpen || (studioMode && studioPaletteTab !== null));
   const leftInsetPx = studioMode ? hudLayout.studioDockRightPx : 12;
   const compactMobileHud = hudLayout.containerW < 640;
+  const compactSecondaryHud = !compactMobileHud && hudLayout.containerW < 1040;
   const narrowStackHud = hudLayout.containerW < 760;
 
   const rightDrawerMaxPx = Math.max(
@@ -5102,199 +5155,276 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
         </div>
       )}
 
-      {/* Unified Top HUD Band — utility pill + right status/readonly badge share one flex row so they never overlap */}
+      {/* Unified Top HUD Band — utility pill + right status/readonly badge share one single crisp row */}
       <div
         ref={topBandRef}
-        className={`pointer-events-none absolute inset-x-3 top-3 z-20 flex flex-wrap items-start justify-between gap-2 transition-opacity duration-300 ${dimCls}`}
+        className={`pointer-events-none absolute inset-x-3 top-3 z-20 flex flex-nowrap items-center justify-between gap-1.5 sm:gap-2 transition-opacity duration-300 ${dimCls}`}
       >
         <div
           data-testid="world-utility-pill"
-          className="pointer-events-auto flex max-w-full flex-wrap items-center gap-0.5 rounded-lg border border-border/60 bg-background/90 p-1 shadow-md backdrop-blur-md"
+          className="pointer-events-auto flex min-w-0 max-w-full flex-nowrap items-center gap-0.5 overflow-x-auto rounded-lg border border-border/60 bg-background/90 p-1 shadow-md backdrop-blur-md [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
         >
           {onToggleStudioMode && (
             <button
               type="button"
-              onClick={onToggleStudioMode}
+              onClick={() => {
+                setMobileToolsOpen(false);
+                onToggleStudioMode();
+              }}
               aria-pressed={studioMode}
+              aria-label="3D Edit"
               title="3D Studio Edit Mode — free WASD glide + floating 3D tools & move/resize gizmos (Tab)"
-              className={`flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs font-medium whitespace-nowrap transition-colors ${studioMode ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground'}`}
+              className={`flex shrink-0 items-center gap-1 rounded-md px-1.5 py-1 text-xs font-medium whitespace-nowrap transition-colors xl:px-2 ${studioMode ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground'}`}
             >
               <PenTool className="h-3.5 w-3.5 shrink-0" />
-              <span className="hidden sm:inline">3D Edit</span>
+              <span className="hidden xl:inline">3D Edit</span>
             </button>
           )}
-          <button
-            type="button"
-            onClick={() => setXrayMode((v) => !v)}
-            aria-pressed={xrayMode}
-            title="X-Ray Roof Cutaway — lift enclosed roofs or reveal enterable building footprints (X)"
-            className={`flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs font-medium whitespace-nowrap transition-colors ${xrayMode ? 'bg-sky-600 text-white' : 'text-muted-foreground hover:bg-accent hover:text-foreground'}`}
-          >
-            <Layers className="h-3.5 w-3.5 shrink-0" />
-            <span className="hidden md:inline">X-Ray</span>
-          </button>
-          <button
-            type="button"
-            data-testid="world-brainstorm-toggle"
-            onClick={toggleBrainstorm}
-            aria-pressed={brainstormOpen}
-            title="3D Brainstorm Overlay — spatial pins, chalk loops, companion auras, solstice sweep, A/B split wipe & Ghost Architect"
-            className={`flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs font-medium whitespace-nowrap transition-colors ${brainstormOpen ? 'bg-amber-600 text-white' : 'text-muted-foreground hover:bg-accent hover:text-foreground'}`}
-          >
-            <Sparkles className="h-3.5 w-3.5 shrink-0" />
-            <span className="hidden md:inline">Brainstorm</span>
-            {editor.brainstorm.pins.length > 0 && (
-              <span className={`rounded-full px-1 text-[10px] font-semibold leading-tight ${brainstormOpen ? 'bg-white/25 text-white' : 'bg-amber-500/20 text-amber-700 dark:text-amber-300'}`}>
-                {editor.brainstorm.pins.length}
-              </span>
-            )}
-          </button>
-          {activeSurface === 'outdoor' && (
-            <button
-              type="button"
-              data-testid="world-land-studio-toggle"
-              onClick={toggleLandStudio}
-              aria-pressed={landStudioOpen}
-              title="Land Studio — 3D sloped terrain, satellite drape, earthwork sculpting, storm runoff & advisor"
-              className={`flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs font-medium whitespace-nowrap transition-colors ${landStudioOpen ? 'bg-emerald-600 text-white' : 'text-muted-foreground hover:bg-accent hover:text-foreground'}`}
-            >
-              <Mountain className="h-3.5 w-3.5 shrink-0" />
-              <span className="hidden md:inline">Land Studio</span>
-            </button>
-          )}
-          {multiTierSpaces.length > 0 && (
-            <button
-              type="button"
-              data-testid="world-tiers-toggle"
-              onClick={() => handleInspectSpace(inspectedSpace ? null : (multiTierSpaces[0] ?? null))}
-              aria-pressed={inspectedSpace !== null}
-              title="Exploded Rack Tier Inspector — focus multi-level growing systems and switch tiers directly in 3D"
-              className={`flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs font-medium whitespace-nowrap transition-colors ${inspectedSpace ? 'bg-sky-600 text-white' : 'text-muted-foreground hover:bg-accent hover:text-foreground'}`}
-            >
-              <Layers className="h-3.5 w-3.5 shrink-0" />
-              <span className="hidden md:inline">Tiers</span>
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={onToggleCinema}
-            aria-pressed={cinema}
-            title="Cinema mode — dim controls and hide editor chrome (H to exit)"
-            className={`flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs font-medium whitespace-nowrap transition-colors ${cinema ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground'}`}
-          >
-            <Maximize2 className="h-3.5 w-3.5 shrink-0" />
-            <span className="hidden 2xl:inline">Cinema</span>
-          </button>
-          <button
-            type="button"
-            disabled={!!frame}
-            onClick={cycleSunPreset}
-            title={`Cycle lighting (${formatTimeOfDay(timeOfDay)} — Morning · Noon · Golden Hour · Dusk · Night)`}
-            aria-label="Cycle time of day lighting"
-            className="flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs font-medium whitespace-nowrap text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-          >
-            <SunMoodIcon className="h-3.5 w-3.5 shrink-0 text-amber-500" />
-            <span className="hidden sm:inline tabular-nums">{formatTimeOfDay(frame?.timeOfDay01 ?? timeOfDay)}</span>
-          </button>
-          <label
-            title="Weather condition (Live Open-Meteo / Sim or photoreal sandbox preset)"
-            className="flex shrink-0 items-center gap-1 rounded-md px-1.5 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-          >
-            <CloudRain className="h-3.5 w-3.5 shrink-0 text-sky-500" />
-            <select
-              aria-label="Weather condition"
-              value={weatherPreset}
-              onChange={(e) => {
-                const next = e.target.value as 'live' | WeatherGauntletPresetId;
-                setForecastIndex(null);
-                setForecastPlaying(false);
-                setWeatherPreset(next);
-                weatherPresetRef.current = next;
-                canonicalCacheRef.current = null;
-              }}
-              className="max-w-[96px] cursor-pointer bg-transparent text-xs font-medium text-foreground outline-none"
-            >
-              {WEATHER_SANDBOX_OPTIONS.map((opt) => (
-                <option key={opt.id} value={opt.id} className="bg-background text-foreground">
-                  {opt.label}
-                </option>
-              ))}
-            </select>
-          </label>
-          {!runActive && forecastFrames.length > 1 && (
-            <button type="button" aria-pressed={!!frame} title="Preview forecast weather"
-              className={`rounded-md px-2 py-1 text-xs font-medium ${frame ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-accent'}`}
-              onClick={() => {
-                setForecastPlaying(false);
-                setForecastIndex(frame ? null : 0);
-                if (!frame) {
-                  setPlaying(false);
-                  setWeatherPreset('live');
-                }
-              }}>Forecast</button>
-          )}
-          <label className="flex shrink-0 items-center gap-1 rounded-md px-1.5 py-1 text-xs font-medium text-muted-foreground hover:bg-accent">
-            <span className="hidden sm:inline">Lens</span>
-            <select aria-label="Agronomic lens" className="max-w-[78px] cursor-pointer bg-transparent text-foreground outline-none"
-              value={lens} onChange={e => setLens(e.target.value as AgronomicLensMode)}>
-              <option value="off">Off</option>
-              {Object.entries(LENSES).map(([mode, info]) => {
-                const disabled = Boolean(info.terrain) && !terrainLensAvailable;
-                return (
-                  <option
-                    key={mode}
-                    value={mode}
-                    disabled={disabled}
-                    title={disabled ? 'Fetch US terrain in Blueprint (outdoor) first' : undefined}
+          {compactMobileHud ? (
+            <>
+              <button
+                type="button"
+                disabled={!!frame}
+                onClick={cycleSunPreset}
+                title={`Cycle lighting (${formatTimeOfDay(timeOfDay)} — Morning · Noon · Golden Hour · Dusk · Night)`}
+                aria-label="Cycle time of day lighting"
+                className="flex shrink-0 items-center justify-center rounded-md p-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+              >
+                <SunMoodIcon className="h-3.5 w-3.5 shrink-0 text-amber-500" />
+              </button>
+              <button
+                ref={mobileToolsBtnRef}
+                type="button"
+                data-testid="world-mobile-tools-toggle"
+                onClick={toggleMobileTools}
+                aria-expanded={mobileToolsOpen}
+                aria-haspopup="menu"
+                aria-label="World tools"
+                className={`relative flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs font-medium whitespace-nowrap transition-colors ${mobileToolsOpen ? 'bg-primary text-primary-foreground' : 'text-foreground hover:bg-accent'}`}
+              >
+                <MoreHorizontal className="h-3.5 w-3.5 shrink-0" />
+                <span>Tools</span>
+                {!mobileToolsOpen && (
+                  xrayMode || brainstormOpen || landStudioOpen || inspectedSpace !== null || cinema || weatherPreset !== 'live' || !!frame || lens !== 'off' || showHistory || audioOn || showDebug
+                ) && (
+                  <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-primary" />
+                )}
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={() => setXrayMode((v) => !v)}
+                aria-pressed={xrayMode}
+                aria-label="X-Ray"
+                title="X-Ray Roof Cutaway — lift enclosed roofs or reveal enterable building footprints (X)"
+                className={`flex shrink-0 items-center gap-1 rounded-md px-1.5 py-1 text-xs font-medium whitespace-nowrap transition-colors xl:px-2 ${xrayMode ? 'bg-sky-600 text-white' : 'text-muted-foreground hover:bg-accent hover:text-foreground'}`}
+              >
+                <Layers className="h-3.5 w-3.5 shrink-0" />
+                <span className="hidden xl:inline">X-Ray</span>
+              </button>
+              <button
+                type="button"
+                data-testid="world-brainstorm-toggle"
+                onClick={toggleBrainstorm}
+                aria-pressed={brainstormOpen}
+                aria-label="Brainstorm"
+                title="3D Brainstorm Overlay — spatial pins, chalk loops, companion auras, solstice sweep, A/B split wipe & Ghost Architect"
+                className={`flex shrink-0 items-center gap-1 rounded-md px-1.5 py-1 text-xs font-medium whitespace-nowrap transition-colors xl:px-2 ${brainstormOpen ? 'bg-amber-600 text-white' : 'text-muted-foreground hover:bg-accent hover:text-foreground'}`}
+              >
+                <Sparkles className="h-3.5 w-3.5 shrink-0" />
+                <span className="hidden xl:inline">Brainstorm</span>
+                {editor.brainstorm.pins.length > 0 && (
+                  <span className={`rounded-full px-1 text-[10px] font-semibold leading-tight ${brainstormOpen ? 'bg-white/25 text-white' : 'bg-amber-500/20 text-amber-700 dark:text-amber-300'}`}>
+                    {editor.brainstorm.pins.length}
+                  </span>
+                )}
+              </button>
+              {activeSurface === 'outdoor' && (
+                <button
+                  type="button"
+                  data-testid="world-land-studio-toggle"
+                  onClick={toggleLandStudio}
+                  aria-pressed={landStudioOpen}
+                  aria-label="Land Studio"
+                  title="Land Studio — 3D sloped terrain, satellite drape, earthwork sculpting, storm runoff & advisor"
+                  className={`flex shrink-0 items-center gap-1 rounded-md px-1.5 py-1 text-xs font-medium whitespace-nowrap transition-colors xl:px-2 ${landStudioOpen ? 'bg-emerald-600 text-white' : 'text-muted-foreground hover:bg-accent hover:text-foreground'}`}
+                >
+                  <Mountain className="h-3.5 w-3.5 shrink-0" />
+                  <span className="hidden xl:inline">Land Studio</span>
+                </button>
+              )}
+              {multiTierSpaces.length > 0 && (
+                <button
+                  type="button"
+                  data-testid="world-tiers-toggle"
+                  onClick={() => handleInspectSpace(inspectedSpace ? null : (multiTierSpaces[0] ?? null))}
+                  aria-pressed={inspectedSpace !== null}
+                  aria-label="Tiers"
+                  title="Exploded Rack Tier Inspector — focus multi-level growing systems and switch tiers directly in 3D"
+                  className={`flex shrink-0 items-center gap-1 rounded-md px-1.5 py-1 text-xs font-medium whitespace-nowrap transition-colors xl:px-2 ${inspectedSpace ? 'bg-sky-600 text-white' : 'text-muted-foreground hover:bg-accent hover:text-foreground'}`}
+                >
+                  <Layers className="h-3.5 w-3.5 shrink-0" />
+                  <span className="hidden xl:inline">Tiers</span>
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={!!frame}
+                onClick={cycleSunPreset}
+                title={`Cycle lighting (${formatTimeOfDay(timeOfDay)} — Morning · Noon · Golden Hour · Dusk · Night)`}
+                aria-label="Cycle time of day lighting"
+                className="flex shrink-0 items-center gap-1 rounded-md px-1.5 py-1 text-xs font-medium whitespace-nowrap text-muted-foreground transition-colors hover:bg-accent hover:text-foreground xl:px-2"
+              >
+                <SunMoodIcon className="h-3.5 w-3.5 shrink-0 text-amber-500" />
+                <span className="hidden xl:inline tabular-nums">{formatTimeOfDay(frame?.timeOfDay01 ?? timeOfDay)}</span>
+              </button>
+              <label
+                title="Weather condition (Live Open-Meteo / Sim or photoreal sandbox preset)"
+                className="flex shrink-0 items-center gap-1 rounded-md px-1.5 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+              >
+                <CloudRain className="h-3.5 w-3.5 shrink-0 text-sky-500" />
+                <select
+                  aria-label="Weather condition"
+                  value={weatherPreset}
+                  onChange={(e) => {
+                    const next = e.target.value as 'live' | WeatherGauntletPresetId;
+                    setForecastIndex(null);
+                    setForecastPlaying(false);
+                    setWeatherPreset(next);
+                    weatherPresetRef.current = next;
+                    canonicalCacheRef.current = null;
+                  }}
+                  className="max-w-[96px] cursor-pointer bg-transparent text-xs font-medium text-foreground outline-none xl:max-w-[104px]"
+                >
+                  {WEATHER_SANDBOX_OPTIONS.map((opt) => (
+                    <option key={opt.id} value={opt.id} className="bg-background text-foreground">
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {compactSecondaryHud ? (
+                <button
+                  ref={mobileToolsBtnRef}
+                  type="button"
+                  data-testid="world-mobile-tools-toggle"
+                  onClick={toggleMobileTools}
+                  aria-expanded={mobileToolsOpen}
+                  aria-haspopup="menu"
+                  aria-label="More world tools"
+                  title="Cinema, Forecast, Agronomic Lens, History, Audio, Debug"
+                  className={`relative flex shrink-0 items-center gap-1 rounded-md px-1.5 py-1 text-xs font-medium whitespace-nowrap transition-colors ${mobileToolsOpen ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground'}`}
+                >
+                  <MoreHorizontal className="h-3.5 w-3.5 shrink-0" />
+                  <span>More</span>
+                  {!mobileToolsOpen && (cinema || !!frame || lens !== 'off' || showHistory || audioOn || showDebug) && (
+                    <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-primary" />
+                  )}
+                </button>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={onToggleCinema}
+                    aria-pressed={cinema}
+                    aria-label="Cinema mode"
+                    title="Cinema mode — dim controls and hide editor chrome (H to exit)"
+                    className={`flex shrink-0 items-center gap-1 rounded-md px-1.5 py-1 text-xs font-medium whitespace-nowrap transition-colors xl:px-2 ${cinema ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground'}`}
                   >
-                    {info.name}
-                  </option>
-                );
-              })}
-            </select>
-          </label>
-          <button
-            type="button"
-            onClick={() => setShowHistory((s) => !s)}
-            aria-pressed={showHistory}
-            title="Ghost overlays of the last undo/redo step"
-            className={`flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs font-medium whitespace-nowrap transition-colors ${showHistory ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground'}`}
-          >
-            <History className="h-3.5 w-3.5 shrink-0" />
-            <span className="hidden 2xl:inline">{showHistory ? 'Hide History' : 'History'}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              if (audioOn) {
-                audioRef.current?.stop();
-              } else {
-                audioRef.current?.start();
-              }
-              setAudioOn(!audioOn);
-            }}
-            aria-pressed={audioOn}
-            aria-label={audioOn ? 'Mute ambience' : 'Unmute ambience'}
-            title="Ambience sound"
-            className={`flex shrink-0 items-center justify-center rounded-md p-1.5 text-xs font-medium transition-colors ${audioOn ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground'}`}
-          >
-            {audioOn ? <Volume2 className="h-3.5 w-3.5" /> : <VolumeX className="h-3.5 w-3.5" />}
-          </button>
-          {(showDebug || debugLaunch) && (
-            <button
-              type="button"
-              onClick={() => {
-                setShowDebug(!showDebug);
-                if (perfHUDRef.current) perfHUDRef.current.visible = !showDebug;
-              }}
-              aria-pressed={showDebug}
-              title="Performance HUD"
-              aria-label="Debug"
-              className={`flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs font-medium whitespace-nowrap transition-colors ${showDebug ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground'}`}
-            >
-              <Activity className="h-3.5 w-3.5 shrink-0" />
-              <span className="hidden 2xl:inline">Debug</span>
-            </button>
+                    <Maximize2 className="h-3.5 w-3.5 shrink-0" />
+                    <span className="hidden 2xl:inline">Cinema</span>
+                  </button>
+                  {!runActive && forecastFrames.length > 1 && (
+                    <button
+                      type="button"
+                      aria-pressed={!!frame}
+                      title="Preview forecast weather"
+                      className={`shrink-0 whitespace-nowrap rounded-md px-1.5 py-1 text-xs font-medium xl:px-2 ${frame ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground'}`}
+                      onClick={() => {
+                        setForecastPlaying(false);
+                        setForecastIndex(frame ? null : 0);
+                        if (!frame) {
+                          setPlaying(false);
+                          setWeatherPreset('live');
+                        }
+                      }}
+                    >
+                      Forecast
+                    </button>
+                  )}
+                  <label className="flex shrink-0 items-center gap-1 rounded-md px-1.5 py-1 text-xs font-medium text-muted-foreground hover:bg-accent">
+                    <span className="hidden xl:inline">Lens</span>
+                    <select
+                      aria-label="Agronomic lens"
+                      className="max-w-[54px] cursor-pointer bg-transparent text-foreground outline-none xl:max-w-[72px]"
+                      value={lens}
+                      onChange={e => setLens(e.target.value as AgronomicLensMode)}
+                    >
+                      <option value="off">Off</option>
+                      {Object.entries(LENSES).map(([mode, info]) => {
+                        const disabled = Boolean(info.terrain) && !terrainLensAvailable;
+                        return (
+                          <option
+                            key={mode}
+                            value={mode}
+                            disabled={disabled}
+                            title={disabled ? 'Fetch US terrain in Blueprint (outdoor) first' : undefined}
+                          >
+                            {info.name}
+                          </option>
+                        );
+                      })}
+                    </select>
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setShowHistory((s) => !s)}
+                    aria-pressed={showHistory}
+                    aria-label="History"
+                    title="Ghost overlays of the last undo/redo step"
+                    className={`flex shrink-0 items-center gap-1 rounded-md px-1.5 py-1 text-xs font-medium whitespace-nowrap transition-colors xl:px-2 ${showHistory ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground'}`}
+                  >
+                    <History className="h-3.5 w-3.5 shrink-0" />
+                    <span className="hidden 2xl:inline">{showHistory ? 'Hide History' : 'History'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (audioOn) {
+                        audioRef.current?.stop();
+                      } else {
+                        audioRef.current?.start();
+                      }
+                      setAudioOn(!audioOn);
+                    }}
+                    aria-pressed={audioOn}
+                    aria-label={audioOn ? 'Mute ambience' : 'Unmute ambience'}
+                    title="Ambience sound"
+                    className={`flex shrink-0 items-center justify-center rounded-md p-1.5 text-xs font-medium transition-colors ${audioOn ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground'}`}
+                  >
+                    {audioOn ? <Volume2 className="h-3.5 w-3.5" /> : <VolumeX className="h-3.5 w-3.5" />}
+                  </button>
+                  {(showDebug || debugLaunch) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowDebug(!showDebug);
+                        if (perfHUDRef.current) perfHUDRef.current.visible = !showDebug;
+                      }}
+                      aria-pressed={showDebug}
+                      title="Performance HUD"
+                      aria-label="Debug"
+                      className={`flex shrink-0 items-center gap-1 rounded-md px-1.5 py-1 text-xs font-medium whitespace-nowrap transition-colors xl:px-2 ${showDebug ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground'}`}
+                    >
+                      <Activity className="h-3.5 w-3.5 shrink-0" />
+                      <span className="hidden 2xl:inline">Debug</span>
+                    </button>
+                  )}
+                </>
+              )}
+            </>
           )}
         </div>
 
@@ -5302,10 +5432,11 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
         {!studioMode && !dimmed && (
           <div
             data-testid="world-readonly-badge"
-            className="pointer-events-auto ml-auto flex max-w-full flex-wrap items-center gap-1.5 rounded-lg border border-border/80 bg-background/95 px-2.5 py-1.5 text-xs text-muted-foreground shadow-md backdrop-blur-md"
+            className="pointer-events-auto ml-auto flex shrink-0 flex-nowrap items-center gap-1 rounded-lg border border-border/80 bg-background/95 px-2 py-1.5 text-xs text-muted-foreground shadow-md backdrop-blur-md sm:gap-1.5 sm:px-2.5"
           >
             <Eye className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
-            <span className="font-mono text-[11px] font-medium text-foreground">Read-only 3D</span>
+            <span className="hidden whitespace-nowrap font-mono text-[11px] font-medium text-foreground sm:inline">Read-only 3D</span>
+            <span className="whitespace-nowrap font-mono text-[10.5px] font-medium text-foreground sm:hidden">View</span>
             {editor.environmentTree.length > 0 && (
               <button
                 type="button"
@@ -5326,7 +5457,10 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
             {onToggleStudioMode && (
               <button
                 type="button"
-                onClick={onToggleStudioMode}
+                onClick={() => {
+                  setMobileToolsOpen(false);
+                  onToggleStudioMode();
+                }}
                 className="ml-0.5 rounded bg-primary/12 px-1.5 py-0.5 font-mono text-[10.5px] font-semibold text-primary transition-colors hover:bg-primary hover:text-primary-foreground"
               >
                 Edit
@@ -5338,7 +5472,7 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
         {studioMode && !dimmed && (
           <div
             data-testid="world-studio-status"
-            className="pointer-events-auto ml-auto flex max-w-full flex-wrap items-center justify-end gap-1.5"
+            className="pointer-events-auto ml-auto flex shrink-0 flex-nowrap items-center justify-end gap-1.5"
           >
             {editor.environment && (
               <div
@@ -5347,7 +5481,7 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
                     ? 'Layout readiness audit: zero geometric issues'
                     : liveAuditIssues.slice(0, 3).map((i) => i.message).join(' · ')
                 }
-                className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium shadow-md backdrop-blur-md ${
+                className={`hidden items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium shadow-md backdrop-blur-md sm:flex ${
                   auditErrorCount > 0
                     ? 'border-destructive/50 bg-destructive/15 text-destructive'
                     : auditWarnCount > 0
@@ -5360,7 +5494,7 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
                 ) : (
                   <CheckCircle2 className="h-3.5 w-3.5" />
                 )}
-                <span className="font-mono text-[11px]">
+                <span className="whitespace-nowrap font-mono text-[11px]">
                   {auditErrorCount > 0
                     ? `${auditErrorCount} collision${auditErrorCount === 1 ? '' : 's'}`
                     : auditWarnCount > 0
@@ -5383,20 +5517,230 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
                 }`}
               >
                 <FolderTree className="h-3.5 w-3.5" />
-                <span>Tree</span>
+                <span className="hidden sm:inline">Tree</span>
               </button>
             )}
             <button
               type="button"
-              onClick={() => onToggleStudioMode?.()}
+              onClick={() => {
+                setMobileToolsOpen(false);
+                onToggleStudioMode?.();
+              }}
               title="WASD glide · Q/E height · Drag orbit/pan · 1-8 tools"
-              className="rounded-lg border border-border/80 bg-background/95 px-2.5 py-1.5 font-mono text-[11px] font-semibold text-foreground shadow-md backdrop-blur-md hover:bg-accent"
+              className="whitespace-nowrap rounded-lg border border-border/80 bg-background/95 px-2.5 py-1.5 font-mono text-[11px] font-semibold text-foreground shadow-md backdrop-blur-md hover:bg-accent"
             >
-              Exit Studio (Tab)
+              Exit<span className="hidden sm:inline"> Studio (Tab)</span>
             </button>
           </div>
         )}
       </div>
+
+      {/* Compact (< 1040 px container) Secondary Utility Tools Popover */}
+      {(compactMobileHud || compactSecondaryHud) && mobileToolsOpen && (!dimmed || cinema) && (
+        <div
+          ref={mobileToolsRef}
+          data-testid="world-mobile-tools-popover"
+          role="menu"
+          aria-label="World utility tools"
+          style={{ top: `${hudLayout.topPx}px` }}
+          className={`pointer-events-auto absolute z-30 max-h-[60%] space-y-2.5 overflow-y-auto rounded-xl border border-border/80 bg-background/95 p-3 text-xs shadow-2xl backdrop-blur-md ${compactMobileHud ? 'inset-x-3' : 'left-3 w-[320px]'}`}
+        >
+          <div className="flex items-center justify-between border-b border-border/60 pb-1.5">
+            <span className="font-semibold text-foreground">{compactMobileHud ? 'World Tools' : 'More World Tools'}</span>
+            <button
+              type="button"
+              aria-label="Close world tools"
+              onClick={() => setMobileToolsOpen(false)}
+              className="rounded-md p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+          <div className="grid grid-cols-2 gap-1.5">
+            {compactMobileHud && (
+              <>
+            <button
+              type="button"
+              onClick={() => {
+                setXrayMode((v) => !v);
+                setMobileToolsOpen(false);
+              }}
+              aria-pressed={xrayMode}
+              className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-2 text-left text-xs font-medium transition-colors ${xrayMode ? 'border-sky-600 bg-sky-600 text-white' : 'border-border/70 bg-muted/30 text-foreground hover:bg-accent'}`}
+            >
+              <Layers className="h-3.5 w-3.5 shrink-0" />
+              <span>X-Ray</span>
+            </button>
+            <button
+              type="button"
+              data-testid="world-brainstorm-toggle"
+              onClick={toggleBrainstorm}
+              aria-pressed={brainstormOpen}
+              className={`flex items-center justify-between gap-1 rounded-lg border px-2.5 py-2 text-left text-xs font-medium transition-colors ${brainstormOpen ? 'border-amber-600 bg-amber-600 text-white' : 'border-border/70 bg-muted/30 text-foreground hover:bg-accent'}`}
+            >
+              <span className="flex items-center gap-1.5">
+                <Sparkles className="h-3.5 w-3.5 shrink-0" />
+                <span>Brainstorm</span>
+              </span>
+              {editor.brainstorm.pins.length > 0 && (
+                <span className={`rounded-full px-1 text-[10px] font-semibold ${brainstormOpen ? 'bg-white/25 text-white' : 'bg-amber-500/20 text-amber-700 dark:text-amber-300'}`}>
+                  {editor.brainstorm.pins.length}
+                </span>
+              )}
+            </button>
+            {activeSurface === 'outdoor' && (
+              <button
+                type="button"
+                data-testid="world-land-studio-toggle"
+                onClick={toggleLandStudio}
+                aria-pressed={landStudioOpen}
+                className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-2 text-left text-xs font-medium transition-colors ${landStudioOpen ? 'border-emerald-600 bg-emerald-600 text-white' : 'border-border/70 bg-muted/30 text-foreground hover:bg-accent'}`}
+              >
+                <Mountain className="h-3.5 w-3.5 shrink-0" />
+                <span>Land Studio</span>
+              </button>
+            )}
+            {multiTierSpaces.length > 0 && (
+              <button
+                type="button"
+                data-testid="world-tiers-toggle"
+                onClick={() => {
+                  setMobileToolsOpen(false);
+                  handleInspectSpace(inspectedSpace ? null : (multiTierSpaces[0] ?? null));
+                }}
+                aria-pressed={inspectedSpace !== null}
+                className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-2 text-left text-xs font-medium transition-colors ${inspectedSpace ? 'border-sky-600 bg-sky-600 text-white' : 'border-border/70 bg-muted/30 text-foreground hover:bg-accent'}`}
+              >
+                <Layers className="h-3.5 w-3.5 shrink-0" />
+                <span>Tiers</span>
+              </button>
+            )}
+              </>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setMobileToolsOpen(false);
+                onToggleCinema?.();
+              }}
+              aria-pressed={cinema}
+              className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-2 text-left text-xs font-medium transition-colors ${cinema ? 'border-primary bg-primary text-primary-foreground' : 'border-border/70 bg-muted/30 text-foreground hover:bg-accent'}`}
+            >
+              <Maximize2 className="h-3.5 w-3.5 shrink-0" />
+              <span>Cinema</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowHistory((s) => !s)}
+              aria-pressed={showHistory}
+              className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-2 text-left text-xs font-medium transition-colors ${showHistory ? 'border-primary bg-primary text-primary-foreground' : 'border-border/70 bg-muted/30 text-foreground hover:bg-accent'}`}
+            >
+              <History className="h-3.5 w-3.5 shrink-0" />
+              <span>{showHistory ? 'Hide History' : 'History'}</span>
+            </button>
+            {!runActive && forecastFrames.length > 1 && (
+              <button
+                type="button"
+                aria-pressed={!!frame}
+                onClick={() => {
+                  setForecastPlaying(false);
+                  setForecastIndex(frame ? null : 0);
+                  if (!frame) {
+                    setPlaying(false);
+                    setWeatherPreset('live');
+                  }
+                  setMobileToolsOpen(false);
+                }}
+                className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-2 text-left text-xs font-medium transition-colors ${frame ? 'border-primary bg-primary text-primary-foreground' : 'border-border/70 bg-muted/30 text-foreground hover:bg-accent'}`}
+              >
+                <Play className="h-3.5 w-3.5 shrink-0" />
+                <span>Forecast</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                if (audioOn) {
+                  audioRef.current?.stop();
+                } else {
+                  audioRef.current?.start();
+                }
+                setAudioOn(!audioOn);
+              }}
+              aria-pressed={audioOn}
+              aria-label={audioOn ? 'Mute ambience' : 'Unmute ambience'}
+              className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-2 text-left text-xs font-medium transition-colors ${audioOn ? 'border-primary bg-primary text-primary-foreground' : 'border-border/70 bg-muted/30 text-foreground hover:bg-accent'}`}
+            >
+              {audioOn ? <Volume2 className="h-3.5 w-3.5 shrink-0" /> : <VolumeX className="h-3.5 w-3.5 shrink-0" />}
+              <span>{audioOn ? 'Mute' : 'Sound'}</span>
+            </button>
+            {(showDebug || debugLaunch) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setShowDebug(!showDebug);
+                  if (perfHUDRef.current) perfHUDRef.current.visible = !showDebug;
+                }}
+                aria-pressed={showDebug}
+                className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-2 text-left text-xs font-medium transition-colors ${showDebug ? 'border-primary bg-primary text-primary-foreground' : 'border-border/70 bg-muted/30 text-foreground hover:bg-accent'}`}
+              >
+                <Activity className="h-3.5 w-3.5 shrink-0" />
+                <span>Debug</span>
+              </button>
+            )}
+          </div>
+          <div className="grid grid-cols-2 gap-2 border-t border-border/60 pt-2">
+            <label className="flex flex-col gap-1 text-[11px] font-medium text-muted-foreground">
+              <span className="flex items-center gap-1">
+                <CloudRain className="h-3 w-3 text-sky-500" /> Weather
+              </span>
+              <select
+                aria-label="Weather condition"
+                value={weatherPreset}
+                onChange={(e) => {
+                  const next = e.target.value as 'live' | WeatherGauntletPresetId;
+                  setForecastIndex(null);
+                  setForecastPlaying(false);
+                  setWeatherPreset(next);
+                  weatherPresetRef.current = next;
+                  canonicalCacheRef.current = null;
+                }}
+                className="h-8 w-full cursor-pointer rounded-md border border-border bg-background px-2 text-xs font-medium text-foreground outline-none"
+              >
+                {WEATHER_SANDBOX_OPTIONS.map((opt) => (
+                  <option key={opt.id} value={opt.id} className="bg-background text-foreground">
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="flex flex-col gap-1 text-[11px] font-medium text-muted-foreground">
+              <span>Lens</span>
+              <select
+                aria-label="Agronomic lens"
+                className="h-8 w-full cursor-pointer rounded-md border border-border bg-background px-2 text-xs font-medium text-foreground outline-none"
+                value={lens}
+                onChange={e => setLens(e.target.value as AgronomicLensMode)}
+              >
+                <option value="off">Off</option>
+                {Object.entries(LENSES).map(([mode, info]) => {
+                  const disabled = Boolean(info.terrain) && !terrainLensAvailable;
+                  return (
+                    <option
+                      key={mode}
+                      value={mode}
+                      disabled={disabled}
+                      title={disabled ? 'Fetch US terrain in Blueprint (outdoor) first' : undefined}
+                    >
+                      {info.name}
+                    </option>
+                  );
+                })}
+              </select>
+            </label>
+          </div>
+        </div>
+      )}
 
       {/* Unified Left Secondary Stack (Lens Legend · Portal/X-Ray Breadcrumbs · Achievement Toast) */}
       {(showLensLegend || showBreadcrumbs || achievementToast) && (
@@ -5495,7 +5839,7 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
       {/* Bottom dock — unified frosted-glass control bar */}
       <div
         ref={bottomDockRef}
-        className={`pointer-events-none absolute inset-x-3 bottom-3 z-20 flex flex-wrap items-center justify-center gap-2 transition-opacity duration-300 ${dimCls}`}
+        className={`pointer-events-none absolute inset-x-3 bottom-3 z-20 flex flex-wrap items-center justify-center gap-1.5 sm:gap-2 transition-opacity duration-300 ${dimCls}`}
       >
         {showOrbitHint && (
           <div className="flex basis-full justify-center">
@@ -5547,9 +5891,12 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
         )}
         <button
           type="button"
-          onClick={() => setDrawerOpen(true)}
+          onClick={() => {
+            setMobileToolsOpen(false);
+            setDrawerOpen(true);
+          }}
           title="Season status — click for simulation controls"
-          className="pointer-events-auto flex items-center gap-1.5 rounded-lg border border-border/60 bg-background/80 px-3 py-2 text-xs font-medium text-muted-foreground shadow-md backdrop-blur-md transition-colors hover:bg-accent hover:text-foreground"
+          className="pointer-events-auto flex items-center gap-1.5 rounded-lg border border-border/60 bg-background/85 px-2.5 py-1 text-[11px] font-medium text-muted-foreground shadow-md backdrop-blur-md transition-colors hover:bg-accent hover:text-foreground sm:px-3 sm:py-2 sm:text-xs"
         >
           <span aria-hidden className={`h-2 w-2 shrink-0 rounded-full ${runActive ? (runEnded ? 'bg-green-500' : 'bg-primary') : seasonComplete ? 'bg-amber-500' : 'bg-primary'}`} />
           <span className="whitespace-nowrap tabular-nums">
@@ -5593,7 +5940,7 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
             }}
             aria-pressed={runReplayUnavailable ? false : runActive ? runPlaying : playing}
             title={runReplayUnavailable ? 'Replay unavailable: this run cannot replay its frozen inputs' : runActive ? 'Play/pause the simulation run' : 'Play the growing season forward'}
-            className={`flex min-w-[92px] items-center justify-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${runReplayUnavailable ? 'bg-muted text-muted-foreground' : runActive ? (runPlaying ? 'bg-primary text-primary-foreground' : 'bg-primary/12 text-primary hover:bg-primary hover:text-primary-foreground') : playing ? 'bg-primary text-primary-foreground' : 'bg-primary/12 text-primary hover:bg-primary hover:text-primary-foreground'}`}
+            className={`flex min-w-0 items-center justify-center gap-1.5 rounded-md px-2 py-1 text-[11px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-60 sm:min-w-[92px] sm:px-2.5 sm:py-1.5 sm:text-xs ${runReplayUnavailable ? 'bg-muted text-muted-foreground' : runActive ? (runPlaying ? 'bg-primary text-primary-foreground' : 'bg-primary/12 text-primary hover:bg-primary hover:text-primary-foreground') : playing ? 'bg-primary text-primary-foreground' : 'bg-primary/12 text-primary hover:bg-primary hover:text-primary-foreground'}`}
           >
             {runReplayUnavailable ? (
               'Replay unavailable'
@@ -5620,7 +5967,7 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
             }}
             aria-pressed={tourActive}
             title="Guided flight through the planted plan"
-            className={`flex items-center gap-1 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors ${tourActive ? 'bg-destructive text-destructive-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground'}`}
+            className={`flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition-colors sm:px-2.5 sm:py-1.5 sm:text-xs ${tourActive ? 'bg-destructive text-destructive-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground'}`}
           >
             <Compass className="h-3.5 w-3.5" />
             <span>{tourActive ? 'Stop Tour' : 'Tour'}</span>
@@ -5661,7 +6008,7 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
             type="button"
             onClick={resetToHomeView}
             title="Return the camera to the load-in view"
-            className="flex items-center gap-1 rounded-md px-2 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+            className="flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground sm:py-1.5 sm:text-xs"
           >
             <RotateCcw className="h-3.5 w-3.5" />
             <span className="hidden sm:inline">Reset view</span>
@@ -5669,11 +6016,14 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
           <span aria-hidden className="mx-0.5 h-4 w-px bg-border" />
           <button
             type="button"
-            onClick={() => setDrawerOpen(true)}
+            onClick={() => {
+              setMobileToolsOpen(false);
+              setDrawerOpen(true);
+            }}
             aria-expanded={drawerOpen}
             aria-haspopup="dialog"
             title="Date, time, speed, scenario, and per-crop growth"
-            className="flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+            className="flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground sm:gap-1.5 sm:px-2.5 sm:py-1.5 sm:text-xs"
           >
             <SlidersHorizontal className="h-3.5 w-3.5" />
             <span>Controls</span>

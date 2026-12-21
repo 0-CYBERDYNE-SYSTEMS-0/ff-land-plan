@@ -28,6 +28,7 @@ import {
   addStrut,
   addTube,
   createShellAssembly,
+  mergeShellAssembly,
   resolveShellHeight,
   type ShellSpec,
 } from './common';
@@ -498,5 +499,6 @@ export function makeArchHoophouseShell(spec: ShellSpec): THREE.Group {
     roof.add(skinMesh);
   }
 
+  mergeShellAssembly(asm);
   return root;
 }
