@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Download, HelpCircle, Menu, Moon, Sun, Upload } from 'lucide-react';
+import { Download, HelpCircle, Menu, Moon, Sun, Upload, X } from 'lucide-react';
 import { toast } from 'sonner';
 
+import { usePaneLayout } from '@/hooks/usePaneLayout';
 import { useTheme } from '@/hooks/useTheme';
 import { useUnits } from '@/hooks/useUnits';
+import { clampPaneSize, PANE_SPECS } from '@/lib/paneLayout';
 import { getLastStorageFailure, type StorageFailureDetail, type StorageSavedDetail } from '@/lib/db';
 import { countLocalMedia, type LocalMediaCounts } from '@/lib/underlayStore';
 import { queryClient } from '@/lib/queryClient';
@@ -21,6 +23,7 @@ import {
   type RestoreJournalRecord,
 } from '@/lib/workspaceBackup';
 import { Button } from '@/components/ui/button';
+import { ResizeHandle } from '@/components/ui/ResizeHandle';
 import { BetaHelpDialog } from '@/components/shared/BetaHelpDialog';
 import { WorkspaceRestoreDialog } from '@/components/shared/WorkspaceRestoreDialog';
 import { Logo } from './Logo';
@@ -51,6 +54,20 @@ export function AppShell({ children }: AppShellProps) {
   const restoreInputRef = useRef<HTMLInputElement>(null);
   const { theme, toggle } = useTheme();
   const { units, toggleUnits } = useUnits();
+  const { layout, setPaneSize, resetPaneSize } = usePaneLayout();
+  const [viewportWidth, setViewportWidth] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth : 1440,
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onResize = () => setViewportWidth(window.innerWidth);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  const sidebarDynamicMax = Math.max(PANE_SPECS.sidebarWidthPx.min, Math.min(PANE_SPECS.sidebarWidthPx.max, viewportWidth - 480));
+  const sidebarWidthPx = clampPaneSize('sidebarWidthPx', layout.sidebarWidthPx, sidebarDynamicMax);
 
   useEffect(() => {
     setStorageFailure(getLastStorageFailure());
@@ -243,12 +260,42 @@ export function AppShell({ children }: AppShellProps) {
       >
         Skip to main content
       </a>
-      <Sidebar />
+      <Sidebar widthPx={sidebarWidthPx} />
+      <ResizeHandle
+        orientation="vertical"
+        value={sidebarWidthPx}
+        min={PANE_SPECS.sidebarWidthPx.min}
+        max={sidebarDynamicMax}
+        defaultValue={PANE_SPECS.sidebarWidthPx.default}
+        label="Resize navigation sidebar"
+        testId="sidebar-resize-handle"
+        className="hidden lg:flex w-2 bg-transparent hover:bg-primary/10"
+        onChange={(next) => setPaneSize('sidebarWidthPx', next, sidebarDynamicMax)}
+        onReset={() => resetPaneSize('sidebarWidthPx')}
+      />
 
       {mobileOpen && (
         <div className="lg:hidden fixed inset-0 z-50 flex">
           <div className="absolute inset-0 bg-black/50" onClick={() => setMobileOpen(false)} />
-          <aside className="relative w-64 bg-card border-r border-border flex flex-col">
+          <aside className="relative w-64 max-w-[85vw] bg-card border-r border-border flex flex-col">
+            <div className="flex items-center justify-between gap-2 border-b border-border px-3 py-2.5">
+              <div className="flex items-center gap-2 min-w-0">
+                <div className="text-primary shrink-0">
+                  <Logo size={22} />
+                </div>
+                <span className="truncate text-sm font-bold">FarmFriend</span>
+              </div>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                className="h-7 w-7 shrink-0"
+                aria-label="Close navigation menu"
+                onClick={() => setMobileOpen(false)}
+              >
+                <X className="h-4 w-4" />
+              </Button>
+            </div>
             <div className="lg:hidden flex-1 overflow-y-auto">
               <SidebarMobile onNavigate={() => setMobileOpen(false)} />
             </div>
@@ -293,16 +340,16 @@ export function AppShell({ children }: AppShellProps) {
         </div>
       )}
 
-      <div className="flex-1 flex flex-col overflow-hidden">
-        <header className="lg:hidden flex items-center gap-3 px-4 py-3 border-b border-border bg-card">
-          <Button variant="ghost" size="icon" className="h-8 w-8" aria-label="Open navigation menu" onClick={() => setMobileOpen(true)}>
+      <div className="min-w-0 flex-1 flex flex-col overflow-hidden">
+        <header className="lg:hidden flex items-center gap-2 px-3 py-2.5 border-b border-border bg-card">
+          <Button variant="ghost" size="icon" className="h-8 w-8 shrink-0" aria-label="Open navigation menu" onClick={() => setMobileOpen(true)}>
             <Menu className="w-4 h-4" />
           </Button>
-          <div className="text-primary">
+          <div className="text-primary shrink-0">
             <Logo size={24} />
           </div>
-          <span className="font-bold text-sm">FarmFriend</span>
-          <div className="ml-auto flex items-center gap-1">
+          <span className="font-bold text-sm truncate">FarmFriend</span>
+          <div className="ml-auto flex shrink-0 items-center gap-1">
             <Button
               variant="ghost"
               size="sm"
@@ -444,9 +491,9 @@ export function AppShell({ children }: AppShellProps) {
             </section>
           ) : children}
         </main>
-        <footer className="hidden lg:flex items-center justify-between gap-2 border-t border-border bg-card/60 px-4 py-1 text-[11px] text-muted-foreground">
-          <span>Browser-local workspace · no cloud sync · optional weather/location lookups query named public providers</span>
-          <div className="flex items-center gap-1.5">
+        <footer className="hidden lg:flex items-center justify-between gap-2 border-t border-border bg-card/60 px-4 py-1 text-[11px] text-muted-foreground min-w-0">
+          <span className="min-w-0 truncate">Browser-local workspace · no cloud sync · optional weather/location lookups query named public providers</span>
+          <div className="flex shrink-0 items-center gap-1.5">
             <button
               type="button"
               data-testid="btn-open-help-footer"

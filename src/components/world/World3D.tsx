@@ -3,8 +3,14 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import {
   Activity,
+  AlertTriangle,
+  ArrowLeft,
+  CheckCircle2,
+  ChevronRight,
   CloudRain,
   Compass,
+  Eye,
+  FolderTree,
   Footprints,
   History,
   Layers,
@@ -26,7 +32,9 @@ import {
 } from 'lucide-react';
 
 import type { PlanEditor } from '@/components/designer/usePlanEditor';
+import { usePaneLayout } from '@/hooks/usePaneLayout';
 import { useUnits } from '@/hooks/useUnits';
+import { clampPaneSize, PANE_SPECS } from '@/lib/paneLayout';
 import { createAchievementSystem } from '@/lib/achievements';
 import { useQuery } from '@tanstack/react-query';
 import { applySiteWeatherBiasToLive } from '@/lib/weather/assimilation';
@@ -1135,8 +1143,24 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
   const framingKeyRef = useRef<string | null>(null);
   const growthFXRef = useRef<GrowthFX | null>(null);
   const perfHUDRef = useRef<PerfHUD | null>(null);
-  const utilityRef = useRef<HTMLDivElement>(null);
+  const topBandRef = useRef<HTMLDivElement>(null);
+  const bottomDockRef = useRef<HTMLDivElement>(null);
+  const leftSecondaryRef = useRef<HTMLDivElement>(null);
+  const bottomBarRef = useRef<HTMLDivElement>(null);
+  const studioDockRef = useRef<HTMLDivElement>(null);
   const audioRef = useRef<AudioAtmosphere | null>(null);
+  const { layout: paneLayout, setPaneSize, resetPaneSize } = usePaneLayout();
+  const [studioPaletteTab, setStudioPaletteTab] = useState<'crops' | 'assets' | null>(null);
+  const [hudLayout, setHudLayout] = useState({
+    containerW: 1280,
+    containerH: 720,
+    topPx: 56,
+    bottomPx: 64,
+    drawerBottomPx: 64,
+    perfBottomPx: 56,
+    leftStackBottomPx: 56,
+    studioDockRightPx: 84,
+  });
 
   // Live weather consumed by the rAF loop each frame (state below is only for the chip).
   const weatherRef = useRef<WeatherCurrent | null>(null);
@@ -2133,6 +2157,13 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
     setInspectedSpaceId(space?.id ?? null);
     if (!space) return;
     setSelectedStructureId(null);
+    if (containerRef.current && containerRef.current.getBoundingClientRect().width < 640) {
+      setLandStudioOpen(false);
+      setActiveEarthworkTool(null);
+      setBrainstormOpen(false);
+      setWorldTreeOpen(false);
+      setStudioPaletteTab(null);
+    }
     const alreadyOnSpace = editor.activeTarget.kind === 'growing-level' && editor.activeTarget.growingSpaceId === space.id;
     if (!alreadyOnSpace && space.levels[0]) {
       editor.selectTarget(growingTargetKey({
@@ -3666,22 +3697,120 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
     };
   }, [sceneReady, farmId]); // mount-once per farm: see comment above the effect
 
-  // The utility bar wraps on narrow canvases. Keep the optional FPS counter clear of its controls.
+  // Measure top band, bottom dock, optional Perf HUD, left secondary stack, and
+  // contextual bottom bars so no overlay, drawer, toast, or dock ever collides.
   useEffect(() => {
-    const bar = utilityRef.current;
-    const hud = containerRef.current?.querySelector<HTMLElement>('#ff-perf-hud');
-    if (!showDebug || !bar || !hud) return;
-    const position = () => {
-      const legend = bar.querySelector<HTMLElement>('[data-lens-legend]');
-      const overlaps = legend && legend.getBoundingClientRect().right > hud.getBoundingClientRect().left;
-      const height = overlaps ? legend.offsetTop + legend.offsetHeight : bar.offsetHeight;
-      hud.style.top = Math.max(56, bar.offsetTop + height + 4) + 'px';
+    const container = containerRef.current;
+    if (!container) return;
+    const measure = () => {
+      const cRect = container.getBoundingClientRect();
+      const containerW = Math.round(cRect.width);
+      const containerH = Math.round(cRect.height);
+      const topBand = topBandRef.current;
+      const topBandH = topBand ? Math.ceil(topBand.getBoundingClientRect().height) : 0;
+      const topPx = topBandH > 0 ? 12 + topBandH + 8 : 12;
+
+      const hud = container.querySelector<HTMLElement>('#ff-perf-hud');
+      let perfBottomPx = topPx;
+      if (hud && showDebug) {
+        hud.style.top = `${topPx}px`;
+        hud.style.right = '12px';
+        const perfH = Math.ceil(hud.getBoundingClientRect().height);
+        if (perfH > 0) perfBottomPx = topPx + perfH + 8;
+      }
+
+      const leftSec = leftSecondaryRef.current;
+      const leftSecTop = showDebug && containerW < 760 ? perfBottomPx : topPx;
+      const leftSecH = leftSec ? Math.ceil(leftSec.getBoundingClientRect().height) : 0;
+      const leftStackBottomPx = leftSecH > 0 ? leftSecTop + leftSecH + 8 : leftSecTop;
+
+      const bottomDock = bottomDockRef.current;
+      const bottomDockH = bottomDock ? Math.ceil(bottomDock.getBoundingClientRect().height) : 0;
+      const bottomPx = bottomDockH > 0 ? 12 + bottomDockH + 8 : 12;
+
+      const bottomBar = bottomBarRef.current;
+      const bottomBarH = bottomBar ? Math.ceil(bottomBar.getBoundingClientRect().height) : 0;
+      const drawerBottomPx = bottomBarH > 0 ? bottomPx + bottomBarH + 8 : bottomPx;
+
+      const dock = studioDockRef.current;
+      const dockW = dock ? Math.ceil(dock.getBoundingClientRect().width) : 0;
+      const studioDockRightPx = dockW > 0 ? 12 + dockW + 8 : 84;
+
+      setHudLayout((prev) =>
+        prev.containerW === containerW &&
+        prev.containerH === containerH &&
+        prev.topPx === topPx &&
+        prev.bottomPx === bottomPx &&
+        prev.drawerBottomPx === drawerBottomPx &&
+        prev.perfBottomPx === perfBottomPx &&
+        prev.leftStackBottomPx === leftStackBottomPx &&
+        prev.studioDockRightPx === studioDockRightPx
+          ? prev
+          : { containerW, containerH, topPx, bottomPx, drawerBottomPx, perfBottomPx, leftStackBottomPx, studioDockRightPx },
+      );
     };
-    const observer = new ResizeObserver(position);
-    observer.observe(bar);
-    observer.observe(hud);
-    return () => observer.disconnect();
-  }, [sceneReady, farmId, showDebug, lens]);
+
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(container);
+    if (topBandRef.current) ro.observe(topBandRef.current);
+    if (bottomDockRef.current) ro.observe(bottomDockRef.current);
+    if (leftSecondaryRef.current) ro.observe(leftSecondaryRef.current);
+    if (bottomBarRef.current) ro.observe(bottomBarRef.current);
+    if (studioDockRef.current) ro.observe(studioDockRef.current);
+    const hud = container.querySelector<HTMLElement>('#ff-perf-hud');
+    if (hud) ro.observe(hud);
+    return () => ro.disconnect();
+  }, [
+    sceneReady,
+    farmId,
+    showDebug,
+    lens,
+    studioMode,
+    xrayMode,
+    editor.environmentAncestry.length,
+    achievementToast,
+    forecastIndex,
+    landStudioOpen,
+    brainstormOpen,
+    worldTreeOpen,
+    studioPaletteTab,
+    drawerOpen,
+    inspectedSpaceId,
+    selectedStructureId,
+    hoveredPortal,
+    editor.tool,
+  ]);
+
+  // Keep modal SimDrawer exclusive with floating panels so overlays never stack behind or collide.
+  useEffect(() => {
+    if (!drawerOpen) return;
+    setLandStudioOpen(false);
+    setBrainstormOpen(false);
+    setWorldTreeOpen(false);
+    setStudioPaletteTab(null);
+    setInspectedPick(null);
+  }, [drawerOpen]);
+
+  // Close Studio palette when leaving 3D Studio Edit Mode.
+  useEffect(() => {
+    if (!studioMode) setStudioPaletteTab(null);
+  }, [studioMode]);
+
+  // On narrow canvases (<920px), close left-side drawers if a right-side drawer is active so they never collide;
+  // on compact mobile (<640px), also close the tall rack tier bar if a floating drawer is active.
+  useEffect(() => {
+    if (hudLayout.containerW >= 920) return;
+    const rightOpen = (landStudioOpen && activeSurface === 'outdoor') || brainstormOpen || Boolean(inspectedPick && !inspectedSpaceId);
+    if (rightOpen && (worldTreeOpen || studioPaletteTab !== null)) {
+      setWorldTreeOpen(false);
+      setStudioPaletteTab(null);
+    }
+    if (hudLayout.containerW < 640 && inspectedSpaceId && (rightOpen || worldTreeOpen || studioPaletteTab !== null)) {
+      setInspectedSpaceId(null);
+    }
+  }, [hudLayout.containerW, landStudioOpen, activeSurface, brainstormOpen, inspectedPick, inspectedSpaceId, worldTreeOpen, studioPaletteTab]);
 
   // Selection ring (blueprint-selected cell): creation is keyed to the world
   // mount exactly like the init effect (one ring per engine, disposed with
@@ -4781,6 +4910,149 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
         ? Sunset
         : Sun;
 
+  const fmtDimM = (v: number) => {
+    const r = Math.round(v * 100) / 100;
+    return Number.isInteger(r) ? `${r}` : r.toFixed(2).replace(/0$/, '');
+  };
+
+  // Mutual-exclusion panel toggles
+  const toggleLandStudio = () => {
+    setLandStudioOpen((prev) => {
+      const next = !prev;
+      if (next) {
+        setBrainstormOpen(false);
+        setDrawerOpen(false);
+        setInspectedPick(null);
+        if (hudLayout.containerW < 920) {
+          setWorldTreeOpen(false);
+          setStudioPaletteTab(null);
+        }
+        if (hudLayout.containerW < 640) {
+          setInspectedSpaceId(null);
+        }
+      } else {
+        setActiveEarthworkTool(null);
+      }
+      return next;
+    });
+  };
+
+  const toggleBrainstorm = () => {
+    setBrainstormOpen((prev) => {
+      const next = !prev;
+      if (next) {
+        setLandStudioOpen(false);
+        setActiveEarthworkTool(null);
+        setDrawerOpen(false);
+        setInspectedPick(null);
+        if (hudLayout.containerW < 920) {
+          setWorldTreeOpen(false);
+          setStudioPaletteTab(null);
+        }
+        if (hudLayout.containerW < 640) {
+          setInspectedSpaceId(null);
+        }
+      } else {
+        setSketchTool('none');
+        setChalkPoints([]);
+        setSolsticeOverride(false);
+      }
+      return next;
+    });
+  };
+
+  const toggleWorldTree = () => {
+    setWorldTreeOpen((prev) => {
+      const next = !prev;
+      if (next) {
+        setStudioPaletteTab(null);
+        if (hudLayout.containerW < 920) {
+          setLandStudioOpen(false);
+          setActiveEarthworkTool(null);
+          setBrainstormOpen(false);
+          setDrawerOpen(false);
+          setInspectedPick(null);
+        }
+      }
+      return next;
+    });
+  };
+
+  const changeStudioPaletteTab = (tab: 'crops' | 'assets' | null) => {
+    setStudioPaletteTab(tab);
+    if (tab !== null) {
+      setWorldTreeOpen(false);
+      if (hudLayout.containerW < 920) {
+        setLandStudioOpen(false);
+        setActiveEarthworkTool(null);
+        setBrainstormOpen(false);
+        setDrawerOpen(false);
+        setInspectedPick(null);
+      }
+    }
+  };
+
+  // Dynamic, collision-free drawer widths & vertical slots
+  const liveAuditIssues = dragAuditIssues ?? editor.environmentIssues;
+  const auditErrorCount = liveAuditIssues.filter((i) => i.severity === 'error').length;
+  const auditWarnCount = liveAuditIssues.filter((i) => i.severity === 'warning').length;
+  const insideChildPortal = editor.environmentAncestry.length > 1;
+  const showBreadcrumbs = (insideChildPortal || xrayMode) && !dimmed;
+  const showLensLegend = lens !== 'off' && !dimmed;
+  const showLandStudio = landStudioOpen && !dimmed && activeSurface === 'outdoor';
+  const showBrainstorm = brainstormOpen && !dimmed;
+  const showInspector = Boolean(
+    inspectedTarget && !inspectedSpace && !dimmed && !showLandStudio && !showBrainstorm && !drawerOpen,
+  );
+  const anyRightDrawerOpen = showLandStudio || showBrainstorm || showInspector;
+  const anyLeftDrawerOpen = !dimmed && (worldTreeOpen || (studioMode && studioPaletteTab !== null));
+  const leftInsetPx = studioMode ? hudLayout.studioDockRightPx : 12;
+  const compactMobileHud = hudLayout.containerW < 640;
+  const narrowStackHud = hudLayout.containerW < 760;
+
+  const rightDrawerMaxPx = Math.max(
+    PANE_SPECS.worldDrawerWidthPx.min,
+    Math.min(
+      PANE_SPECS.worldDrawerWidthPx.max,
+      hudLayout.containerW - leftInsetPx - (anyLeftDrawerOpen && !narrowStackHud ? Math.min(paneLayout.worldTreeWidthPx, 280) + 28 : 24),
+    ),
+  );
+  const rightDrawerWidthPx = compactMobileHud
+    ? Math.max(220, hudLayout.containerW - leftInsetPx - 12)
+    : clampPaneSize('worldDrawerWidthPx', paneLayout.worldDrawerWidthPx, rightDrawerMaxPx);
+
+  const leftTreeMaxPx = Math.max(
+    PANE_SPECS.worldTreeWidthPx.min,
+    Math.min(
+      PANE_SPECS.worldTreeWidthPx.max,
+      hudLayout.containerW - leftInsetPx - (anyRightDrawerOpen && !narrowStackHud ? rightDrawerWidthPx + 28 : 24),
+    ),
+  );
+  const leftTreeWidthPx = compactMobileHud
+    ? Math.max(220, hudLayout.containerW - leftInsetPx - 12)
+    : clampPaneSize('worldTreeWidthPx', paneLayout.worldTreeWidthPx, leftTreeMaxPx);
+
+  const drawerResizable = !compactMobileHud;
+  const leftSecondaryTopPx = showDebug && narrowStackHud ? hudLayout.perfBottomPx : hudLayout.topPx;
+  const rightDrawerTopPx = narrowStackHud
+    ? Math.max(hudLayout.perfBottomPx, hudLayout.leftStackBottomPx)
+    : hudLayout.perfBottomPx;
+  const leftSecondaryRightReservePx = narrowStackHud
+    ? 12
+    : anyRightDrawerOpen
+      ? rightDrawerWidthPx + 24
+      : showDebug
+        ? 250
+        : 12;
+  const showHoverChip = Boolean(
+    hoverInfo &&
+      !dimmed &&
+      !inspectedSpace &&
+      !selectedStructure &&
+      !(hoveredPortal && hudLayout.containerW < 768),
+  );
+  const showOrbitHint = editor.tool !== 'select' && !tourActive && !inspectedSpace && !selectedStructure;
+
   return (
     // Crash net: render-time errors degrade to a panel, not a white screen.
     // (Tree left at its original indent to keep this diff minimal.)
@@ -4793,233 +5065,451 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
           controls while the drawer is closed. */}
       <span className="sr-only">Sim controls: date, time of day, speed, scenario, per-crop growth</span>
 
-      {/* Orbit hint: paint tools claim left-drag for strokes in here too, so
-       * tell the user how to get rotation back instead of leaving the drag
-       * feeling dead. Suppressed while a tour owns the top-center strip. */}
-      {editor.tool !== 'select' && !tourActive && (
-        <div className="pointer-events-none absolute left-1/2 top-14 -translate-x-1/2 rounded-full border border-border/60 bg-background/85 px-3.5 py-1.5 text-xs text-muted-foreground shadow-md backdrop-blur-md">
-          <span className="font-medium text-foreground">{TOOL_LABELS[editor.tool] ?? editor.tool}</span>
-          {' '}active — drag paints · Right-drag to orbit · Press{' '}
-          <kbd className="rounded border border-border bg-muted px-1 font-mono text-[10px]">V</kbd>
-          {' '}for Select.
+      {/* Tour progress bar — pinned flush to top edge so it never overlaps top HUD pills */}
+      {tourActive && (
+        <div className="pointer-events-none absolute inset-x-0 top-0 z-30">
+          <div className="h-1 w-full overflow-hidden bg-muted/50">
+            <div
+              className="h-full bg-primary transition-all duration-200"
+              style={{ width: `${tourProgress * 100}%` }}
+            />
+          </div>
         </div>
       )}
 
-      {/* Hover readout — fixed chip above the dock (never cursor-following);
-       * content is written only on cell change by the onHoverCell callback. */}
-      {hoverInfo && !dimmed && (
-        <div className="pointer-events-none absolute bottom-16 left-3 rounded-lg border border-border/60 bg-background/85 px-3 py-1.5 text-xs shadow-md backdrop-blur-md">
-          <div className="font-semibold text-foreground">{hoverInfo.title}</div>
-          {hoverInfo.sub && <div className="text-[11px] text-muted-foreground">{hoverInfo.sub}</div>}
+      {/* Hover readout — positioned dynamically above bottom dock & clear of contextual bars */}
+      {showHoverChip && hoverInfo && (
+        <div
+          data-testid="world-hover-chip"
+          style={{
+            bottom: `${hudLayout.bottomPx}px`,
+            left: `${leftInsetPx}px`,
+            maxWidth: hoveredPortal
+              ? `max(160px, calc(100% - ${leftInsetPx + 320}px))`
+              : `calc(100% - ${leftInsetPx + 12}px)`,
+          }}
+          className="pointer-events-none absolute z-10 rounded-lg border border-border/60 bg-background/85 px-3 py-1.5 text-xs shadow-md backdrop-blur-md"
+        >
+          <div className="truncate font-semibold text-foreground">{hoverInfo.title}</div>
+          {hoverInfo.sub && <div className="truncate text-[11px] text-muted-foreground">{hoverInfo.sub}</div>}
         </div>
       )}
 
       {/* Navigation controls hint — centered card, auto-dismissed after 5 s. */}
       {navHint && (
-        <div className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-xl border border-border/60 bg-background/90 px-4 py-3 text-center text-xs text-muted-foreground shadow-xl backdrop-blur-md">
+        <div className="pointer-events-none absolute left-1/2 top-1/2 z-30 -translate-x-1/2 -translate-y-1/2 rounded-xl border border-border/60 bg-background/90 px-4 py-3 text-center text-xs text-muted-foreground shadow-xl backdrop-blur-md">
           {navHint}
         </div>
       )}
 
-      {/* Top-left frosted-glass utility pill — stays single-line when wide, wraps cleanly with utilityRef keeping Perf HUD clear */}
-      <div ref={utilityRef} className={`pointer-events-none absolute left-3 top-3 flex max-w-[calc(100%-1.5rem)] flex-wrap items-center gap-0.5 whitespace-nowrap rounded-lg border border-border/60 bg-background/90 p-1 shadow-md backdrop-blur-md transition-opacity duration-300 ${dimCls}`}>
-        {onToggleStudioMode && (
-          <button
-            type="button"
-            onClick={onToggleStudioMode}
-            aria-pressed={studioMode}
-            title="3D Studio Edit Mode — free WASD glide + floating 3D tools & move/resize gizmos (Tab)"
-            className={`pointer-events-auto flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs font-medium whitespace-nowrap transition-colors ${studioMode ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground'}`}
-          >
-            <PenTool className="h-3.5 w-3.5 shrink-0" />
-            <span className="hidden sm:inline">3D Edit</span>
-          </button>
-        )}
-        <button
-          type="button"
-          onClick={() => setXrayMode((v) => !v)}
-          aria-pressed={xrayMode}
-          title="X-Ray Roof Cutaway — lift enclosed roofs or reveal enterable building footprints (X)"
-          className={`pointer-events-auto flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs font-medium whitespace-nowrap transition-colors ${xrayMode ? 'bg-sky-600 text-white' : 'text-muted-foreground hover:bg-accent hover:text-foreground'}`}
+      {/* Unified Top HUD Band — utility pill + right status/readonly badge share one flex row so they never overlap */}
+      <div
+        ref={topBandRef}
+        className={`pointer-events-none absolute inset-x-3 top-3 z-20 flex flex-wrap items-start justify-between gap-2 transition-opacity duration-300 ${dimCls}`}
+      >
+        <div
+          data-testid="world-utility-pill"
+          className="pointer-events-auto flex max-w-full flex-wrap items-center gap-0.5 rounded-lg border border-border/60 bg-background/90 p-1 shadow-md backdrop-blur-md"
         >
-          <Layers className="h-3.5 w-3.5 shrink-0" />
-          <span className="hidden md:inline">X-Ray</span>
-        </button>
-        <button
-          type="button"
-          data-testid="world-brainstorm-toggle"
-          onClick={() => setBrainstormOpen((v) => !v)}
-          aria-pressed={brainstormOpen}
-          title="3D Brainstorm Overlay — spatial pins, chalk loops, companion auras, solstice sweep, A/B split wipe & Ghost Architect"
-          className={`pointer-events-auto flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs font-medium whitespace-nowrap transition-colors ${brainstormOpen ? 'bg-amber-600 text-white' : 'text-muted-foreground hover:bg-accent hover:text-foreground'}`}
-        >
-          <Sparkles className="h-3.5 w-3.5 shrink-0" />
-          <span className="hidden md:inline">Brainstorm</span>
-          {editor.brainstorm.pins.length > 0 && (
-            <span className={`rounded-full px-1 text-[10px] font-semibold leading-tight ${brainstormOpen ? 'bg-white/25 text-white' : 'bg-amber-500/20 text-amber-700 dark:text-amber-300'}`}>
-              {editor.brainstorm.pins.length}
-            </span>
+          {onToggleStudioMode && (
+            <button
+              type="button"
+              onClick={onToggleStudioMode}
+              aria-pressed={studioMode}
+              title="3D Studio Edit Mode — free WASD glide + floating 3D tools & move/resize gizmos (Tab)"
+              className={`flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs font-medium whitespace-nowrap transition-colors ${studioMode ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground'}`}
+            >
+              <PenTool className="h-3.5 w-3.5 shrink-0" />
+              <span className="hidden sm:inline">3D Edit</span>
+            </button>
           )}
-        </button>
-        {activeSurface === 'outdoor' && (
           <button
             type="button"
-            data-testid="world-land-studio-toggle"
-            onClick={() => setLandStudioOpen((v) => !v)}
-            aria-pressed={landStudioOpen}
-            title="Land Studio — 3D sloped terrain, satellite drape, earthwork sculpting, storm runoff & advisor"
-            className={`pointer-events-auto flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs font-medium whitespace-nowrap transition-colors ${landStudioOpen ? 'bg-emerald-600 text-white' : 'text-muted-foreground hover:bg-accent hover:text-foreground'}`}
-          >
-            <Mountain className="h-3.5 w-3.5 shrink-0" />
-            <span className="hidden md:inline">Land Studio</span>
-          </button>
-        )}
-        {multiTierSpaces.length > 0 && (
-          <button
-            type="button"
-            data-testid="world-tiers-toggle"
-            onClick={() => handleInspectSpace(inspectedSpace ? null : (multiTierSpaces[0] ?? null))}
-            aria-pressed={inspectedSpace !== null}
-            title="Exploded Rack Tier Inspector — focus multi-level growing systems and switch tiers directly in 3D"
-            className={`pointer-events-auto flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs font-medium whitespace-nowrap transition-colors ${inspectedSpace ? 'bg-sky-600 text-white' : 'text-muted-foreground hover:bg-accent hover:text-foreground'}`}
+            onClick={() => setXrayMode((v) => !v)}
+            aria-pressed={xrayMode}
+            title="X-Ray Roof Cutaway — lift enclosed roofs or reveal enterable building footprints (X)"
+            className={`flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs font-medium whitespace-nowrap transition-colors ${xrayMode ? 'bg-sky-600 text-white' : 'text-muted-foreground hover:bg-accent hover:text-foreground'}`}
           >
             <Layers className="h-3.5 w-3.5 shrink-0" />
-            <span className="hidden md:inline">Tiers</span>
+            <span className="hidden md:inline">X-Ray</span>
           </button>
-        )}
-        <button
-          type="button"
-          onClick={onToggleCinema}
-          aria-pressed={cinema}
-          title="Cinema mode — dim controls and hide editor chrome (H to exit)"
-          className={`pointer-events-auto flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs font-medium whitespace-nowrap transition-colors ${cinema ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground'}`}
-        >
-          <Maximize2 className="h-3.5 w-3.5 shrink-0" />
-          <span className="hidden 2xl:inline">Cinema</span>
-        </button>
-        <button
-          type="button"
-          disabled={!!frame}
-          onClick={cycleSunPreset}
-          title={`Cycle lighting (${formatTimeOfDay(timeOfDay)} — Morning · Noon · Golden Hour · Dusk · Night)`}
-          aria-label="Cycle time of day lighting"
-          className="pointer-events-auto flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs font-medium whitespace-nowrap text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-        >
-          <SunMoodIcon className="h-3.5 w-3.5 shrink-0 text-amber-500" />
-          <span className="hidden sm:inline tabular-nums">{formatTimeOfDay(frame?.timeOfDay01 ?? timeOfDay)}</span>
-        </button>
-        <label
-          title="Weather condition (Live Open-Meteo / Sim or photoreal sandbox preset)"
-          className="pointer-events-auto flex shrink-0 items-center gap-1 rounded-md px-1.5 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-        >
-          <CloudRain className="h-3.5 w-3.5 shrink-0 text-sky-500" />
-          <select
-            aria-label="Weather condition"
-            value={weatherPreset}
-            onChange={(e) => {
-              const next = e.target.value as 'live' | WeatherGauntletPresetId;
-              setForecastIndex(null);
-              setForecastPlaying(false);
-              setWeatherPreset(next);
-              weatherPresetRef.current = next;
-              canonicalCacheRef.current = null;
-            }}
-            className="max-w-[96px] cursor-pointer bg-transparent text-xs font-medium text-foreground outline-none"
+          <button
+            type="button"
+            data-testid="world-brainstorm-toggle"
+            onClick={toggleBrainstorm}
+            aria-pressed={brainstormOpen}
+            title="3D Brainstorm Overlay — spatial pins, chalk loops, companion auras, solstice sweep, A/B split wipe & Ghost Architect"
+            className={`flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs font-medium whitespace-nowrap transition-colors ${brainstormOpen ? 'bg-amber-600 text-white' : 'text-muted-foreground hover:bg-accent hover:text-foreground'}`}
           >
-            {WEATHER_SANDBOX_OPTIONS.map((opt) => (
-              <option key={opt.id} value={opt.id} className="bg-background text-foreground">
-                {opt.label}
-              </option>
-            ))}
-          </select>
-        </label>
-        {!runActive && forecastFrames.length > 1 && (
-          <button type="button" aria-pressed={!!frame} title="Preview forecast weather"
-            className={`pointer-events-auto rounded-md px-2 py-1.5 text-xs font-medium ${frame ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-accent'}`}
-            onClick={() => {
-              setForecastPlaying(false);
-              setForecastIndex(frame ? null : 0);
-              if (!frame) {
-                setPlaying(false);
-                setWeatherPreset('live');
-              }
-            }}>Forecast</button>
-        )}
-        <label className="pointer-events-auto flex items-center gap-1 rounded-md px-2 py-1.5 text-xs font-medium text-muted-foreground hover:bg-accent">
-          Lens
-          <select aria-label="Agronomic lens" className="cursor-pointer bg-transparent text-foreground"
-            value={lens} onChange={e => setLens(e.target.value as AgronomicLensMode)}>
-            <option value="off">Off</option>
-            {Object.entries(LENSES).map(([mode, info]) => {
-              const disabled = Boolean(info.terrain) && !terrainLensAvailable;
-              return (
-                <option
-                  key={mode}
-                  value={mode}
-                  disabled={disabled}
-                  title={disabled ? 'Fetch US terrain in Blueprint (outdoor) first' : undefined}
-                >
-                  {info.name}
+            <Sparkles className="h-3.5 w-3.5 shrink-0" />
+            <span className="hidden md:inline">Brainstorm</span>
+            {editor.brainstorm.pins.length > 0 && (
+              <span className={`rounded-full px-1 text-[10px] font-semibold leading-tight ${brainstormOpen ? 'bg-white/25 text-white' : 'bg-amber-500/20 text-amber-700 dark:text-amber-300'}`}>
+                {editor.brainstorm.pins.length}
+              </span>
+            )}
+          </button>
+          {activeSurface === 'outdoor' && (
+            <button
+              type="button"
+              data-testid="world-land-studio-toggle"
+              onClick={toggleLandStudio}
+              aria-pressed={landStudioOpen}
+              title="Land Studio — 3D sloped terrain, satellite drape, earthwork sculpting, storm runoff & advisor"
+              className={`flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs font-medium whitespace-nowrap transition-colors ${landStudioOpen ? 'bg-emerald-600 text-white' : 'text-muted-foreground hover:bg-accent hover:text-foreground'}`}
+            >
+              <Mountain className="h-3.5 w-3.5 shrink-0" />
+              <span className="hidden md:inline">Land Studio</span>
+            </button>
+          )}
+          {multiTierSpaces.length > 0 && (
+            <button
+              type="button"
+              data-testid="world-tiers-toggle"
+              onClick={() => handleInspectSpace(inspectedSpace ? null : (multiTierSpaces[0] ?? null))}
+              aria-pressed={inspectedSpace !== null}
+              title="Exploded Rack Tier Inspector — focus multi-level growing systems and switch tiers directly in 3D"
+              className={`flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs font-medium whitespace-nowrap transition-colors ${inspectedSpace ? 'bg-sky-600 text-white' : 'text-muted-foreground hover:bg-accent hover:text-foreground'}`}
+            >
+              <Layers className="h-3.5 w-3.5 shrink-0" />
+              <span className="hidden md:inline">Tiers</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onToggleCinema}
+            aria-pressed={cinema}
+            title="Cinema mode — dim controls and hide editor chrome (H to exit)"
+            className={`flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs font-medium whitespace-nowrap transition-colors ${cinema ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground'}`}
+          >
+            <Maximize2 className="h-3.5 w-3.5 shrink-0" />
+            <span className="hidden 2xl:inline">Cinema</span>
+          </button>
+          <button
+            type="button"
+            disabled={!!frame}
+            onClick={cycleSunPreset}
+            title={`Cycle lighting (${formatTimeOfDay(timeOfDay)} — Morning · Noon · Golden Hour · Dusk · Night)`}
+            aria-label="Cycle time of day lighting"
+            className="flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs font-medium whitespace-nowrap text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+          >
+            <SunMoodIcon className="h-3.5 w-3.5 shrink-0 text-amber-500" />
+            <span className="hidden sm:inline tabular-nums">{formatTimeOfDay(frame?.timeOfDay01 ?? timeOfDay)}</span>
+          </button>
+          <label
+            title="Weather condition (Live Open-Meteo / Sim or photoreal sandbox preset)"
+            className="flex shrink-0 items-center gap-1 rounded-md px-1.5 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+          >
+            <CloudRain className="h-3.5 w-3.5 shrink-0 text-sky-500" />
+            <select
+              aria-label="Weather condition"
+              value={weatherPreset}
+              onChange={(e) => {
+                const next = e.target.value as 'live' | WeatherGauntletPresetId;
+                setForecastIndex(null);
+                setForecastPlaying(false);
+                setWeatherPreset(next);
+                weatherPresetRef.current = next;
+                canonicalCacheRef.current = null;
+              }}
+              className="max-w-[96px] cursor-pointer bg-transparent text-xs font-medium text-foreground outline-none"
+            >
+              {WEATHER_SANDBOX_OPTIONS.map((opt) => (
+                <option key={opt.id} value={opt.id} className="bg-background text-foreground">
+                  {opt.label}
                 </option>
-              );
-            })}
-          </select>
-        </label>
-        {lens !== 'off' && (
-          <div data-lens-legend className="absolute left-0 top-full mt-2 flex items-center gap-2 whitespace-nowrap rounded-full border border-border/60 bg-background/90 px-3 py-1.5 text-[11px] shadow-md backdrop-blur-md">
-            <strong>{LENSES[lens].name}</strong>
-            {LENSES[lens].low}
-            <span className="h-2 w-24 rounded-full" style={{ background: `linear-gradient(to right, ${LENSES[lens].colors})` }} />
-            {LENSES[lens].high}
-          </div>
-        )}
-        <button
-          type="button"
-          onClick={() => setShowHistory((s) => !s)}
-          aria-pressed={showHistory}
-          title="Ghost overlays of the last undo/redo step"
-          className={`pointer-events-auto flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs font-medium whitespace-nowrap transition-colors ${showHistory ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground'}`}
-        >
-          <History className="h-3.5 w-3.5 shrink-0" />
-          <span className="hidden 2xl:inline">{showHistory ? 'Hide History' : 'History'}</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => {
-            if (audioOn) {
-              audioRef.current?.stop();
-            } else {
-              audioRef.current?.start();
-            }
-            setAudioOn(!audioOn);
-          }}
-          aria-pressed={audioOn}
-          aria-label={audioOn ? 'Mute ambience' : 'Unmute ambience'}
-          title="Ambience sound"
-          className={`pointer-events-auto flex shrink-0 items-center justify-center rounded-md p-1.5 text-xs font-medium transition-colors ${audioOn ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground'}`}
-        >
-          {audioOn ? <Volume2 className="h-3.5 w-3.5" /> : <VolumeX className="h-3.5 w-3.5" />}
-        </button>
-        {(showDebug || debugLaunch) && (
+              ))}
+            </select>
+          </label>
+          {!runActive && forecastFrames.length > 1 && (
+            <button type="button" aria-pressed={!!frame} title="Preview forecast weather"
+              className={`rounded-md px-2 py-1 text-xs font-medium ${frame ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-accent'}`}
+              onClick={() => {
+                setForecastPlaying(false);
+                setForecastIndex(frame ? null : 0);
+                if (!frame) {
+                  setPlaying(false);
+                  setWeatherPreset('live');
+                }
+              }}>Forecast</button>
+          )}
+          <label className="flex shrink-0 items-center gap-1 rounded-md px-1.5 py-1 text-xs font-medium text-muted-foreground hover:bg-accent">
+            <span className="hidden sm:inline">Lens</span>
+            <select aria-label="Agronomic lens" className="max-w-[78px] cursor-pointer bg-transparent text-foreground outline-none"
+              value={lens} onChange={e => setLens(e.target.value as AgronomicLensMode)}>
+              <option value="off">Off</option>
+              {Object.entries(LENSES).map(([mode, info]) => {
+                const disabled = Boolean(info.terrain) && !terrainLensAvailable;
+                return (
+                  <option
+                    key={mode}
+                    value={mode}
+                    disabled={disabled}
+                    title={disabled ? 'Fetch US terrain in Blueprint (outdoor) first' : undefined}
+                  >
+                    {info.name}
+                  </option>
+                );
+              })}
+            </select>
+          </label>
+          <button
+            type="button"
+            onClick={() => setShowHistory((s) => !s)}
+            aria-pressed={showHistory}
+            title="Ghost overlays of the last undo/redo step"
+            className={`flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs font-medium whitespace-nowrap transition-colors ${showHistory ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground'}`}
+          >
+            <History className="h-3.5 w-3.5 shrink-0" />
+            <span className="hidden 2xl:inline">{showHistory ? 'Hide History' : 'History'}</span>
+          </button>
           <button
             type="button"
             onClick={() => {
-              setShowDebug(!showDebug);
-              if (perfHUDRef.current) perfHUDRef.current.visible = !showDebug;
+              if (audioOn) {
+                audioRef.current?.stop();
+              } else {
+                audioRef.current?.start();
+              }
+              setAudioOn(!audioOn);
             }}
-            aria-pressed={showDebug}
-            title="Performance HUD"
-            aria-label="Debug"
-            className={`pointer-events-auto flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs font-medium whitespace-nowrap transition-colors ${showDebug ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground'}`}
+            aria-pressed={audioOn}
+            aria-label={audioOn ? 'Mute ambience' : 'Unmute ambience'}
+            title="Ambience sound"
+            className={`flex shrink-0 items-center justify-center rounded-md p-1.5 text-xs font-medium transition-colors ${audioOn ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground'}`}
           >
-            <Activity className="h-3.5 w-3.5 shrink-0" />
-            <span className="hidden 2xl:inline">Debug</span>
+            {audioOn ? <Volume2 className="h-3.5 w-3.5" /> : <VolumeX className="h-3.5 w-3.5" />}
           </button>
+          {(showDebug || debugLaunch) && (
+            <button
+              type="button"
+              onClick={() => {
+                setShowDebug(!showDebug);
+                if (perfHUDRef.current) perfHUDRef.current.visible = !showDebug;
+              }}
+              aria-pressed={showDebug}
+              title="Performance HUD"
+              aria-label="Debug"
+              className={`flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs font-medium whitespace-nowrap transition-colors ${showDebug ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground'}`}
+            >
+              <Activity className="h-3.5 w-3.5 shrink-0" />
+              <span className="hidden 2xl:inline">Debug</span>
+            </button>
+          )}
+        </div>
+
+        {/* Right Top Status Pill (Read-Only badge OR Studio status + Tree + Exit Studio) */}
+        {!studioMode && !dimmed && (
+          <div
+            data-testid="world-readonly-badge"
+            className="pointer-events-auto ml-auto flex max-w-full flex-wrap items-center gap-1.5 rounded-lg border border-border/80 bg-background/95 px-2.5 py-1.5 text-xs text-muted-foreground shadow-md backdrop-blur-md"
+          >
+            <Eye className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+            <span className="font-mono text-[11px] font-medium text-foreground">Read-only 3D</span>
+            {editor.environmentTree.length > 0 && (
+              <button
+                type="button"
+                data-testid="world-tree-toggle"
+                aria-pressed={worldTreeOpen}
+                onClick={toggleWorldTree}
+                title="Toggle Russian-doll World Tree"
+                className={`ml-0.5 flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[10.5px] font-semibold transition-colors ${
+                  worldTreeOpen
+                    ? 'bg-primary text-primary-foreground'
+                    : 'bg-muted/70 text-foreground hover:bg-accent'
+                }`}
+              >
+                <FolderTree className="h-3 w-3" />
+                <span>Tree</span>
+              </button>
+            )}
+            {onToggleStudioMode && (
+              <button
+                type="button"
+                onClick={onToggleStudioMode}
+                className="ml-0.5 rounded bg-primary/12 px-1.5 py-0.5 font-mono text-[10.5px] font-semibold text-primary transition-colors hover:bg-primary hover:text-primary-foreground"
+              >
+                Edit
+              </button>
+            )}
+          </div>
+        )}
+
+        {studioMode && !dimmed && (
+          <div
+            data-testid="world-studio-status"
+            className="pointer-events-auto ml-auto flex max-w-full flex-wrap items-center justify-end gap-1.5"
+          >
+            {editor.environment && (
+              <div
+                title={
+                  liveAuditIssues.length === 0
+                    ? 'Layout readiness audit: zero geometric issues'
+                    : liveAuditIssues.slice(0, 3).map((i) => i.message).join(' · ')
+                }
+                className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium shadow-md backdrop-blur-md ${
+                  auditErrorCount > 0
+                    ? 'border-destructive/50 bg-destructive/15 text-destructive'
+                    : auditWarnCount > 0
+                      ? 'border-amber-500/50 bg-amber-500/15 text-amber-800 dark:text-amber-300'
+                      : 'border-emerald-500/40 bg-background/95 text-emerald-700 dark:text-emerald-400'
+                }`}
+              >
+                {auditErrorCount > 0 || auditWarnCount > 0 ? (
+                  <AlertTriangle className="h-3.5 w-3.5" />
+                ) : (
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                )}
+                <span className="font-mono text-[11px]">
+                  {auditErrorCount > 0
+                    ? `${auditErrorCount} collision${auditErrorCount === 1 ? '' : 's'}`
+                    : auditWarnCount > 0
+                      ? `${auditWarnCount} notice${auditWarnCount === 1 ? '' : 's'}`
+                      : 'Layout clear'}
+                </span>
+              </div>
+            )}
+            {editor.environmentTree.length > 0 && (
+              <button
+                type="button"
+                data-testid="world-tree-toggle"
+                aria-pressed={worldTreeOpen}
+                onClick={toggleWorldTree}
+                title="Toggle Russian-doll World Tree"
+                className={`flex items-center gap-1 rounded-lg border border-border/80 px-2 py-1.5 font-mono text-[11px] font-semibold shadow-md backdrop-blur-md transition-colors ${
+                  worldTreeOpen
+                    ? 'bg-primary text-primary-foreground'
+                    : 'bg-background/95 text-foreground hover:bg-accent'
+                }`}
+              >
+                <FolderTree className="h-3.5 w-3.5" />
+                <span>Tree</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => onToggleStudioMode?.()}
+              title="WASD glide · Q/E height · Drag orbit/pan · 1-8 tools"
+              className="rounded-lg border border-border/80 bg-background/95 px-2.5 py-1.5 font-mono text-[11px] font-semibold text-foreground shadow-md backdrop-blur-md hover:bg-accent"
+            >
+              Exit Studio (Tab)
+            </button>
+          </div>
         )}
       </div>
 
+      {/* Unified Left Secondary Stack (Lens Legend · Portal/X-Ray Breadcrumbs · Achievement Toast) */}
+      {(showLensLegend || showBreadcrumbs || achievementToast) && (
+        <div
+          ref={leftSecondaryRef}
+          style={{
+            top: `${leftSecondaryTopPx}px`,
+            left: `${leftInsetPx}px`,
+            maxWidth: `max(180px, calc(100% - ${leftInsetPx + leftSecondaryRightReservePx}px))`,
+          }}
+          className="pointer-events-none absolute z-20 flex flex-col items-start gap-2"
+        >
+          {showLensLegend && (
+            <div
+              data-lens-legend
+              className="pointer-events-auto flex max-w-full flex-wrap items-center gap-2 rounded-xl border border-border/60 bg-background/90 px-3 py-1.5 text-[11px] shadow-md backdrop-blur-md"
+            >
+              <strong>{LENSES[lens].name}</strong>
+              {LENSES[lens].low}
+              <span className="h-2 w-20 sm:w-24 rounded-full" style={{ background: `linear-gradient(to right, ${LENSES[lens].colors})` }} />
+              {LENSES[lens].high}
+            </div>
+          )}
+
+          {showBreadcrumbs && (
+            <div
+              data-testid="world-portal-breadcrumbs"
+              className="pointer-events-auto flex max-w-full items-center gap-1 rounded-lg border border-border/80 bg-background/95 px-2.5 py-1.5 text-xs shadow-lg backdrop-blur-md"
+            >
+              {insideChildPortal && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setInspectedPick(null);
+                      editor.exitToParentEnvironment();
+                    }}
+                    title="Exit back to parent environment (Backspace)"
+                    className="flex shrink-0 items-center gap-1 rounded-md bg-primary/12 px-2 py-1 font-medium text-primary transition-colors hover:bg-primary hover:text-primary-foreground"
+                  >
+                    <ArrowLeft className="h-3.5 w-3.5" />
+                    <span>Exit</span>
+                  </button>
+                  <span aria-hidden className="mx-0.5 h-3.5 w-px shrink-0 bg-border" />
+                  <nav aria-label="Environment portal trail" className="flex min-w-0 items-center gap-0.5 overflow-x-auto">
+                    {editor.environmentAncestry.map((env, idx) => {
+                      const isCurrent = idx === editor.environmentAncestry.length - 1;
+                      return (
+                        <span key={env.id} className="flex items-center gap-0.5 whitespace-nowrap">
+                          {idx > 0 && <ChevronRight className="h-3 w-3 text-muted-foreground" />}
+                          <button
+                            type="button"
+                            disabled={isCurrent}
+                            onClick={() => {
+                              setInspectedPick(null);
+                              editor.selectEnvironment(env.id);
+                            }}
+                            className={`rounded px-1.5 py-0.5 text-xs transition-colors ${
+                              isCurrent
+                                ? 'font-semibold text-foreground'
+                                : 'text-muted-foreground hover:bg-accent hover:text-foreground'
+                            }`}
+                          >
+                            {env.label}
+                            {!env.label.includes('×') && (
+                              <span className="ml-1 font-mono text-[10px] text-muted-foreground">
+                                {fmtDimM(env.widthM)}×{fmtDimM(env.heightM)}m
+                              </span>
+                            )}
+                          </button>
+                        </span>
+                      );
+                    })}
+                  </nav>
+                </>
+              )}
+              {xrayMode && (
+                <span className="ml-1 flex shrink-0 items-center gap-1 rounded bg-sky-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wide text-sky-700 dark:text-sky-300">
+                  <Layers className="h-3 w-3" />
+                  X-Ray Roofs
+                </span>
+              )}
+            </div>
+          )}
+
+          {achievementToast && (
+            <div data-testid="world-achievement-toast" className="max-w-full">
+              <div className="ff-toast-in rounded-lg border border-border bg-background/95 px-3.5 py-2 text-xs font-medium shadow-lg">
+                {achievementToast}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Bottom dock — unified frosted-glass control bar */}
-      <div className={`pointer-events-none absolute inset-x-3 bottom-3 flex flex-wrap items-center justify-center gap-2 transition-opacity duration-300 ${dimCls}`}>
+      <div
+        ref={bottomDockRef}
+        className={`pointer-events-none absolute inset-x-3 bottom-3 z-20 flex flex-wrap items-center justify-center gap-2 transition-opacity duration-300 ${dimCls}`}
+      >
+        {showOrbitHint && (
+          <div className="flex basis-full justify-center">
+            <div
+              data-testid="world-orbit-hint"
+              className="rounded-full border border-border/60 bg-background/85 px-3 py-1 text-[11px] text-muted-foreground shadow-md backdrop-blur-md"
+            >
+              <span className="font-medium text-foreground">{TOOL_LABELS[editor.tool] ?? editor.tool}</span>
+              {' '}active — drag paints · Right-drag to orbit · Press{' '}
+              <kbd className="rounded border border-border bg-muted px-1 font-mono text-[10px]">V</kbd>
+              {' '}for Select.
+            </div>
+          </div>
+        )}
         {frame && forecastCanonical && (
           <div className="flex basis-full justify-center">
             <section aria-label="Forecast time-lapse" className="pointer-events-auto w-full max-w-xl rounded-xl border border-border/60 bg-background/90 px-3 py-2 text-xs shadow-lg backdrop-blur-md">
@@ -5194,6 +5684,7 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
       <SimDrawer
         open={drawerOpen}
         onClose={() => setDrawerOpen(false)}
+        containerWidthPx={hudLayout.containerW}
         scrubDate={displayDate}
         onScrubDate={(iso) => {
           if (runActive && runRecord) {
@@ -5290,21 +5781,39 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
         onClearGhost={() => simRunRef.current?.clearGhost()}
       />
 
-      {/* Spatial Portals, X-Ray Breadcrumbs, Rack Tier Inspector, & Full-Bleed 3D Studio Edit Overlay */}
+      {/* Spatial Portals, Rack Tier Inspector, & Full-Bleed 3D Studio Edit Overlay */}
       <StudioEditOverlay
         editor={editor}
         studioMode={studioMode}
-        xrayMode={xrayMode}
         dimmed={dimmed}
         ancestry={editor.environmentAncestry}
         hoveredPortal={hoveredPortal}
         selectedStructure={selectedStructure}
         selectedPortal={selectedPortal}
         inspectedSpace={inspectedSpace}
-        inspectedTarget={brainstormOpen ? null : inspectedTarget}
+        inspectedTarget={showInspector ? inspectedTarget : null}
         worldTreeOpen={worldTreeOpen}
+        studioPaletteTab={studioPaletteTab}
+        onStudioPaletteTabChange={changeStudioPaletteTab}
         dragDimensionsLabel={dragDimensionsLabel}
-        liveAuditIssues={dragAuditIssues ?? editor.environmentIssues}
+        topPx={hudLayout.topPx}
+        leftStackBottomPx={hudLayout.leftStackBottomPx}
+        rightDrawerTopPx={rightDrawerTopPx}
+        bottomPx={hudLayout.bottomPx}
+        drawerBottomPx={hudLayout.drawerBottomPx}
+        containerW={hudLayout.containerW}
+        rightDrawerWidthPx={rightDrawerWidthPx}
+        rightDrawerMaxWidthPx={rightDrawerMaxPx}
+        leftTreeWidthPx={leftTreeWidthPx}
+        leftTreeMaxWidthPx={leftTreeMaxPx}
+        drawerResizable={drawerResizable}
+        onRightDrawerWidthChange={(w) => setPaneSize('worldDrawerWidthPx', w, rightDrawerMaxPx)}
+        onRightDrawerWidthReset={() => resetPaneSize('worldDrawerWidthPx')}
+        onLeftTreeWidthChange={(w) => setPaneSize('worldTreeWidthPx', w, leftTreeMaxPx)}
+        onLeftTreeWidthReset={() => resetPaneSize('worldTreeWidthPx')}
+        bottomBarRef={bottomBarRef}
+        studioDockRef={studioDockRef}
+        leftInsetPx={leftInsetPx}
         onEnterPortal={(portal) => {
           setInspectedPick(null);
           handleEnterPortal(portal);
@@ -5313,13 +5822,9 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
           setInspectedPick(null);
           editor.selectEnvironment(id);
         }}
-        onExitToParent={() => {
-          setInspectedPick(null);
-          editor.exitToParentEnvironment();
-        }}
         onClearSelection={() => setSelectedStructureId(null)}
         onClearInspected={() => setInspectedPick(null)}
-        onToggleWorldTree={() => setWorldTreeOpen((v) => !v)}
+        onToggleWorldTree={toggleWorldTree}
         onRotateSelected={handleRotateSelected}
         onNudgeSizeSelected={handleNudgeSizeSelected}
         onDeleteSelected={handleDeleteSelected}
@@ -5334,11 +5839,10 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
             }, 350);
           }
         }}
-        onExitStudio={() => onToggleStudioMode?.()}
       />
 
       {/* Land Studio Panel (Sloped 3D Terrain, Satellite Drape, Earthworks, Storm Sim & Smart Site Advisor) */}
-      {landStudioOpen && !dimmed && activeSurface === 'outdoor' && (
+      {showLandStudio && (
         <LandStudioPanel
           terrain={terrain}
           surfaceMode={surfaceMode}
@@ -5392,13 +5896,20 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
           aiAnswer={aiAnswer}
           aiLoading={aiLoading}
           onAskLandAi={(q) => void handleAskLandAi(q)}
+          topPx={rightDrawerTopPx}
+          bottomPx={hudLayout.drawerBottomPx}
+          widthPx={rightDrawerWidthPx}
+          maxWidthPx={rightDrawerMaxPx}
+          resizable={drawerResizable}
+          onWidthChange={(w) => setPaneSize('worldDrawerWidthPx', w, rightDrawerMaxPx)}
+          onWidthReset={() => resetPaneSize('worldDrawerWidthPx')}
         />
       )}
 
       {/* Non-Destructive 3D Brainstorm Overlay (Pins, Chalk, Auras, Solstice, A/B Wipe, Ghost Architect, Coupled Physics) */}
       <BrainstormPanel
         editor={editor}
-        open={brainstormOpen && !dimmed}
+        open={showBrainstorm}
         onClose={() => {
           setBrainstormOpen(false);
           setSketchTool('none');
@@ -5437,31 +5948,14 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
         ghostProposal={ghostProposal}
         onGhostProposalChange={setGhostProposal}
         coupling={crossWorldCoupling}
+        topPx={rightDrawerTopPx}
+        bottomPx={hudLayout.drawerBottomPx}
+        widthPx={rightDrawerWidthPx}
+        maxWidthPx={rightDrawerMaxPx}
+        resizable={drawerResizable}
+        onWidthChange={(w) => setPaneSize('worldDrawerWidthPx', w, rightDrawerMaxPx)}
+        onWidthReset={() => resetPaneSize('worldDrawerWidthPx')}
       />
-
-      {/* Tour progress bar */}
-      {tourActive && (
-        <div className="pointer-events-none absolute top-3 left-3 right-3">
-          <div className="mx-auto h-1 w-full max-w-md overflow-hidden rounded-full bg-muted/50">
-            <div
-              className="h-full bg-primary transition-all duration-200"
-              style={{ width: `${tourProgress * 100}%` }}
-            />
-          </div>
-        </div>
-      )}
-
-      {/* Achievement toast — left-aligned below breadcrumbs & utility pill, clear of Studio Dock, Perf HUD, and Brainstorm Panel */}
-      {achievementToast && (
-        <div
-          data-testid="world-achievement-toast"
-          className={`pointer-events-none absolute top-24 z-30 ${studioMode ? 'left-24' : 'left-3'}`}
-        >
-          <div className="ff-toast-in rounded-lg border border-border bg-background/95 px-3.5 py-2 text-xs font-medium shadow-lg">
-            {achievementToast}
-          </div>
-        </div>
-      )}
 
       {import.meta.env.DEV && (
         <>

@@ -6,10 +6,13 @@ import {
   Loader2,
   Maximize2,
   Minus,
+  Move,
   Plus,
   Search,
   Sparkles,
 } from 'lucide-react';
+import { ResizeHandle } from '@/components/ui/ResizeHandle';
+import { usePaneLayout } from '@/hooks/usePaneLayout';
 import { CLIMATE_PRESETS, matchClimatePrompt, type ClimatePreset } from '@/lib/geo/climatePresets';
 import {
   esriImageryTileUrl,
@@ -19,6 +22,23 @@ import {
   zoomForExtentM,
 } from '@/lib/geo/satelliteTiles';
 import { searchPlaces, type GeocodeResult } from '@/lib/geocode';
+import { PANE_SPECS } from '@/lib/paneLayout';
+import {
+  clamp,
+  clampLat,
+  computeCursorAnchoredZoom,
+  computeDimensionPillPlacement,
+  computeParcelMove,
+  computeParcelResize,
+  MAX_ZOOM,
+  MIN_ZOOM,
+  pxPerMeterAt,
+  roundCoord,
+  TILE_SIZE,
+  wrapLng,
+  type ParcelHandleKind,
+  type ResizeHandleKind,
+} from './parcelGeometry';
 
 export interface ParcelMapPickerProps {
   lat: number;
@@ -27,38 +47,41 @@ export interface ParcelMapPickerProps {
   heightM: number;
   maxDimM: number;
   units: 'metric' | 'imperial';
-  onChangeLocation: (next: { lat: number; lng: number; label?: string; elevationM?: number | null }) => void;
+  /** Increment to force re-centering & fitting the parcel (e.g. after Use My GPS). */
+  focusSignal?: number;
+  onChangeLocation: (next: {
+    lat: number;
+    lng: number;
+    label?: string;
+    elevationM?: number | null;
+    /** True during continuous pointer drags so callers can defer network lookups until release. */
+    live?: boolean;
+  }) => void;
   onChangeDimensions: (widthM: number, heightM: number) => void;
   onSelectPreset?: (preset: ClimatePreset) => void;
 }
 
 type BasemapMode = 'satellite' | 'streets' | 'hybrid';
-type HandleKind = 'pan' | 'e' | 's' | 'se';
 
-const TILE_SIZE = 256;
-const MIN_ZOOM = 4;
-const MAX_ZOOM = 19;
-const MIN_DIM_M = 4;
-const EARTH_CIRCUMFERENCE_M = 2 * Math.PI * 6378137;
-const DEG_TO_RAD = Math.PI / 180;
-const DRAG_THRESHOLD_PX = 5;
+const DEFAULT_MIN_DIM_M = 4;
+const DRAG_THRESHOLD_PX = 4;
 
-function clamp(value: number, min: number, max: number): number {
-  return value < min ? min : value > max ? max : value;
-}
-
-function clampLat(lat: number): number {
-  return clamp(lat, -85.05112878, 85.05112878);
-}
-
-function wrapLng(lng: number): number {
-  return ((((lng + 180) % 360) + 360) % 360) - 180;
-}
-
-function pxPerMeterAt(lat: number, zoom: number): number {
-  const cosLat = Math.max(0.05, Math.cos(clampLat(lat) * DEG_TO_RAD));
-  return (TILE_SIZE * 2 ** zoom) / (EARTH_CIRCUMFERENCE_M * cosLat);
-}
+const RESIZE_HANDLES: ReadonlyArray<{
+  kind: ResizeHandleKind;
+  label: string;
+  corner: boolean;
+  positionClass: string;
+  cursorClass: string;
+}> = [
+  { kind: 'nw', label: 'Resize parcel northwest corner', corner: true, positionClass: '-left-2 -top-2', cursorClass: 'cursor-nwse-resize' },
+  { kind: 'n', label: 'Resize parcel north edge', corner: false, positionClass: 'left-1/2 -top-1.5 -translate-x-1/2', cursorClass: 'cursor-ns-resize' },
+  { kind: 'ne', label: 'Resize parcel northeast corner', corner: true, positionClass: '-right-2 -top-2', cursorClass: 'cursor-nesw-resize' },
+  { kind: 'e', label: 'Resize parcel east edge', corner: false, positionClass: '-right-1.5 top-1/2 -translate-y-1/2', cursorClass: 'cursor-ew-resize' },
+  { kind: 'se', label: 'Resize parcel southeast corner', corner: true, positionClass: '-bottom-2 -right-2', cursorClass: 'cursor-nwse-resize' },
+  { kind: 's', label: 'Resize parcel south edge', corner: false, positionClass: '-bottom-1.5 left-1/2 -translate-x-1/2', cursorClass: 'cursor-ns-resize' },
+  { kind: 'sw', label: 'Resize parcel southwest corner', corner: true, positionClass: '-bottom-2 -left-2', cursorClass: 'cursor-nesw-resize' },
+  { kind: 'w', label: 'Resize parcel west edge', corner: false, positionClass: '-left-1.5 top-1/2 -translate-y-1/2', cursorClass: 'cursor-ew-resize' },
+];
 
 function formatParcelLabel(widthM: number, heightM: number, units: 'metric' | 'imperial'): string {
   const areaM2 = widthM * heightM;
@@ -69,7 +92,8 @@ function formatParcelLabel(widthM: number, heightM: number, units: 'metric' | 'i
     return `${wFt} × ${hFt} ft · ${acres.toFixed(2)} ac`;
   }
   const ha = areaM2 / 10000;
-  return `${Math.round(widthM)} × ${Math.round(heightM)} m · ${ha >= 0.1 ? ha.toFixed(2) : ha.toFixed(3)} ha`;
+  const fmtSide = (m: number) => (m < 4 && !Number.isInteger(m) ? m.toFixed(2).replace(/0$/, '') : String(Math.round(m)));
+  return `${fmtSide(widthM)} × ${fmtSide(heightM)} m · ${ha >= 0.1 ? ha.toFixed(2) : ha.toFixed(3)} ha`;
 }
 
 function formatPlaceSubtitle(hit: GeocodeResult): string {
@@ -83,16 +107,21 @@ export function ParcelMapPicker({
   heightM,
   maxDimM,
   units,
+  focusSignal = 0,
   onChangeLocation,
   onChangeDimensions,
   onSelectPreset,
 }: ParcelMapPickerProps) {
+  const { layout, setPaneSize, resetPaneSize } = usePaneLayout();
+  const mapHeightPx = layout.parcelMapHeightPx;
+
   const viewportRef = useRef<HTMLDivElement | null>(null);
-  const [viewportSize, setViewportSize] = useState({ w: 640, h: 340 });
+  const [viewportSize, setViewportSize] = useState({ w: 640, h: mapHeightPx });
   const [basemap, setBasemap] = useState<BasemapMode>('satellite');
   const [viewCenter, setViewCenter] = useState({ lat, lng });
-  const [zoom, setZoom] = useState(() => clamp(zoomForExtentM(lat, widthM, heightM, 420), MIN_ZOOM, MAX_ZOOM));
+  const [zoom, setZoom] = useState(() => clamp(zoomForExtentM(lat, widthM, heightM, 260), MIN_ZOOM, MAX_ZOOM));
   const [failedTiles, setFailedTiles] = useState<ReadonlySet<string>>(() => new Set());
+  const [activeInteraction, setActiveInteraction] = useState<ParcelHandleKind | null>(null);
 
   // Search state (explicit submit only — avoids Nominatim spam)
   const [query, setQuery] = useState('');
@@ -104,14 +133,25 @@ export function ParcelMapPicker({
   const [sandboxOpen, setSandboxOpen] = useState(true);
   const [climatePrompt, setClimatePrompt] = useState('');
 
+  const viewStateRef = useRef({ viewCenter, zoom, viewportSize });
+  viewStateRef.current = { viewCenter, zoom, viewportSize };
+
   const dragRef = useRef<{
-    kind: HandleKind;
+    kind: ParcelHandleKind;
     pointerId: number;
     startX: number;
     startY: number;
     startCenterPx: { x: number; y: number };
+    startLat: number;
+    startLng: number;
     startWidthM: number;
     startHeightM: number;
+    startZoom: number;
+    minDimM: number;
+    lastLat: number;
+    lastLng: number;
+    lastWidthM: number;
+    lastHeightM: number;
     moved: boolean;
   } | null>(null);
 
@@ -129,25 +169,69 @@ export function ParcelMapPicker({
     return () => ro.disconnect();
   }, []);
 
-  // Re-center viewport when external lat/lng changes meaningfully (e.g. GPS button)
-  const lastExternalRef = useRef({ lat, lng });
-  useEffect(() => {
-    const prev = lastExternalRef.current;
-    if (Math.abs(prev.lat - lat) > 0.0005 || Math.abs(prev.lng - lng) > 0.0005) {
-      lastExternalRef.current = { lat, lng };
-      setViewCenter({ lat, lng });
-      setZoom(clamp(zoomForExtentM(lat, widthM, heightM, Math.min(viewportSize.w, viewportSize.h) * 0.72), MIN_ZOOM, MAX_ZOOM));
-    }
-  }, [lat, lng, widthM, heightM, viewportSize.w, viewportSize.h]);
-
   const fitParcel = useCallback(
     (targetLat = lat, targetLng = lng, targetW = widthM, targetH = heightM) => {
+      const { w, h } = viewStateRef.current.viewportSize;
       setViewCenter({ lat: targetLat, lng: targetLng });
-      const fitPx = Math.max(180, Math.min(viewportSize.w, viewportSize.h) * 0.72);
+      // Target ~54% of the smaller viewport dimension so all 8 handles & dimension pill stay clear of controls.
+      const fitPx = Math.max(120, Math.min(w * 0.56, h * 0.52));
       setZoom(clamp(zoomForExtentM(targetLat, targetW, targetH, fitPx), MIN_ZOOM, MAX_ZOOM));
     },
-    [lat, lng, widthM, heightM, viewportSize.w, viewportSize.h],
+    [lat, lng, widthM, heightM],
   );
+
+  // Re-center viewport when external lat/lng changes meaningfully (e.g. GPS button, manual input)
+  // without fighting internal drag/resize updates.
+  const lastKnownLocationRef = useRef({ lat, lng });
+  const lastFocusSignalRef = useRef(focusSignal);
+  useEffect(() => {
+    const prev = lastKnownLocationRef.current;
+    const forcedFocus = focusSignal !== lastFocusSignalRef.current;
+    if (forcedFocus) lastFocusSignalRef.current = focusSignal;
+    if (forcedFocus || Math.abs(prev.lat - lat) > 0.0001 || Math.abs(prev.lng - lng) > 0.0001) {
+      lastKnownLocationRef.current = { lat, lng };
+      fitParcel(lat, lng, widthM, heightM);
+    }
+  }, [lat, lng, widthM, heightM, focusSignal, fitParcel]);
+
+  // Cursor-anchored wheel zoom using a non-passive listener so scrolling over the map never scrolls the page.
+  const wheelAccumRef = useRef(0);
+  useEffect(() => {
+    const el = viewportRef.current;
+    if (!el) return;
+    const handleWheel = (event: WheelEvent) => {
+      event.preventDefault();
+      const { viewCenter: curCenter, zoom: curZoom, viewportSize: curSize } = viewStateRef.current;
+      let step = 0;
+      if (Math.abs(event.deltaY) >= 40) {
+        wheelAccumRef.current = 0;
+        step = event.deltaY < 0 ? 1 : -1;
+      } else {
+        wheelAccumRef.current += event.deltaY;
+        if (Math.abs(wheelAccumRef.current) >= 32) {
+          step = wheelAccumRef.current < 0 ? 1 : -1;
+          wheelAccumRef.current = 0;
+        }
+      }
+      if (step === 0) return;
+      const rect = el.getBoundingClientRect();
+      const cursorX = clamp(event.clientX - rect.left, 0, curSize.w);
+      const cursorY = clamp(event.clientY - rect.top, 0, curSize.h);
+      const next = computeCursorAnchoredZoom({
+        viewCenter: curCenter,
+        zoom: curZoom,
+        nextZoom: curZoom + step,
+        cursorX,
+        cursorY,
+        viewportW: curSize.w,
+        viewportH: curSize.h,
+      });
+      setZoom(next.zoom);
+      setViewCenter(next.viewCenter);
+    };
+    el.addEventListener('wheel', handleWheel, { passive: false });
+    return () => el.removeEventListener('wheel', handleWheel);
+  }, []);
 
   const visibleTiles = useMemo(() => {
     const centerPx = latLngToWorldPx(viewCenter.lat, viewCenter.lng, zoom);
@@ -194,11 +278,21 @@ export function ParcelMapPicker({
     const centerPx = latLngToWorldPx(viewCenter.lat, viewCenter.lng, zoom);
     const parcelPx = latLngToWorldPx(lat, lng, zoom);
     const pxPerM = pxPerMeterAt(lat, zoom);
-    const boxW = Math.max(18, widthM * pxPerM);
-    const boxH = Math.max(18, heightM * pxPerM);
+    // Keep true projected geographic dimensions (2 px visibility floor only) so
+    // opposite-edge-anchored resizing never visually shifts both edges when zoomed out.
+    const boxW = Math.max(2, widthM * pxPerM);
+    const boxH = Math.max(2, heightM * pxPerM);
     const screenX = parcelPx.x - centerPx.x + viewportSize.w * 0.5;
     const screenY = parcelPx.y - centerPx.y + viewportSize.h * 0.5;
-    return { screenX, screenY, boxW, boxH, pxPerM };
+    const pillPlacement = computeDimensionPillPlacement({
+      screenX,
+      screenY,
+      boxW,
+      boxH,
+      viewportW: viewportSize.w,
+      viewportH: viewportSize.h,
+    });
+    return { screenX, screenY, boxW, boxH, pxPerM, pillPlacement };
   }, [viewCenter.lat, viewCenter.lng, zoom, lat, lng, widthM, heightM, viewportSize.w, viewportSize.h]);
 
   const filteredPresets = useMemo(() => {
@@ -226,7 +320,7 @@ export function ParcelMapPicker({
 
   const applySearchHit = (hit: GeocodeResult) => {
     const label = [hit.name, hit.admin1, hit.country].filter(Boolean).slice(0, 2).join(', ');
-    lastExternalRef.current = { lat: hit.latitude, lng: hit.longitude };
+    lastKnownLocationRef.current = { lat: hit.latitude, lng: hit.longitude };
     onChangeLocation({ lat: hit.latitude, lng: hit.longitude, label, elevationM: hit.elevation });
     fitParcel(hit.latitude, hit.longitude, widthM, heightM);
     setResults([]);
@@ -234,63 +328,111 @@ export function ParcelMapPicker({
   };
 
   const applyPreset = (preset: ClimatePreset) => {
-    const nextW = clamp(preset.suggestedWidthM, MIN_DIM_M, maxDimM);
-    const nextH = clamp(preset.suggestedHeightM, MIN_DIM_M, maxDimM);
-    lastExternalRef.current = { lat: preset.lat, lng: preset.lng };
+    const nextW = clamp(preset.suggestedWidthM, DEFAULT_MIN_DIM_M, maxDimM);
+    const nextH = clamp(preset.suggestedHeightM, DEFAULT_MIN_DIM_M, maxDimM);
+    lastKnownLocationRef.current = { lat: preset.lat, lng: preset.lng };
     onChangeLocation({ lat: preset.lat, lng: preset.lng, label: preset.region });
     onChangeDimensions(nextW, nextH);
     fitParcel(preset.lat, preset.lng, nextW, nextH);
     onSelectPreset?.(preset);
   };
 
-  const startDrag = (kind: HandleKind, event: React.PointerEvent) => {
+  const startDrag = (kind: ParcelHandleKind, event: React.PointerEvent) => {
+    if (dragRef.current || event.button !== 0) return;
     event.preventDefault();
     event.stopPropagation();
-    (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+    const captureTarget = viewportRef.current ?? (event.currentTarget as HTMLElement);
+    try {
+      captureTarget.setPointerCapture(event.pointerId);
+    } catch {
+      // Synthetic pointer events in tests may not support capture.
+    }
+    const minDimM = Math.max(0.5, Math.min(DEFAULT_MIN_DIM_M, widthM, heightM));
     dragRef.current = {
       kind,
       pointerId: event.pointerId,
       startX: event.clientX,
       startY: event.clientY,
       startCenterPx: latLngToWorldPx(viewCenter.lat, viewCenter.lng, zoom),
+      startLat: lat,
+      startLng: lng,
       startWidthM: widthM,
       startHeightM: heightM,
+      startZoom: zoom,
+      minDimM,
+      lastLat: lat,
+      lastLng: lng,
+      lastWidthM: widthM,
+      lastHeightM: heightM,
       moved: false,
     };
+    setActiveInteraction(kind);
   };
 
   const onPointerMove = (event: React.PointerEvent) => {
     const drag = dragRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
+    event.stopPropagation();
     const dx = event.clientX - drag.startX;
     const dy = event.clientY - drag.startY;
-    if (Math.hypot(dx, dy) > DRAG_THRESHOLD_PX) drag.moved = true;
+    if (Math.hypot(dx, dy) >= DRAG_THRESHOLD_PX) drag.moved = true;
+    if (!drag.moved) return;
 
     if (drag.kind === 'pan') {
-      if (!drag.moved) return;
-      const next = worldPxToLatLng(drag.startCenterPx.x - dx, drag.startCenterPx.y - dy, zoom);
+      const next = worldPxToLatLng(drag.startCenterPx.x - dx, drag.startCenterPx.y - dy, drag.startZoom);
       setViewCenter({ lat: clampLat(next.lat), lng: wrapLng(next.lng) });
       return;
     }
 
-    const pxPerM = Math.max(1e-4, pxPerMeterAt(lat, zoom));
-    let nextW = drag.startWidthM;
-    let nextH = drag.startHeightM;
-    if (drag.kind === 'e' || drag.kind === 'se') {
-      nextW = clamp(Math.round(drag.startWidthM + (dx * 2) / pxPerM), MIN_DIM_M, maxDimM);
+    if (drag.kind === 'move') {
+      const next = computeParcelMove({
+        startLat: drag.startLat,
+        startLng: drag.startLng,
+        zoom: drag.startZoom,
+        dxPx: dx,
+        dyPx: dy,
+      });
+      if (next.lat !== drag.lastLat || next.lng !== drag.lastLng) {
+        drag.lastLat = next.lat;
+        drag.lastLng = next.lng;
+        lastKnownLocationRef.current = next;
+        onChangeLocation({ lat: next.lat, lng: next.lng, live: true });
+      }
+      return;
     }
-    if (drag.kind === 's' || drag.kind === 'se') {
-      nextH = clamp(Math.round(drag.startHeightM + (dy * 2) / pxPerM), MIN_DIM_M, maxDimM);
+
+    const next = computeParcelResize({
+      kind: drag.kind,
+      startLat: drag.startLat,
+      startLng: drag.startLng,
+      startWidthM: drag.startWidthM,
+      startHeightM: drag.startHeightM,
+      zoom: drag.startZoom,
+      dxPx: dx,
+      dyPx: dy,
+      minDimM: drag.minDimM,
+      maxDimM,
+    });
+    if (next.widthM !== drag.lastWidthM || next.heightM !== drag.lastHeightM) {
+      drag.lastWidthM = next.widthM;
+      drag.lastHeightM = next.heightM;
+      onChangeDimensions(next.widthM, next.heightM);
     }
-    if (nextW !== widthM || nextH !== heightM) {
-      onChangeDimensions(nextW, nextH);
+    if (next.lat !== drag.lastLat || next.lng !== drag.lastLng) {
+      drag.lastLat = next.lat;
+      drag.lastLng = next.lng;
+      lastKnownLocationRef.current = { lat: next.lat, lng: next.lng };
+      onChangeLocation({ lat: next.lat, lng: next.lng, live: true });
     }
   };
 
   const onPointerUp = (event: React.PointerEvent) => {
     const drag = dragRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
+    event.stopPropagation();
     dragRef.current = null;
+    setActiveInteraction(null);
+
     if (drag.kind === 'pan' && !drag.moved && viewportRef.current) {
       const rect = viewportRef.current.getBoundingClientRect();
       const clickX = event.clientX - rect.left;
@@ -301,24 +443,36 @@ export function ParcelMapPicker({
         centerPx.y + (clickY - viewportSize.h * 0.5),
         zoom,
       );
-      const nextLat = clampLat(Number(next.lat.toFixed(6)));
-      const nextLng = wrapLng(Number(next.lng.toFixed(6)));
-      lastExternalRef.current = { lat: nextLat, lng: nextLng };
+      const nextLat = roundCoord(clampLat(next.lat));
+      const nextLng = roundCoord(wrapLng(next.lng));
+      lastKnownLocationRef.current = { lat: nextLat, lng: nextLng };
       onChangeLocation({ lat: nextLat, lng: nextLng });
+      return;
+    }
+
+    if (drag.kind !== 'pan' && drag.moved && (drag.lastLat !== drag.startLat || drag.lastLng !== drag.startLng)) {
+      lastKnownLocationRef.current = { lat: drag.lastLat, lng: drag.lastLng };
+      onChangeLocation({ lat: drag.lastLat, lng: drag.lastLng, live: false });
     }
   };
 
-  const onWheel = (event: React.WheelEvent) => {
-    event.preventDefault();
-    setZoom((z) => clamp(z + (event.deltaY < 0 ? 1 : -1), MIN_ZOOM, MAX_ZOOM));
-  };
+  const dimensionPillClass =
+    parcelOverlay.pillPlacement === 'above'
+      ? '-top-7'
+      : parcelOverlay.pillPlacement === 'below'
+        ? '-bottom-7'
+        : 'top-2';
+
+  const compactEdgeHandles = parcelOverlay.boxW < 52 || parcelOverlay.boxH < 52;
+  const tinyProjectedBox = parcelOverlay.boxW < 24 || parcelOverlay.boxH < 24;
+  const isResizing = activeInteraction !== null && activeInteraction !== 'pan' && activeInteraction !== 'move';
 
   return (
     <div className="space-y-2.5" data-testid="parcel-map-picker">
       {/* Integrated Search Bar */}
       <div className="relative">
         <div className="flex gap-1.5">
-          <div className="relative flex-1">
+          <div className="relative flex-1 min-w-0">
             <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
             <input
               type="text"
@@ -371,176 +525,220 @@ export function ParcelMapPicker({
         )}
       </div>
 
-      {/* Slippy Satellite / Street Map Viewport */}
-      <div
-        ref={viewportRef}
-        onPointerDown={(e) => startDrag('pan', e)}
-        onPointerMove={onPointerMove}
-        onPointerUp={onPointerUp}
-        onPointerCancel={onPointerUp}
-        onWheel={onWheel}
-        role="application"
-        aria-label="Interactive parcel map. Click to place parcel, drag to pan, drag corner handle to resize."
-        className="relative h-[340px] w-full cursor-grab select-none overflow-hidden rounded-lg border border-border bg-slate-900 active:cursor-grabbing"
-        style={{
-          touchAction: 'none',
-          backgroundImage:
-            'linear-gradient(to right, rgba(148,163,184,0.14) 1px, transparent 1px), linear-gradient(to bottom, rgba(148,163,184,0.14) 1px, transparent 1px)',
-          backgroundSize: '48px 48px',
-        }}
-      >
-        {/* Tile Layers */}
-        {visibleTiles.map((tile) => {
-          const showSat = (basemap === 'satellite' || basemap === 'hybrid') && !failedTiles.has(tile.satUrl);
-          const showOsm = (basemap === 'streets' || basemap === 'hybrid') && !failedTiles.has(tile.osmUrl);
-          return (
-            <div
-              key={tile.key}
-              className="pointer-events-none absolute"
-              style={{ left: tile.screenX, top: tile.screenY, width: TILE_SIZE, height: TILE_SIZE }}
-            >
-              {showSat && (
-                <img
-                  src={tile.satUrl}
-                  alt=""
-                  draggable={false}
-                  crossOrigin="anonymous"
-                  onError={() => markTileFailed(tile.satUrl)}
-                  className="absolute inset-0 h-full w-full object-cover"
-                />
-              )}
-              {showOsm && (
-                <img
-                  src={tile.osmUrl}
-                  alt=""
-                  draggable={false}
-                  crossOrigin="anonymous"
-                  onError={() => markTileFailed(tile.osmUrl)}
-                  className={`absolute inset-0 h-full w-full object-cover ${basemap === 'hybrid' ? 'opacity-45 mix-blend-screen' : ''}`}
-                />
-              )}
-            </div>
-          );
-        })}
-
-        {/* Parcel Footprint Rectangle + Resize Handles */}
+      {/* Resizable Slippy Satellite / Street Map Frame */}
+      <div className="overflow-hidden rounded-lg border border-border bg-card">
         <div
-          className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 border-2 border-emerald-400 bg-emerald-500/15 shadow-[0_0_0_1px_rgba(0,0,0,0.6),0_0_18px_rgba(16,185,129,0.5)]"
+          ref={viewportRef}
+          data-testid="parcel-map-viewport"
+          data-zoom={zoom}
+          onPointerDown={(e) => startDrag('pan', e)}
+          onPointerMove={onPointerMove}
+          onPointerUp={onPointerUp}
+          onPointerCancel={onPointerUp}
+          role="application"
+          aria-label="Interactive parcel map. Drag the green parcel to move it, drag any of the 8 edge or corner handles to resize, drag map to pan, scroll to zoom at cursor."
+          className="relative w-full cursor-grab select-none overflow-hidden bg-slate-900 active:cursor-grabbing"
           style={{
-            left: parcelOverlay.screenX,
-            top: parcelOverlay.screenY,
-            width: parcelOverlay.boxW,
-            height: parcelOverlay.boxH,
+            height: `${mapHeightPx}px`,
+            touchAction: 'none',
+            backgroundImage:
+              'linear-gradient(to right, rgba(148,163,184,0.14) 1px, transparent 1px), linear-gradient(to bottom, rgba(148,163,184,0.14) 1px, transparent 1px)',
+            backgroundSize: '48px 48px',
           }}
         >
-          {/* Center crosshair */}
-          <div className="absolute left-1/2 top-1/2 h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full border border-white bg-emerald-400 shadow" />
+          {/* Tile Layers */}
+          {visibleTiles.map((tile) => {
+            const showSat = (basemap === 'satellite' || basemap === 'hybrid') && !failedTiles.has(tile.satUrl);
+            const showOsm = (basemap === 'streets' || basemap === 'hybrid') && !failedTiles.has(tile.osmUrl);
+            return (
+              <div
+                key={tile.key}
+                className="pointer-events-none absolute"
+                style={{ left: tile.screenX, top: tile.screenY, width: TILE_SIZE, height: TILE_SIZE }}
+              >
+                {showSat && (
+                  <img
+                    src={tile.satUrl}
+                    alt=""
+                    draggable={false}
+                    crossOrigin="anonymous"
+                    onError={() => markTileFailed(tile.satUrl)}
+                    className="absolute inset-0 h-full w-full object-cover"
+                  />
+                )}
+                {showOsm && (
+                  <img
+                    src={tile.osmUrl}
+                    alt=""
+                    draggable={false}
+                    crossOrigin="anonymous"
+                    onError={() => markTileFailed(tile.osmUrl)}
+                    className={`absolute inset-0 h-full w-full object-cover ${basemap === 'hybrid' ? 'opacity-45 mix-blend-screen' : ''}`}
+                  />
+                )}
+              </div>
+            );
+          })}
 
-          {/* Dimension Pill */}
-          <div className="absolute -top-7 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full bg-slate-950/85 px-2 py-0.5 text-[10.5px] font-semibold tabular-nums text-emerald-300 shadow backdrop-blur-sm">
-            {formatParcelLabel(widthM, heightM, units)}
+          {/* Directly Draggable Parcel Footprint Rectangle + 8 Opposite-Edge-Anchored Resize Handles */}
+          <div
+            data-testid="parcel-box"
+            role="group"
+            aria-label="Selected parcel boundary — drag to move"
+            onPointerDown={(e) => startDrag('move', e)}
+            className={`pointer-events-auto absolute z-10 -translate-x-1/2 -translate-y-1/2 border-2 border-emerald-400 bg-emerald-500/18 shadow-[0_0_0_1px_rgba(0,0,0,0.6),0_0_18px_rgba(16,185,129,0.45)] transition-colors ${
+              activeInteraction === 'move' ? 'cursor-grabbing bg-emerald-500/28' : 'cursor-move hover:bg-emerald-500/24'
+            }`}
+            style={{
+              left: parcelOverlay.screenX,
+              top: parcelOverlay.screenY,
+              width: parcelOverlay.boxW,
+              height: parcelOverlay.boxH,
+            }}
+          >
+            {/* Expanded invisible drag target when zoomed far out so small footprints remain easy to move */}
+            {tinyProjectedBox && (
+              <div aria-hidden className="pointer-events-auto absolute -inset-2.5" />
+            )}
+
+            {/* Center drag indicator */}
+            {parcelOverlay.boxW >= 28 && parcelOverlay.boxH >= 28 && (
+              <div className="pointer-events-none absolute left-1/2 top-1/2 flex h-5 w-5 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-white/90 bg-emerald-500/90 text-slate-950 shadow">
+                <Move className="h-2.5 w-2.5" />
+              </div>
+            )}
+
+            {/* Dimension Pill — automatically flips inside/below when near top controls */}
+            <div
+              data-testid="parcel-dimension-pill"
+              className={`pointer-events-none absolute left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full bg-slate-950/85 px-2 py-0.5 text-[10.5px] font-semibold tabular-nums text-emerald-300 shadow backdrop-blur-sm ${dimensionPillClass}`}
+            >
+              {formatParcelLabel(widthM, heightM, units)}
+            </div>
+
+            {/* 8 Opposite-Edge-Anchored Resize Handles (when zoomed far out, keep only an offset SE handle outside the move center) */}
+            {RESIZE_HANDLES.map((handle) => {
+              if (tinyProjectedBox && !isResizing && handle.kind !== 'se') return null;
+              const offsetTinySe = tinyProjectedBox && !isResizing && handle.kind === 'se';
+              const sizeClass = handle.corner
+                ? offsetTinySe
+                  ? 'h-3.5 w-3.5 rounded-full'
+                  : compactEdgeHandles
+                    ? 'h-3 w-3 rounded-full'
+                    : 'h-4 w-4 rounded-full'
+                : compactEdgeHandles
+                  ? 'h-2.5 w-2.5 rounded-full'
+                  : handle.kind === 'n' || handle.kind === 's'
+                    ? 'h-3 w-5 rounded-full'
+                    : 'h-5 w-3 rounded-full';
+              const posClass = offsetTinySe ? '-bottom-3.5 -right-3.5' : handle.positionClass;
+              return (
+                <button
+                  key={handle.kind}
+                  type="button"
+                  data-parcel-handle={handle.kind}
+                  data-testid={`parcel-handle-${handle.kind}`}
+                  aria-label={handle.label}
+                  onPointerDown={(e) => startDrag(handle.kind, e)}
+                  onClick={(e) => e.stopPropagation()}
+                  className={`pointer-events-auto absolute z-10 border-2 border-white shadow-md transition-transform hover:scale-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white ${
+                    handle.corner ? 'bg-emerald-400' : 'bg-emerald-500'
+                  } ${sizeClass} ${posClass} ${handle.cursorClass}`}
+                />
+              );
+            })}
           </div>
 
-          {/* East Handle */}
-          {parcelOverlay.boxW >= 44 && (
-            <button
-              type="button"
-              aria-label="Resize parcel width"
-              onPointerDown={(e) => startDrag('e', e)}
-              onPointerMove={onPointerMove}
-              onPointerUp={onPointerUp}
-              onPointerCancel={onPointerUp}
-              className="pointer-events-auto absolute -right-2 top-1/2 h-4 w-4 -translate-y-1/2 cursor-ew-resize rounded-full border-2 border-white bg-emerald-500 shadow"
-            />
-          )}
-          {/* South Handle */}
-          {parcelOverlay.boxH >= 44 && parcelOverlay.boxW >= 44 && (
-            <button
-              type="button"
-              aria-label="Resize parcel height"
-              onPointerDown={(e) => startDrag('s', e)}
-              onPointerMove={onPointerMove}
-              onPointerUp={onPointerUp}
-              onPointerCancel={onPointerUp}
-              className="pointer-events-auto absolute -bottom-2 left-1/2 h-4 w-4 -translate-x-1/2 cursor-ns-resize rounded-full border-2 border-white bg-emerald-500 shadow"
-            />
-          )}
-          {/* SE Corner Handle */}
-          <button
-            type="button"
-            aria-label="Resize parcel width and height"
-            onPointerDown={(e) => startDrag('se', e)}
-            onPointerMove={onPointerMove}
-            onPointerUp={onPointerUp}
-            onPointerCancel={onPointerUp}
-            className="pointer-events-auto absolute -bottom-2.5 -right-2.5 h-5 w-5 cursor-nwse-resize rounded-full border-2 border-white bg-emerald-400 shadow-md"
-          />
-        </div>
-
-        {/* Basemap Toggle Pills (Top-Left) */}
-        <div
-          className="absolute left-2.5 top-2.5 flex items-center gap-0.5 rounded-lg border border-white/15 bg-slate-950/75 p-0.5 text-[11px] backdrop-blur-md"
-          onPointerDown={(e) => e.stopPropagation()}
-        >
-          {([
-            ['satellite', 'Satellite'],
-            ['streets', 'Streets'],
-            ['hybrid', 'Hybrid'],
-          ] as const).map(([id, label]) => (
-            <button
-              key={id}
-              type="button"
-              aria-pressed={basemap === id}
-              onClick={() => setBasemap(id)}
-              className={`rounded-md px-2 py-1 font-medium transition-colors ${
-                basemap === id ? 'bg-emerald-500 text-slate-950' : 'text-slate-200 hover:bg-white/10'
-              }`}
+          {/* Unified Top Map Controls Row (Basemap Pills + Zoom/Fit) — never collide on narrow viewports */}
+          <div className="pointer-events-none absolute inset-x-2.5 top-2.5 z-20 flex items-start justify-between gap-2">
+            <div
+              data-testid="parcel-basemap-toggle"
+              className="pointer-events-auto flex items-center gap-0.5 rounded-lg border border-white/15 bg-slate-950/80 p-0.5 text-[11px] backdrop-blur-md"
+              onPointerDown={(e) => e.stopPropagation()}
             >
-              {label}
-            </button>
-          ))}
+              {([
+                ['satellite', 'Satellite'],
+                ['streets', 'Streets'],
+                ['hybrid', 'Hybrid'],
+              ] as const).map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  aria-pressed={basemap === id}
+                  onClick={() => setBasemap(id)}
+                  className={`rounded-md px-2 py-1 font-medium transition-colors ${
+                    basemap === id ? 'bg-emerald-500 text-slate-950' : 'text-slate-200 hover:bg-white/10'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            <div
+              data-testid="parcel-zoom-controls"
+              className="pointer-events-auto flex flex-col gap-1"
+              onPointerDown={(e) => e.stopPropagation()}
+            >
+              <button
+                type="button"
+                aria-label="Zoom in"
+                onClick={() => setZoom((z) => clamp(z + 1, MIN_ZOOM, MAX_ZOOM))}
+                className="flex h-7 w-7 items-center justify-center rounded-md border border-white/15 bg-slate-950/80 text-white backdrop-blur-md hover:bg-slate-800"
+              >
+                <Plus className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                aria-label="Zoom out"
+                onClick={() => setZoom((z) => clamp(z - 1, MIN_ZOOM, MAX_ZOOM))}
+                className="flex h-7 w-7 items-center justify-center rounded-md border border-white/15 bg-slate-950/80 text-white backdrop-blur-md hover:bg-slate-800"
+              >
+                <Minus className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                aria-label="Fit parcel"
+                title="Fit parcel"
+                onClick={() => fitParcel()}
+                className="flex h-7 w-7 items-center justify-center rounded-md border border-white/15 bg-slate-950/80 text-white backdrop-blur-md hover:bg-slate-800"
+              >
+                <Maximize2 className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+
+          {/* Compact Attribution Footer (Bottom-Right) — clear of interaction hint below the map */}
+          <div
+            data-testid="parcel-map-attribution"
+            className="pointer-events-none absolute bottom-2 right-2 z-20 rounded bg-slate-950/75 px-2 py-0.5 text-[10px] text-slate-300 backdrop-blur-sm"
+          >
+            <span className="hidden sm:inline">Imagery © Esri · Map © OpenStreetMap</span>
+            <span className="sm:hidden">© Esri · © OSM</span>
+          </div>
         </div>
 
-        {/* Zoom & Fit Controls (Top-Right) */}
-        <div
-          className="absolute right-2.5 top-2.5 flex flex-col gap-1"
-          onPointerDown={(e) => e.stopPropagation()}
-        >
-          <button
-            type="button"
-            aria-label="Zoom in"
-            onClick={() => setZoom((z) => clamp(z + 1, MIN_ZOOM, MAX_ZOOM))}
-            className="flex h-7 w-7 items-center justify-center rounded-md border border-white/15 bg-slate-950/75 text-white backdrop-blur-md hover:bg-slate-800"
+        {/* Outside-the-map Hint Bar + Bottom Vertical Resize Handle (never collides with attribution) */}
+        <div className="border-t border-border bg-muted/35 px-2.5 pt-1.5 pb-0.5">
+          <div
+            data-testid="parcel-map-hint"
+            className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-[10.5px] text-muted-foreground"
           >
-            <Plus className="h-3.5 w-3.5" />
-          </button>
-          <button
-            type="button"
-            aria-label="Zoom out"
-            onClick={() => setZoom((z) => clamp(z - 1, MIN_ZOOM, MAX_ZOOM))}
-            className="flex h-7 w-7 items-center justify-center rounded-md border border-white/15 bg-slate-950/75 text-white backdrop-blur-md hover:bg-slate-800"
-          >
-            <Minus className="h-3.5 w-3.5" />
-          </button>
-          <button
-            type="button"
-            aria-label="Fit parcel"
-            title="Fit parcel"
-            onClick={() => fitParcel()}
-            className="flex h-7 w-7 items-center justify-center rounded-md border border-white/15 bg-slate-950/75 text-white backdrop-blur-md hover:bg-slate-800"
-          >
-            <Maximize2 className="h-3.5 w-3.5" />
-          </button>
-        </div>
-
-        {/* Interaction Hint (Bottom-Left) */}
-        <div className="pointer-events-none absolute bottom-2 left-2.5 rounded bg-slate-950/70 px-2 py-0.5 text-[10px] text-slate-200 backdrop-blur-sm">
-          Click to move parcel · Drag to pan · Drag green handles to resize
-        </div>
-
-        {/* Attribution Footer (Bottom-Right) */}
-        <div className="pointer-events-none absolute bottom-2 right-2.5 rounded bg-slate-950/70 px-2 py-0.5 text-[10px] text-slate-300 backdrop-blur-sm">
-          Imagery © Esri · Map © OpenStreetMap
+            <span>Drag green parcel to move · 8 handles resize opposite edge · Drag map to pan · Scroll zooms at cursor</span>
+            <span className="shrink-0 tabular-nums text-[10px] opacity-80">{mapHeightPx} px</span>
+          </div>
+          <ResizeHandle
+            orientation="horizontal"
+            value={mapHeightPx}
+            min={PANE_SPECS.parcelMapHeightPx.min}
+            max={PANE_SPECS.parcelMapHeightPx.max}
+            defaultValue={PANE_SPECS.parcelMapHeightPx.default}
+            label="Resize parcel map height"
+            testId="parcel-map-resize-handle"
+            className="w-full"
+            onChange={(next) => setPaneSize('parcelMapHeightPx', next)}
+            onReset={() => resetPaneSize('parcelMapHeightPx')}
+          />
         </div>
       </div>
 

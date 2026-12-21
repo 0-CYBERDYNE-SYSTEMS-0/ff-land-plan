@@ -159,6 +159,7 @@ export function FarmForm({ farmId }: { farmId?: number }) {
   const [autoFetchTerrain, setAutoFetchTerrain] = useState(true);
   const [openInWorld, setOpenInWorld] = useState(true);
   const [fetchingSite, setFetchingSite] = useState(false);
+  const [mapFocusSignal, setMapFocusSignal] = useState(0);
 
   const defaultFrost = estimateFrostDates(45.3680, 0);
 
@@ -312,6 +313,7 @@ export function FarmForm({ farmId }: { farmId?: number }) {
     if (!form.getValues('name')) form.setValue('name', place.name);
     applyFrostEstimate(place.latitude, place.elevation ?? 0);
     setLocalDataBadge(null);
+    setMapFocusSignal((n) => n + 1);
     hydrateLocationFromServices(place.latitude, place.longitude);
   };
 
@@ -328,6 +330,7 @@ export function FarmForm({ farmId }: { farmId?: number }) {
       if (fix.elevationM !== null) form.setValue('elevationM', fix.elevationM);
       applyFrostEstimate(fix.lat, fix.elevationM ?? 0);
       setLocalDataBadge(null);
+      setMapFocusSignal((n) => n + 1);
       setHydratingLocal(true);
 
       const loc = await hydrateLocationContext(fix.lat, fix.lng).catch(() => null);
@@ -414,6 +417,7 @@ export function FarmForm({ farmId }: { farmId?: number }) {
         photoSources.push(loc.soilProfile.source === 'usda-sda' ? 'external USDA soil' : 'external SoilGrids');
       }
       setLocalDataBadge(`Updated from ${photoSources.join(', ')} estimates`);
+      setMapFocusSignal((n) => n + 1);
       toast.success('Auto-filled location, frost window & soil from photo!');
     } finally {
       setQuickPhotoBusy(false);
@@ -633,7 +637,7 @@ export function FarmForm({ farmId }: { farmId?: number }) {
   })();
 
   return (
-    <div className="p-6 max-w-3xl mx-auto space-y-5">
+    <div className="p-4 sm:p-6 max-w-3xl mx-auto space-y-5">
       <div className="flex items-center gap-3">
         <Button variant="ghost" size="icon" aria-label="Back to dashboard" onClick={() => navigate('/')}>
           <ArrowLeft className="w-4 h-4" />
@@ -939,6 +943,7 @@ export function FarmForm({ farmId }: { farmId?: number }) {
                 heightM={watchHeightM}
                 maxDimM={activeMaxDimM}
                 units={units}
+                focusSignal={mapFocusSignal}
                 onChangeLocation={(next) => {
                   form.setValue('lat', Number(next.lat.toFixed(6)));
                   form.setValue('lng', Number(next.lng.toFixed(6)));
@@ -950,8 +955,10 @@ export function FarmForm({ farmId }: { farmId?: number }) {
                   if (next.elevationM !== undefined && next.elevationM !== null) {
                     form.setValue('elevationM', Math.round(next.elevationM));
                   }
-                  applyFrostEstimate(next.lat, next.elevationM ?? form.getValues('elevationM') ?? 0);
-                  hydrateLocationFromServices(next.lat, next.lng);
+                  if (!next.live) {
+                    applyFrostEstimate(next.lat, next.elevationM ?? form.getValues('elevationM') ?? 0);
+                    hydrateLocationFromServices(next.lat, next.lng);
+                  }
                 }}
                 onChangeDimensions={(w, h) => {
                   setDims(w, h);
@@ -1101,7 +1108,7 @@ export function FarmForm({ farmId }: { farmId?: number }) {
                 )}
               </div>
             </div>
-            <div className="flex items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <p className="text-xs text-muted-foreground">
                 Estimated from latitude or external climate normals, not measured site frost dates; edit or leave blank for frost-free climates.
               </p>
