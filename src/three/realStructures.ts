@@ -1343,8 +1343,8 @@ function buildChickenCoop(widthM: number, depthM: number): RealStructurePart[] {
 
   // --- Elevated Cedar Coop House on 4 Corner Posts (-0.04 .. 1.80 m) ---
   for (const sx of [-1, 1]) {
-    b.box('cedar', 0.08, coopRearH + 0.04, 0.08, sx * (halfW - 0.05), (coopRearH - 0.04) * 0.5, coopZ0 + 0.05, COL.cedarDark);
-    b.box('cedar', 0.08, coopFrontH + 0.04, 0.08, sx * (halfW - 0.05), (coopFrontH - 0.04) * 0.5, coopZ1 - 0.05, COL.cedarDark);
+    b.box('cedar', 0.08, coopRearH + 0.04, 0.08, sx * (halfW - 0.05), (coopRearH - 0.04) * 0.5, coopZ0 + 0.05, COL.cedarMid);
+    b.box('cedar', 0.08, coopFrontH + 0.04, 0.08, sx * (halfW - 0.05), (coopFrontH - 0.04) * 0.5, coopZ1 - 0.05, COL.cedarMid);
   }
   // Coop floor deck + main cedar clapboard walls
   b.box('cedar', span, 0.07, coopL, 0, deckY, coopCenterZ, COL.cedarDark);
@@ -1403,6 +1403,14 @@ function buildChickenCoop(widthM: number, depthM: number): RealStructurePart[] {
   });
 
   addStandingSeams(b, span + 0.34, cRoofL, coopPitch, (coopRearH + coopFrontH) * 0.5 + 0.07, coopCenterZ);
+  // Crisp cream cottage fascia/bargeboard trim strips along roof eaves for clear dusk/night silhouette
+  for (const sx of [-1, 1]) {
+    b.box('cedar', 0.036, 0.078, cRoofL, sx * (span * 0.5 + 0.16), (coopRearH + coopFrontH) * 0.5 + 0.03, coopCenterZ, COL.paintCream, {
+      rx: -coopPitch,
+      groundAO: false,
+    });
+  }
+  b.box('cedar', span + 0.34, 0.072, 0.034, 0, coopRearH - 0.01, coopZ0 - 0.15, COL.paintCream, { groundAO: false });
 
   // --- Slatted Wooden Chicken Ramp with 7 Grip Cleats Descending Into Run ---
   const rampStart: [number, number, number] = [0, deckY + 0.03, coopZ1];
@@ -1440,25 +1448,25 @@ function buildChickenCoop(widthM: number, depthM: number): RealStructurePart[] {
     b.box('cedar', span - 0.06, 0.04, 0.04, 0, runH + 0.01, rz, COL.cedarMid);
   }
 
-  // Slender dark hardware-cloth wire grid along run sides, front & top
+  // Slender galvanized hardware-cloth wire grid along run sides, front & top
   const wireStep = 0.24;
   const sideWires = Math.max(3, Math.floor(runL / wireStep));
   for (let i = 1; i < sideWires; i++) {
     const wz = coopZ1 + (i / sideWires) * runL;
     for (const sx of [-1, 1]) {
-      b.cyl('metal', 0.006, 0.006, runH - 0.08, 4, sx * (halfW - 0.04), runH * 0.52, wz, COL.wireDark);
+      b.cyl('metal', 0.006, 0.006, runH - 0.08, 4, sx * (halfW - 0.04), runH * 0.52, wz, COL.wireSilver);
     }
   }
   const frontWires = Math.max(3, Math.floor(span / wireStep));
   for (let i = 1; i < frontWires; i++) {
     const wx = -halfW + (i / frontWires) * span;
-    b.cyl('metal', 0.006, 0.006, runH - 0.08, 4, wx, runH * 0.52, halfL - 0.04, COL.wireDark);
+    b.cyl('metal', 0.006, 0.006, runH - 0.08, 4, wx, runH * 0.52, halfL - 0.04, COL.wireSilver);
   }
   for (const wy of [0.34, 0.88]) {
     for (const sx of [-1, 1]) {
-      b.cyl('metal', 0.006, 0.006, runL, 4, sx * (halfW - 0.04), wy, runMidZ, COL.wireDark, { rx: Math.PI * 0.5 });
+      b.cyl('metal', 0.006, 0.006, runL, 4, sx * (halfW - 0.04), wy, runMidZ, COL.wireSilver, { rx: Math.PI * 0.5 });
     }
-    b.cyl('metal', 0.006, 0.006, span, 4, 0, wy, halfL - 0.04, COL.wireDark, { rz: Math.PI * 0.5 });
+    b.cyl('metal', 0.006, 0.006, span, 4, 0, wy, halfL - 0.04, COL.wireSilver, { rz: Math.PI * 0.5 });
   }
 
   // --- Interior Galvanized Poultry Waterer & Red Feeder Inside Run ---
@@ -1963,6 +1971,9 @@ function buildCompostBin(widthM: number, depthM: number): RealStructurePart[] {
 function buildRainBarrel(): RealStructurePart[] {
   const b = new ArchBuilder();
   const standH = 0.24;
+  const segs = 32;
+  const barrelTone = 0x354a44; // calm architectural slate-green matching galvanized benches & concrete
+  const mutedBrass = 0xb38f48;
 
   // Stone footing pad (-0.04 .. 0.04 m) + slatted cedar timber stand (0.04 .. 0.24 m)
   b.box('stone', 0.68, 0.08, 0.68, 0, 0.0, 0, COL.stoneBase);
@@ -1975,56 +1986,68 @@ function buildRainBarrel(): RealStructurePart[] {
     b.box('cedar', 0.60, 0.032, 0.085, 0, standH - 0.016, i * 0.12, COL.cedarWarm);
   }
 
-  // Smooth ribbed tapered harvest barrel body via LatheGeometry (0.24 .. 1.04 m)
+  // Smooth coopered architectural barrel silhouette via high-segment LatheGeometry (0.24 .. 1.04 m)
   const bH = 0.80;
   b.lathe(
     'accent',
     [
       [0.002, 0],
-      [0.265, 0],
-      [0.278, 0.06],
-      [0.296, 0.22],
-      [0.312, 0.40],
-      [0.298, 0.58],
-      [0.280, 0.74],
-      [0.292, 0.77],
-      [0.292, bH],
+      [0.258, 0],
+      [0.268, 0.03],
+      [0.284, 0.13],
+      [0.300, 0.27],
+      [0.310, 0.40],
+      [0.300, 0.53],
+      [0.284, 0.67],
+      [0.272, 0.74],
+      [0.284, 0.768],
+      [0.284, bH],
       [0.248, bH],
       [0.244, bH - 0.03],
     ],
-    18,
+    segs,
     0,
     standH,
     0,
-    COL.barrelForest,
+    barrelTone,
     { groundAO: false },
   );
 
-  // 3 dark steel reinforcing hoops
-  for (const hy of [standH + 0.14, standH + 0.40, standH + 0.66]) {
-    const hr = hy === standH + 0.40 ? 0.318 : 0.296;
-    b.cyl('metal', hr, hr, 0.032, 18, 0, hy, 0, COL.ironDark, { openEnded: true });
+  // 3 form-fitted brushed dark-steel banding hoops matching local barrel curvature (zero gap)
+  const hoops: Array<[number, number, number]> = [
+    [standH + 0.13, 0.288, 0.026],
+    [standH + 0.40, 0.314, 0.030],
+    [standH + 0.67, 0.288, 0.026],
+  ];
+  for (const [hy, hr, hh] of hoops) {
+    b.cyl('metal', hr, hr, hh, segs, 0, hy, 0, COL.ironDark, { openEnded: true });
+    b.cyl('metal', hr + 0.002, hr + 0.002, 0.005, segs, 0, hy + hh * 0.5, 0, COL.mullionCharcoal, { openEnded: true });
+    b.cyl('metal', hr + 0.002, hr + 0.002, 0.005, segs, 0, hy - hh * 0.5, 0, COL.mullionCharcoal, { openEnded: true });
   }
-  // Recessed fine-mesh debris screen lid
-  b.cyl('accent', 0.245, 0.245, 0.012, 16, 0, standH + bH - 0.025, 0, COL.hdpeBlack, { groundAO: false });
+  // Subtle rounded top lip ring + recessed fine-mesh debris screen lid
+  b.cyl('accent', 0.286, 0.286, 0.018, segs, 0, standH + bH - 0.009, 0, barrelTone, { openEnded: true, groundAO: false });
+  b.cyl('accent', 0.246, 0.246, 0.012, 28, 0, standH + bH - 0.025, 0, COL.hdpeBlack, { groundAO: false });
 
-  // Brass spigot valve near front lower barrel (y = standH + 0.11 m)
+  // Muted satin brass spigot assembly with escutcheon flange collar, valve body & T-bar shutoff
   const spY = standH + 0.11;
-  b.cyl('metal', 0.022, 0.022, 0.09, 8, 0, spY, 0.30, COL.brass, { rx: Math.PI * 0.5 });
-  b.cyl('metal', 0.014, 0.012, 0.055, 8, 0, spY - 0.026, 0.34, COL.brass);
-  b.box('metal', 0.075, 0.014, 0.018, 0, spY + 0.032, 0.325, COL.brass); // T-bar shutoff
+  b.cyl('metal', 0.034, 0.034, 0.014, 12, 0, spY, 0.280, COL.ironDark, { rx: Math.PI * 0.5 });
+  b.cyl('metal', 0.018, 0.020, 0.082, 12, 0, spY, 0.312, mutedBrass, { rx: Math.PI * 0.5 });
+  b.cyl('metal', 0.013, 0.011, 0.052, 12, 0, spY - 0.026, 0.344, mutedBrass);
+  b.cyl('metal', 0.010, 0.010, 0.028, 10, 0, spY + 0.018, 0.324, mutedBrass);
+  b.box('metal', 0.068, 0.012, 0.016, 0, spY + 0.032, 0.324, mutedBrass); // T-bar shutoff
 
-  // Curved overflow diverter elbow off upper side
+  // Curved overflow diverter elbow with wall collar off upper side
+  b.cyl('metal', 0.032, 0.032, 0.014, 12, 0.273, standH + bH - 0.09, 0, COL.ironDark, { rz: Math.PI * 0.5 });
   b.tube(
     'metal',
     [
       new THREE.Vector3(0.27, standH + bH - 0.09, 0),
-      new THREE.Vector3(0.36, standH + bH - 0.09, 0),
-      new THREE.Vector3(0.39, standH + bH - 0.16, 0),
+      new THREE.Vector3(0.35, standH + bH - 0.09, 0),
+      new THREE.Vector3(0.385, standH + bH - 0.16, 0),
     ],
-    0.022,
-    8,
-    6,
+    0.020,
+    12,
+    10,
     COL.galvMid,
   );
 
@@ -2405,8 +2428,8 @@ function buildCrateStack(): RealStructurePart[] {
   };
 
   addCrate(-0.14, -0.025, -0.06, 0.08);
-  addCrate(0.18, -0.025, 0.12, -0.14, 0x5c9638);
-  addCrate(-0.10, 0.235, -0.04, 0.22, 0xcf3028);
+  addCrate(0.18, -0.025, 0.12, -0.14, 0x5b7f40);
+  addCrate(-0.10, 0.235, -0.04, 0.22, 0x9e3b2f);
   return b.finalize();
 }
 
@@ -2602,23 +2625,28 @@ function buildGrowTent(widthM: number, depthM: number): RealStructurePart[] {
     b.box('metal', 0.012, 0.12, Math.min(0.32, d * 0.26), sx * (halfW + 0.014), 0.24, 0, COL.mullionCharcoal);
   }
 
-  // Roof 6" drawstring duct sleeve + corrugated silver aluminum flex exhaust duct curving cleanly to rear
+  // Roof 6" drawstring duct sleeve + corrugated silver aluminum flex exhaust duct routed to flanged damper cap
   const ductX = halfW * 0.32;
   const ductZ = -halfD * 0.28;
   b.cyl('accent', 0.088, 0.088, 0.06, 12, ductX, h + 0.03, ductZ, cornerBoot, { groundAO: false });
+  b.cyl('metal', 0.082, 0.082, 0.025, 14, ductX, h + 0.062, ductZ, COL.mullionCharcoal, { groundAO: false });
   b.tube(
     'metal',
     [
-      new THREE.Vector3(ductX, h + 0.04, ductZ),
+      new THREE.Vector3(ductX, h + 0.06, ductZ),
       new THREE.Vector3(ductX, h + 0.22, ductZ - 0.04),
       new THREE.Vector3(ductX + 0.12, h + 0.26, -halfD + 0.08),
-      new THREE.Vector3(ductX + 0.24, h + 0.24, -halfD - 0.04),
+      new THREE.Vector3(ductX + 0.18, h + 0.24, -halfD - 0.02),
     ],
     0.072,
     12,
     10,
-    COL.galvBright,
+    COL.galvMid,
   );
+  // Flanged back-draft damper collar + mounting bracket grounding the duct run cleanly to the tent rear rail
+  b.box('metal', 0.22, 0.22, 0.024, ductX + 0.18, h + 0.24, -halfD - 0.032, COL.mullionCharcoal, { groundAO: false });
+  b.cyl('metal', 0.076, 0.076, 0.045, 12, ductX + 0.18, h + 0.24, -halfD - 0.015, COL.galvMid, { rx: Math.PI * 0.5, groundAO: false });
+  b.box('metal', 0.024, 0.24, 0.024, ductX + 0.18, h + 0.12, -halfD, COL.mullionCharcoal, { groundAO: false });
   // Side 6" duct port sleeve on east wall (+X)
   b.cyl('accent', 0.082, 0.082, 0.06, 12, halfW + 0.025, h - 0.28, -halfD * 0.22, cornerBoot, { rz: Math.PI * 0.5, groundAO: false });
   b.cyl('metal', 0.072, 0.072, 0.07, 12, halfW + 0.035, h - 0.28, -halfD * 0.22, COL.galvMid, { rz: Math.PI * 0.5, groundAO: false });

@@ -11,12 +11,14 @@
 import * as THREE from 'three';
 import { getPbrTextureSet } from '@/three/pbrAssets';
 import { getShellTextures } from '@/three/shellTextures';
+import { attachStructureWeatherShader } from '@/three/weatherSurface';
 import {
   addBox,
   addCylinder,
   addDoubleFaceWallPanel,
   addPlane,
   createShellAssembly,
+  mergeShellAssembly,
   resolveShellHeight,
   type ShellSpec,
 } from './common';
@@ -75,12 +77,15 @@ export function makeArchGarageShell(spec: ShellSpec): THREE.Group {
     metalness: 0.02,
     envMapIntensity: 0.35,
   });
-  const extSidingMat = new THREE.MeshStandardMaterial({
-    color: '#6b7075',
-    normalMap: roofTex.normalMap,
-    roughness: 0.72,
-    metalness: 0.18,
-  });
+  const extSidingMat = attachStructureWeatherShader(
+    new THREE.MeshStandardMaterial({
+      color: '#6b7075',
+      normalMap: roofTex.normalMap,
+      roughness: 0.72,
+      metalness: 0.18,
+    }),
+    { porosity: 0.35, snowCapScale: 0.3, cacheId: 'garage-siding' },
+  );
   const stemMat = new THREE.MeshStandardMaterial({
     color: '#7f8488',
     normalMap: concreteTex.normalMap,
@@ -99,14 +104,17 @@ export function makeArchGarageShell(spec: ShellSpec): THREE.Group {
     roughness: 0.32,
     metalness: 0.8,
   });
-  const doorMat = new THREE.MeshStandardMaterial({
-    color: '#dde0e2',
-    map: tex.corrugatedSteel.map,
-    bumpMap: tex.corrugatedSteel.bumpMap,
-    bumpScale: 0.005,
-    roughness: 0.46,
-    metalness: 0.25,
-  });
+  const doorMat = attachStructureWeatherShader(
+    new THREE.MeshStandardMaterial({
+      color: '#dde0e2',
+      map: tex.corrugatedSteel.map,
+      bumpMap: tex.corrugatedSteel.bumpMap,
+      bumpScale: 0.005,
+      roughness: 0.46,
+      metalness: 0.25,
+    }),
+    { porosity: 0.24, snowCapScale: 0.2, cacheId: 'garage-door' },
+  );
   const panelBoxMat = new THREE.MeshStandardMaterial({
     color: '#5c646c',
     roughness: 0.42,
@@ -165,12 +173,15 @@ export function makeArchGarageShell(spec: ShellSpec): THREE.Group {
     new THREE.MeshStandardMaterial({ color: '#bfb9ae', roughness: 0.50, metalness: 0.03 }), // natural ivory HDPE
     new THREE.MeshStandardMaterial({ color: '#3f474f', roughness: 0.42, metalness: 0.08 }), // charcoal HDPE
   ];
-  const roofDeckMat = new THREE.MeshStandardMaterial({
-    color: '#464a50',
-    normalMap: roofTex.normalMap,
-    roughness: 0.78,
-    metalness: 0.2,
-  });
+  const roofDeckMat = attachStructureWeatherShader(
+    new THREE.MeshStandardMaterial({
+      color: '#464a50',
+      normalMap: roofTex.normalMap,
+      roughness: 0.78,
+      metalness: 0.2,
+    }),
+    { porosity: 0.46, snowCapScale: 1.0, cacheId: 'garage-roof' },
+  );
 
   // --- 1. Always-Visible Frame: Corner Posts, Stem Walls, Joists, LEDs, Tracks
   const postW = 0.08 * (0.45 + 0.55 * scale);
@@ -245,8 +256,12 @@ export function makeArchGarageShell(spec: ShellSpec): THREE.Group {
   if (scale >= 0.45 && deckY >= 1.6 && innerD >= 2.6) {
     const innerEastX = halfW - wallT - 0.025;
     const panelZ = -Math.min(1.15, innerD * 0.30);
-    // Steel electrical breaker panel + galvanized EMT vertical conduit + GFCI duplex outlet
+    // Steel electrical breaker panel + door latch/hinge trim + galvanized EMT conduit + GFCI outlet
     addBox(wallEast, 0.055, 0.78, 0.46, innerEastX, 1.42, panelZ, panelBoxMat);
+    addBox(wallEast, 0.014, 0.68, 0.36, innerEastX - 0.028, 1.42, panelZ, darkMetalMat);
+    addBox(wallEast, 0.020, 0.09, 0.024, innerEastX - 0.036, 1.42, panelZ + 0.14, galvMat);
+    addBox(wallEast, 0.018, 0.12, 0.022, innerEastX - 0.032, 1.66, panelZ - 0.175, galvMat);
+    addBox(wallEast, 0.018, 0.12, 0.022, innerEastX - 0.032, 1.18, panelZ - 0.175, galvMat);
     addBox(wallEast, 0.022, deckY - 1.82, 0.022, innerEastX + 0.01, (deckY + 1.82) * 0.5, panelZ - 0.10, galvMat);
     addBox(wallEast, 0.022, deckY - 1.82, 0.022, innerEastX + 0.01, (deckY + 1.82) * 0.5, panelZ + 0.10, galvMat);
     addBox(wallEast, 0.036, 0.12, 0.09, innerEastX, 0.92, panelZ, galvMat);
@@ -344,5 +359,6 @@ export function makeArchGarageShell(spec: ShellSpec): THREE.Group {
   addBox(roof, widthM, roofT, depthM, 0, deckY + roofT / 2, 0, roofDeckMat, { tilesPerMeter: 0.3 });
   addPlane(roof, innerW, innerD, 0, deckY - 0.002, 0, drywallMat, { rotX: Math.PI / 2 });
 
+  mergeShellAssembly(asm);
   return asm.root;
 }

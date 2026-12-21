@@ -155,10 +155,11 @@ function mergeColoredParts(parts: THREE.BufferGeometry[]): THREE.BufferGeometry 
  */
 function buildConiferPrototype(): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = [];
-  const barkCol = new THREE.Color('#5a402e');
-  const darkNeedles = new THREE.Color('#1f3e24');
-  const midNeedles = new THREE.Color('#2c5530');
-  const tipNeedles = new THREE.Color('#426f3f');
+  // Muted pastoral conifer & bark tones harmonized with atmosphere.ts valley groves
+  const barkCol = new THREE.Color('#574132');
+  const darkNeedles = new THREE.Color('#2c4232');
+  const midNeedles = new THREE.Color('#3b5540');
+  const tipNeedles = new THREE.Color('#526d4d');
 
   const trunk = new THREE.CylinderGeometry(0.025, 0.055, 0.28, 6, 1);
   trunk.translate(0, 0.14, 0);
@@ -200,9 +201,10 @@ function buildConiferPrototype(): THREE.BufferGeometry {
  */
 function buildBroadleafPrototype(): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = [];
-  const barkCol = new THREE.Color('#624734');
-  const innerLeaf = new THREE.Color('#355c27');
-  const outerLeaf = new THREE.Color('#62903b');
+  // Muted deciduous olive/sage palette harmonized with atmosphere.ts valley groves
+  const barkCol = new THREE.Color('#5c4636');
+  const innerLeaf = new THREE.Color('#3f5637');
+  const outerLeaf = new THREE.Color('#7a9659');
 
   const trunk = new THREE.CylinderGeometry(0.032, 0.068, 0.48, 6, 1);
   trunk.translate(0, 0.24, 0);
@@ -382,6 +384,8 @@ export function buildLandscapeFeaturesLayer(
       scaleXZ: number;
       scaleY: number;
       rotY: number;
+      tiltX: number;
+      tiltZ: number;
       tint: THREE.Color;
     }
     const conifers: TreeInstance[] = [];
@@ -410,8 +414,15 @@ export function buildLandscapeFeaturesLayer(
         const wScale = hScale * (0.82 + rand() * 0.36);
         const y = baseGradeY + (terrainField.isSloped ? terrainField.offsetAt(tx, tz) : 0) - 0.08;
         const isConifer = cluster.kind === 'conifer' || (cluster.kind === 'mixed' && rand() < 0.52);
-        const shade = 0.84 + rand() * 0.30;
-        const tint = new THREE.Color(shade, shade * (0.96 + rand() * 0.08), shade * 0.94);
+        // Subtle organic hue/value variation breaks uniform plastic green reads
+        const tint = new THREE.Color('#ffffff');
+        tint.setHSL(
+          0.24 + (rand() - 0.5) * 0.05,
+          0.08 + rand() * 0.12,
+          0.78 + rand() * 0.22,
+        );
+        const leanMag = rand() * 0.04;
+        const leanAng = rand() * Math.PI * 2;
 
         const inst: TreeInstance = {
           x: tx,
@@ -420,6 +431,8 @@ export function buildLandscapeFeaturesLayer(
           scaleXZ: wScale,
           scaleY: hScale,
           rotY: rand() * Math.PI * 2,
+          tiltX: Math.cos(leanAng) * leanMag,
+          tiltZ: Math.sin(leanAng) * leanMag,
           tint,
         };
         if (isConifer) conifers.push(inst);
@@ -437,9 +450,9 @@ export function buildLandscapeFeaturesLayer(
       const geo = buildGeo();
       const mat = new THREE.MeshStandardMaterial({
         vertexColors: true,
-        roughness: 0.86,
+        roughness: 0.91,
         metalness: 0.0,
-        envMapIntensity: 0.28,
+        envMapIntensity: 0.24,
       });
       mat.userData.photoreal = true;
       ownedGeos.push(geo);
@@ -453,7 +466,7 @@ export function buildLandscapeFeaturesLayer(
       for (let i = 0; i < list.length; i++) {
         const t = list[i]!;
         dummy.position.set(t.x, t.y, t.z);
-        dummy.rotation.set(0, t.rotY, 0);
+        dummy.rotation.set(t.tiltX, t.rotY, t.tiltZ);
         dummy.scale.set(t.scaleXZ, t.scaleY, t.scaleXZ);
         dummy.updateMatrix();
         im.setMatrixAt(i, dummy.matrix);

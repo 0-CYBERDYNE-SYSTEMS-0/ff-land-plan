@@ -656,10 +656,10 @@ export function FarmForm({ farmId }: { farmId?: number }) {
         {!isEdit && (
           <Card className="border-primary/30 bg-primary/5">
             <CardHeader className="pb-2">
-              <CardTitle className="text-sm flex items-center gap-2">
-                <Sparkles className="w-4 h-4 text-primary" />
-                Quick Start from Photo or Voice
-                <Badge variant="secondary" className="text-[10px]">0 keys needed</Badge>
+              <CardTitle className="text-sm flex flex-wrap items-center gap-2">
+                <Sparkles className="w-4 h-4 text-primary shrink-0" />
+                <span>Quick Start from Photo or Voice</span>
+                <Badge variant="secondary" className="px-2 py-0.5 text-[10px] tracking-wide whitespace-nowrap">0 keys needed</Badge>
               </CardTitle>
             </CardHeader>
             <CardContent className="space-y-2.5">
@@ -668,7 +668,7 @@ export function FarmForm({ farmId }: { farmId?: number }) {
                   type="button"
                   size="sm"
                   variant="outline"
-                  className="h-8 gap-1.5 bg-background"
+                  className="h-8 w-full sm:w-auto justify-center gap-1.5 bg-background"
                   disabled={quickPhotoBusy}
                   onClick={() => quickPhotoRef.current?.click()}
                 >
@@ -686,7 +686,7 @@ export function FarmForm({ farmId }: { farmId?: number }) {
                     if (file) void handleQuickPhoto(file);
                   }}
                 />
-                <div className="flex flex-1 min-w-[220px] items-center gap-1.5">
+                <div className="flex w-full min-w-0 sm:flex-1 sm:min-w-[240px] items-center gap-1.5">
                   <Input
                     value={quickNote}
                     onChange={(e) => setQuickNote(e.target.value)}

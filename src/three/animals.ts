@@ -156,6 +156,40 @@ function spawn(
   system.creatures.push(c);
 }
 
+/**
+ * Group cells matching `slug` into deterministic 4-connected regions so large
+ * painted footprints (e.g. an 80-cell coop or 24-cell beehive pad) spawn one
+ * flock/swarm per structure instead of one per cell.
+ */
+function findRegions(plan: PlanState, targetSlug: string): string[][] {
+  const keys = Object.entries(plan.ground)
+    .filter(([, slug]) => slug === targetSlug)
+    .map(([k]) => k)
+    .sort();
+  const remaining = new Set(keys);
+  const regions: string[][] = [];
+  for (const anchor of keys) {
+    if (!remaining.has(anchor)) continue;
+    remaining.delete(anchor);
+    const region: string[] = [];
+    const queue: string[] = [anchor];
+    while (queue.length > 0) {
+      const key = queue.pop() as string;
+      region.push(key);
+      const [cx, cz] = parseKey(key);
+      for (const [nx, nz] of [[cx + 1, cz], [cx - 1, cz], [cx, cz + 1], [cx, cz - 1]]) {
+        const nk = `${nx},${nz}`;
+        if (remaining.has(nk)) {
+          remaining.delete(nk);
+          queue.push(nk);
+        }
+      }
+    }
+    regions.push(region.sort());
+  }
+  return regions.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+}
+
 // ---------------------------------------------------------------------------
 // Build / update / dispose
 // ---------------------------------------------------------------------------
@@ -185,12 +219,21 @@ export function buildAnimals(
     const [cx, cz] = parseKey(key);
     return [cx * plan.cellM + plan.cellM / 2 + offsetX, cz * plan.cellM + plan.cellM / 2 + offsetZ];
   };
+  const regionCenter = (region: string[]): [number, number] => {
+    let sx = 0;
+    let sz = 0;
+    for (const key of region) {
+      const [cx, cz] = cellCenter(key);
+      sx += cx;
+      sz += cz;
+    }
+    return [sx / region.length, sz / region.length];
+  };
 
-  // Chickens around coops.
+  // Chickens around coops (one flock per contiguous coop region).
   let henIdx = 0;
-  for (const [key, slug] of Object.entries(plan.ground)) {
-    if (slug !== 'chicken-coop') continue;
-    const [wx, wz] = cellCenter(key);
+  for (const region of findRegions(plan, 'chicken-coop')) {
+    const [wx, wz] = regionCenter(region);
     const rx = wx + 0.15;
     const rz = wz - 0.1;
     spawn(system, 'rooster', rx, groundY + terrainOffAt(rx, rz), rz, scene, rand);
@@ -201,10 +244,9 @@ export function buildAnimals(
     }
   }
 
-  // Bees orbiting hives.
-  for (const [key, slug] of Object.entries(plan.ground)) {
-    if (slug !== 'beehive') continue;
-    const [wx, wz] = cellCenter(key);
+  // Bees orbiting hives (one swarm per contiguous hive region).
+  for (const region of findRegions(plan, 'beehive')) {
+    const [wx, wz] = regionCenter(region);
     for (let i = 0; i < 3; i++) {
       const bx = wx + jitter(0.4);
       const bz = wz + jitter(0.4);

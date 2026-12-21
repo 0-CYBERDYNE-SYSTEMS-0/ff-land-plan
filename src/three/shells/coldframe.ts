@@ -11,12 +11,13 @@
  */
 import * as THREE from 'three';
 import { getPbrTextureSet } from '@/three/pbrAssets';
-import { attachGlazingWeatherShader } from '@/three/weatherSurface';
+import { attachGlazingWeatherShader, attachStructureWeatherShader } from '@/three/weatherSurface';
 import {
   addBox,
   addPlane,
   addCylinder,
   createShellAssembly,
+  mergeShellAssembly,
   resolveShellHeight,
   type ShellSpec,
 } from './common';
@@ -60,31 +61,43 @@ export function makeArchColdFrameShell(spec: ShellSpec): THREE.Group {
 
   // --- Calibrated PBR Materials ---------------------------------------------
   const cedar = getPbrTextureSet('cedar', 1, 1);
-  const cedarMat = new THREE.MeshStandardMaterial({
-    color: '#a06a3f',
-    normalMap: cedar.normalMap,
-    roughness: 0.84,
-    metalness: 0.02,
-    envMapIntensity: 0.40,
-  });
-  const cedarDarkMat = new THREE.MeshStandardMaterial({
-    color: '#7c4e2c',
-    normalMap: cedar.normalMap,
-    roughness: 0.80,
-    metalness: 0.03,
-    envMapIntensity: 0.45,
-  });
-  const hardwareMat = new THREE.MeshStandardMaterial({
-    color: '#3f4650',
-    roughness: 0.36,
-    metalness: 0.82,
-    envMapIntensity: 1.1,
-  });
-  const aluTrimMat = new THREE.MeshStandardMaterial({
-    color: '#cfd6de',
-    roughness: 0.32,
-    metalness: 0.72,
-  });
+  const cedarMat = attachStructureWeatherShader(
+    new THREE.MeshStandardMaterial({
+      color: '#a06a3f',
+      normalMap: cedar.normalMap,
+      roughness: 0.84,
+      metalness: 0.02,
+      envMapIntensity: 0.40,
+    }),
+    { porosity: 0.85, snowCapScale: 0.9, cacheId: 'coldframe-cedar' },
+  );
+  const cedarDarkMat = attachStructureWeatherShader(
+    new THREE.MeshStandardMaterial({
+      color: '#7c4e2c',
+      normalMap: cedar.normalMap,
+      roughness: 0.80,
+      metalness: 0.03,
+      envMapIntensity: 0.45,
+    }),
+    { porosity: 0.85, snowCapScale: 0.9, cacheId: 'coldframe-cedar-dark' },
+  );
+  const hardwareMat = attachStructureWeatherShader(
+    new THREE.MeshStandardMaterial({
+      color: '#3f4650',
+      roughness: 0.36,
+      metalness: 0.82,
+      envMapIntensity: 1.1,
+    }),
+    { porosity: 0.2, snowCapScale: 0.5, cacheId: 'coldframe-hw' },
+  );
+  const aluTrimMat = attachStructureWeatherShader(
+    new THREE.MeshStandardMaterial({
+      color: '#cfd6de',
+      roughness: 0.32,
+      metalness: 0.72,
+    }),
+    { porosity: 0.18, snowCapScale: 0.65, cacheId: 'coldframe-alu' },
+  );
   const polycarbMat = attachGlazingWeatherShader(
     new THREE.MeshStandardMaterial({
       color: '#dcf1fa',
@@ -242,5 +255,6 @@ export function makeArchColdFrameShell(spec: ShellSpec): THREE.Group {
       addCylinder(roof, 0.009, 0.009, 0.026, 12, pt.x, pt.y, pt.z, hardwareMat, { rotZ: Math.PI / 2 });
     }
   }
+  mergeShellAssembly(asm);
   return root;
 }

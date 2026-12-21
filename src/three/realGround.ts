@@ -2117,12 +2117,15 @@ function buildRaisedBeds(
 
   const mergedSteel = safeMerge(steelGeos, false);
   if (mergedSteel) {
-    const steelMat = new THREE.MeshStandardMaterial({
-      color: 0x333940,
-      metalness: 0.74,
-      roughness: 0.38,
-      envMapIntensity: 0.92,
-    });
+    const steelMat = attachStructureWeatherShader(
+      new THREE.MeshStandardMaterial({
+        color: 0x333940,
+        metalness: 0.74,
+        roughness: 0.38,
+        envMapIntensity: 0.92,
+      }),
+      { porosity: 0.18, snowCapScale: 0.65, cacheId: 'raised-bed-hardware' },
+    );
     owned.geos.push(mergedSteel);
     owned.mats.push(steelMat);
     const steelMesh = new THREE.Mesh(mergedSteel, steelMat);
@@ -2155,12 +2158,15 @@ function buildRaisedBeds(
 
   const mergedDrip = safeMerge(dripGeos, false);
   if (mergedDrip) {
-    const dripMat = attachCloudShadows(new THREE.MeshStandardMaterial({
-      color: 0x202428,
-      roughness: 0.62,
-      metalness: 0.06,
-      envMapIntensity: 0.35,
-    }));
+    const dripMat = attachStructureWeatherShader(
+      new THREE.MeshStandardMaterial({
+        color: 0x202428,
+        roughness: 0.62,
+        metalness: 0.06,
+        envMapIntensity: 0.35,
+      }),
+      { porosity: 0.30, snowCapScale: 0.95, cacheId: 'raised-bed-drip' },
+    );
     owned.geos.push(mergedDrip);
     owned.mats.push(dripMat);
     const dripMesh = new THREE.Mesh(mergedDrip, dripMat);

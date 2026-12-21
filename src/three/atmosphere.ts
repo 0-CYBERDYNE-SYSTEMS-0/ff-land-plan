@@ -15,7 +15,7 @@
  */
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import type { PlanState, PlanSurface } from '@/types';
+import type { ArchetypeId, PlanState, PlanSurface } from '@/types';
 import type { SkyState } from '@/three/sky';
 import type { CanonicalWeatherState } from '@/lib/weather/canonical';
 import { parseKey } from '@/lib/plan';
@@ -700,30 +700,59 @@ function buildCountrysideTrees(
     z: number;
     sx: number;
     sy: number;
+    sz: number;
+    rotY: number;
+    tiltX: number;
+    tiltZ: number;
+    tint: THREE.Color;
+  }
+  interface ShrubPlacement {
+    x: number;
+    y: number;
+    z: number;
+    sx: number;
+    sy: number;
+    sz: number;
     rotY: number;
     tint: THREE.Color;
   }
   const placements: TreePlacement[] = [];
+  const shrubs: ShrubPlacement[] = [];
   const leafTex = getLeafCardTexture('orchard');
   const hasLeafCard = Boolean(leafTex);
 
-  // Richer deeper deciduous foliage prevents crowns from washing pale beige at golden hour
+  // Richer, muted multi-tone deciduous woodland palette (deep spruce-olive to warm meadow sage)
   const palette = hasLeafCard
     ? [
-        new THREE.Color('#8eb970'),
-        new THREE.Color('#7aa860'),
-        new THREE.Color('#9ec173'),
-        new THREE.Color('#6f9e5b'),
-        new THREE.Color('#83b068'),
-        new THREE.Color('#93b66b'),
+        new THREE.Color('#80ab66'),
+        new THREE.Color('#6f9859'),
+        new THREE.Color('#92b26a'),
+        new THREE.Color('#5d8550'),
+        new THREE.Color('#779e60'),
+        new THREE.Color('#8ba762'),
+        new THREE.Color('#64834b'),
+        new THREE.Color('#9aa96a'),
       ]
     : [
-        new THREE.Color('#3f6e33'),
-        new THREE.Color('#355f2e'),
-        new THREE.Color('#4f7c37'),
-        new THREE.Color('#62843a'),
-        new THREE.Color('#2f532c'),
-        new THREE.Color('#48723a'),
+        new THREE.Color('#426939'),
+        new THREE.Color('#385a32'),
+        new THREE.Color('#52743e'),
+        new THREE.Color('#647e42'),
+        new THREE.Color('#335030'),
+        new THREE.Color('#4b6d3f'),
+        new THREE.Color('#5c7240'),
+      ];
+  const shrubPalette = hasLeafCard
+    ? [
+        new THREE.Color('#6a8f52'),
+        new THREE.Color('#5a7e48'),
+        new THREE.Color('#769657'),
+        new THREE.Color('#638149'),
+      ]
+    : [
+        new THREE.Color('#375a31'),
+        new THREE.Color('#2f4e2a'),
+        new THREE.Color('#466737'),
       ];
   const distantMistTint = new THREE.Color(hasLeafCard ? '#96afa8' : '#58756e');
 
@@ -750,22 +779,56 @@ function buildCountrysideTrees(
     }
 
     const groundY = valleyElevation(x, z, halfW, halfH, gradeY, terrainField);
-    const clampedSx = Math.max(0.75, Math.min(1.65, sx));
-    const clampedSy = Math.max(0.75, Math.min(1.65, sy));
+    const clampedSx = Math.max(0.75, Math.min(1.68, sx));
+    const clampedSy = Math.max(0.72, Math.min(1.75, sy));
+    const clampedSz = Math.max(0.72, Math.min(1.70, clampedSx * (0.86 + rand() * 0.28)));
     const tint = palette[Math.floor(rand() * palette.length)]!.clone();
+    // Subtle organic hue/value shift breaks repetitive canopy uniformity
+    tint.offsetHSL((rand() - 0.5) * 0.035, (rand() - 0.5) * 0.06, (rand() - 0.5) * 0.045);
     // Subtle cool atmospheric blending on far ridge trees so they sit softly in aerial mist
-    const farBlend = smooth01((dist - 48) / 86) * 0.50;
+    const farBlend = smooth01((dist - 48) / 86) * 0.52;
     if (farBlend > 0.01) tint.lerp(distantMistTint, farBlend);
 
+    // Gentle organic wind/slope lean softens uniform straight-trunk lollipop silhouettes
+    const leanMag = 0.015 + rand() * 0.055;
+    const leanAng = rand() * Math.PI * 2;
     placements.push({
       x,
-      y: groundY - 0.16,
+      y: groundY - 0.18,
       z,
       sx: clampedSx,
       sy: clampedSy,
+      sz: clampedSz,
       rotY: rand() * Math.PI * 2,
+      tiltX: Math.cos(leanAng) * leanMag,
+      tiltZ: Math.sin(leanAng) * leanMag,
       tint,
     });
+
+    // Soft multi-stem understory shrub skirting selected grove/hedgerow trees (same crown InstancedMesh!)
+    if (shrubs.length < 44 && dist < 118 && rand() < 0.34) {
+      const sa = rand() * Math.PI * 2;
+      const sr = 1.15 + rand() * 1.45;
+      const bx = x + Math.cos(sa) * sr;
+      const bz = z + Math.sin(sa) * sr;
+      if (Math.abs(bx) >= halfW + 7.5 || Math.abs(bz) >= halfH + 7.5) {
+        const sGroundY = valleyElevation(bx, bz, halfW, halfH, gradeY, terrainField);
+        const sTint = shrubPalette[Math.floor(rand() * shrubPalette.length)]!.clone();
+        const sFar = smooth01((Math.hypot(bx, bz) - 48) / 86) * 0.52;
+        if (sFar > 0.01) sTint.lerp(distantMistTint, sFar);
+        const shSx = 0.78 + rand() * 0.72;
+        shrubs.push({
+          x: bx,
+          y: sGroundY - 0.68,
+          z: bz,
+          sx: shSx,
+          sy: 0.34 + rand() * 0.18,
+          sz: shSx * (0.82 + rand() * 0.36),
+          rotY: rand() * Math.PI * 2,
+          tint: sTint,
+        });
+      }
+    }
     return true;
   };
 
@@ -918,7 +981,7 @@ void main() {`,
   disposables.mats.push(trunkMat, crownMat);
 
   const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, placements.length);
-  const crowns = new THREE.InstancedMesh(crownGeo, crownMat, placements.length);
+  const crowns = new THREE.InstancedMesh(crownGeo, crownMat, placements.length + shrubs.length);
   trunks.castShadow = false;
   trunks.receiveShadow = true;
   crowns.castShadow = false;
@@ -944,18 +1007,29 @@ void main() {`,
   for (let i = 0; i < placements.length; i++) {
     const p = placements[i]!;
     dummy.position.set(p.x, p.y, p.z);
-    dummy.rotation.set(0, p.rotY, 0);
-    dummy.scale.set(p.sx, p.sy, p.sx);
+    dummy.rotation.set(p.tiltX, p.rotY, p.tiltZ);
+    dummy.scale.set(p.sx, p.sy, p.sz);
     dummy.updateMatrix();
     trunks.setMatrixAt(i, dummy.matrix);
     crowns.setMatrixAt(i, dummy.matrix);
     crowns.setColorAt(i, p.tint);
 
-    dummy.position.set(p.x, p.y + 0.17, p.z);
-    dummy.rotation.set(0, 0, 0);
-    dummy.scale.set(p.sx, 1, p.sx);
+    dummy.position.set(p.x, p.y + 0.19, p.z);
+    dummy.rotation.set(0, p.rotY, 0);
+    dummy.scale.set(p.sx, 1, p.sz);
     dummy.updateMatrix();
     shadows.setMatrixAt(i, dummy.matrix);
+  }
+  // Low understory hedgerow shrubs piggyback on the same crown InstancedMesh (0 extra draw calls)
+  for (let j = 0; j < shrubs.length; j++) {
+    const s = shrubs[j]!;
+    dummy.position.set(s.x, s.y, s.z);
+    dummy.rotation.set(0, s.rotY, 0);
+    dummy.scale.set(s.sx, s.sy, s.sz);
+    dummy.updateMatrix();
+    const idx = placements.length + j;
+    crowns.setMatrixAt(idx, dummy.matrix);
+    crowns.setColorAt(idx, s.tint);
   }
   trunks.instanceMatrix.needsUpdate = true;
   crowns.instanceMatrix.needsUpdate = true;
@@ -1433,12 +1507,316 @@ function buildAtmosphereParticles(
   return { points, mat };
 }
 
+interface RooftopBackdropRig {
+  group: THREE.Group;
+  streetMat: THREE.ShaderMaterial;
+  windowPoints: THREE.Points;
+  windowMat: THREE.ShaderMaterial;
+}
+
+/**
+ * Deterministic architectural rooftop city backdrop for `urban-terrace` worlds.
+ * Leaves the `y = 0.001` concrete terrace pavers completely unobstructed while
+ * dropping a concrete building plinth & dark fascia cornice down to a recessed
+ * street plane (`y = -36 m`), surrounded by a sky-hazed skyline ring (~82 towers)
+ * and night-gated warm lit window dots (3 daytime draw calls + 1 night-only layer).
+ */
+function buildRooftopCityBackdrop(
+  halfW: number,
+  halfH: number,
+  seed: number,
+  disposables: { geos: THREE.BufferGeometry[]; mats: THREE.Material[] },
+): RooftopBackdropRig {
+  const group = new THREE.Group();
+  group.name = 'RooftopCityBackdrop';
+  const rand = mulberry32(seed ^ 0x3b8c9d);
+  const concreteTex = getPbrTextureSet('concrete', 3, 2);
+
+  // 1. Building plinth + dark fascia cornice merged into ONE draw call tucked below y = -0.02
+  const plinthW = halfW * 2 + 1.2;
+  const plinthD = halfH * 2 + 1.2;
+  const dropH = 36.0;
+  const fasciaH = 0.28;
+  const rawShaft = new THREE.BoxGeometry(plinthW, dropH - fasciaH - 0.02, plinthD);
+  rawShaft.translate(0, -0.02 - fasciaH - (dropH - fasciaH - 0.02) * 0.5, 0);
+  const shaft = rawShaft.index ? rawShaft.toNonIndexed() : rawShaft;
+  if (shaft !== rawShaft) rawShaft.dispose();
+  const shaftCol = new THREE.Color('#7c828a');
+  const sArr = new Float32Array(shaft.getAttribute('position').count * 3);
+  for (let i = 0; i < sArr.length; i += 3) {
+    sArr[i + 0] = shaftCol.r;
+    sArr[i + 1] = shaftCol.g;
+    sArr[i + 2] = shaftCol.b;
+  }
+  shaft.setAttribute('color', new THREE.Float32BufferAttribute(sArr, 3));
+
+  const rawFascia = new THREE.BoxGeometry(plinthW + 0.18, fasciaH, plinthD + 0.18);
+  rawFascia.translate(0, -0.02 - fasciaH * 0.5, 0);
+  const fascia = rawFascia.index ? rawFascia.toNonIndexed() : rawFascia;
+  if (fascia !== rawFascia) rawFascia.dispose();
+  const fasciaCol = new THREE.Color('#30363e');
+  const fArr = new Float32Array(fascia.getAttribute('position').count * 3);
+  for (let i = 0; i < fArr.length; i += 3) {
+    fArr[i + 0] = fasciaCol.r;
+    fArr[i + 1] = fasciaCol.g;
+    fArr[i + 2] = fasciaCol.b;
+  }
+  fascia.setAttribute('color', new THREE.Float32BufferAttribute(fArr, 3));
+
+  const plinthGeo = mergeGeometries([shaft, fascia], false) ?? shaft;
+  if (plinthGeo !== shaft) shaft.dispose();
+  fascia.dispose();
+  const plinthMat = new THREE.MeshStandardMaterial({
+    vertexColors: true,
+    normalMap: concreteTex.normalMap,
+    normalScale: new THREE.Vector2(0.18, 0.18),
+    roughness: 0.88,
+    metalness: 0.06,
+    envMapIntensity: 0.36,
+  });
+  const plinthMesh = new THREE.Mesh(plinthGeo, plinthMat);
+  plinthMesh.name = 'RooftopBuildingPlinth';
+  plinthMesh.receiveShadow = true;
+  plinthMesh.castShadow = false;
+  group.add(plinthMesh);
+  disposables.geos.push(plinthGeo);
+  disposables.mats.push(plinthMat);
+
+  // 2. Recessed dark asphalt-slate city street plane at y = -36 m fading into sky horizon haze
+  const streetGeo = new THREE.PlaneGeometry(360, 360);
+  streetGeo.rotateX(-Math.PI / 2);
+  const streetMat = new THREE.ShaderMaterial({
+    uniforms: {
+      uSkyHorizonColor: WORLD_SHADER_UNIFORMS.uSkyHorizonColor,
+      uSkyTopColor: WORLD_SHADER_UNIFORMS.uSkyTopColor,
+      uNightWeight: { value: 0 },
+    },
+    vertexShader: /* glsl */ `
+      varying vec3 vWorldPos;
+      void main() {
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vWorldPos = wp.xyz;
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform vec3 uSkyHorizonColor;
+      uniform vec3 uSkyTopColor;
+      uniform float uNightWeight;
+      varying vec3 vWorldPos;
+      void main() {
+        float dist = length(vWorldPos.xz);
+        // Subtle muted avenue grid visible from steep parapet look-downs
+        vec2 grid = abs(fract(vWorldPos.xz / 24.0 + 0.5) - 0.5) * 24.0;
+        float roadLine = 1.0 - smoothstep(0.4, 2.2, min(grid.x, grid.y));
+        vec3 asphalt = mix(vec3(0.095, 0.102, 0.118), vec3(0.028, 0.032, 0.044), uNightWeight);
+        vec3 blockTint = mix(vec3(0.145, 0.150, 0.162), vec3(0.040, 0.045, 0.056), uNightWeight);
+        vec3 base = mix(blockTint, asphalt, roadLine);
+        float haze = smoothstep(42.0, 152.0, dist);
+        vec3 horizon = mix(uSkyHorizonColor, uSkyTopColor, 0.14);
+        gl_FragColor = vec4(mix(base, horizon, haze * 0.94), 1.0);
+      }
+    `,
+  });
+  const streetMesh = new THREE.Mesh(streetGeo, streetMat);
+  streetMesh.name = 'CityStreetPlane';
+  streetMesh.position.y = -dropH;
+  streetMesh.receiveShadow = false;
+  group.add(streetMesh);
+  disposables.geos.push(streetGeo);
+  disposables.mats.push(streetMat);
+
+  // 3. Instanced distant skyline ring (~82 towers with stepped roof penthouses + aerial haze)
+  const rawBody = new THREE.BoxGeometry(1, 1, 1);
+  rawBody.translate(0, 0.5, 0);
+  const body = rawBody.index ? rawBody.toNonIndexed() : rawBody;
+  if (body !== rawBody) rawBody.dispose();
+  const rawPent = new THREE.BoxGeometry(0.56, 0.085, 0.54);
+  rawPent.translate(0.04, 1.0425, -0.04);
+  const pent = rawPent.index ? rawPent.toNonIndexed() : rawPent;
+  if (pent !== rawPent) rawPent.dispose();
+  const towerGeo = mergeGeometries([body, pent], false) ?? body;
+  if (towerGeo !== body) body.dispose();
+  pent.dispose();
+
+  const towerMat = new THREE.MeshStandardMaterial({
+    color: '#ffffff',
+    roughness: 0.72,
+    metalness: 0.18,
+    envMapIntensity: 0.42,
+  });
+  towerMat.customProgramCacheKey = () => 'ff-rooftop-skyline-v1';
+  towerMat.onBeforeCompile = (shader) => {
+    shader.uniforms.uSkyHorizonColor = WORLD_SHADER_UNIFORMS.uSkyHorizonColor;
+    shader.uniforms.uSkyTopColor = WORLD_SHADER_UNIFORMS.uSkyTopColor;
+    shader.vertexShader = shader.vertexShader
+      .replace('void main() {', 'varying vec3 vTowerWPos;\nvoid main() {')
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+  vec4 ffTWPos = vec4(transformed, 1.0);
+  #ifdef USE_INSTANCING
+    ffTWPos = instanceMatrix * ffTWPos;
+  #endif
+  vTowerWPos = (modelMatrix * ffTWPos).xyz;`,
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        'void main() {',
+        `uniform vec3 uSkyHorizonColor;
+uniform vec3 uSkyTopColor;
+varying vec3 vTowerWPos;
+void main() {`,
+      )
+      .replace(
+        '#include <opaque_fragment>',
+        `float ffTDist = length(cameraPosition - vTowerWPos);
+  float ffTHaze = smoothstep(38.0, 148.0, ffTDist);
+  float ffTElev = 1.0 - smoothstep(-28.0, 26.0, vTowerWPos.y) * 0.24;
+  vec3 ffTAerial = mix(uSkyHorizonColor, uSkyTopColor, 0.16);
+  // Subtle indigo city-glow floor so towers stay crisp silhouettes instead of pure black at night
+  float ffTLuma = dot(ffTAerial, vec3(0.2126, 0.7152, 0.0722));
+  vec3 ffTNightRim = vec3(0.052, 0.068, 0.105) * (1.0 - smoothstep(0.03, 0.18, ffTLuma));
+  outgoingLight = mix(outgoingLight, max(ffTAerial, ffTNightRim), ffTHaze * 0.74 * ffTElev) + ffTNightRim * 0.22;
+  #include <opaque_fragment>`,
+      );
+  };
+
+  const towerPalette = [
+    new THREE.Color('#7a828d'),
+    new THREE.Color('#68717e'),
+    new THREE.Color('#8a8c8a'),
+    new THREE.Color('#5a6776'),
+    new THREE.Color('#928b82'),
+    new THREE.Color('#616a73'),
+  ];
+  const towerCount = 82;
+  const towers = new THREE.InstancedMesh(towerGeo, towerMat, towerCount);
+  towers.name = 'CitySkylineTowers';
+  towers.castShadow = false;
+  towers.receiveShadow = false;
+  towers.frustumCulled = false;
+
+  const dummy = new THREE.Object3D();
+  const minRing = Math.max(halfW, halfH) + 24;
+  const windowPos: number[] = [];
+  const windowSeed: number[] = [];
+
+  for (let i = 0; i < towerCount; i++) {
+    const band = i < 34 ? 0 : i < 64 ? 1 : 2;
+    const ang = ((i + (rand() - 0.5) * 0.65) / (band === 0 ? 34 : band === 1 ? 30 : 18)) * Math.PI * 2 + band * 0.7;
+    const dist = minRing + band * 26 + rand() * (band === 2 ? 32 : 20);
+    const tx = Math.cos(ang) * dist;
+    const tz = Math.sin(ang) * dist;
+    const ux = Math.cos(ang);
+    const uz = Math.sin(ang);
+
+    // Keep towers lower along the +X,+Z default camera sightline so the terrace stays clearly framed
+    const sightline = ux > 0.20 && uz > 0.20;
+    const sx = 8.5 + rand() * (band === 2 ? 11.5 : 8.5);
+    const sz = 8.5 + rand() * (band === 2 ? 11.5 : 8.5);
+    const sy = sightline
+      ? 14 + rand() * 14
+      : band === 0
+        ? 26 + rand() * 22
+        : band === 1
+          ? 34 + rand() * 28
+          : 44 + rand() * 34;
+
+    const rotY = Math.round(rand() * 3) * (Math.PI / 2) + (rand() - 0.5) * 0.14;
+    dummy.position.set(tx, -dropH, tz);
+    dummy.rotation.set(0, rotY, 0);
+    dummy.scale.set(sx, sy, sz);
+    dummy.updateMatrix();
+    towers.setMatrixAt(i, dummy.matrix);
+
+    const tint = towerPalette[Math.floor(rand() * towerPalette.length)]!.clone();
+    tint.offsetHSL((rand() - 0.5) * 0.02, 0, (rand() - 0.5) * 0.06);
+    towers.setColorAt(i, tint);
+
+    // Crisp night-lit office window dots anchored onto actual rotated inner tower faces
+    const cosR = Math.cos(rotY);
+    const sinR = Math.sin(rotY);
+    const faceZDot = (-ux) * sinR + (-uz) * cosR;
+    const faceXDot = (-ux) * cosR - (-uz) * sinR;
+    const faceCols = 3 + Math.floor(rand() * 3);
+    const faceRows = 4 + Math.floor(rand() * 5);
+    for (let r = 0; r < faceRows; r++) {
+      const ly = (0.14 + (r / Math.max(1, faceRows)) * 0.76) * sy;
+      for (let c = 0; c < faceCols; c++) {
+        if (rand() > 0.56) continue;
+        const t = (c + 0.5) / faceCols - 0.5;
+        let lx = 0;
+        let lz = 0;
+        if (Math.abs(faceZDot) >= Math.abs(faceXDot)) {
+          lz = (faceZDot >= 0 ? 0.506 : -0.506) * sz;
+          lx = t * sx * 0.72;
+        } else {
+          lx = (faceXDot >= 0 ? 0.506 : -0.506) * sx;
+          lz = t * sz * 0.72;
+        }
+        const wx = tx + lx * cosR + lz * sinR;
+        const wz = tz - lx * sinR + lz * cosR;
+        windowPos.push(wx, -dropH + ly, wz);
+        windowSeed.push(rand());
+      }
+    }
+  }
+  towers.instanceMatrix.needsUpdate = true;
+  if (towers.instanceColor) towers.instanceColor.needsUpdate = true;
+  group.add(towers);
+  disposables.geos.push(towerGeo);
+  disposables.mats.push(towerMat);
+
+  // 4. Night-gated warm lit distant window dots (invisible during daytime!)
+  const winGeo = new THREE.BufferGeometry();
+  winGeo.setAttribute('position', new THREE.Float32BufferAttribute(windowPos, 3));
+  winGeo.setAttribute('aSeed', new THREE.Float32BufferAttribute(windowSeed, 1));
+  const windowMat = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    uniforms: {
+      uNightWeight: { value: 0 },
+    },
+    vertexShader: /* glsl */ `
+      attribute float aSeed;
+      varying float vSeed;
+      void main() {
+        vSeed = aSeed;
+        vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+        gl_PointSize = clamp(260.0 / max(10.0, -mvPos.z), 2.2, 5.2);
+        gl_Position = projectionMatrix * mvPos;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uNightWeight;
+      varying float vSeed;
+      void main() {
+        vec2 uv = abs(gl_PointCoord - 0.5);
+        if (uv.x > 0.42 || uv.y > 0.30) discard;
+        vec3 warm = mix(vec3(1.0, 0.76, 0.42), vec3(0.95, 0.88, 0.72), vSeed);
+        gl_FragColor = vec4(warm, uNightWeight * (0.45 + 0.45 * vSeed));
+      }
+    `,
+  });
+  const windowPoints = new THREE.Points(winGeo, windowMat);
+  windowPoints.name = 'CityNightWindows';
+  windowPoints.visible = false;
+  windowPoints.frustumCulled = false;
+  group.add(windowPoints);
+  disposables.geos.push(winGeo);
+  disposables.mats.push(windowMat);
+
+  return { group, streetMat, windowPoints, windowMat };
+}
+
 export function buildAtmosphere(
   plan: PlanState,
   scene: THREE.Scene,
   ceilingM = 3.2,
   surfaceOverride?: PlanSurface,
   terrainField: TerrainElevationField = FLAT_TERRAIN_FIELD,
+  archetypeId?: ArchetypeId | null,
 ): WorldAtmosphere {
   const surface = surfaceOverride ?? plan.surface ?? 'outdoor';
   const sealed = SEALED_SURFACES.has(surface);
@@ -1450,11 +1828,15 @@ export function buildAtmosphere(
   const halfH = Math.max(1, plan.heightM / 2);
 
   let lanternRig: DuskLanternRig | null = null;
+  let rooftopRig: RooftopBackdropRig | null = null;
   let treeShadowMat: THREE.MeshBasicMaterial | null = null;
   const summerShadowCol = new THREE.Color('#152311');
   const winterShadowCol = new THREE.Color('#6f8099');
 
-  if (!sealed) {
+  if (!sealed && archetypeId === 'urban-terrace') {
+    rooftopRig = buildRooftopCityBackdrop(halfW, halfH, plan.farmId * 7919 + Math.round(plan.widthM * 17), disposables);
+    root.add(rooftopRig.group);
+  } else if (!sealed) {
     // Living pastoral valley + deciduous/orchard hillside trees for open & glazed worlds
     const gradeY = surface === 'outdoor' ? outdoorGradeY(plan.cellM) : outdoorGradeY(0.25);
     const valley = buildCountrysideTerrain(halfW, halfH, gradeY, disposables, terrainField);
@@ -1487,6 +1869,12 @@ export function buildAtmosphere(
     const lanternWeight = isSealed
       ? 0
       : Math.max(Math.max(0, Math.min(1, (0.25 - sunY) / 0.26)), sunY < 0.38 ? dimBoost * 0.80 : 0);
+
+    if (rooftopRig) {
+      rooftopRig.streetMat.uniforms.uNightWeight!.value = nightWeight;
+      rooftopRig.windowMat.uniforms.uNightWeight!.value = nightWeight;
+      rooftopRig.windowPoints.visible = nightWeight > 0.02;
+    }
 
     if (treeShadowMat) {
       const snow01 = weather?.snowCoverage01 ?? 0;

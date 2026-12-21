@@ -236,10 +236,11 @@ export function StudioEditOverlay({
                 </button>
               );
             })}
-            <span aria-hidden className="my-0.5 h-px shrink-0 bg-border" />
+            <span aria-hidden className="my-0.5 h-px w-5 shrink-0 bg-border" />
             <button
               type="button"
               title="Pick Crop"
+              aria-label="Pick Crop"
               aria-pressed={studioPaletteTab === 'crops'}
               onClick={() => {
                 setSearch('');
@@ -256,6 +257,7 @@ export function StudioEditOverlay({
             <button
               type="button"
               title="Pick Structure or Equipment"
+              aria-label="Pick Structure or Equipment"
               aria-pressed={studioPaletteTab === 'assets'}
               onClick={() => {
                 setSearch('');
@@ -269,7 +271,7 @@ export function StudioEditOverlay({
             >
               <Box className="h-4 w-4" />
             </button>
-            <span aria-hidden className="my-0.5 h-px shrink-0 bg-border" />
+            <span aria-hidden className="my-0.5 h-px w-5 shrink-0 bg-border" />
             <button
               type="button"
               title="Undo (Ctrl/Cmd+Z)"

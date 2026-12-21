@@ -1673,31 +1673,42 @@ export function makeRealSeedlingTray(): THREE.Group {
 
 export function makeRealHumidifier(): THREE.Group {
   const b = new EquipBuilder();
+  // Calm warm slate & soft off-white housing (avoids stark pure-white/jet-black banding under LEDs)
+  const baseSlate = 0x5c6670;
+  const housingStone = 0xd9d6ce;
+  const trimMid = 0xbec2c6;
+  const bezelSlate = 0x4b555f;
+  const ductOffWhite = 0xdad8d2;
+  const ductCap = 0xc3c6ca;
 
-  // Heavy rubber caster base + matte stainless cylindrical mist chamber
+  // Heavy rubber caster base + warm slate chassis skirt + off-white mist tank
   for (const sx of [-1.75, 1.75]) {
     for (const sz of [-1.75, 1.75]) {
-      b.cyl('darkAnodized', 0.24, 0.24, 0.34, 8, sx, 0.17, sz, COL.rubberFoot);
+      b.cyl('darkAnodized', 0.24, 0.24, 0.34, 8, sx, 0.17, sz, COL.anodizedCharcoal);
     }
   }
-  b.box('darkAnodized', 4.6, 0.42, 4.6, 0, 0.55, 0, COL.questSlate);
-  b.box('whiteAbs', 4.4, 3.6, 4.4, 0, 2.55, 0, COL.absWhite);
-  b.box('stainlessSteel', 4.52, 0.28, 4.52, 0, 4.46, 0, COL.stainlessMid);
+  b.box('darkAnodized', 4.6, 0.42, 4.6, 0, 0.55, 0, baseSlate);
+  b.box('whiteAbs', 4.4, 3.6, 4.4, 0, 2.55, 0, housingStone);
+  b.box('whiteAbs', 4.46, 0.16, 4.46, 0, 1.55, 0, trimMid, { groundAO: false });
+  b.box('stainlessSteel', 4.52, 0.28, 4.52, 0, 4.46, 0, COL.galvSilver);
 
-  // Recessed translucent water-level sight gauge + glowing cyan RH readout
-  b.box('darkAnodized', 0.65, 2.1, 0.14, -1.25, 2.45, 2.22, COL.anodizedDark, { groundAO: false });
+  // Recessed translucent water-level sight glass with graduated tick marks + soft cyan RH readout
+  b.box('darkAnodized', 0.66, 2.12, 0.14, -1.25, 2.45, 2.22, bezelSlate, { groundAO: false });
   b.box('waterSurface', 0.42, 1.55, 0.08, -1.25, 2.25, 2.28, COL.waterAqua, { groundAO: false });
-  b.box('darkAnodized', 1.35, 0.68, 0.14, 0.95, 3.15, 2.22, COL.anodizedDark, { groundAO: false });
-  b.box('ledAccentCyan', 0.92, 0.28, 0.08, 0.95, 3.15, 2.28, COL.cyanReadout, { groundAO: false });
+  for (const ty of [1.85, 2.38, 2.92]) {
+    b.box('stainlessSteel', 0.52, 0.045, 0.04, -1.25, ty, 2.31, trimMid, { groundAO: false });
+  }
+  b.box('darkAnodized', 1.35, 0.68, 0.14, 0.95, 3.15, 2.22, bezelSlate, { groundAO: false });
+  b.box('ledAccentCyan', 0.88, 0.24, 0.08, 0.95, 3.15, 2.28, COL.cyanReadout, { groundAO: false });
 
   // Dual PVC mist-discharge chimneys with directional elbow nozzles
   for (const mx of [-1.15, 1.15]) {
-    b.cyl('whiteAbs', 0.52, 0.56, 3.15, 14, mx, 6.15, 0, COL.pvcGleam, { groundAO: false });
-    b.cyl('stainlessSteel', 0.62, 0.62, 0.24, 14, mx, 4.72, 0, COL.galvSilver, { groundAO: false });
-    b.cyl('whiteAbs', 0.48, 0.52, 0.85, 12, mx, 7.95, 0.32, COL.pvcCap, { rx: 0.72, groundAO: false });
+    b.cyl('whiteAbs', 0.52, 0.56, 3.15, 14, mx, 6.15, 0, ductOffWhite, { groundAO: false });
+    b.cyl('stainlessSteel', 0.62, 0.62, 0.24, 14, mx, 4.72, 0, COL.galvShadow, { groundAO: false });
+    b.cyl('whiteAbs', 0.48, 0.52, 0.85, 12, mx, 7.95, 0.32, ductCap, { rx: 0.72, groundAO: false });
   }
   // Brass float-valve supply inlet on rear
-  b.cyl('brass', 0.18, 0.18, 0.52, 10, 0, 1.65, -2.35, COL.brassBright, { rx: Math.PI * 0.5, groundAO: false });
+  b.cyl('brass', 0.18, 0.18, 0.52, 10, 0, 1.65, -2.35, COL.brassMid, { rx: Math.PI * 0.5, groundAO: false });
 
   return b.buildGroup('real-humidifier');
 }

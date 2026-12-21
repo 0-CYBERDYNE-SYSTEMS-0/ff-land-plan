@@ -96,7 +96,7 @@ function WeatherPill({ farmId, surface }: { farmId: number; surface: PlanSurface
   if (ENCLOSED_SURFACES.has(surface)) {
     return (
       <div className="flex items-center gap-2 text-xs">
-        <span className="flex items-center gap-1 font-medium text-foreground">
+        <span className="flex items-center gap-1 font-medium tabular-nums text-foreground">
           <WeatherIcon code={c.weatherCode} className="w-3.5 h-3.5" />
           Sheltered · {formatTemp(c.tempC, units, 0)} out
         </span>
@@ -105,7 +105,7 @@ function WeatherPill({ farmId, surface }: { farmId: number; surface: PlanSurface
   }
   return (
     <div className="flex items-center gap-2 text-xs">
-      <span className="flex items-center gap-1 font-medium text-foreground">
+      <span className="flex items-center gap-1 font-medium tabular-nums text-foreground">
         <WeatherIcon code={c.weatherCode} className="w-3.5 h-3.5" />
         {formatTemp(c.tempC, units, 1)}
       </span>
@@ -206,9 +206,9 @@ function FarmCard({
       className="group flex flex-col overflow-hidden transition-all duration-200 hover:border-primary/40 hover:shadow-md"
       data-testid={`card-farm-${farm.id}`}
     >
-      <CardHeader className="pb-2.5">
-        <div className="flex items-start justify-between gap-2">
-          <div className="flex-1 min-w-0">
+      <CardHeader className="px-4 pt-3.5 pb-2">
+        <div className="flex flex-wrap items-start justify-between gap-x-2 gap-y-1.5">
+          <div className="min-w-[140px] flex-1">
             <div className="flex items-center gap-2">
               <CardTitle className="text-base truncate">{farm.name}</CardTitle>
             </div>
@@ -218,7 +218,7 @@ function FarmCard({
                 : (farm.description ?? `${farm.lat.toFixed(4)}, ${farm.lng.toFixed(4)}`)}
             </p>
           </div>
-          <div className="flex items-center gap-1 flex-shrink-0">
+          <div className="flex flex-wrap items-center gap-1 flex-shrink-0">
             {isDemo && (
               <Badge variant="outline" className="text-[10px] font-medium px-1.5 h-5 text-muted-foreground">
                 Sample
@@ -228,12 +228,12 @@ function FarmCard({
               {SURFACE_LABEL[surface] ?? 'Outdoor'}
             </Badge>
             {critical > 0 && (
-              <Badge variant="destructive" className="text-[10px] px-1.5 h-5">
+              <Badge variant="destructive" className="text-[10px] px-1.5 h-5 tabular-nums">
                 {critical} critical
               </Badge>
             )}
             {unread > 0 && critical === 0 && (
-              <Badge variant="outline" className="text-[10px] px-1.5 h-5">
+              <Badge variant="outline" className="text-[10px] px-1.5 h-5 tabular-nums">
                 {unread}
               </Badge>
             )}
@@ -241,7 +241,7 @@ function FarmCard({
         </div>
       </CardHeader>
 
-      <CardContent className="flex flex-1 flex-col space-y-3">
+      <CardContent className="flex flex-1 flex-col space-y-2.5 px-4 pb-3.5">
         <Link href={`/farms/${farm.id}/map`} className="block focus:outline-none">
           <PlanThumbnail plan={plan} cropById={cropById} />
         </Link>
@@ -294,7 +294,7 @@ function FarmCard({
           </Button>
         </div>
 
-        <div className="flex flex-wrap gap-1.5">
+        <div className="flex items-center gap-1.5">
           <Button
             asChild
             variant="ghost"
@@ -330,7 +330,7 @@ function FarmCard({
               <Button
                 variant="ghost"
                 size="sm"
-                className="h-8 w-8 p-0 hover:text-destructive"
+                className="ml-auto h-8 w-8 p-0 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
                 aria-label={`Delete ${farm.name}`}
                 title="Delete farm"
               >
@@ -378,16 +378,16 @@ function ActiveAlertsBanner({ farms }: { farms: Farm[] }) {
 
   return (
     <Card className="border-yellow-500/30 bg-yellow-500/5">
-      <CardHeader className="pb-2">
-        <div className="flex items-center justify-between">
-          <CardTitle className="text-sm flex items-center gap-2">
-            <AlertTriangle className="w-4 h-4 text-yellow-500" />
+      <CardHeader className="px-4 py-2">
+        <div className="flex items-center justify-between gap-2">
+          <CardTitle className="text-xs font-semibold flex items-center gap-1.5">
+            <AlertTriangle className="w-3.5 h-3.5 text-yellow-500" />
             Active Alerts ({unread.length})
           </CardTitle>
           <Button
             variant="ghost"
             size="sm"
-            className="text-xs h-7"
+            className="text-xs h-6 px-2"
             onClick={async () => {
               await markAll.mutateAsync();
               qc.invalidateQueries({ queryKey: ['alerts'] });
@@ -397,21 +397,21 @@ function ActiveAlertsBanner({ farms }: { farms: Farm[] }) {
           </Button>
         </div>
       </CardHeader>
-      <CardContent className="space-y-2">
+      <CardContent className="space-y-1.5 px-4 pb-2.5 pt-0">
         {unread.slice(0, 4).map((a) => (
-          <div key={a.id} className="flex items-start gap-2 text-sm">
+          <div key={a.id} className="flex items-start gap-2 text-xs leading-snug">
             {a.severity === 'critical' ? (
-              <AlertTriangle className="w-4 h-4 text-destructive flex-shrink-0" />
+              <AlertTriangle className="w-3.5 h-3.5 text-destructive flex-shrink-0 mt-0.5" />
             ) : a.severity === 'warning' ? (
-              <AlertTriangle className="w-4 h-4 text-yellow-500 flex-shrink-0" />
+              <AlertTriangle className="w-3.5 h-3.5 text-yellow-500 flex-shrink-0 mt-0.5" />
             ) : (
-              <CheckCircle2 className="w-4 h-4 text-primary flex-shrink-0" />
+              <CheckCircle2 className="w-3.5 h-3.5 text-primary flex-shrink-0 mt-0.5" />
             )}
             <span className="text-muted-foreground">{a.message}</span>
           </div>
         ))}
         {unread.length > 4 && (
-          <p className="text-xs text-muted-foreground">+ {unread.length - 4} more alerts</p>
+          <p className="text-[11px] text-muted-foreground tabular-nums">+ {unread.length - 4} more alerts</p>
         )}
       </CardContent>
     </Card>
@@ -452,7 +452,7 @@ export function Dashboard() {
 
   if (isLoading) {
     return (
-      <div className="p-6 space-y-4">
+      <div className="p-4 sm:p-6 space-y-4">
         {[1, 2, 3].map((i) => (
           <Skeleton key={i} className="h-48" />
         ))}
@@ -463,11 +463,11 @@ export function Dashboard() {
   const firstFarmId = userFarms[0]?.id ?? demoFarms[0]?.id;
 
   return (
-    <div className="p-6 max-w-7xl mx-auto space-y-6">
-      <div className="flex flex-wrap items-start justify-between gap-4">
+    <div className="p-4 sm:p-6 max-w-7xl mx-auto space-y-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight">Farm Dashboard</h1>
-          <p className="text-sm text-muted-foreground mt-0.5">
+          <h1 className="text-xl sm:text-2xl font-bold tracking-tight">Farm Dashboard</h1>
+          <p className="text-xs sm:text-sm text-muted-foreground mt-0.5 tabular-nums">
             {farms.length === 0
               ? 'Add your first farm to get started'
               : `${userFarms.length} garden${userFarms.length !== 1 ? 's' : ''} · ${demoFarms.length} demo worlds · ${totalHa.toFixed(2)} ha total`}
@@ -486,7 +486,7 @@ export function Dashboard() {
 
       {farms.length === 0 ? (
         <Card className="border-dashed">
-          <CardContent className="py-16 text-center space-y-4">
+          <CardContent className="py-12 text-center space-y-4">
             <div className="w-16 h-16 rounded-2xl bg-primary/10 flex items-center justify-center mx-auto">
               <Sprout className="w-8 h-8 text-primary" />
             </div>
@@ -497,7 +497,7 @@ export function Dashboard() {
               </p>
             </div>
             <div className="flex gap-3 justify-center flex-wrap">
-              {['Live weather', 'Plot designer', '3D voxel worlds', 'Yield simulations'].map((tag) => (
+              {['Live weather', 'Plot designer', 'Interactive 3D worlds', 'Yield simulations'].map((tag) => (
                 <Badge key={tag} variant="secondary" className="text-xs">
                   {tag}
                 </Badge>
@@ -521,33 +521,33 @@ export function Dashboard() {
         <>
           {userFarms.length === 0 ? (
             <Card className="border-primary/30 bg-primary/5">
-              <CardContent className="flex flex-wrap items-center justify-between gap-4 py-4">
+              <CardContent className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
                 <div className="min-w-56 max-w-xl">
-                  <h2 className="font-semibold flex items-center gap-1.5">
+                  <h2 className="text-sm font-semibold flex items-center gap-1.5">
                     <Mountain className="w-4 h-4 text-primary" />
                     Start on Real Land
                   </h2>
-                  <p className="text-sm text-muted-foreground mt-0.5">
+                  <p className="text-xs text-muted-foreground mt-0.5 leading-snug">
                     Search your address on a satellite map, pull real 3D slopes &amp; treelines, or try a Climate Sandbox preset in one click.
                   </p>
                 </div>
                 <div className="flex flex-wrap gap-2">
-                  <Button asChild className="gap-2" data-testid="btn-start-real-land">
+                  <Button asChild size="sm" className="gap-1.5" data-testid="btn-start-real-land">
                     <Link href="/farms/new">
-                      <Mountain className="w-4 h-4" /> Start on Real Land
+                      <Mountain className="w-3.5 h-3.5" /> Start on Real Land
                     </Link>
                   </Button>
-                  <Button asChild variant="outline" className="gap-2">
+                  <Button asChild size="sm" variant="outline" className="gap-1.5">
                     <Link href="/farms/new">
-                      <Sprout className="w-4 h-4" /> Climate Sandbox
+                      <Sprout className="w-3.5 h-3.5" /> Climate Sandbox
                     </Link>
                   </Button>
                 </div>
               </CardContent>
             </Card>
           ) : (
-            <section className="space-y-3">
-              <h2 className="text-sm font-semibold uppercase tracking-wider text-muted-foreground">
+            <section className="space-y-2.5">
+              <h2 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
                 Your Gardens
               </h2>
               <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
@@ -567,9 +567,9 @@ export function Dashboard() {
           )}
 
           {demoFarms.length > 0 && (
-            <section className="space-y-3">
+            <section className="space-y-2.5">
               <div className="flex items-center justify-between gap-3">
-                <h2 className="text-sm font-semibold uppercase tracking-wider text-muted-foreground">
+                <h2 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
                   {userFarms.length === 0 ? 'Explore Demo Worlds' : `Demo Worlds (${demoFarms.length})`}
                 </h2>
                 {userFarms.length > 0 && (

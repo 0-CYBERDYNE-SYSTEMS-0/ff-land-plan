@@ -325,7 +325,7 @@ export function TwinObservationsPanel({ farmId }: { farmId: number }) {
             </div>
             <div className="space-y-1">
               <Label className="text-[10px]">Value · {CANONICAL_UNIT[metric]}</Label>
-              <Input type="number" step="any" value={manualValue} onChange={(event) => setManualValue(event.target.value)} className="h-8 text-xs" aria-label="Observation value" />
+              <Input type="number" step="any" placeholder="e.g. 21.5" value={manualValue} onChange={(event) => setManualValue(event.target.value)} className="h-8 text-xs tabular-nums" aria-label="Observation value" />
             </div>
             <div className="space-y-1">
               <Label className="text-[10px]">Date</Label>
@@ -362,7 +362,11 @@ export function TwinObservationsPanel({ farmId }: { farmId: number }) {
               <SelectTrigger className="h-8 w-32 text-xs" aria-label="Measurement quality"><SelectValue /></SelectTrigger>
               <SelectContent><SelectItem value="ok">Quality: OK</SelectItem><SelectItem value="suspect">Quality: suspect</SelectItem></SelectContent>
             </Select>
-            {manualRangeError && <span className="text-[10px] text-destructive">{manualRangeError}</span>}
+            {manualRangeError && (
+              <span className={manualValue.trim() ? 'text-[10px] text-destructive' : 'text-[10px] text-muted-foreground'}>
+                {manualValue.trim() ? manualRangeError : 'Enter a value to save.'}
+              </span>
+            )}
           </div>
         </section>
 

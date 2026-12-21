@@ -991,7 +991,39 @@ function runPlantScale(record: RunRecord): number {
  * out into blinding white sky. Glazed shells (greenhouse / hoophouse) keep the
  * live sky and sunlight streaming through. */
 const SEALED_INTERIOR_SURFACES: ReadonlySet<PlanSurface> = new Set(['tent', 'indoor', 'warehouse']);
-const STUDIO_INTERIOR_BG = new THREE.Color('#10151e');
+const STUDIO_INTERIOR_BG = new THREE.Color('#18212d');
+const SECONDARY_HUD_BREAKPOINT_PX = 1340;
+/** Soft architectural slate studio halo behind sealed/cutaway interiors so
+ * thin dark tent/frame silhouettes separate cleanly without washing out drama. */
+function createStudioInteriorBackdropTexture(): THREE.CanvasTexture | null {
+  if (typeof document === 'undefined') return null;
+  const size = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+  const grad = ctx.createRadialGradient(
+    size * 0.5,
+    size * 0.44,
+    size * 0.04,
+    size * 0.5,
+    size * 0.46,
+    size * 0.68,
+  );
+  grad.addColorStop(0, '#2a3647');
+  grad.addColorStop(0.46, '#1b2431');
+  grad.addColorStop(1, '#101620');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, size, size);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.name = 'StudioInteriorBackdrop';
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.minFilter = THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.generateMipmaps = false;
+  return tex;
+}
 // Decoupled 24/7 full-spectrum indoor grow illumination (unaffected by outdoor midnight)
 const SEALED_AMBIENT_COLOR = new THREE.Color('#cbd6e6');
 const SEALED_HEMI_SKY = new THREE.Color('#f7f0e4');
@@ -2953,7 +2985,13 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
     const initSurface = shellRef.current?.surface ?? surfaceRef.current;
     const initSealed = SEALED_INTERIOR_SURFACES.has(initSurface);
     const initCeilingM = shellInteriorHeightM(plan, shellRef.current, sceneArchetype, sceneEnvironment) ?? 3.2;
-    atmosphereRef.current = buildAtmosphere(plan, engine.scene, initCeilingM, initSurface, terrainFieldRef.current);
+    atmosphereRef.current = buildAtmosphere(plan, engine.scene, initCeilingM, initSurface, terrainFieldRef.current, sceneArchetype);
+
+    let studioBackdropTex: THREE.CanvasTexture | null = null;
+    const getStudioInteriorBg = (): THREE.Color | THREE.CanvasTexture => {
+      if (!studioBackdropTex) studioBackdropTex = createStudioInteriorBackdropTexture();
+      return studioBackdropTex ?? STUDIO_INTERIOR_BG;
+    };
 
     // Reusable 3D earthwork sculpting brush ring indicator
     const ringGeo = new THREE.RingGeometry(0.92, 1.0, 48).rotateX(-Math.PI / 2);
@@ -2975,7 +3013,7 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
     sky.mesh.visible = !initSealed;
     sky.sunLight.castShadow = !initSealed;
     for (const layer of clouds.layers) layer.mesh.visible = !initSealed;
-    engine.scene.background = initSealed ? STUDIO_INTERIOR_BG : null;
+    engine.scene.background = initSealed ? getStudioInteriorBg() : null;
     engine.scene.fog = initSealed ? null : outdoorFog;
 
     // Growth FX
@@ -3282,7 +3320,8 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
         );
       }
       if (sealedInterior) {
-        if (engine.scene.background !== STUDIO_INTERIOR_BG) engine.scene.background = STUDIO_INTERIOR_BG;
+        const studioBg = getStudioInteriorBg();
+        if (engine.scene.background !== studioBg) engine.scene.background = studioBg;
         if (engine.scene.fog !== null) engine.scene.fog = null;
         moodOpts.environmentIntensity = 0.28;
         moodOpts.exposure = 1.02;
@@ -3687,6 +3726,11 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
         atmosphereRef.current.dispose();
         atmosphereRef.current = null;
       }
+      if (studioBackdropTex) {
+        if (engine.scene.background === studioBackdropTex) engine.scene.background = null;
+        studioBackdropTex.dispose();
+        studioBackdropTex = null;
+      }
       sky.dispose();
       skyRef.current = null;
       clouds.dispose();
@@ -4036,7 +4080,7 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
     if (dressingRef.current) disposeDressing(dressingRef.current);
     dressingRef.current = buildDressing(plan, engine.scene, terrainFieldRef.current);
     if (atmosphereRef.current) atmosphereRef.current.dispose();
-    atmosphereRef.current = buildAtmosphere(plan, engine.scene, interiorHeightM ?? 3.2, currentSurface, terrainFieldRef.current);
+    atmosphereRef.current = buildAtmosphere(plan, engine.scene, interiorHeightM ?? 3.2, currentSurface, terrainFieldRef.current, sceneArchetype);
 
     // Ghosts
     disposeGhostPlants(undoGhostsRef.current);
@@ -4242,7 +4286,7 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
     if (dressingRef.current) disposeDressing(dressingRef.current);
     dressingRef.current = buildDressing(plan, engine.scene, terrainField);
     if (atmosphereRef.current) atmosphereRef.current.dispose();
-    atmosphereRef.current = buildAtmosphere(plan, engine.scene, 3.2, activeSurface, terrainField);
+    atmosphereRef.current = buildAtmosphere(plan, engine.scene, 3.2, activeSurface, terrainField, sceneArchetype);
     weatherFXRef.current?.setPlanContext(plan, false, terrainField);
 
     const framing = resolveWorldFraming(plan, shellRef.current, 3.2, engine.camera.aspect, sceneEnvironment?.id, terrainField);
@@ -4925,7 +4969,7 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
   // Close mobile utility tools popover on Escape, outside click, or widening to desktop.
   useEffect(() => {
     if (!mobileToolsOpen) return;
-    if (hudLayout.containerW >= 1040) {
+    if (hudLayout.containerW >= SECONDARY_HUD_BREAKPOINT_PX) {
       setMobileToolsOpen(false);
       return;
     }
@@ -5060,7 +5104,9 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
   const anyLeftDrawerOpen = !dimmed && (worldTreeOpen || (studioMode && studioPaletteTab !== null));
   const leftInsetPx = studioMode ? hudLayout.studioDockRightPx : 12;
   const compactMobileHud = hudLayout.containerW < 640;
-  const compactSecondaryHud = !compactMobileHud && hudLayout.containerW < 1040;
+  const compactSecondaryHud = !compactMobileHud && hudLayout.containerW < SECONDARY_HUD_BREAKPOINT_PX;
+  const showPillLabels = hudLayout.containerW >= 1120;
+  const showSecondaryLabels = hudLayout.containerW >= 1560;
   const narrowStackHud = hudLayout.containerW < 760;
 
   const rightDrawerMaxPx = Math.max(
@@ -5174,10 +5220,10 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
               aria-pressed={studioMode}
               aria-label="3D Edit"
               title="3D Studio Edit Mode — free WASD glide + floating 3D tools & move/resize gizmos (Tab)"
-              className={`flex shrink-0 items-center gap-1 rounded-md px-1.5 py-1 text-xs font-medium whitespace-nowrap transition-colors xl:px-2 ${studioMode ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground'}`}
+              className={`flex shrink-0 items-center gap-1 rounded-md py-1 text-xs font-medium whitespace-nowrap transition-colors ${showPillLabels ? 'px-2' : 'px-1.5'} ${studioMode ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground'}`}
             >
               <PenTool className="h-3.5 w-3.5 shrink-0" />
-              <span className="hidden xl:inline">3D Edit</span>
+              <span className={showPillLabels ? 'inline' : 'hidden'}>3D Edit</span>
             </button>
           )}
           {compactMobileHud ? (
@@ -5219,10 +5265,10 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
                 aria-pressed={xrayMode}
                 aria-label="X-Ray"
                 title="X-Ray Roof Cutaway — lift enclosed roofs or reveal enterable building footprints (X)"
-                className={`flex shrink-0 items-center gap-1 rounded-md px-1.5 py-1 text-xs font-medium whitespace-nowrap transition-colors xl:px-2 ${xrayMode ? 'bg-sky-600 text-white' : 'text-muted-foreground hover:bg-accent hover:text-foreground'}`}
+                className={`flex shrink-0 items-center gap-1 rounded-md py-1 text-xs font-medium whitespace-nowrap transition-colors ${showPillLabels ? 'px-2' : 'px-1.5'} ${xrayMode ? 'bg-sky-600 text-white' : 'text-muted-foreground hover:bg-accent hover:text-foreground'}`}
               >
                 <Layers className="h-3.5 w-3.5 shrink-0" />
-                <span className="hidden xl:inline">X-Ray</span>
+                <span className={showPillLabels ? 'inline' : 'hidden'}>X-Ray</span>
               </button>
               <button
                 type="button"
@@ -5231,10 +5277,10 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
                 aria-pressed={brainstormOpen}
                 aria-label="Brainstorm"
                 title="3D Brainstorm Overlay — spatial pins, chalk loops, companion auras, solstice sweep, A/B split wipe & Ghost Architect"
-                className={`flex shrink-0 items-center gap-1 rounded-md px-1.5 py-1 text-xs font-medium whitespace-nowrap transition-colors xl:px-2 ${brainstormOpen ? 'bg-amber-600 text-white' : 'text-muted-foreground hover:bg-accent hover:text-foreground'}`}
+                className={`flex shrink-0 items-center gap-1 rounded-md py-1 text-xs font-medium whitespace-nowrap transition-colors ${showPillLabels ? 'px-2' : 'px-1.5'} ${brainstormOpen ? 'bg-amber-600 text-white' : 'text-muted-foreground hover:bg-accent hover:text-foreground'}`}
               >
                 <Sparkles className="h-3.5 w-3.5 shrink-0" />
-                <span className="hidden xl:inline">Brainstorm</span>
+                <span className={showPillLabels ? 'inline' : 'hidden'}>Brainstorm</span>
                 {editor.brainstorm.pins.length > 0 && (
                   <span className={`rounded-full px-1 text-[10px] font-semibold leading-tight ${brainstormOpen ? 'bg-white/25 text-white' : 'bg-amber-500/20 text-amber-700 dark:text-amber-300'}`}>
                     {editor.brainstorm.pins.length}
@@ -5249,10 +5295,10 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
                   aria-pressed={landStudioOpen}
                   aria-label="Land Studio"
                   title="Land Studio — 3D sloped terrain, satellite drape, earthwork sculpting, storm runoff & advisor"
-                  className={`flex shrink-0 items-center gap-1 rounded-md px-1.5 py-1 text-xs font-medium whitespace-nowrap transition-colors xl:px-2 ${landStudioOpen ? 'bg-emerald-600 text-white' : 'text-muted-foreground hover:bg-accent hover:text-foreground'}`}
+                  className={`flex shrink-0 items-center gap-1 rounded-md py-1 text-xs font-medium whitespace-nowrap transition-colors ${showPillLabels ? 'px-2' : 'px-1.5'} ${landStudioOpen ? 'bg-emerald-600 text-white' : 'text-muted-foreground hover:bg-accent hover:text-foreground'}`}
                 >
                   <Mountain className="h-3.5 w-3.5 shrink-0" />
-                  <span className="hidden xl:inline">Land Studio</span>
+                  <span className={showPillLabels ? 'inline' : 'hidden'}>Land Studio</span>
                 </button>
               )}
               {multiTierSpaces.length > 0 && (
@@ -5263,10 +5309,10 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
                   aria-pressed={inspectedSpace !== null}
                   aria-label="Tiers"
                   title="Exploded Rack Tier Inspector — focus multi-level growing systems and switch tiers directly in 3D"
-                  className={`flex shrink-0 items-center gap-1 rounded-md px-1.5 py-1 text-xs font-medium whitespace-nowrap transition-colors xl:px-2 ${inspectedSpace ? 'bg-sky-600 text-white' : 'text-muted-foreground hover:bg-accent hover:text-foreground'}`}
+                  className={`flex shrink-0 items-center gap-1 rounded-md py-1 text-xs font-medium whitespace-nowrap transition-colors ${showPillLabels ? 'px-2' : 'px-1.5'} ${inspectedSpace ? 'bg-sky-600 text-white' : 'text-muted-foreground hover:bg-accent hover:text-foreground'}`}
                 >
                   <Layers className="h-3.5 w-3.5 shrink-0" />
-                  <span className="hidden xl:inline">Tiers</span>
+                  <span className={showPillLabels ? 'inline' : 'hidden'}>Tiers</span>
                 </button>
               )}
               <button
@@ -5275,10 +5321,10 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
                 onClick={cycleSunPreset}
                 title={`Cycle lighting (${formatTimeOfDay(timeOfDay)} — Morning · Noon · Golden Hour · Dusk · Night)`}
                 aria-label="Cycle time of day lighting"
-                className="flex shrink-0 items-center gap-1 rounded-md px-1.5 py-1 text-xs font-medium whitespace-nowrap text-muted-foreground transition-colors hover:bg-accent hover:text-foreground xl:px-2"
+                className={`flex shrink-0 items-center gap-1 rounded-md py-1 text-xs font-medium whitespace-nowrap text-muted-foreground transition-colors hover:bg-accent hover:text-foreground ${showPillLabels ? 'px-2' : 'px-1.5'}`}
               >
                 <SunMoodIcon className="h-3.5 w-3.5 shrink-0 text-amber-500" />
-                <span className="hidden xl:inline tabular-nums">{formatTimeOfDay(frame?.timeOfDay01 ?? timeOfDay)}</span>
+                <span className={`tabular-nums ${showPillLabels ? 'inline' : 'hidden'}`}>{formatTimeOfDay(frame?.timeOfDay01 ?? timeOfDay)}</span>
               </button>
               <label
                 title="Weather condition (Live Open-Meteo / Sim or photoreal sandbox preset)"
@@ -5296,7 +5342,7 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
                     weatherPresetRef.current = next;
                     canonicalCacheRef.current = null;
                   }}
-                  className="max-w-[96px] cursor-pointer bg-transparent text-xs font-medium text-foreground outline-none xl:max-w-[104px]"
+                  className={`cursor-pointer bg-transparent text-xs font-medium text-foreground outline-none ${showPillLabels ? 'max-w-[112px]' : hudLayout.containerW < 760 ? 'max-w-[100px]' : 'max-w-[110px]'}`}
                 >
                   {WEATHER_SANDBOX_OPTIONS.map((opt) => (
                     <option key={opt.id} value={opt.id} className="bg-background text-foreground">
@@ -5331,17 +5377,17 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
                     aria-pressed={cinema}
                     aria-label="Cinema mode"
                     title="Cinema mode — dim controls and hide editor chrome (H to exit)"
-                    className={`flex shrink-0 items-center gap-1 rounded-md px-1.5 py-1 text-xs font-medium whitespace-nowrap transition-colors xl:px-2 ${cinema ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground'}`}
+                    className={`flex shrink-0 items-center gap-1 rounded-md py-1 text-xs font-medium whitespace-nowrap transition-colors ${showSecondaryLabels ? 'px-2' : 'px-1.5'} ${cinema ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground'}`}
                   >
                     <Maximize2 className="h-3.5 w-3.5 shrink-0" />
-                    <span className="hidden 2xl:inline">Cinema</span>
+                    <span className={showSecondaryLabels ? 'inline' : 'hidden'}>Cinema</span>
                   </button>
                   {!runActive && forecastFrames.length > 1 && (
                     <button
                       type="button"
                       aria-pressed={!!frame}
                       title="Preview forecast weather"
-                      className={`shrink-0 whitespace-nowrap rounded-md px-1.5 py-1 text-xs font-medium xl:px-2 ${frame ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground'}`}
+                      className={`shrink-0 whitespace-nowrap rounded-md px-2 py-1 text-xs font-medium ${frame ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground'}`}
                       onClick={() => {
                         setForecastPlaying(false);
                         setForecastIndex(frame ? null : 0);
@@ -5355,10 +5401,10 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
                     </button>
                   )}
                   <label className="flex shrink-0 items-center gap-1 rounded-md px-1.5 py-1 text-xs font-medium text-muted-foreground hover:bg-accent">
-                    <span className="hidden xl:inline">Lens</span>
+                    <span>Lens</span>
                     <select
                       aria-label="Agronomic lens"
-                      className="max-w-[54px] cursor-pointer bg-transparent text-foreground outline-none xl:max-w-[72px]"
+                      className="max-w-[72px] cursor-pointer bg-transparent text-foreground outline-none"
                       value={lens}
                       onChange={e => setLens(e.target.value as AgronomicLensMode)}
                     >
@@ -5384,10 +5430,10 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
                     aria-pressed={showHistory}
                     aria-label="History"
                     title="Ghost overlays of the last undo/redo step"
-                    className={`flex shrink-0 items-center gap-1 rounded-md px-1.5 py-1 text-xs font-medium whitespace-nowrap transition-colors xl:px-2 ${showHistory ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground'}`}
+                    className={`flex shrink-0 items-center gap-1 rounded-md py-1 text-xs font-medium whitespace-nowrap transition-colors ${showSecondaryLabels ? 'px-2' : 'px-1.5'} ${showHistory ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground'}`}
                   >
                     <History className="h-3.5 w-3.5 shrink-0" />
-                    <span className="hidden 2xl:inline">{showHistory ? 'Hide History' : 'History'}</span>
+                    <span className={showSecondaryLabels ? 'inline' : 'hidden'}>{showHistory ? 'Hide History' : 'History'}</span>
                   </button>
                   <button
                     type="button"
@@ -5416,10 +5462,10 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
                       aria-pressed={showDebug}
                       title="Performance HUD"
                       aria-label="Debug"
-                      className={`flex shrink-0 items-center gap-1 rounded-md px-1.5 py-1 text-xs font-medium whitespace-nowrap transition-colors xl:px-2 ${showDebug ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground'}`}
+                      className={`flex shrink-0 items-center gap-1 rounded-md py-1 text-xs font-medium whitespace-nowrap transition-colors ${showSecondaryLabels ? 'px-2' : 'px-1.5'} ${showDebug ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground'}`}
                     >
                       <Activity className="h-3.5 w-3.5 shrink-0" />
-                      <span className="hidden 2xl:inline">Debug</span>
+                      <span className={showSecondaryLabels ? 'inline' : 'hidden'}>Debug</span>
                     </button>
                   )}
                 </>
@@ -5529,7 +5575,7 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
               title="WASD glide · Q/E height · Drag orbit/pan · 1-8 tools"
               className="whitespace-nowrap rounded-lg border border-border/80 bg-background/95 px-2.5 py-1.5 font-mono text-[11px] font-semibold text-foreground shadow-md backdrop-blur-md hover:bg-accent"
             >
-              Exit<span className="hidden sm:inline"> Studio (Tab)</span>
+              Exit<span className={hudLayout.containerW >= 740 ? 'inline' : 'hidden'}> Studio (Tab)</span>
             </button>
           </div>
         )}
@@ -5689,31 +5735,33 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
               </button>
             )}
           </div>
-          <div className="grid grid-cols-2 gap-2 border-t border-border/60 pt-2">
-            <label className="flex flex-col gap-1 text-[11px] font-medium text-muted-foreground">
-              <span className="flex items-center gap-1">
-                <CloudRain className="h-3 w-3 text-sky-500" /> Weather
-              </span>
-              <select
-                aria-label="Weather condition"
-                value={weatherPreset}
-                onChange={(e) => {
-                  const next = e.target.value as 'live' | WeatherGauntletPresetId;
-                  setForecastIndex(null);
-                  setForecastPlaying(false);
-                  setWeatherPreset(next);
-                  weatherPresetRef.current = next;
-                  canonicalCacheRef.current = null;
-                }}
-                className="h-8 w-full cursor-pointer rounded-md border border-border bg-background px-2 text-xs font-medium text-foreground outline-none"
-              >
-                {WEATHER_SANDBOX_OPTIONS.map((opt) => (
-                  <option key={opt.id} value={opt.id} className="bg-background text-foreground">
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-            </label>
+          <div className={`grid gap-2 border-t border-border/60 pt-2 ${compactMobileHud ? 'grid-cols-2' : 'grid-cols-1'}`}>
+            {compactMobileHud && (
+              <label className="flex flex-col gap-1 text-[11px] font-medium text-muted-foreground">
+                <span className="flex items-center gap-1">
+                  <CloudRain className="h-3 w-3 text-sky-500" /> Weather
+                </span>
+                <select
+                  aria-label="Weather condition"
+                  value={weatherPreset}
+                  onChange={(e) => {
+                    const next = e.target.value as 'live' | WeatherGauntletPresetId;
+                    setForecastIndex(null);
+                    setForecastPlaying(false);
+                    setWeatherPreset(next);
+                    weatherPresetRef.current = next;
+                    canonicalCacheRef.current = null;
+                  }}
+                  className="h-8 w-full cursor-pointer rounded-md border border-border bg-background px-2 text-xs font-medium text-foreground outline-none"
+                >
+                  {WEATHER_SANDBOX_OPTIONS.map((opt) => (
+                    <option key={opt.id} value={opt.id} className="bg-background text-foreground">
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
             <label className="flex flex-col gap-1 text-[11px] font-medium text-muted-foreground">
               <span>Lens</span>
               <select
