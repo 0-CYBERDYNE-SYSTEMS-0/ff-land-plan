@@ -1,4 +1,6 @@
 import { useState } from 'react';
+import { ResizeHandle } from '@/components/ui/ResizeHandle';
+import { PANE_SPECS } from '@/lib/paneLayout';
 import {
   CloudRain,
   Compass,
@@ -79,6 +81,13 @@ export interface LandStudioPanelProps {
   aiAnswer?: string | null;
   aiLoading?: boolean;
   onAskLandAi?: (question: string) => void;
+  topPx?: number;
+  bottomPx?: number;
+  widthPx?: number;
+  maxWidthPx?: number;
+  resizable?: boolean;
+  onWidthChange?: (nextWidth: number) => void;
+  onWidthReset?: () => void;
 }
 
 type StudioTab = 'look' | 'sculpt' | 'storm' | 'advisor';
@@ -166,6 +175,13 @@ export function LandStudioPanel({
   aiAnswer,
   aiLoading,
   onAskLandAi,
+  topPx = 56,
+  bottomPx = 72,
+  widthPx = PANE_SPECS.worldDrawerWidthPx.default,
+  maxWidthPx = PANE_SPECS.worldDrawerWidthPx.max,
+  resizable = false,
+  onWidthChange,
+  onWidthReset,
 }: LandStudioPanelProps) {
   const [tab, setTab] = useState<StudioTab>('look');
   const [draftQuestion, setDraftQuestion] = useState(aiQuestion ?? '');
@@ -184,8 +200,28 @@ export function LandStudioPanel({
     <aside
       data-testid="world-land-studio-panel"
       aria-label="Land Studio"
-      className="pointer-events-auto absolute right-3 top-14 z-20 flex max-h-[calc(100%-5.25rem)] w-80 flex-col overflow-hidden rounded-xl border border-border/80 bg-background/95 shadow-2xl backdrop-blur-md"
+      style={{
+        top: `${topPx}px`,
+        width: `${widthPx}px`,
+        maxHeight: `calc(100% - ${topPx + bottomPx}px)`,
+      }}
+      className="pointer-events-auto absolute right-3 z-20 flex max-w-[calc(100%-1.5rem)] flex-col overflow-hidden rounded-xl border border-border/80 bg-background/95 shadow-2xl backdrop-blur-md"
     >
+      {resizable && onWidthChange && (
+        <ResizeHandle
+          orientation="vertical"
+          invert
+          value={widthPx}
+          min={PANE_SPECS.worldDrawerWidthPx.min}
+          max={maxWidthPx}
+          defaultValue={PANE_SPECS.worldDrawerWidthPx.default}
+          label="Resize Land Studio drawer"
+          testId="world-drawer-resize-handle"
+          className="absolute inset-y-0 left-0 z-10 w-2.5"
+          onChange={onWidthChange}
+          onReset={onWidthReset}
+        />
+      )}
       {/* Header */}
       <div className="flex items-center justify-between border-b border-border px-3 py-2">
         <div className="flex items-center gap-1.5">

@@ -38,11 +38,13 @@ function resolveChromeBinary() {
   if (process.env.FF_CHROME_BIN && existsSync(process.env.FF_CHROME_BIN)) {
     return process.env.FF_CHROME_BIN;
   }
-  const macCandidate = join(
-    homedir(),
-    'Library/Caches/ms-playwright/chromium-1255/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing',
-  );
-  if (existsSync(macCandidate)) return macCandidate;
+  for (const rev of ['chromium-1259', 'chromium-1255', 'chromium-1248']) {
+    const macCandidate = join(
+      homedir(),
+      `Library/Caches/ms-playwright/${rev}/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing`,
+    );
+    if (existsSync(macCandidate)) return macCandidate;
+  }
   return undefined;
 }
 
@@ -58,16 +60,22 @@ async function readFramingProbe(page) {
 async function measureHudOverlaps(page, label) {
   return page.evaluate((stageLabel) => {
     const selectors = [
-      { id: 'top-left-pill', sel: 'div.absolute.left-3.top-3' },
-      { id: 'top-right-studio', sel: 'div.absolute.right-3.top-3:not([data-testid="world-readonly-badge"])' },
+      { id: 'top-left-pill', sel: '[data-testid="world-utility-pill"], div.absolute.left-3.top-3' },
+      { id: 'top-right-studio', sel: '[data-testid="world-studio-status"], div.absolute.right-3.top-3:not([data-testid="world-readonly-badge"])' },
       { id: 'readonly-badge', sel: '[data-testid="world-readonly-badge"]' },
       { id: 'perf-hud', sel: '#ff-perf-hud' },
+      { id: 'lens-legend', sel: '[data-lens-legend]' },
       { id: 'breadcrumbs', sel: '[data-testid="world-portal-breadcrumbs"]' },
       { id: 'studio-dock', sel: '[data-testid="world-studio-dock"]' },
+      { id: 'studio-palette', sel: '[data-testid="world-studio-palette"]' },
+      { id: 'world-tree', sel: '[data-testid="world-tree-drawer"]' },
+      { id: 'land-studio', sel: '[data-testid="world-land-studio-panel"]' },
       { id: 'brainstorm-panel', sel: '[data-testid="world-brainstorm-panel"]' },
+      { id: 'inspector-drawer', sel: '[data-testid="world-inspector-drawer"]' },
       { id: 'portal-hover', sel: '[data-testid="world-portal-hover-card"]' },
       { id: 'selected-bar', sel: '[data-testid="world-selected-structure-bar"]' },
       { id: 'rack-tier-bar', sel: '[data-testid="world-rack-tier-bar"]' },
+      { id: 'hover-chip', sel: '[data-testid="world-hover-chip"]' },
       { id: 'achievement-toast', sel: '[data-testid="world-achievement-toast"]' },
       { id: 'bottom-dock', sel: 'div.absolute.inset-x-3.bottom-3' },
     ];

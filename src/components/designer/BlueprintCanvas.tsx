@@ -274,92 +274,105 @@ export function BlueprintCanvas({ editor, onOpenStarters }: { editor: PlanEditor
               ) : null)}
             </g>
           </svg>
-          <div className="pointer-events-auto absolute left-1/2 top-3 z-20 flex flex-wrap items-center gap-2 -translate-x-1/2 rounded-lg border border-sky-500/40 bg-background/95 px-3 py-2 text-xs shadow-lg backdrop-blur">
-            <Ruler className="h-3.5 w-3.5 text-sky-500 shrink-0" />
-            {!calibratingUnderlay.p1 ? (
-              <span>Click point 1 of a known distance on the photo</span>
-            ) : !calibratingUnderlay.p2 ? (
-              <span>Click point 2 of that known distance</span>
-            ) : (
-              <>
-                <span className="text-muted-foreground">
-                  Measured {calibUnit === 'ft'
-                    ? `${metersToFeet(Math.hypot(calibratingUnderlay.p2.xM - calibratingUnderlay.p1.xM, calibratingUnderlay.p2.yM - calibratingUnderlay.p1.yM)).toFixed(1)} ft`
-                    : `${Math.hypot(calibratingUnderlay.p2.xM - calibratingUnderlay.p1.xM, calibratingUnderlay.p2.yM - calibratingUnderlay.p1.yM).toFixed(2)} m`} → Real length:
-                </span>
-                <Input
-                  type="number"
-                  step="0.1"
-                  min="0.1"
-                  placeholder={calibUnit === 'ft' ? '12' : '4'}
-                  value={calibDistance}
-                  onChange={(e) => setCalibDistance(e.target.value)}
-                  className="h-7 w-20 text-xs"
-                  aria-label="Real distance between calibration points"
-                />
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  className="h-7 px-2 text-xs"
-                  onClick={() => setCalibUnit((u) => (u === 'ft' ? 'm' : 'ft'))}
-                >
-                  {calibUnit}
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  className="h-7 px-2.5 text-xs"
-                  onClick={() => {
-                    const parsed = Number.parseFloat(calibDistance);
-                    if (!Number.isFinite(parsed) || parsed <= 0) return;
-                    const meters = calibUnit === 'ft' ? feetToMeters(parsed) : parsed;
-                    applyUnderlayCalibration(meters);
-                    setCalibDistance('');
-                  }}
-                >
-                  Apply scale
-                </Button>
-              </>
-            )}
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              className="h-7 px-2 text-xs"
-              onClick={() => {
-                cancelUnderlayCalibration();
-                setCalibDistance('');
-              }}
-            >
-              Cancel
-            </Button>
+          <div className="pointer-events-none absolute inset-x-3 top-3 z-20 flex flex-col items-center gap-1.5">
+            <div className="pointer-events-auto flex max-w-full flex-wrap items-center gap-2 rounded-lg border border-sky-500/40 bg-background/95 px-3 py-2 text-xs shadow-lg backdrop-blur">
+              <Ruler className="h-3.5 w-3.5 text-sky-500 shrink-0" />
+              {!calibratingUnderlay.p1 ? (
+                <span>Click point 1 of a known distance on the photo</span>
+              ) : !calibratingUnderlay.p2 ? (
+                <span>Click point 2 of that known distance</span>
+              ) : (
+                <>
+                  <span className="text-muted-foreground">
+                    Measured {calibUnit === 'ft'
+                      ? `${metersToFeet(Math.hypot(calibratingUnderlay.p2.xM - calibratingUnderlay.p1.xM, calibratingUnderlay.p2.yM - calibratingUnderlay.p1.yM)).toFixed(1)} ft`
+                      : `${Math.hypot(calibratingUnderlay.p2.xM - calibratingUnderlay.p1.xM, calibratingUnderlay.p2.yM - calibratingUnderlay.p1.yM).toFixed(2)} m`} → Real length:
+                  </span>
+                  <Input
+                    type="number"
+                    step="0.1"
+                    min="0.1"
+                    placeholder={calibUnit === 'ft' ? '12' : '4'}
+                    value={calibDistance}
+                    onChange={(e) => setCalibDistance(e.target.value)}
+                    className="h-7 w-20 text-xs"
+                    aria-label="Real distance between calibration points"
+                  />
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="h-7 px-2 text-xs"
+                    onClick={() => setCalibUnit((u) => (u === 'ft' ? 'm' : 'ft'))}
+                  >
+                    {calibUnit}
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    className="h-7 px-2.5 text-xs"
+                    onClick={() => {
+                      const parsed = Number.parseFloat(calibDistance);
+                      if (!Number.isFinite(parsed) || parsed <= 0) return;
+                      const meters = calibUnit === 'ft' ? feetToMeters(parsed) : parsed;
+                      applyUnderlayCalibration(meters);
+                      setCalibDistance('');
+                    }}
+                  >
+                    Apply scale
+                  </Button>
+                </>
+              )}
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                className="h-7 px-2 text-xs"
+                onClick={() => {
+                  cancelUnderlayCalibration();
+                  setCalibDistance('');
+                }}
+              >
+                Cancel
+              </Button>
+            </div>
           </div>
         </>
       )}
 
-      {/* P1-10: rectangle-drag HUD */}
-      {rectHud && (
-        <div className="pointer-events-none absolute left-1/2 top-3 -translate-x-1/2 rounded-md border border-border bg-background/90 px-2.5 py-1 text-xs font-medium tabular-nums text-foreground shadow-sm">
-          {rectHud}
+      {/* Top-center status chips (rect-drag HUD + placement feedback) stacked cleanly */}
+      {(rectHud || placementMessage) && !calibratingUnderlay && (
+        <div className="pointer-events-none absolute inset-x-3 top-3 z-20 flex flex-col items-center gap-1.5">
+          {rectHud && (
+            <div className="rounded-md border border-border bg-background/90 px-2.5 py-1 text-xs font-medium tabular-nums text-foreground shadow-sm">
+              {rectHud}
+            </div>
+          )}
+          {placementMessage && (
+            <div role="status" className="rounded-md border border-amber-600/40 bg-background/95 px-3 py-1.5 text-xs font-medium text-amber-900 shadow-sm dark:text-amber-200">
+              {placementMessage}
+            </div>
+          )}
         </div>
       )}
 
-      {placementMessage && (
-        <div role="status" className="pointer-events-none absolute left-1/2 top-3 -translate-x-1/2 rounded-md border border-amber-600/40 bg-background/95 px-3 py-1.5 text-xs font-medium text-amber-900 shadow-sm dark:text-amber-200">
-          {placementMessage}
+      {/* Unified bottom overlay bar — never collides on narrow viewports */}
+      <div className="pointer-events-none absolute inset-x-3 bottom-3 z-10 flex flex-wrap-reverse items-end justify-between gap-2">
+        <div
+          data-testid="blueprint-status-pill"
+          className="flex min-w-0 max-w-full items-center gap-2 truncate rounded-md bg-background/90 px-2.5 py-1.5 text-xs text-muted-foreground shadow-sm"
+        >
+          <span className="hidden items-center gap-1 2xl:flex"><Hand className="w-3 h-3" /> Space/middle drag pans</span>
+          <span className="hidden 2xl:inline">Wheel zooms around cursor</span>
+          <span className="truncate text-foreground">{hoverReadout ?? zoomLabel}</span>
+          {hoverReadout && <span className="hidden shrink-0 sm:inline">{zoomLabel}</span>}
         </div>
-      )}
 
-      <div className="pointer-events-none absolute bottom-3 left-3 flex max-w-[calc(100%-220px)] items-center gap-2 truncate rounded-md bg-background/90 px-3 py-2 text-xs text-muted-foreground shadow-sm">
-        <span className="hidden items-center gap-1 2xl:flex"><Hand className="w-3 h-3" /> Space/middle drag pans</span>
-        <span className="hidden 2xl:inline">Wheel zooms around cursor</span>
-        <span className="truncate text-foreground">{hoverReadout ?? zoomLabel}</span>
-        {hoverReadout && <span className="hidden shrink-0 sm:inline">{zoomLabel}</span>}
-      </div>
-
-      {/* P0-2 + P1-8: layer toggles & zoom cluster, bottom-right over the canvas */}
-      <div className="pointer-events-auto absolute bottom-3 right-3 flex items-center gap-1 rounded-md border border-border bg-background/90 p-0.5 shadow-sm">
+        {/* P0-2 + P1-8: layer toggles & zoom cluster */}
+        <div
+          data-testid="blueprint-zoom-cluster"
+          className="pointer-events-auto ml-auto flex shrink-0 items-center gap-1 rounded-md border border-border bg-background/90 p-0.5 shadow-sm"
+        >
         <Button
           variant={showPlants ? 'secondary' : 'ghost'}
           size="sm"
@@ -418,6 +431,7 @@ export function BlueprintCanvas({ editor, onOpenStarters }: { editor: PlanEditor
         >
           +
         </Button>
+        </div>
       </div>
     </div>
   );

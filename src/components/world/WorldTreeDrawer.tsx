@@ -1,7 +1,9 @@
 import { useState } from 'react';
 import { AlertTriangle, ArrowUpRight, FolderTree, Layers, X } from 'lucide-react';
 
+import { ResizeHandle } from '@/components/ui/ResizeHandle';
 import { archetypes } from '@/creative/archetypes';
+import { PANE_SPECS } from '@/lib/paneLayout';
 import type { EnvironmentTreeNode } from '@/types';
 
 export interface WorldTreeDrawerProps {
@@ -12,6 +14,14 @@ export interface WorldTreeDrawerProps {
   onClose: () => void;
   studioMode?: boolean;
   onLoadMasterCompound?: () => void;
+  topPx?: number;
+  bottomPx?: number;
+  leftPx?: number;
+  widthPx?: number;
+  maxWidthPx?: number;
+  resizable?: boolean;
+  onWidthChange?: (nextWidth: number) => void;
+  onWidthReset?: () => void;
 }
 
 function fmtM(v: number): string {
@@ -163,6 +173,14 @@ export function WorldTreeDrawer({
   onClose,
   studioMode = false,
   onLoadMasterCompound,
+  topPx = 56,
+  bottomPx = 72,
+  leftPx,
+  widthPx = PANE_SPECS.worldTreeWidthPx.default,
+  maxWidthPx = PANE_SPECS.worldTreeWidthPx.max,
+  resizable = false,
+  onWidthChange,
+  onWidthReset,
 }: WorldTreeDrawerProps) {
   const [confirmLoad, setConfirmLoad] = useState(false);
 
@@ -172,14 +190,35 @@ export function WorldTreeDrawer({
   const zeroBasedDepth = hasZeroBasedDepth(nodes);
   const maxDepth = maxTreeDepth(nodes, zeroBasedDepth);
 
+  const resolvedLeft = leftPx ?? (studioMode ? 64 : 12);
+
   return (
     <aside
       data-testid="world-tree-drawer"
       aria-label="World hierarchy tree"
-      className={`pointer-events-auto absolute top-24 z-20 flex max-h-[calc(100%-11rem)] w-72 flex-col overflow-hidden rounded-xl border border-border/80 bg-background/95 text-xs shadow-2xl backdrop-blur-md ${
-        studioMode ? 'left-24' : 'left-3'
-      }`}
+      style={{
+        top: `${topPx}px`,
+        left: `${resolvedLeft}px`,
+        width: `${widthPx}px`,
+        maxWidth: `calc(100% - ${resolvedLeft + 12}px)`,
+        maxHeight: `calc(100% - ${topPx + bottomPx}px)`,
+      }}
+      className="pointer-events-auto absolute z-20 flex flex-col overflow-hidden rounded-xl border border-border/80 bg-background/95 text-xs shadow-2xl backdrop-blur-md"
     >
+      {resizable && onWidthChange && (
+        <ResizeHandle
+          orientation="vertical"
+          value={widthPx}
+          min={PANE_SPECS.worldTreeWidthPx.min}
+          max={maxWidthPx}
+          defaultValue={PANE_SPECS.worldTreeWidthPx.default}
+          label="Resize World Tree drawer"
+          testId="world-tree-resize-handle"
+          className="absolute inset-y-0 right-0 z-10 w-2.5"
+          onChange={onWidthChange}
+          onReset={onWidthReset}
+        />
+      )}
       <div className="flex items-center justify-between gap-2 border-b border-border/70 px-3 py-2.5">
         <div className="flex min-w-0 items-center gap-1.5">
           <FolderTree className="h-3.5 w-3.5 shrink-0 text-primary" />

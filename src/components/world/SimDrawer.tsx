@@ -1,6 +1,8 @@
 import { X } from 'lucide-react';
+import { ResizeHandle } from '@/components/ui/ResizeHandle';
 import { SCENARIOS } from '@/lib/scenario-params';
 import { TIMELINE_ENABLED } from '@/lib/featureFlags';
+import { clampPaneSize, PANE_SPECS } from '@/lib/paneLayout';
 import type { ScenarioType, WeatherCurrent } from '@/types';
 import type { ComparisonMetric, DailyEnvironment, EnsembleBand, EnvSourceTag, Intervention, RunComparison, RunEnsembleResult } from '@/lib/sim';
 import type { EnvironmentClimateDay } from '@/lib/sim/environment-climate';
@@ -9,6 +11,7 @@ import type { ApplyInterventionResult, CellDiagnosticRow, SimRunTimeline } from 
 import type { RunModelSupport } from '@/lib/sim/model-inputs';
 import { cn } from '@/lib/utils';
 import { formatRain, formatTemp } from '@/lib/units';
+import { usePaneLayout } from '@/hooks/usePaneLayout';
 import { useUnits } from '@/hooks/useUnits';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Slider } from '@/components/ui/slider';
@@ -335,6 +338,7 @@ export interface SimDrawerProps {
   ghostCapped?: boolean;
   onLoadGhost?: (id: string) => void;
   onClearGhost?: () => void;
+  containerWidthPx?: number;
 }
 
 export function formatTimeOfDay(t: number): string {
@@ -455,8 +459,15 @@ export function SimDrawer({
   ghostCapped,
   onLoadGhost,
   onClearGhost,
+  containerWidthPx = 1280,
 }: SimDrawerProps) {
   const { units } = useUnits();
+  const { layout, setPaneSize, resetPaneSize } = usePaneLayout();
+  const drawerMaxWidth = Math.max(
+    PANE_SPECS.worldDrawerWidthPx.min,
+    Math.min(PANE_SPECS.worldDrawerWidthPx.max, containerWidthPx - 200),
+  );
+  const drawerWidthPx = clampPaneSize('worldDrawerWidthPx', layout.worldDrawerWidthPx, drawerMaxWidth);
 
   const handleTimeOfDay = ([v]: number[]) => {
     onTimeOfDay(v);
@@ -505,7 +516,7 @@ export function SimDrawer({
     <>
       {open && (
         <div
-          className="absolute inset-x-0 top-0 bottom-16 z-[140] bg-black/20"
+          className="absolute inset-0 z-[140] bg-black/25"
           onClick={onClose}
           aria-hidden="true"
         />
@@ -514,14 +525,29 @@ export function SimDrawer({
         role="dialog"
         aria-label="Simulation controls"
         aria-hidden={!open}
+        data-testid="world-sim-drawer"
+        style={{ '--sim-drawer-w': `${drawerWidthPx}px` } as React.CSSProperties}
         className={cn(
-          'absolute inset-y-0 right-0 z-[150] flex w-72 sm:w-80 max-w-[85%] flex-col border-l border-border bg-background/95 shadow-lg backdrop-blur-sm transition-transform duration-200',
-          'max-xl:inset-x-0 max-xl:top-auto max-xl:max-h-[55dvh] max-xl:w-full max-xl:rounded-t-xl max-xl:border-l-0 max-xl:border-t',
+          'absolute inset-y-0 right-0 z-[150] flex w-72 sm:w-80 xl:w-[var(--sim-drawer-w,320px)] max-w-[85%] flex-col border-l border-border bg-background/95 shadow-lg backdrop-blur-sm transition-transform duration-200',
+          'max-xl:inset-x-0 max-xl:bottom-0 max-xl:top-auto max-xl:max-h-[60dvh] max-xl:w-full max-xl:max-w-none max-xl:rounded-t-xl max-xl:border-l-0 max-xl:border-t',
           open
             ? 'pointer-events-auto translate-x-0 max-xl:translate-y-0'
             : 'pointer-events-none translate-x-full max-xl:translate-x-0 max-xl:translate-y-full',
         )}
       >
+        <ResizeHandle
+          orientation="vertical"
+          invert
+          value={drawerWidthPx}
+          min={PANE_SPECS.worldDrawerWidthPx.min}
+          max={drawerMaxWidth}
+          defaultValue={PANE_SPECS.worldDrawerWidthPx.default}
+          label="Resize simulation drawer"
+          testId="sim-drawer-resize-handle"
+          className="hidden xl:flex absolute inset-y-0 left-0 z-10 w-2.5"
+          onChange={(next) => setPaneSize('worldDrawerWidthPx', next, drawerMaxWidth)}
+          onReset={() => resetPaneSize('worldDrawerWidthPx')}
+        />
         {runModelSupport && (!runModelSupport.canReplay || runModelSupport.status === 'qualified') && (
           <div role="status" className="shrink-0 border-b border-amber-500/30 bg-amber-500/10 px-4 py-2 text-[11px] text-amber-900 dark:text-amber-100">
             <div className="font-semibold">

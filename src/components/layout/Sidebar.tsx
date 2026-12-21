@@ -20,7 +20,7 @@ const PRIMARY_LINKS = [
 // anything else belongs to the user.
 const isDemoFarm = (farm: Farm) => isSeedDemoFarm(farm.id);
 
-export function Sidebar() {
+export function Sidebar({ widthPx }: { widthPx?: number }) {
   const { theme, toggle } = useTheme();
   const { units, toggleUnits } = useUnits();
   const [location] = useLocation();
@@ -55,14 +55,18 @@ export function Sidebar() {
   };
 
   return (
-    <aside className="hidden lg:flex flex-col w-64 border-r border-border bg-card flex-shrink-0">
-      <div className="flex items-center gap-3 px-4 py-4 border-b border-border">
-        <div className="text-primary">
+    <aside
+      data-testid="desktop-sidebar"
+      style={widthPx !== undefined ? { width: `${widthPx}px` } : undefined}
+      className="hidden lg:flex flex-col w-64 border-r border-border bg-card flex-shrink-0 overflow-hidden"
+    >
+      <div className="flex items-center gap-3 px-4 py-4 border-b border-border min-w-0">
+        <div className="text-primary shrink-0">
           <Logo size={36} />
         </div>
-        <div>
-          <div className="font-bold text-sm leading-tight">FarmFriend</div>
-          <div className="text-xs text-muted-foreground">Farm planner and simulator</div>
+        <div className="min-w-0">
+          <div className="font-bold text-sm leading-tight truncate">FarmFriend</div>
+          <div className="text-xs text-muted-foreground truncate">Farm planner and simulator</div>
         </div>
       </div>
 
@@ -82,18 +86,18 @@ export function Sidebar() {
               )}
             >
               <link.icon className="w-4 h-4 flex-shrink-0" />
-              {link.label}
+              <span className="truncate">{link.label}</span>
             </Link>
           );
         })}
 
         <div className="mx-2 my-2 border-t border-border" />
 
-        <div className="px-3 py-1.5 flex items-center justify-between">
-          <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
+        <div className="px-3 py-1.5 flex items-center justify-between gap-2 min-w-0">
+          <span className="truncate text-xs font-semibold text-muted-foreground uppercase tracking-wider">
             {hasUserGardens ? 'My Gardens' : 'Gardens & Examples'}
           </span>
-          <Button asChild variant="ghost" size="icon" className="h-6 w-6">
+          <Button asChild variant="ghost" size="icon" className="h-6 w-6 shrink-0">
             <Link href="/farms/new" aria-label="Create new farm" data-testid="btn-new-farm">
               <Plus className="w-3.5 h-3.5" />
             </Link>

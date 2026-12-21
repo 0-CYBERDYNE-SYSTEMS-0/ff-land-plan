@@ -17,11 +17,15 @@ import { effectiveStress, projectPlant, stageCountFor } from '@/lib/sim/view';
 import type { SimOverlayChannels } from '@/lib/renderPlan';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { ResizeHandle } from '@/components/ui/ResizeHandle';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useNavigation } from '@/hooks/useNavigation';
+import { usePaneLayout } from '@/hooks/usePaneLayout';
 import { useSimRun } from '@/hooks/useSimRun';
 import { useUnits } from '@/hooks/useUnits';
+import { clampPaneSize, PANE_SPECS } from '@/lib/paneLayout';
 import { formatDim } from '@/lib/units';
+import { cn } from '@/lib/utils';
 import { archetypes } from '@/creative/archetypes';
 import type { ArchetypeId, SeasonRecord } from '@/types';
 import { AssetPalette } from '@/components/designer/AssetPalette';
@@ -75,6 +79,9 @@ function isTypingTarget(target: EventTarget | null): boolean {
 export function PlotDesigner({ farmId }: { farmId: number }) {
   const navigate = useNavigation();
   const { units } = useUnits();
+  const { layout, setPaneSize, resetPaneSize } = usePaneLayout();
+  const designerSplitRef = useRef<HTMLDivElement | null>(null);
+  const [splitWidthPx, setSplitWidthPx] = useState(1200);
   const editor = usePlanEditor(farmId);
   const queryClient = useQueryClient();
   const { farm, isLoading, planRef, saveState, savedAt } = editor;
@@ -467,6 +474,20 @@ export function PlotDesigner({ farmId }: { farmId: number }) {
   const [creatingWorld, setCreatingWorld] = useState(false);
   const [captureOpen, setCaptureOpen] = useState(false);
 
+  // Measure the desktop split container so the resizable inspector rail always leaves >=360px for the canvas.
+  useEffect(() => {
+    const el = designerSplitRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const update = () => {
+      const w = Math.round(el.getBoundingClientRect().width);
+      if (w > 0) setSplitWidthPx(w);
+    };
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [isLoading, viewMode, editor.scope.kind]);
+
   // Keep the Build sub-tab synced with the active tool so clicking "Place a
   // Raised Bed" or picking Structure/Plant switches directly to that palette.
   useEffect(() => {
@@ -622,6 +643,12 @@ export function PlotDesigner({ farmId }: { farmId: number }) {
     navigate(`/farms/${farmId}/simulations`);
   };
 
+  const railDynamicMax = Math.max(
+    PANE_SPECS.designerRailWidthPx.min,
+    Math.min(PANE_SPECS.designerRailWidthPx.max, splitWidthPx - 372),
+  );
+  const railWidthPx = clampPaneSize('designerRailWidthPx', layout.designerRailWidthPx, railDynamicMax);
+
   return (
     <div className="flex flex-col p-4 lg:p-6 space-y-4 xl:h-full xl:min-h-0">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -647,7 +674,7 @@ export function PlotDesigner({ farmId }: { farmId: number }) {
           <>
             <Button size="sm" variant="outline" onClick={editor.showSite}>Site</Button>
             <Select value={editor.environment.id} onValueChange={editor.selectEnvironment}>
-              <SelectTrigger className="h-9 w-full sm:w-[190px] text-xs" aria-label="Selected growing world">
+              <SelectTrigger className="h-9 w-full sm:w-[190px] text-xs [&>span]:truncate" aria-label="Selected growing world">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -657,7 +684,7 @@ export function PlotDesigner({ farmId }: { farmId: number }) {
               </SelectContent>
             </Select>
             <Select value={editor.activeTargetKey} onValueChange={editor.selectTarget}>
-              <SelectTrigger className="h-9 w-full sm:w-[190px] text-xs" aria-label="Selected growing level">
+              <SelectTrigger className="h-9 w-full sm:w-[190px] text-xs [&>span]:truncate" aria-label="Selected growing level">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -724,8 +751,19 @@ export function PlotDesigner({ farmId }: { farmId: number }) {
         />
       )}
 
-      <div className={`grid gap-4 xl:flex-1 xl:min-h-0${fullBleedWorld ? '' : ' xl:grid-cols-[minmax(0,1fr)_360px]'}`}>
-        <div className="flex min-h-0 flex-col overflow-hidden rounded-lg border border-border bg-card">
+      <div
+        ref={designerSplitRef}
+        className={cn(
+          'grid gap-4 xl:flex-1 xl:min-h-0',
+          !fullBleedWorld && 'xl:gap-0 xl:grid-cols-[minmax(0,1fr)_12px_var(--designer-rail-w,360px)]',
+        )}
+        style={
+          !fullBleedWorld
+            ? ({ '--designer-rail-w': `${railWidthPx}px` } as React.CSSProperties)
+            : undefined
+        }
+      >
+        <div className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-lg border border-border bg-card">
           {!fullBleedWorld && (
             <DesignerToolbar
               editor={editor}
@@ -771,7 +809,23 @@ export function PlotDesigner({ farmId }: { farmId: number }) {
         </div>
 
         {!fullBleedWorld && (
-          <div className="flex min-h-0 flex-col gap-3">
+          <ResizeHandle
+            orientation="vertical"
+            invert
+            value={railWidthPx}
+            min={PANE_SPECS.designerRailWidthPx.min}
+            max={railDynamicMax}
+            defaultValue={PANE_SPECS.designerRailWidthPx.default}
+            label="Resize inspector rail"
+            testId="designer-rail-resize-handle"
+            className="hidden xl:flex"
+            onChange={(next) => setPaneSize('designerRailWidthPx', next, railDynamicMax)}
+            onReset={() => resetPaneSize('designerRailWidthPx')}
+          />
+        )}
+
+        {!fullBleedWorld && (
+          <div data-testid="designer-rail" className="flex min-h-0 min-w-0 flex-col gap-3">
             {/* Compact 3-tab inspector rail: keeps Crops + Assets immediately visible
                 above the fold without burying them beneath starter templates or
                 forcing endless vertical scroll. */}

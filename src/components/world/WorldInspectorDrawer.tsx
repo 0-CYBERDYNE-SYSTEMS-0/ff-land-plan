@@ -5,6 +5,7 @@ import {
   X,
 } from 'lucide-react';
 
+import { ResizeHandle } from '@/components/ui/ResizeHandle';
 import { DeviceControlCard } from '@/components/world/DeviceControlCard';
 import { assetBySlug } from '@/data/assets';
 import { cropV5SpecFor } from '@/data/cropsV5';
@@ -13,6 +14,7 @@ import {
   REGIMEN_PRESETS,
   type RegimenId,
 } from '@/data/regimens';
+import { PANE_SPECS } from '@/lib/paneLayout';
 import {
   GROWING_MEDIUM_OPTIONS,
   TRAINING_METHOD_OPTIONS,
@@ -56,6 +58,13 @@ export interface WorldInspectorDrawerProps {
   onUpdateDeviceConfig: (instanceId: string, patch: Partial<EquipmentInstanceConfig>) => void;
   onUpdateEnvironmentSetpoints: (patch: NonNullable<Environment['setpoints']>) => void;
   onPlantCrop?: (cellKey: string, cropId: number | null, targetRef?: GrowingTargetRef) => void;
+  topPx?: number;
+  bottomPx?: number;
+  widthPx?: number;
+  maxWidthPx?: number;
+  resizable?: boolean;
+  onWidthChange?: (nextWidth: number) => void;
+  onWidthReset?: () => void;
 }
 
 const SELECT_CLS =
@@ -97,6 +106,13 @@ export function WorldInspectorDrawer({
   onUpdateDeviceConfig,
   onUpdateEnvironmentSetpoints,
   onPlantCrop,
+  topPx = 56,
+  bottomPx = 72,
+  widthPx = PANE_SPECS.worldDrawerWidthPx.default,
+  maxWidthPx = PANE_SPECS.worldDrawerWidthPx.max,
+  resizable = false,
+  onWidthChange,
+  onWidthReset,
 }: WorldInspectorDrawerProps) {
   if (!target) return null;
 
@@ -145,8 +161,28 @@ export function WorldInspectorDrawer({
     <aside
       data-testid="world-inspector-drawer"
       aria-label="3D target inspector"
-      className="pointer-events-auto absolute right-3 top-28 z-20 flex max-h-[calc(100%-12rem)] w-80 flex-col overflow-hidden rounded-xl border border-border/80 bg-background/95 text-xs shadow-2xl backdrop-blur-md"
+      style={{
+        top: `${topPx}px`,
+        width: `${widthPx}px`,
+        maxHeight: `calc(100% - ${topPx + bottomPx}px)`,
+      }}
+      className="pointer-events-auto absolute right-3 z-20 flex max-w-[calc(100%-1.5rem)] flex-col overflow-hidden rounded-xl border border-border/80 bg-background/95 text-xs shadow-2xl backdrop-blur-md"
     >
+      {resizable && onWidthChange && (
+        <ResizeHandle
+          orientation="vertical"
+          invert
+          value={widthPx}
+          min={PANE_SPECS.worldDrawerWidthPx.min}
+          max={maxWidthPx}
+          defaultValue={PANE_SPECS.worldDrawerWidthPx.default}
+          label="Resize 3D inspector drawer"
+          testId="world-drawer-resize-handle"
+          className="absolute inset-y-0 left-0 z-10 w-2.5"
+          onChange={onWidthChange}
+          onReset={onWidthReset}
+        />
+      )}
       <div className="flex items-start justify-between gap-2 border-b border-border/70 px-3 py-2.5">
         <div className="min-w-0">
           <div className="flex items-center gap-1.5">
