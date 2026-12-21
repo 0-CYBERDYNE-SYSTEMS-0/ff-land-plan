@@ -54,6 +54,13 @@ const SHOWCASE_PINS: Partial<Record<number, BrainstormPin[]>> = {
     makeShowcasePin('pin:105:4', 13.5, 5.25, 0.9, 'emerald', 'Riparian Drip Beds — Gravity Monk-Drain drawdown delivers mineralized NO₃⁻ & P to bankside tomatoes, peppers & squash.'),
     makeShowcasePin('pin:105:5', 14.9, 1.0, 1.4, 'rose', '1,000 L IBC Rain Tank — Offsets 8–10 mm/day Central TX summer evaporation without chlorinated municipal makeup water.'),
   ],
+  106: [
+    makeShowcasePin('pin:106:1', 7.2, 2.35, 0.95, 'sky', '94% RH Centrifugal Fog — 48 L/d fogger feeds overhead perforated PVC plenum to blanket all 4 Dutch racks in <5 µm dry fog.'),
+    makeShowcasePin('pin:106:2', 6.55, 0.25, 2.05, 'rose', 'Spore-Filtered Exhaust — 6" inline fan pulls dense fungal CO₂ outdoors (5.7 ACH) through a MERV-13 pre-filter.'),
+    makeShowcasePin('pin:106:3', 1.85, 0.75, 1.45, 'emerald', 'NW Oyster & Shiitake — Four-tier Dutch rack holds 2.27 kg Master\'s Mix blocks at 62% moisture under 6000K 700-lux pinning LEDs.'),
+    makeShowcasePin('pin:106:4', 0.3, 1.8, 1.75, 'amber', 'Laminar Wall Mixing — Opposing wall circulators turn air gently (0.2 m/s) down the central 2.5 m aisle without drying pins.'),
+    makeShowcasePin('pin:106:5', 7.55, 2.85, 1.45, 'sky', 'NDIR CO2 + Capacitive — Mid-aisle probe triggers exhaust purge at 780 ppm and fogger burst below 91.5% RH.'),
+  ],
   107: [
     makeShowcasePin('pin:sh:cloth', 5.0, 3.0, 2.65, 'sky', '50% Knitted HDPE — Transmits 52% PAR (~29 mol/d Valley summer), trims air temp 5.5 °C and ET 28% while passing rain.'),
     makeShowcasePin('pin:sh:mist', 2.35, 1.6, 0.95, 'sky', 'Intermittent Mist Bench — Phase 1 cuttings fire 5 s every 6 min (78% RH); wean to 30 min by Day 14 before hardening.'),
@@ -89,7 +96,38 @@ const SHOWCASE_PINS: Partial<Record<number, BrainstormPin[]>> = {
     makeShowcasePin('pin:hp:se', 2.25, 1.0, 1.15, 'emerald', 'SE Sunlit Corner — Architectural Fiddle-Leaf Fig stands on the floor outside the rack for 12–16 mol window DLI & full height.'),
     makeShowcasePin('pin:hp:vent', 1.75, 0.55, 1.65, 'rose', 'Dry Top Vent Zone — Jade succulent sits in the brightest, driest upper SE vent zone (60% RH) to prevent root rot & edema.'),
   ],
+  112: [
+    makeShowcasePin('pin:112:1', 5.4, 0.25, 1.35, 'emerald', '4-Tier Thermal Strat — Warm-loving Basil on Tier 3 (22.5 °C) and cool Lettuce/Spinach on Tiers 1–2 (20 °C) exploit heat rise.'),
+    makeShowcasePin('pin:112:2', 10.6, 1.05, 1.45, 'sky', 'R-28 + Reverse Photo — Sealed ISO container rejects LED heat; run 18:00–12:00 reverse photoperiod to heat Boston winter nights.'),
+    makeShowcasePin('pin:112:3', 9.95, 0.35, 0.65, 'sky', '100 L Closed Sump — Automated EC 1.55 / pH 5.8 dosing + dehum condensate return keeps net makeup water near ~21 L/day.'),
+    makeShowcasePin('pin:112:4', 10.85, 0.3, 0.95, 'amber', '1,000 ppm CO2 Inject — Solenoid cylinder doses into HVAC return air during LED hours; 0.1 ACH shell preserves gas efficiency.'),
+    makeShowcasePin('pin:112:5', 1.35, 1.12, 1.25, 'rose', 'Air-Curtain Vestibule — Keep the west 1.25 m service bay clear for harvest carts; strip curtain blocks CO₂ dump & cold shock.'),
+  ],
 };
+
+const FARM102_HOST_PINS: BrainstormPin[] = [
+  makeShowcasePin('pin:102r:1', 4.25, 0.25, 1.95, 'sky', 'Inverter Mini-Split — 1-ton (3.5 kW) heat pump holds lung room at 21 °C day / 19 °C night; deflect louvers off tent intakes.'),
+  makeShowcasePin('pin:102r:2', 4.15, 3.45, 1.95, 'amber', 'Overhead 72 L/d Dehum — Hung at 2.1 m to clear walkway and gravity-drain condensate; removes ~16 L/d latent vapor at 50% RH.'),
+  makeShowcasePin('pin:102r:3', 1.12, 0.9, 1.95, 'emerald', 'Tent A Exhaust Return — Living Soil tent exhausts back into lung room so KNF soil CO₂ & heat stay captured via carbon filter.'),
+  makeShowcasePin('pin:102r:4', 2.78, 0.9, 1.95, 'rose', 'Tent B Outdoor Vent — RDWC tent vents directly outdoors to purge continuous LED heat and hold negative pressure across intakes.'),
+  makeShowcasePin('pin:102r:5', 4.4, 1.65, 0.7, 'sky', 'RO & Chiller Utility — 100 L RO tank feeds Blumat gravity line (Tent A) and RDWC float top-off (Tent B).'),
+];
+
+const FARM102_SOIL_PINS: BrainstormPin[] = [
+  makeShowcasePin('pin:102a:1', 0.62, 0.62, 1.52, 'amber', '650 W Bar LED Height — Run 80% dimmer (520 W, ~900 µmol/m²/s) at 35 cm above SCROG net for uniform 39 mol/m²/d flower DLI.'),
+  makeShowcasePin('pin:102a:2', 0.38, 0.38, 0.42, 'emerald', 'Living Soil + Blumat — Keep 120 L no-till bed at 36–43% VWC (90–120 mbar); never run >15% drybacks or KNF microbes stall.'),
+  makeShowcasePin('pin:102a:3', 1.0, 0.15, 1.65, 'sky', '6" Exhaust + Carbon — Top-mounted 402 CFM EC duct fan scrubs warm humid canopy air back into the conditioned lung room.'),
+  makeShowcasePin('pin:102a:4', 0.12, 0.95, 1.15, 'sky', 'Leaf-Offset VPD Probe — Crown probe uses -1.5 °C IR leaf offset; 25.4 °C / 53% RH holds 1.25 kPa true leaf VPD.'),
+  makeShowcasePin('pin:102a:5', 0.98, 0.96, 1.02, 'rose', 'Cross-Canopy Airflow — Opposing NW/SE oscillating clip fans sweep above and below SCROG net to stop Botrytis pockets.'),
+];
+
+const FARM102_RDWC_PINS: BrainstormPin[] = [
+  makeShowcasePin('pin:102b:1', 0.62, 0.62, 1.5, 'amber', '20/4 Auto DLI Tuning — 450 W quantum board delivers ~43 mol/m²/d over 20 h for flat 0.80 m day-neutral autoflower crowns.'),
+  makeShowcasePin('pin:102b:2', 0.14, 0.14, 0.35, 'sky', 'Chilled 19 °C RDWC — External chiller holds 18.5–19.5 °C across 4 buckets (DO >8.2 mg/L); >23 °C triggers Pythium root rot.'),
+  makeShowcasePin('pin:102b:3', 0.62, 0.14, 0.4, 'emerald', 'Light Autoflower EC — Hold EC 1.4–1.7 mS/cm and pH 5.8 (5.6–6.1 drift); autos tip-burn above 1.9 EC.'),
+  makeShowcasePin('pin:102b:4', 1.0, 0.15, 1.65, 'rose', 'Outdoor 6" Exhaust — Routes 20/4 LED heat outside the garage while drawing cool 21 °C / 49% RH makeup air inside.'),
+  makeShowcasePin('pin:102b:5', 0.14, 0.62, 0.55, 'emerald', 'LST Canopy Shaping — Low-stress training (no high-stress topping past Day 18) keeps all 4 autoflowers uniform under LED.'),
+];
 
 function daysAgoIso(days: number): string {
   return new Date(Date.now() - Math.round(days) * DAY_MS).toISOString().slice(0, 10);
@@ -219,8 +257,10 @@ function buildDualMedicalGarageSite(farmId: number): SitePlan {
   );
   rdwcTent.instances = [
     addDevice(`${prefix}:rdwc:led`, 'led-quantum-board', 0.125, 0.125, 1.0, 1.0, 1.58, {
-      dimmerPct: 85,
-      photoperiodH: 18,
+      watts: 450,
+      ppfUmolS: 1170,
+      dimmerPct: 100,
+      photoperiodH: 20,
     }),
     addDevice(`${prefix}:rdwc:fan`, 'fan-inline-duct-6', 0.8, 0.05, 0.4, 0.2, 1.85, {
       exhaustRouting: 'outdoor',
@@ -266,6 +306,10 @@ function buildDualMedicalGarageSite(farmId: number): SitePlan {
   medicalTent.plan.planting['2,0'] = hybridId;
   medicalTent.plan.planting['0,2'] = hybridId;
   medicalTent.plan.planting['2,2'] = indicaId;
+
+  hostRoom.brainstorm = { pins: FARM102_HOST_PINS, strokes: [], variants: [] };
+  medicalTent.brainstorm = { pins: FARM102_SOIL_PINS, strokes: [], variants: [] };
+  rdwcTent.brainstorm = { pins: FARM102_RDWC_PINS, strokes: [], variants: [] };
 
   return siteForEnvironments(farmId, [
     stampMidSeasonDates(hostRoom),

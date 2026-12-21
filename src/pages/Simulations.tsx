@@ -25,6 +25,7 @@ import { compareRunsWithContext } from '@/lib/sim/timeline';
 import { isoDayNumber, isoFromDayNumber, runSummaryHasAvailableEstimates } from '@/lib/sim';
 import { yieldMassUnit } from '@/lib/sim';
 import { growingTargetKey } from '@/lib/growingTargets';
+import { DEMO_RUN_ID_PREFIX, DEMO_SYNTHETIC_DATASET_ID } from '@/lib/demoHistoryHydration';
 import { createTwinRunRecord } from '@/lib/sim/twin';
 import type { RunRecord, RunSummary } from '@/lib/sim/types';
 import type { Environment, Farm, Observation, PlanSurface, ScenarioType, SeasonRecord, Simulation } from '@/types';
@@ -606,7 +607,9 @@ export function Simulations({ farmId }: { farmId: number }) {
 
   const matchingObservations = (run: RunRecord): Observation[] => {
     const runDates = new Set(run.envSeries.map((day) => day.date));
+    const isDemoTrial = run.id.startsWith(DEMO_RUN_ID_PREFIX);
     return observations.filter((observation) => observation.farmId === run.farmId
+      && (isDemoTrial || observation.datasetId !== DEMO_SYNTHETIC_DATASET_ID)
       && (run.config.environment
         ? observation.environmentId === run.config.environment.id
         : observation.environmentId === undefined)

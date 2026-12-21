@@ -13,6 +13,7 @@ import { environmentSnapshot } from '@/lib/environment-model';
 import { guessObservationMetric, guessObservationUnit, mapObservationCsv, observationMetricLabel, observationUnits, OBSERVATION_METRICS, parseObservationCsv, type ObservationCsvMetricColumn, type ParsedObservationCsv } from '@/lib/observationCsv';
 import { detectSensorCsvPreset, enrichObservationsWithVpd, type DetectedSensorCsvPreset } from '@/lib/sensorCsvPresets';
 import { deriveSoilType } from '@/lib/soil';
+import { DEMO_RUN_ID_PREFIX, DEMO_SYNTHETIC_DATASET_ID } from '@/lib/demoHistoryHydration';
 import { TWIN_ENABLED } from '@/lib/featureFlags';
 import { fitFarmCalibration } from '@/lib/sim/calibration';
 import type { CalibrationFitResult } from '@/lib/sim/calibration';
@@ -269,7 +270,11 @@ export function TwinObservationsPanel({ farmId }: { farmId: number }) {
   );
   const largestRawMae = [...scorecards].sort((a, b) => b.mae - a.mae)[0];
   const calibrationRun = [...runs]
-    .filter((run) => run.status === 'complete' && run.config.environment?.id === selectedScoreEnvironmentId && run.envSeries.length > 0)
+    .filter((run) => run.status === 'complete'
+      && !run.id.startsWith(DEMO_RUN_ID_PREFIX)
+      && !(run.observations?.some((o) => o.datasetId === DEMO_SYNTHETIC_DATASET_ID))
+      && run.config.environment?.id === selectedScoreEnvironmentId
+      && run.envSeries.length > 0)
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id))[0];
   const currentCalibration = calibrations.find((calibration) => calibration.environmentId === selectedScoreEnvironmentId);
   const applyCalibrationFit = () => {
@@ -278,7 +283,7 @@ export function TwinObservationsPanel({ farmId }: { farmId: number }) {
       farmId,
       environment: environmentSnapshot(selectedScoreEnvironment),
       envSeries: calibrationRun.envSeries,
-      observations,
+      observations: observations.filter((o) => o.datasetId !== DEMO_SYNTHETIC_DATASET_ID),
       existing: currentCalibration,
       equipment: calibrationRun.config.climateEquipment,
     }));

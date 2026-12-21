@@ -60,6 +60,30 @@ const OUTDOOR_FARM_PINS: Partial<Record<number, BrainstormPin[]>> = {
   4: FARM4_PINS,
 };
 
+const FARM5_PINS: BrainstormPin[] = [
+  makePin('pin:5:1', 0.5, 0.25, 1.15, 'emerald', 'Basil Rack Light Gap — Keep 42 W strip LEDs 22–28 cm above basil tips (~250 µmol/m²/s, 14.5 DLI); pinch nodes every 14 d.'),
+  makePin('pin:5:2', 1.25, 0.88, 0.35, 'sky', 'NFT Slope & DO Drop — Hold 1:40 channel slope (2.5% grade) at 1.2 L/min, EC 1.4 / pH 5.8; cascade drop keeps DO >7.5 mg/L.'),
+  makePin('pin:5:3', 0.15, 1.0, 1.15, 'amber', 'Tipburn Airflow Sweep — Cross-flow clip fans sweep 0.35 m/s across NFT lettuce crowns to sustain Ca²⁺ uptake above 14 DLI.'),
+  makePin('pin:5:4', 2.0, 0.25, 0.7, 'emerald', 'Cooler Herb Microzone — Mint and chives sit closest to the passive intake flap where incoming air runs 1.5 °C cooler.'),
+  makePin('pin:5:5', 1.25, 1.65, 0.45, 'rose', 'Service Apron & Exhaust — Keep this 0.75 m south entry clear for sump swaps; top 4" EC inline fan + carbon filter vents heat.'),
+];
+
+const FARM6_PINS: BrainstormPin[] = [
+  makePin('pin:6:1', 5.5, 0.45, 1.65, 'sky', 'North Perimeter HVAC — Wall air handlers hold 16.5–17.5 °C to strip metabolic heat from dense fruiting blocks (~10 W/kg).'),
+  makePin('pin:6:2', 12.0, 8.0, 1.55, 'amber', 'CO2 Stratification — Fungal CO₂ sinks along the floor; run low-wall exhaust plenums (6–8 ACH) so lower Oyster tiers stay <800 ppm.'),
+  makePin('pin:6:3', 4.5, 4.0, 1.15, 'rose', 'Species Zone Split — Button (compost casing) and Oyster/Shiitake (sawdust blocks) prefer separate hygiene & CO₂ caps.'),
+  makePin('pin:6:4', 22.8, 14.5, 1.25, 'emerald', '1,000 L RO Fogger Tank — Supplies mineral-free RO water for ultrasonic humidifiers so calcite dust never coats fruiting caps.'),
+  makePin('pin:6:5', 19.5, 14.2, 0.85, 'sky', 'Cold-Chain Pack Bay — Staged harvest crates near SE exit let crews pick oysters before cap margins flatten and chill to 2 °C.'),
+];
+
+const FARM9_PINS: BrainstormPin[] = [
+  makePin('pin:9:1', 8.2, 3.6, 0.75, 'sky', 'DWC Raft Finisher — 2.4×1.2 m deep-water raft buffers root temp at 20 °C (EC 1.3 / pH 5.8 / DO >7.5 mg/L) for 150 g heads.'),
+  makePin('pin:9:2', 18.0, 8.25, 1.75, 'emerald', 'Vertical Airflow Slots — Each 5 m rack canyon runs 0.35 m/s horizontal micro-fans per tier to stop lettuce tipburn at 16.5 DLI.'),
+  makePin('pin:9:3', 35.2, 0.45, 1.55, 'amber', '1,100 ppm CO2 Bank — East-wall cylinder manifold doses pure CO₂ during 16 h photoperiod; sealed 0.1 ACH shell curbs loss.'),
+  makePin('pin:9:4', 14.5, 0.35, 2.35, 'sky', 'Commercial RTU + Dehum — Perimeter handlers strip ~45 kW LED heat + 1,250 L/d transpiration, routing condensate back to sump.'),
+  makePin('pin:9:5', 35.1, 17.6, 0.95, 'emerald', '11-Day Nursery Stage — East seedling trays run 180 µmol/m²/s & 72% RH before transplanting on Mon/Wed/Fri rolling cadence.'),
+];
+
 const FARM7_PINS: BrainstormPin[] = [
   makePin('pin:gh:vents', 10.0, 7.0, 2.65, 'sky', 'Ridge Vent Drive — Hinged Venlo sashes open above 22 °C or VPD <0.45 kPa, and lock shut below 12 °C, in >45 km/h wind, or moderate/heavy rain (>0.25).'),
   makePin('pin:gh:haf', 9.0, 2.2, 2.25, 'sky', 'HAF Racetrack Loop — 8 truss-hung 650 CFM circulators (2 CFM/ft²) hold 0.35 m/s canopy flow and ΔT ≤1.1 °C.'),
@@ -293,7 +317,11 @@ function enrichSeededEnvironment(farmId: number, environment: Environment, sourc
   // Enrich Farm 7 (Venlo glasshouse) & Farm 8 (Gothic high tunnel) with real CEA
   // fertigation, HAF truss fans, climate controllers, vessel regimens, and 3D pins.
   let brainstorm: Environment['brainstorm'];
-  if (farmId === 7) {
+  if (farmId === 5) {
+    brainstorm = { pins: FARM5_PINS, strokes: [], variants: [] };
+  } else if (farmId === 6) {
+    brainstorm = { pins: FARM6_PINS, strokes: [], variants: [] };
+  } else if (farmId === 7) {
     for (const space of spaces) {
       if (space.kind === 'hydro') {
         space.vessel = { medium: 'nft', regimenId: 'dwc-rdwc-bucket', training: 'none', volumeL: 600 };
@@ -615,6 +643,7 @@ function tieredWarehouse(): Environment {
   return {
     ...environment,
     plan,
+    brainstorm: { pins: FARM9_PINS, strokes: [], variants: [] },
     layout: {
       ...environment.layout!,
       growingSpaces: [...spaces, raftSpace],
