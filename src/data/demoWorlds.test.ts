@@ -42,7 +42,7 @@ function reserved(environment: Environment, rect: { x: number; y: number; widthM
 }
 
 describe('versioned demo environments', () => {
-  it('provides an archetype-compatible starter for all nine growing worlds', () => {
+  it('provides an archetype-compatible starter for all 19 growing worlds', () => {
     for (const [id, archetype] of Object.entries(archetypes)) {
       const compatible = templates.filter((template) => template.archetypes.includes(id as keyof typeof archetypes) &&
         planningProfiles[archetype.planningProfile].compatibleTemplates.includes(template.id));

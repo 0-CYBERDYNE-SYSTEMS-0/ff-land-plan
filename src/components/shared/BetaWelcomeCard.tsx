@@ -43,7 +43,7 @@ export function BetaWelcomeCard({ firstFarmId }: BetaWelcomeCardProps) {
         <div className="min-w-0 space-y-0.5">
           <CardTitle className="text-sm font-semibold leading-tight">Welcome to the FarmFriend simulator beta</CardTitle>
           <p className="text-[11px] text-muted-foreground leading-snug max-w-4xl">
-            FarmFriend simulates crop and management choices across nine represented growing worlds, including species defaults and reference-only cultivars, independent and site-context scenarios, shared water/power assumptions, and multiseason/perennial runs.
+            FarmFriend simulates crop and management choices across 19 represented growing worlds, including species defaults and reference-only cultivars, independent and site-context scenarios, shared water/power assumptions, and multiseason/perennial runs.
           </p>
         </div>
         <Button

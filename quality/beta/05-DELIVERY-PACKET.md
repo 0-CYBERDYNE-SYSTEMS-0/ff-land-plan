@@ -1,5 +1,16 @@
 # BETA-05 — Full-Simulator Beta Qualification Delivery Packet
 
+## 2026-12-21 — Beta 0.1 pre-release update
+
+**NOT READY for external launch.** Preparation for `0.1.0-beta.1` includes merged PRs #115 and #116 through `4f78c5b`. The candidate identifiers, digest and support configuration below describe the December 18 snapshot only.
+
+- **O-06 — UNVERIFIED.** Feedback now links to [GitHub Issues](https://github.com/0-CYBERDYNE-SYSTEMS-0/ff-land-plan/issues). Launch-owner verification, named triage owners and a QA synthetic submission remain pending.
+- **O-07 — UNVERIFIED.** Five observed first-time human sessions remain pending.
+- **A-06, E-07 and L-07 — UNVERIFIED.** Empirical measured-trial holdouts remain pending.
+- **All six human sign-offs remain _PENDING_.** This update grants no release approval.
+
+## Archived qualification snapshot
+
 - **Date:** `2026-12-18`
 - **Branch:** `feat/beta-05-closeout-code` (branched from `main` at `d0a6458` after PR #102 merge)
 - **Release recommendation:** **`NOT READY`** — all autonomous engineering, fixture, build-profile, backup/recovery, offline-help/a11y, CI-gate, and independent read-only validation work (`BETA-02A`–`BETA-05`) is complete and passing locally; per `SPEC-05` line 69, unverified required human, operational, empirical-measured-trial, and extended browser-envelope gates leave the candidate unapproved for external launch until closed below.

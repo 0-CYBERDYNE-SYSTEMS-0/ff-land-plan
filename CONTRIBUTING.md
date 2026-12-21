@@ -40,7 +40,7 @@ node tools/appshot.mjs "http://localhost:5173/#/farms/1/map" out.png 1440x900 --
 
 Use `"25 cm cells"` for the designer: `"Plot Designer"` also appears in the
 page title of a Farm-not-found page, so it can pass falsely. See
-[CLAUDE.md](./CLAUDE.md) for full `appshot` usage. `appshot` needs a local
+[AGENTS.md](./AGENTS.md) for full `appshot` usage. `appshot` needs a local
 Chrome/Chromium; CI does not run it.
 
 **Changing the sim model?** The golden snapshots in `src/lib/sim/__snapshots__/`
@@ -49,10 +49,17 @@ diff in the PR; an unexplained snapshot change is a bug.
 
 ## Code contributions
 
-All changes land via pull requests to `main`. CI runs:
-- TypeScript typecheck, `beta-02a-report.mjs --check`, `generate-observation-fixtures.mjs --check`, Vitest unit tests, and standard / `demo` / `server` / `beta` builds (uploading `dist` + `dist/beta-manifest.json`)
-- Playwright production Pages-path acceptance suites (`npm run test:e2e`)
-- Gitleaks (full-history secrets scan) and private-file guard (`npm run check:private`)
+All changes land via pull requests to `main`. The current [CI workflow](.github/workflows/ci.yml) runs three jobs.
+
+- Typecheck, Vitest and the standard production build, with `dist/` uploaded as a workflow artifact.
+- Playwright against the production Pages build under `/ff-land-plan/` (`npm run test:e2e`).
+- Full-history Gitleaks scan and the private-file guard (`npm run check:private`).
+
+The extra report and fixture checks, demo/server/beta builds and beta manifest check on `ci/beta-05-workflow` do not run automatically in this workflow.
+
+### GitHub Pull Request Artifacts
+
+For visual changes, use the `gh-pr-artifact` GitHub CLI extension (`gh pr-artifact`) to attach a Markdown before/after comparison or an interactive HTML demo to the PR’s **Artifacts** tab. Use the same scene and viewport for both captures, describe the interaction to try and remove private data before uploading. See the [public preview announcement](https://blog.github.com/changelog/2026-12-15-pull-request-artifacts-public-preview/).
 
 ### Architecture seams
 
@@ -78,7 +85,7 @@ React 19 (`^19.3.1`, matching `package.json`). Keep `react`, `react-dom`, and `@
 - `AGENTS.md` / `HANDOFF.md` — current architecture, traps, checkpoints, and verification notes
 - `quality/beta/` — beta qualification contracts, decision records, fixtures, and `05-DELIVERY-PACKET.md`
 
-For deep architectural notes, see `CLAUDE.md`.
+Start with [AGENTS.md](./AGENTS.md) for repository conventions and architecture.
 
 ## Reporting issues
 

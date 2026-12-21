@@ -79,7 +79,7 @@ test('O-01/O-03/O-04/R-09: welcome card dismiss, offline bundled help, and allow
 
   const welcome = page.getByTestId('beta-welcome-card');
   await expect(welcome).toBeVisible();
-  await expect(welcome).toContainText('nine represented growing worlds');
+  await expect(welcome).toContainText('19 represented growing worlds');
   await expect(welcome).toContainText('Reference-model agreement is not measured-trial accuracy');
   await expect(welcome).toContainText('no live hardware or vendor connection is promised');
 

@@ -9,10 +9,13 @@
 import { getBuildIdentity, type EffectiveFlags, type ProductProfile } from '@/lib/betaProfile';
 
 /**
- * Operational feedback destination. Must be supplied and verified by the launch
- * owner before external invitations; never invent a placeholder URL or address.
+ * Operational feedback destination. Configured to the public GitHub issue tracker;
+ * O-06 triage verification & named owners remain pending until launch sign-off.
  */
-export const BETA_SUPPORT_DESTINATION: string | null = null;
+export const BETA_SUPPORT_DESTINATION: string | null = 'https://github.com/0-CYBERDYNE-SYSTEMS-0/ff-land-plan/issues';
+
+/** Set true only after O-06 triage owners and a QA test submission are verified. */
+export const BETA_SUPPORT_DESTINATION_VERIFIED: boolean = false;
 
 export const BETA_SUPPORT_STATUS =
   'No verified support destination is configured yet. Save or copy your diagnostic summary below and send it only through the route provided by your launch owner.';

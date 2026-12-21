@@ -1,8 +1,8 @@
 blank_issues_enabled: true
 contact_links:
-  - name: Discussions
-    url: https://github.com/0-CYBERDYNE-SYSTEMS-0/ff-land-plan/discussions
-    about: Ask questions and share ideas
+  - name: User Guide
+    url: https://github.com/0-CYBERDYNE-SYSTEMS-0/ff-land-plan/blob/main/docs/USER-GUIDE.md
+    about: Find step-by-step instructions for using FarmFriend
   - name: Security
     url: https://github.com/0-CYBERDYNE-SYSTEMS-0/ff-land-plan/security
     about: Report security vulnerabilities privately

@@ -36,7 +36,7 @@ This Code of Conduct applies within all community spaces, and also applies when 
 
 ## Enforcement
 
-Instances of abusive, harassing, or otherwise unacceptable behavior may be reported to the project maintainers via a private message on GitHub (@0-CYBERDYNE-SYSTEMS-0). All complaints will be reviewed and investigated promptly and fairly.
+Instances of abusive, harassing, or otherwise unacceptable behavior may be reported to the project maintainers (`@0-CYBERDYNE-SYSTEMS-0`) using the maintainer's GitHub profile contact details (or privately via the repository's Security tab for confidential disclosures, without posting publicly in an issue). All complaints will be reviewed and investigated promptly and fairly.
 
 All community leaders are obligated to respect the privacy and security of the reporter of any incident.
 
