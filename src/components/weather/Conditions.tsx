@@ -16,6 +16,8 @@ export function Conditions({ current: c }: { current: WeatherCurrent }) {
     c.cloudCoverMid != null && `Mid ${c.cloudCoverMid}%`,
     c.cloudCoverHigh != null && `High ${c.cloudCoverHigh}%`,
   ].filter(Boolean);
+  const hasSnowDepth = c.snowDepthM != null && c.snowDepthM > 0;
+  const lowSunNote = c.uvIndex === 0 ? 'Night / no direct sun' : undefined;
   const readings = [
     ['Wind speed', formatWind(c.windSpeedKmh, units), wind != null && `From ${directions[Math.round(wind / 22.5) % 16]} · ${wind}°`],
     ['Gusts', c.windGustsKmh != null && formatWind(c.windGustsKmh, units)],
@@ -25,10 +27,10 @@ export function Conditions({ current: c }: { current: WeatherCurrent }) {
     ['Visibility', c.visibilityM != null && visibility(c.visibilityM)],
     ['Barometric pressure', c.pressureHpa != null && `${c.pressureHpa} hPa`],
     ['UV Index', c.uvIndex.toFixed(1)],
-    ['Solar radiation · GHI', c.shortwaveWm2 != null && `${c.shortwaveWm2} W/m²`],
-    ['Solar radiation · DNI', c.directNormalWm2 != null && `${c.directNormalWm2} W/m²`],
+    ['Solar radiation · GHI', c.shortwaveWm2 != null && `${c.shortwaveWm2} W/m²`, c.shortwaveWm2 === 0 && lowSunNote],
+    ['Solar radiation · DNI', c.directNormalWm2 != null && `${c.directNormalWm2} W/m²`, c.directNormalWm2 === 0 && lowSunNote],
     ['Cloud Cover', `${c.cloudCover}%`, layers.join(' · ')],
-    ['Snow depth', c.snowDepthM != null && c.snowDepthM > 0 && `${Number((c.snowDepthM * 100).toFixed(1))} cm`],
+    ['Snow depth', hasSnowDepth && `${Number((c.snowDepthM! * 100).toFixed(1))} cm`],
   ];
   const depths = [
     { tempDepth: '0', temp: c.soilTempC, depth: '0–1', moisture: c.soilMoisture },
@@ -44,7 +46,7 @@ export function Conditions({ current: c }: { current: WeatherCurrent }) {
       <CardContent>
         <dl className="grid grid-cols-2 gap-4 tabular-nums md:grid-cols-4">
           {readings.map(([label, value, detail]) => value && (
-            <div key={String(label)}>
+            <div key={String(label)} className={label === 'Cloud Cover' && !hasSnowDepth ? 'col-span-2 md:col-span-2' : undefined}>
               <dt className="text-xs text-muted-foreground">{label}</dt>
               <dd className="flex flex-wrap items-center gap-1.5 text-base font-semibold">
                 {value}

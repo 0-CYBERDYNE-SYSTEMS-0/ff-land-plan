@@ -60,6 +60,11 @@ const NITROGEN_LABEL: Record<string, string> = {
   low: 'Light feeder',
 };
 
+function formatGrowthDays(days: number): string {
+  if (days >= 730 && days % 365 === 0) return `${days / 365} yr`;
+  return `${days.toLocaleString()}d`;
+}
+
 // formatMass rounds to one decimal, which erases sub-50 g plants (radish,
 // wheat). Show those in grams/ounces so the yield line never reads "0 kg".
 function perPlantYield(kg: number, units: UnitSystem): string {
@@ -90,8 +95,18 @@ function CropCard({
   const [open, setOpen] = useState(false);
   return (
     <Card
-      className="cursor-pointer hover:shadow-md transition-shadow"
+      role="button"
+      tabIndex={0}
+      aria-expanded={open}
+      className="cursor-pointer hover:shadow-md transition-shadow focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
       onClick={() => setOpen((o) => !o)}
+      onKeyDown={(e) => {
+        if (e.target !== e.currentTarget) return;
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          setOpen((o) => !o);
+        }
+      }}
       data-testid={`card-crop-${crop.id}`}
     >
       <CardContent className="pt-4 pb-3 space-y-3">
@@ -125,15 +140,18 @@ function CropCard({
             </div>
           </div>
         </div>
-        <div className="grid grid-cols-3 gap-1.5 text-xs">
-          <div className="flex items-center gap-1 text-muted-foreground">
-            <Clock className="w-3 h-3" /> {crop.growthDays}d
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+          <div
+            className="flex items-center gap-1 whitespace-nowrap tabular-nums text-muted-foreground"
+            title={`${crop.growthDays.toLocaleString()} days`}
+          >
+            <Clock className="w-3 h-3 shrink-0" /> {formatGrowthDays(crop.growthDays)}
           </div>
-          <div className={`flex items-center gap-1 ${NITROGEN_TONE[crop.nitrogenNeed] ?? ''}`}>
-            <Leaf className="w-3 h-3" /> {NITROGEN_LABEL[crop.nitrogenNeed] ?? crop.nitrogenNeed}
+          <div className={`flex items-center gap-1 whitespace-nowrap ${NITROGEN_TONE[crop.nitrogenNeed] ?? ''}`}>
+            <Leaf className="w-3 h-3 shrink-0" /> {NITROGEN_LABEL[crop.nitrogenNeed] ?? crop.nitrogenNeed}
           </div>
-          <div className={`flex items-center gap-1 ${SUN_TONE[crop.sunRequirement ?? 'full'] ?? ''}`}>
-            <Sun className="w-3 h-3" /> {crop.sunRequirement}
+          <div className={`flex items-center gap-1 whitespace-nowrap ${SUN_TONE[crop.sunRequirement ?? 'full'] ?? ''}`}>
+            <Sun className="w-3 h-3 shrink-0" /> {crop.sunRequirement}
           </div>
         </div>
         <div className="flex flex-wrap gap-1">
@@ -173,7 +191,7 @@ function CropCard({
                   <div className="flex items-center gap-1 text-xs text-muted-foreground mb-0.5">
                     <s.icon className={`w-3 h-3 ${s.color}`} /> {s.label}
                   </div>
-                  <div className="text-xs font-medium">{s.val}</div>
+                  <div className="text-xs font-medium tabular-nums">{s.val}</div>
                 </div>
               ))}
             </div>
@@ -289,8 +307,8 @@ export function Crops() {
   const cropBySlug = new Map(crops.map((crop) => [crop.slug, crop]).filter((entry): entry is [string, Crop] => !!entry[0]));
 
   return (
-    <div className="p-6 max-w-6xl mx-auto space-y-5">
-      <div className="flex items-start justify-between gap-4">
+    <div className="p-4 sm:p-6 max-w-6xl mx-auto space-y-5">
+      <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <h1 className="text-xl font-bold">Crop Library</h1>
           <p className="text-sm text-muted-foreground mt-0.5">
@@ -312,7 +330,7 @@ export function Crops() {
               onSubmit={form.handleSubmit((v) => create.mutate(v))}
               className="space-y-3"
             >
-              <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
                 <div className="space-y-1.5">
                   <Label className="text-xs">Name</Label>
                   <Input
@@ -394,6 +412,8 @@ export function Crops() {
             />
             {search && (
               <button
+                type="button"
+                aria-label="Clear search"
                 onClick={() => setSearch('')}
                 className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
               >
@@ -433,13 +453,13 @@ export function Crops() {
               }`}
             >
               {c.label}
-              {c.value !== 'all' && counts[c.value] ? <span className="ml-1 opacity-70">{counts[c.value]}</span> : null}
+              {c.value !== 'all' && counts[c.value] ? <span className="ml-1 opacity-70 tabular-nums">{counts[c.value]}</span> : null}
             </button>
           ))}
         </div>
       </div>
 
-      <p className="text-xs text-muted-foreground">
+      <p className="text-xs text-muted-foreground tabular-nums">
         {filtered.length} crop{filtered.length !== 1 ? 's' : ''} {search || filter !== 'all' || familyFilter !== 'all' || frostFilter !== 'all' ? 'matching' : 'available'}
       </p>
 

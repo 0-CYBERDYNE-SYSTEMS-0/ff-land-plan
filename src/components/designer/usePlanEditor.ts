@@ -1083,20 +1083,38 @@ export function usePlanEditor(farmId: number) {
     const plan = planRef.current;
     if (!plan) return;
     const viewport = viewportRef.current;
+    const rect = shellRef.current?.getBoundingClientRect();
+    const hasLiveRect = Boolean(rect && rect.width > 0 && rect.height > 0);
+    const viewW = hasLiveRect ? Math.max(320, Math.floor(rect!.width)) : viewport.viewW;
+    const viewH = hasLiveRect ? Math.max(320, Math.floor(rect!.height)) : viewport.viewH;
+    const canvas = canvasRef.current;
+    if (hasLiveRect && canvas && (canvas.width !== viewW || canvas.height !== viewH)) {
+      canvas.width = viewW;
+      canvas.height = viewH;
+    }
     const cols = Math.max(1, planCols(plan));
     const rows = Math.max(1, planRows(plan));
-    const fitPx = Math.max(MIN_FIT_PX, Math.min((viewport.viewW - 48) / cols, (viewport.viewH - 48) / rows));
+    // On narrow portrait viewports, the bottom status/zoom bar wraps onto two
+    // rows (~80px tall). Optically center inside the unobstructed height when
+    // the plan fits comfortably above it; keep overflow centered symmetrically.
+    const bottomInset = viewW < 640 ? 80 : 0;
+    const usableH = Math.max(120, viewH - bottomInset);
+    const fitPx = Math.max(MIN_FIT_PX, Math.min((viewW - 48) / cols, (usableH - 48) / rows));
     const level = ZOOM_LEVELS.reduce((best, levelPx) =>
       Math.abs(levelPx - fitPx) < Math.abs(best - fitPx) ? levelPx : best,
     ZOOM_LEVELS[0]);
     const cellPx = Math.max(MIN_FIT_PX, Math.min(36, Math.min(level, fitPx)));
+    const planH = rows * cellPx;
+    const centerH = bottomInset > 0 && planH <= usableH - 16 ? usableH : viewH;
     viewportRef.current = {
       ...viewport,
+      viewW,
+      viewH,
       cellPx,
       // Centered offsets: when the floored zoom makes the plan overflow the
       // viewport, offsets go negative symmetrically so overflow is centered.
-      offsetX: Math.round((viewport.viewW - cols * cellPx) / 2),
-      offsetY: Math.round((viewport.viewH - rows * cellPx) / 2),
+      offsetX: Math.round((viewW - cols * cellPx) / 2),
+      offsetY: Math.round((centerH - planH) / 2),
     };
     setViewportVersion((v) => v + 1);
   }, []);
@@ -1875,8 +1893,11 @@ export function usePlanEditor(farmId: number) {
     setPlanVersion((version) => version + 1);
     didInitialFitRef.current = false;
     if (canvasRef.current && shellRef.current) {
-      fitToView();
-      didInitialFitRef.current = true;
+      const rect = shellRef.current.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        fitToView();
+        didInitialFitRef.current = true;
+      }
     }
   }, [fitToView, updateStats]);
 
@@ -2820,8 +2841,11 @@ export function usePlanEditor(farmId: number) {
     setPlanVersion((version) => version + 1);
     didInitialFitRef.current = false;
     if (canvasRef.current && shellRef.current) {
-      fitToView();
-      didInitialFitRef.current = true;
+      const rect = shellRef.current.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        fitToView();
+        didInitialFitRef.current = true;
+      }
     }
   }, [activateEnvironment, cropsLoading, farmId, fitToView, queryClient, recordLoading, storedPlan, storedSelection, storedSite, updateStats]);
 
@@ -2855,7 +2879,7 @@ export function usePlanEditor(farmId: number) {
     const resize = () => {
       const rect = shell.getBoundingClientRect();
       canvas.width = Math.max(320, Math.floor(rect.width));
-      canvas.height = Math.max(420, Math.floor(rect.height));
+      canvas.height = Math.max(320, Math.floor(rect.height));
       viewportRef.current = { ...viewportRef.current, viewW: canvas.width, viewH: canvas.height };
       if (!didInitialFitRef.current) {
         fitToView();

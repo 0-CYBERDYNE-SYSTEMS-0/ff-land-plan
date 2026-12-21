@@ -2760,7 +2760,7 @@ function buildMushroomCluster(
     });
   }
 
-  const count = sm.stubble ? 2 : stage === 0 ? 3 : stage === 1 ? 4 : stage >= 4 ? 8 : 6;
+  const count = sm.stubble ? 2 : stage === 0 ? 3 : stage === 1 ? 4 : stage >= 4 ? (kind === 'oyster' ? 10 : 8) : (kind === 'oyster' ? 7 : 6);
   const spread = H * 0.58;
   const yawOff = rnd() * Math.PI * 2;
 
@@ -2770,24 +2770,37 @@ function buildMushroomCluster(
     const capTintT = rnd();
     const capWarm = rnd();
     if (kind === 'oyster') {
-      // Overlapping rosette of scalloped pearl-oyster caps emerging from vertical bag slit
-      const slitY = blockH * (0.42 + (i % 3) * 0.20);
-      const sx = Math.sin(a) * blockR * 0.85;
-      const sz = Math.cos(a) * blockR * 0.85;
-      const capR = H * (isHero ? 0.22 : 0.14 + (i % 3) * 0.028) * (0.90 + capTintT * 0.20);
-      const capH = capR * (0.32 + capWarm * 0.10);
-      const outR = blockR * 0.85 + capR * 0.72;
+      // Shingled rosette of thin, scalloped pearl-oyster fan caps emerging from bag slits
+      const tier = i % 3;
+      const slitY = blockH * (0.40 + tier * 0.19);
+      const sx = Math.sin(a) * blockR * 0.82;
+      const sz = Math.cos(a) * blockR * 0.82;
+      const capR = H * (isHero ? 0.24 : 0.15 + (i % 3) * 0.030) * (0.90 + capTintT * 0.20);
+      const capH = capR * (0.13 + capWarm * 0.04);
+      const outR = blockR * 0.80 + capR * (0.76 + (tier === 0 ? 0.12 : 0));
       const cx = Math.sin(a) * outR;
-      const cy = Math.min(H * 0.90, slitY + H * (0.12 + (i % 2) * 0.12));
+      const cy = Math.min(H * 0.88, slitY + H * (0.08 + tier * 0.07) + capWarm * H * 0.04);
       const cz = Math.cos(a) * outR;
-      const oTop = lerpHex(capTop, capWarm > 0.5 ? 0xd2c4ad : 0xc8c2b4, capTintT * 0.55);
-      const oMid = lerpHex(capMid, 0xb2a690, capTintT * 0.45);
-      b.addStem([[sx * 0.65, slitY, sz * 0.65], [cx, cy - capH * 0.25, cz]], capR * 0.28, capR * 0.20, 5, stemCol, gillCol, UV_WOODY_X);
+      const oTop = lerpHex(0xf1ece1, capWarm > 0.45 ? 0xd9cfbe : 0xcfc9bc, capTintT * 0.62);
+      const oMid = lerpHex(0xdfd7c8, 0xbab19f, capTintT * 0.48);
+      const oGill = lerpHex(0xe8e1d2, 0xd4cbb8, capTintT * 0.32);
+      // Slim curved eccentric lateral stem flaring smoothly into the fan base
+      b.addStem(
+        [
+          [sx * 0.72, slitY - capR * 0.04, sz * 0.72],
+          [Math.sin(a) * (blockR * 0.90 + capR * 0.24), cy - capH * 0.9, Math.cos(a) * (blockR * 0.90 + capR * 0.24)],
+          [cx - Math.sin(a) * capR * 0.22, cy - capH * 0.35, cz - Math.cos(a) * capR * 0.22],
+        ],
+        capR * 0.19, capR * 0.12, 5, stemCol, oGill, UV_WOODY_X,
+      );
       b.addFruit({
         x: cx, y: cy, z: cz,
-        rx: capR * 1.15, ry: capH,
-        colorTop: oTop, colorMid: oMid, colorBottom: gillCol,
-        sides: 7, rings: 2, taperTop: 0.78, taperBottom: 1.12, tiltZ: 0.20 + capWarm * 0.12, yaw: a,
+        rx: capR * 1.28, ry: capH, rz: capR * 0.94,
+        colorTop: oTop, colorMid: oMid, colorBottom: oGill,
+        sides: 8, rings: 2, ribAmp: 0.08, taperTop: 0.66, taperBottom: 1.18,
+        tiltX: -(0.14 + tier * 0.07 + capWarm * 0.08),
+        tiltZ: (capWarm - 0.5) * 0.14,
+        yaw: a,
         uvChannelX: UV_WOODY_X,
       });
     } else if (kind === 'shiitake') {

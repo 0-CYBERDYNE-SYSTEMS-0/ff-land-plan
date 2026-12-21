@@ -13,15 +13,54 @@
  */
 import * as THREE from 'three';
 import { getShellTextures } from '@/three/shellTextures';
+import { attachStructureWeatherShader } from '@/three/weatherSurface';
 import {
   addBox,
   addCylinder,
   addDoubleFaceWallPanel,
   addPlane,
   createShellAssembly,
+  mergeShellAssembly,
   resolveShellHeight,
   type ShellSpec,
 } from './common';
+
+let cachedAirSockTex: { bumpMap: THREE.DataTexture; roughnessMap: THREE.DataTexture } | null = null;
+function getAirSockTextures(): { bumpMap: THREE.DataTexture; roughnessMap: THREE.DataTexture } {
+  if (cachedAirSockTex) return cachedAirSockTex;
+  const size = 128;
+  const bump = new Uint8Array(size * size * 4);
+  const rough = new Uint8Array(size * size * 4);
+  for (let y = 0; y < size; y++) {
+    // Circumferential stitched ribs + longitudinal seam ridge + soft weave texture
+    const rib = Math.sin((y / size) * Math.PI * 16);
+    const seamY = y % 32 === 0 || y % 32 === 1 ? 1 : 0;
+    for (let x = 0; x < size; x++) {
+      const weave = ((x + y) & 1) ? 4 : -4;
+      const seamX = Math.abs(x - 64) <= 1 ? 1 : 0;
+      const vent = (x % 32 >= 14 && x % 32 <= 17 && y % 16 >= 6 && y % 16 <= 9) ? 1 : 0;
+      const bVal = Math.max(0, Math.min(255, Math.round(128 + rib * 34 + weave + (seamY || seamX) * 44 - vent * 72)));
+      const rVal = Math.max(175, Math.min(248, Math.round(218 - rib * 12 + vent * 22)));
+      const idx = (y * size + x) * 4;
+      bump[idx + 0] = bump[idx + 1] = bump[idx + 2] = bVal;
+      bump[idx + 3] = 255;
+      rough[idx + 0] = rough[idx + 1] = rough[idx + 2] = rVal;
+      rough[idx + 3] = 255;
+    }
+  }
+  const bumpMap = new THREE.DataTexture(bump, size, size, THREE.RGBAFormat);
+  bumpMap.colorSpace = THREE.NoColorSpace;
+  bumpMap.wrapS = bumpMap.wrapT = THREE.RepeatWrapping;
+  bumpMap.repeat.set(2, 4);
+  bumpMap.needsUpdate = true;
+  const roughnessMap = new THREE.DataTexture(rough, size, size, THREE.RGBAFormat);
+  roughnessMap.colorSpace = THREE.NoColorSpace;
+  roughnessMap.wrapS = roughnessMap.wrapT = THREE.RepeatWrapping;
+  roughnessMap.repeat.set(2, 4);
+  roughnessMap.needsUpdate = true;
+  cachedAirSockTex = { bumpMap, roughnessMap };
+  return cachedAirSockTex;
+}
 
 export function makeArchContainerShell(spec: ShellSpec): THREE.Group {
   const H = resolveShellHeight(spec, 2.35, 1.8);
@@ -35,26 +74,35 @@ export function makeArchContainerShell(spec: ShellSpec): THREE.Group {
   const railT = 0.055;
 
   // --- Calibrated PBR Materials ---------------------------------------------
-  const cortenMat = new THREE.MeshStandardMaterial({
-    color: tex.corrugatedSteel.map ? '#ffffff' : '#7e3b2b',
-    map: tex.corrugatedSteel.map,
-    bumpMap: tex.corrugatedSteel.bumpMap,
-    bumpScale: 0.018,
-    roughness: 0.62,
-    metalness: 0.46,
-    envMapIntensity: 0.90,
-  });
-  const railMat = new THREE.MeshStandardMaterial({
-    color: '#5c2a1e',
-    roughness: 0.54,
-    metalness: 0.58,
-    envMapIntensity: 0.9,
-  });
-  const castingMat = new THREE.MeshStandardMaterial({
-    color: '#3f1e16',
-    roughness: 0.50,
-    metalness: 0.68,
-  });
+  const cortenMat = attachStructureWeatherShader(
+    new THREE.MeshStandardMaterial({
+      color: tex.corrugatedSteel.map ? '#ffffff' : '#7e3b2b',
+      map: tex.corrugatedSteel.map,
+      bumpMap: tex.corrugatedSteel.bumpMap,
+      bumpScale: 0.018,
+      roughness: 0.62,
+      metalness: 0.46,
+      envMapIntensity: 0.90,
+    }),
+    { porosity: 0.30, snowCapScale: 0.95, cacheId: 'container-corten' },
+  );
+  const railMat = attachStructureWeatherShader(
+    new THREE.MeshStandardMaterial({
+      color: '#5c2a1e',
+      roughness: 0.54,
+      metalness: 0.58,
+      envMapIntensity: 0.9,
+    }),
+    { porosity: 0.25, snowCapScale: 0.75, cacheId: 'container-rail' },
+  );
+  const castingMat = attachStructureWeatherShader(
+    new THREE.MeshStandardMaterial({
+      color: '#3f1e16',
+      roughness: 0.50,
+      metalness: 0.68,
+    }),
+    { porosity: 0.22, snowCapScale: 0.80, cacheId: 'container-casting' },
+  );
   const frpMat = new THREE.MeshStandardMaterial({
     color: tex.frpPanel.map ? '#ffffff' : '#eef2f6',
     map: tex.frpPanel.map,
@@ -75,9 +123,13 @@ export function makeArchContainerShell(spec: ShellSpec): THREE.Group {
     roughness: 0.84,
     metalness: 0.06,
   });
+  const airSockTex = getAirSockTextures();
   const airSockMat = new THREE.MeshStandardMaterial({
     color: '#e8edf2',
-    roughness: 0.82,
+    bumpMap: airSockTex.bumpMap,
+    bumpScale: 0.012,
+    roughnessMap: airSockTex.roughnessMap,
+    roughness: 0.96,
     metalness: 0.04,
   });
   const ledGlowMat = new THREE.MeshBasicMaterial({
@@ -243,5 +295,6 @@ export function makeArchContainerShell(spec: ShellSpec): THREE.Group {
   addPlane(roof, widthM, depthM, 0, H, 0, cortenMat, { rotX: -Math.PI / 2, tilesPerMeter: 1.0 });
   addPlane(roof, innerW, innerD, 0, H - 0.035, 0, frpMat, { rotX: Math.PI / 2, tilesPerMeter: 0.75 });
 
+  mergeShellAssembly(asm);
   return root;
 }

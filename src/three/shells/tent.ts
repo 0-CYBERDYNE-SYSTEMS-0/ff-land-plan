@@ -31,6 +31,7 @@ import {
   addStrut,
   addTube,
   createShellAssembly,
+  mergeShellAssembly,
   resolveShellHeight,
   type ShellSpec,
 } from './common';
@@ -616,5 +617,6 @@ export function makeArchTentShell(spec: ShellSpec): THREE.Group {
     addDuctSleeve(roof, exhaustPortX, H + 0.018, exhaustPortZ, 0.076 * (0.65 + 0.35 * scale), 0.036, 0, 0);
   }
 
+  mergeShellAssembly(asm);
   return root;
 }

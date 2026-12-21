@@ -473,12 +473,18 @@ export function makeArchGreenhouseShell(spec: ShellSpec): THREE.Group {
     }
     addGableTriangles(endPosWall, halfW - wallT * 0.5);
 
-    // Glazed double entrance door jambs & propped-open leaves on East (+X) end-wall
+    // Glazed double entrance door jambs, gravel threshold sill & propped-open leaves on East (+X) end-wall
     const doorX = halfW - wallT * 0.5;
+    addBox(frame, 0.14, 0.022, doorW + 0.10, doorX, 0.011, 0, sillMat, { tilesPerMeter: 0.8 });
     addBox(frame, 0.055, doorH, 0.055, doorX, doorH / 2, -doorW / 2, aluMat);
     addBox(frame, 0.055, doorH, 0.055, doorX, doorH / 2, doorW / 2, aluMat);
     addBox(frame, 0.055, 0.055, doorW + 0.06, doorX, doorH, 0, aluMat);
+    if (eaveH - doorH > 0.08) {
+      addBox(wallEast, 0.032, eaveH - doorH, 0.032, doorX, doorH + (eaveH - doorH) / 2, 0, aluMat);
+    }
     const leafW = doorW * 0.48;
+    const muntinY1 = kneeH + (doorH - kneeH) * 0.35;
+    const muntinY2 = kneeH + (doorH - kneeH) * 0.68;
     for (const side of [-1, 1]) {
       const leafGroup = new THREE.Group();
       leafGroup.position.set(doorX, 0, side * (doorW / 2 - 0.025));
@@ -486,11 +492,18 @@ export function makeArchGreenhouseShell(spec: ShellSpec): THREE.Group {
       const cz = -side * (leafW / 2);
       addBox(leafGroup, 0.032, 0.045, leafW, 0, 0.04, cz, aluMat);
       addBox(leafGroup, 0.032, 0.045, leafW, 0, doorH - 0.03, cz, aluMat);
-      addBox(leafGroup, 0.032, 0.032, leafW, 0, kneeH, cz, aluMat);
+      addBox(leafGroup, 0.032, 0.034, leafW, 0, kneeH, cz, aluMat);
+      // Lower kick-plate glazing panel + horizontal door muntins dividing leaf into 3 crisp panes
+      addBox(leafGroup, 0.016, Math.max(0.08, kneeH - 0.06), leafW - 0.07, 0, (kneeH + 0.04) * 0.5, cz, darkAluMat);
+      addBox(leafGroup, 0.028, 0.024, leafW - 0.04, 0, muntinY1, cz, aluMat);
+      addBox(leafGroup, 0.028, 0.024, leafW - 0.04, 0, muntinY2, cz, aluMat);
       addBox(leafGroup, 0.032, doorH - 0.04, 0.04, 0, doorH / 2, -side * (leafW - 0.02), aluMat);
       addBox(leafGroup, 0.032, doorH - 0.04, 0.04, 0, doorH / 2, -side * 0.02, aluMat);
-      addPlane(leafGroup, leafW - 0.06, doorH - 0.12, 0, doorH / 2, cz, glassMat, { rotY: Math.PI / 2 });
-      addBox(leafGroup, 0.045, 0.14, 0.018, 0, 1.0, -side * (leafW - 0.07), darkAluMat);
+      addPlane(leafGroup, leafW - 0.06, doorH - kneeH - 0.06, 0, (doorH + kneeH) * 0.5, cz, glassMat, { rotY: Math.PI / 2 });
+      // Latch escutcheon & lever pull handle visible from both interior and exterior
+      const hz = -side * (leafW - 0.07);
+      addBox(leafGroup, 0.042, 0.16, 0.038, 0, 1.0, hz, darkAluMat);
+      addBox(leafGroup, 0.075, 0.022, 0.095, 0, 0.99, hz + side * 0.025, darkAluMat);
       wallEast.add(leafGroup);
     }
   } else {
@@ -512,10 +525,16 @@ export function makeArchGreenhouseShell(spec: ShellSpec): THREE.Group {
     addGableTriangles(wallSouth, halfD - wallT * 0.5);
 
     const doorZ = halfD - wallT * 0.5;
+    addBox(frame, doorW + 0.10, 0.022, 0.14, 0, 0.011, doorZ, sillMat, { tilesPerMeter: 0.8 });
     addBox(frame, 0.055, doorH, 0.055, -doorW / 2, doorH / 2, doorZ, aluMat);
     addBox(frame, 0.055, doorH, 0.055, doorW / 2, doorH / 2, doorZ, aluMat);
     addBox(frame, doorW + 0.06, 0.055, 0.055, 0, doorH, doorZ, aluMat);
+    if (eaveH - doorH > 0.08) {
+      addBox(wallSouth, 0.032, eaveH - doorH, 0.032, 0, doorH + (eaveH - doorH) / 2, doorZ, aluMat);
+    }
     const leafW = doorW * 0.48;
+    const muntinY1 = kneeH + (doorH - kneeH) * 0.35;
+    const muntinY2 = kneeH + (doorH - kneeH) * 0.68;
     for (const side of [-1, 1]) {
       const leafGroup = new THREE.Group();
       leafGroup.position.set(side * (doorW / 2 - 0.025), 0, doorZ);
@@ -523,11 +542,16 @@ export function makeArchGreenhouseShell(spec: ShellSpec): THREE.Group {
       const cx = -side * (leafW / 2);
       addBox(leafGroup, leafW, 0.045, 0.032, cx, 0.04, 0, aluMat);
       addBox(leafGroup, leafW, 0.045, 0.032, cx, doorH - 0.03, 0, aluMat);
-      addBox(leafGroup, leafW, 0.032, 0.032, cx, kneeH, 0, aluMat);
+      addBox(leafGroup, leafW, 0.034, 0.032, cx, kneeH, 0, aluMat);
+      addBox(leafGroup, leafW - 0.07, Math.max(0.08, kneeH - 0.06), 0.016, cx, (kneeH + 0.04) * 0.5, 0, darkAluMat);
+      addBox(leafGroup, leafW - 0.04, 0.024, 0.028, cx, muntinY1, 0, aluMat);
+      addBox(leafGroup, leafW - 0.04, 0.024, 0.028, cx, muntinY2, 0, aluMat);
       addBox(leafGroup, 0.04, doorH - 0.04, 0.032, -side * (leafW - 0.02), doorH / 2, 0, aluMat);
       addBox(leafGroup, 0.04, doorH - 0.04, 0.032, -side * 0.02, doorH / 2, 0, aluMat);
-      addPlane(leafGroup, leafW - 0.06, doorH - 0.12, cx, doorH / 2, 0, glassMat);
-      addBox(leafGroup, 0.018, 0.14, 0.045, -side * (leafW - 0.07), 1.0, 0, darkAluMat);
+      addPlane(leafGroup, leafW - 0.06, doorH - kneeH - 0.06, cx, (doorH + kneeH) * 0.5, 0, glassMat);
+      const hx = -side * (leafW - 0.07);
+      addBox(leafGroup, 0.038, 0.16, 0.042, hx, 1.0, 0, darkAluMat);
+      addBox(leafGroup, 0.095, 0.022, 0.075, hx + side * 0.025, 0.99, 0, darkAluMat);
       wallSouth.add(leafGroup);
     }
   }

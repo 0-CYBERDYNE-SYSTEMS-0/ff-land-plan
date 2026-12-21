@@ -223,12 +223,12 @@ export function LandStudioPanel({
         />
       )}
       {/* Header */}
-      <div className="flex items-center justify-between border-b border-border px-3 py-2">
-        <div className="flex items-center gap-1.5">
-          <Mountain className="h-3.5 w-3.5 text-primary" />
-          <span className="text-xs font-semibold text-foreground">Land Studio</span>
+      <div className="flex items-center justify-between gap-2 border-b border-border/70 px-3 py-2.5">
+        <div className="flex min-w-0 items-center gap-1.5">
+          <Mountain className="h-3.5 w-3.5 shrink-0 text-primary" />
+          <span className="truncate text-xs font-semibold text-foreground">Land Studio</span>
           {terrain && (
-            <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+            <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
               {terrain.source === 'usgs-3dep' ? '3DEP' : terrain.source === 'open-meteo-dem' ? 'Global DEM' : 'Demo'}
             </span>
           )}
@@ -237,14 +237,14 @@ export function LandStudioPanel({
           type="button"
           onClick={onClose}
           aria-label="Close Land Studio"
-          className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
+          className="shrink-0 rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
         >
           <X className="h-3.5 w-3.5" />
         </button>
       </div>
 
       {/* Tabs */}
-      <div className="grid grid-cols-4 gap-1 border-b border-border bg-muted/40 p-1 text-[10.5px] font-semibold">
+      <div className="grid grid-cols-4 gap-0.5 border-b border-border bg-muted/40 p-1 text-[10.5px] font-semibold">
         {([
           ['look', 'Terrain'],
           ['sculpt', 'Sculpt'],
@@ -256,7 +256,7 @@ export function LandStudioPanel({
             type="button"
             aria-pressed={tab === id}
             onClick={() => setTab(id)}
-            className={`rounded-md py-1 transition-colors ${
+            className={`min-w-0 truncate whitespace-nowrap rounded-md px-1 py-1 transition-colors ${
               tab === id ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'
             }`}
           >

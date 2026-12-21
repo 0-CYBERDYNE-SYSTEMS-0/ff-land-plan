@@ -570,6 +570,7 @@ export function AppShell({ children }: AppShellProps) {
 
 import { Link, useLocation } from 'wouter';
 import { CalendarDays, ChevronRight, CloudSun, FlaskConical, LayoutDashboard, Leaf, Map, Plus, Activity } from 'lucide-react';
+import { isSeedDemoFarm } from '@/data/seed';
 import { useFarms } from '@/hooks/useFarms';
 import { cn } from '@/lib/utils';
 
@@ -591,6 +592,48 @@ const MOBILE_FARM_LINKS = (farmId: number) => [
 function SidebarMobile({ onNavigate }: { onNavigate: () => void }) {
   const [location] = useLocation();
   const { data: farms = [] } = useFarms();
+  const userFarms = farms.filter((farm) => !isSeedDemoFarm(farm.id));
+  const demoFarms = farms.filter((farm) => isSeedDemoFarm(farm.id));
+  const hasUserGardens = userFarms.length > 0;
+  const demoActive = demoFarms.some((farm) => MOBILE_FARM_LINKS(farm.id).some((link) => link.href === location));
+
+  const renderFarmGroup = (list: typeof farms) =>
+    list.map((farm) => {
+      const links = MOBILE_FARM_LINKS(farm.id);
+      const farmActive = links.some((link) => link.href === location);
+      return (
+        <details key={farm.id} className="mt-1 group" open={farmActive}>
+          <summary className="mx-2 px-3 py-1.5 flex items-center justify-between gap-2 rounded-md text-xs font-semibold text-muted-foreground uppercase tracking-wider cursor-pointer hover:bg-muted list-none [&::-webkit-details-marker]:hidden">
+            <span className="truncate">{farm.name}</span>
+            <ChevronRight className="w-3 h-3 flex-shrink-0 opacity-60 transition-transform group-open:rotate-90" />
+          </summary>
+          {links.map((link) => {
+            const active = location === link.href;
+            const muted = 'muted' in link && link.muted && !active;
+            return (
+              <Link
+                key={link.href}
+                href={link.href}
+                onClick={onNavigate}
+                aria-current={active ? 'page' : undefined}
+                className={cn(
+                  'flex items-center gap-2.5 mx-2 px-3 py-2 rounded-md text-sm transition-colors',
+                  active
+                    ? 'bg-primary/15 text-primary font-medium'
+                    : 'text-muted-foreground hover:bg-muted hover:text-foreground',
+                  muted && 'opacity-60 text-xs',
+                )}
+              >
+                <link.icon className="w-4 h-4 flex-shrink-0" />
+                <span className="truncate">{link.label}</span>
+                {active && <ChevronRight className="w-3 h-3 ml-auto opacity-60" />}
+              </Link>
+            );
+          })}
+        </details>
+      );
+    });
+
   return (
     <nav className="py-3 space-y-0.5">
       {PRIMARY_LINKS.map((link) => {
@@ -601,48 +644,43 @@ function SidebarMobile({ onNavigate }: { onNavigate: () => void }) {
             href={link.href}
             onClick={onNavigate}
             aria-current={active ? 'page' : undefined}
-            className={cn('flex items-center gap-2.5 mx-2 px-3 py-2 rounded-md text-sm', active ? 'bg-primary/15 text-primary font-medium' : 'text-muted-foreground hover:bg-muted')}
+            className={cn(
+              'flex items-center gap-2.5 mx-2 px-3 py-2 rounded-md text-sm transition-colors',
+              active
+                ? 'bg-primary/15 text-primary font-medium'
+                : 'text-muted-foreground hover:bg-muted hover:text-foreground',
+            )}
           >
-            <link.icon className="w-4 h-4" />
+            <link.icon className="w-4 h-4 flex-shrink-0" />
             {link.label}
           </Link>
         );
       })}
       <div className="mx-2 my-2 border-t border-border" />
-      {/* Same collapsible-per-farm treatment as the desktop FarmNav (audit
-          OPS-001); onNavigate stays on links only so toggling a farm group
-          does not close the drawer. */}
-      {farms.map((farm) => {
-        const links = MOBILE_FARM_LINKS(farm.id);
-        const farmActive = links.some((link) => link.href === location);
-        return (
-          <details key={farm.id} className="group" open={farmActive}>
-            <summary className="mx-2 px-3 py-1.5 flex items-center justify-between gap-2 rounded-md text-xs font-semibold text-muted-foreground uppercase tracking-wider cursor-pointer hover:bg-muted list-none [&::-webkit-details-marker]:hidden">
-              <span className="truncate">{farm.name}</span>
-              <ChevronRight className="w-3 h-3 flex-shrink-0 opacity-60 transition-transform group-open:rotate-90" />
-            </summary>
-            {links.map((link) => {
-              const active = location === link.href;
-              const muted = 'muted' in link && link.muted && !active;
-              return (
-                <Link
-                  key={link.href}
-                  href={link.href}
-                  onClick={onNavigate}
-                  aria-current={active ? 'page' : undefined}
-                  className={cn(
-                    'flex items-center gap-2.5 mx-2 px-3 py-2 rounded-md text-sm text-muted-foreground hover:bg-muted',
-                    muted && 'opacity-60 text-xs',
-                  )}
-                >
-                  <link.icon className="w-4 h-4" />
-                  {link.label}
-                </Link>
-              );
-            })}
-          </details>
-        );
-      })}
+      <div className="px-3 py-1.5 flex items-center justify-between gap-2 min-w-0">
+        <span className="truncate text-xs font-semibold text-muted-foreground uppercase tracking-wider">
+          {hasUserGardens ? 'My Gardens' : 'Gardens & Examples'}
+        </span>
+      </div>
+      {hasUserGardens && renderFarmGroup(userFarms)}
+      {hasUserGardens && demoFarms.length > 0 && (
+        <details className="group mt-1" open={demoActive}>
+          <summary className="mx-2 px-3 py-1.5 flex items-center justify-between gap-2 rounded-md text-xs font-semibold text-muted-foreground uppercase tracking-wider cursor-pointer hover:bg-muted list-none [&::-webkit-details-marker]:hidden">
+            Examples
+            <ChevronRight className="w-3 h-3 flex-shrink-0 opacity-60 transition-transform group-open:rotate-90" />
+          </summary>
+          {renderFarmGroup(demoFarms)}
+        </details>
+      )}
+      {!hasUserGardens && demoFarms.length > 0 && (
+        <details className="group mt-1" open={demoActive || farms.length <= 9}>
+          <summary className="mx-2 px-3 py-1.5 flex items-center justify-between gap-2 rounded-md text-xs font-semibold text-muted-foreground uppercase tracking-wider cursor-pointer hover:bg-muted list-none [&::-webkit-details-marker]:hidden">
+            Examples ({demoFarms.length})
+            <ChevronRight className="w-3 h-3 flex-shrink-0 opacity-60 transition-transform group-open:rotate-90" />
+          </summary>
+          {renderFarmGroup(demoFarms)}
+        </details>
+      )}
       <Link href="/farms/new" onClick={onNavigate} className="mx-2 mt-2 flex items-center gap-2 px-3 py-2 text-sm text-primary">
         <Plus className="w-4 h-4" /> New Farm
       </Link>

@@ -20,6 +20,7 @@
  *   watering-can 0.35 m · bucket 0.28 m · seed-bag 0.45 m.
  */
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { PlanState } from '@/types';
 import { parseKey } from '@/lib/plan';
 import { outdoorGradeY } from '@/three/pbrAssets';
@@ -212,6 +213,12 @@ export function buildDressing(
 ): DressingSystem {
   const system: DressingSystem = { props: [] };
   const templates = new Map<PropKind, PropTemplate>();
+  const staticBuckets = new Map<
+    THREE.Material,
+    { id: number; geos: THREE.BufferGeometry[]; castShadow: boolean; receiveShadow: boolean }
+  >();
+  let placedCount = 0;
+  let bucketSeq = 0;
   const isOutdoor = (plan.surface ?? 'outdoor') === 'outdoor';
   const isSloped = isOutdoor && terrainField.isSloped;
   const baseGradeY = isOutdoor ? outdoorGradeY(plan.cellM) : 0;
@@ -226,12 +233,13 @@ export function buildDressing(
   };
 
   /**
-   * Clone-place one prop. `yaw` turns the model (its "front" is local +z);
-   * leaning kinds tilt top-first toward local −z by ~15° (against a wall /
-   * into a bed). Returns false when the cap or spot checks reject the pick.
+   * Place one prop into material-keyed static merge buckets. `yaw` turns the
+   * model (its "front" is local +z); leaning kinds tilt top-first toward local
+   * −z by ~15° (against a wall / into a bed). Returns false when the cap or spot
+   * checks reject the pick.
    */
   const place = (kind: PropKind, wx: number, wz: number, yaw: number): boolean => {
-    if (system.props.length >= MAX_PROPS) return false;
+    if (placedCount >= MAX_PROPS) return false;
     const cx = Math.floor((wx - ctx.offsetX) / ctx.cellM);
     const cz = Math.floor((wz - ctx.offsetZ) / ctx.cellM);
     if (!isFreeSpot(ctx, cx, cz)) return false;
@@ -240,15 +248,33 @@ export function buildDressing(
     inst.rotation.order = 'YXZ'; // yaw outermost, lean in the prop's own frame
     inst.rotation.set(LEANING_KINDS.has(kind) ? -LEAN_RAD : 0, yaw, 0);
     inst.position.set(wx, targetGradeY, wz);
-    scene.add(inst);
     // Seat base flush on outdoor grade + terrain offset (or y=0 indoors), correcting any lean dip.
     inst.updateMatrixWorld(true);
     const box = new THREE.Box3().setFromObject(inst);
     if (Math.abs(box.min.y - targetGradeY) > 0.002) {
       inst.position.y += targetGradeY - box.min.y;
+      inst.updateMatrixWorld(true);
     }
+    inst.traverse((child) => {
+      const mesh = child as THREE.Mesh;
+      if (!mesh.isMesh || Array.isArray(mesh.material) || !mesh.geometry) return;
+      const mat = mesh.material;
+      let bucket = staticBuckets.get(mat);
+      if (!bucket) {
+        bucket = {
+          id: bucketSeq++,
+          geos: [],
+          castShadow: mesh.castShadow,
+          receiveShadow: mesh.receiveShadow,
+        };
+        staticBuckets.set(mat, bucket);
+      }
+      const baked = mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry.clone();
+      baked.applyMatrix4(mesh.matrixWorld);
+      bucket.geos.push(baked);
+    });
     ctx.occupied.add(`${cx},${cz}`);
-    system.props.push(inst);
+    placedCount++;
     return true;
   };
 
@@ -293,7 +319,7 @@ export function buildDressing(
 
   // --- Sheds: wheelbarrow parked at the door, pitchfork against the wall ----
   for (const region of regionsOf(plan, (s) => s === 'shed')) {
-    if (system.props.length >= MAX_PROPS) break;
+    if (placedCount >= MAX_PROPS) break;
     const box = regionBox(region);
     // Door = first side (N,E,S,W priority — barn aisles usually face a path)
     // whose strip beyond the footprint offers standing room.
@@ -329,7 +355,7 @@ export function buildDressing(
   }
   // First anchor hosts can + bucket side by side; later ones alternate.
   waterAnchors.forEach(([ax, az], i) => {
-    if (system.props.length >= MAX_PROPS) return;
+    if (placedCount >= MAX_PROPS) return;
     const jx = (hashCell(Math.round(ax * 100), Math.round(az * 100)) % 3 - 1) * 0.18;
     if (i === 0) {
       place('watering-can', ax + 0.34 + jx, az + 0.14, hashCell(i, 7) % 4 * (Math.PI / 2));
@@ -347,7 +373,7 @@ export function buildDressing(
   const allowBedProps = plan.widthM > 2.5 && plan.heightM > 2.0;
   let bedIndex = 0;
   for (const region of allowBedProps ? regionsOf(plan, (s) => BED_SLUGS.has(s)) : []) {
-    if (system.props.length >= MAX_PROPS) break;
+    if (placedCount >= MAX_PROPS) break;
     const box = regionBox(region);
     const side = pickSide(box, box.minCx, box.minCz);
     if (!side) continue;
@@ -355,6 +381,45 @@ export function buildDressing(
     const [ex, ez] = edgeMidpoint(box, side, 0.3);
     const yaw = sideYaw[side]; // front away from the bed; lean tips INTO it
     if (place(kind, ex, ez, yaw)) bedIndex++;
+  }
+
+  // Emit ONE static Mesh per shared PBR material (mirroring staticBuckets in structures.ts).
+  if (staticBuckets.size > 0) {
+    const staticHolder = new THREE.Group();
+    staticHolder.name = 'dressing-real:static';
+    for (const [mat, bucket] of staticBuckets) {
+      if (bucket.geos.length === 0) continue;
+      const merged = bucket.geos.length === 1 ? bucket.geos[0]! : mergeGeometries(bucket.geos, false);
+      if (bucket.geos.length > 1 || !merged) {
+        for (const g of bucket.geos) g.dispose();
+      }
+      if (!merged) continue;
+      merged.computeBoundingBox();
+      merged.computeBoundingSphere();
+      const mesh = new THREE.Mesh(merged, mat);
+      mesh.name = `dressing-real:${bucket.id}`;
+      mesh.castShadow = bucket.castShadow;
+      mesh.receiveShadow = bucket.receiveShadow;
+      mesh.userData.ownsGeometry = true;
+      staticHolder.add(mesh);
+    }
+    if (staticHolder.children.length > 0) {
+      scene.add(staticHolder);
+      system.props.push(staticHolder);
+    }
+  }
+
+  // Dispose temporary per-build template geometries without touching shared PBR materials.
+  const disposedTplGeos = new Set<THREE.BufferGeometry>();
+  for (const tpl of templates.values()) {
+    tpl.obj.traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      if (!mesh.isMesh || !mesh.geometry || mesh.geometry.userData?.shared) return;
+      if (!disposedTplGeos.has(mesh.geometry)) {
+        disposedTplGeos.add(mesh.geometry);
+        mesh.geometry.dispose();
+      }
+    });
   }
 
   return system;

@@ -105,9 +105,9 @@ export function Calendar({ farmId }: { farmId: number }) {
   if (!farm || !effectivePlan) return <div className="p-6">Farm not found.</div>;
 
   return (
-    <div className="p-6 max-w-7xl mx-auto space-y-5">
+    <div className="p-4 sm:p-6 max-w-7xl mx-auto space-y-5">
       <div className="flex flex-wrap items-center gap-3">
-        <Button variant="ghost" size="icon" onClick={() => navigate('/')}>
+        <Button variant="ghost" size="icon" aria-label="Back to dashboard" onClick={() => navigate('/')}>
           <ArrowLeft className="w-4 h-4" />
         </Button>
         <div className="min-w-0 flex-1">
@@ -187,8 +187,9 @@ export function Calendar({ farmId }: { farmId: number }) {
             </div>
           </CardHeader>
           <CardContent className="space-y-2 overflow-x-auto">
-            <div className="min-w-[820px] space-y-1">
-              <div className="relative ml-36 h-11 border-b border-border">
+            <p className="text-[11px] text-muted-foreground sm:hidden">Scroll timeline →</p>
+            <div className="min-w-[880px] space-y-0.5">
+              <div className="relative ml-48 h-11 border-b border-border">
                 <div className="grid grid-cols-12 text-xs text-muted-foreground">
                   {MONTHS.map((month) => (
                     <div key={month} className="border-l border-border/60 pl-1 first:border-l-0">{month}</div>
@@ -199,7 +200,7 @@ export function Calendar({ farmId }: { farmId: number }) {
                 {frost.first && <Marker left={calendarPercent(frost.first)} label="First frost" tone="bg-blue-500" />}
               </div>
               {cropTracks.map(({ crop, lanes }) => (
-                <div key={crop.id} className="grid grid-cols-[9rem_1fr] items-center gap-2">
+                <div key={crop.id} className="grid grid-cols-[12rem_1fr] items-center gap-2 rounded-sm py-0.5 even:bg-muted/30">
                   <div className="min-w-0 text-sm">
                     <div className="truncate font-medium">
                       <span className="mr-1">{crop.emoji}</span>{crop.name}
@@ -212,6 +213,11 @@ export function Calendar({ farmId }: { farmId: number }) {
                     className="relative rounded bg-muted"
                     style={{ height: `${Math.max(24, lanes.length * 14 + 6)}px` }}
                   >
+                    <div className="pointer-events-none absolute inset-0 grid grid-cols-12" aria-hidden="true">
+                      {MONTHS.map((month) => (
+                        <div key={month} className="border-l border-border/35 first:border-l-0" />
+                      ))}
+                    </div>
                     {lanes.map((laneActions, laneIndex) =>
                       laneActions.map((action) => {
                         const left = calendarPercent(action.startDoy);

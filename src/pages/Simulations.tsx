@@ -706,9 +706,9 @@ export function Simulations({ farmId }: { farmId: number }) {
   };
 
   return (
-    <div className="mx-auto max-w-6xl space-y-5 p-6">
-      <div className="flex items-center gap-3">
-        <Button variant="ghost" size="icon" onClick={() => navigate('/')}>
+    <div className="mx-auto max-w-6xl space-y-5 p-4 sm:p-6">
+      <div className="flex items-start sm:items-center gap-3">
+        <Button variant="ghost" size="icon" className="shrink-0" aria-label="Back to dashboard" onClick={() => navigate('/')}>
           <ArrowLeft className="h-4 w-4" />
         </Button>
         <PageHeader
@@ -841,7 +841,7 @@ export function Simulations({ farmId }: { farmId: number }) {
               </p>
             </div>
 
-            <div className="grid grid-cols-2 gap-4 md:grid-cols-3">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-3">
               <div className="space-y-1.5">
                 <Label className="text-xs">Label</Label>
                 <Input
@@ -854,7 +854,7 @@ export function Simulations({ farmId }: { farmId: number }) {
               </div>
               <div className="space-y-1.5">
                 <Label className="text-xs">Start date</Label>
-                <div className="flex items-center gap-1">
+                <div className="flex flex-wrap items-center gap-1">
                   <Input
                     type="date"
                     value={startDate}
@@ -862,7 +862,7 @@ export function Simulations({ farmId }: { farmId: number }) {
                       setStartDateTouched(true);
                       setStartDate(e.target.value);
                     }}
-                    className="h-8 min-w-0 flex-1 text-sm"
+                    className="h-8 min-w-[130px] flex-1 text-sm"
                   />
                   <Button
                     type="button"
@@ -893,14 +893,14 @@ export function Simulations({ farmId }: { farmId: number }) {
               </div>
               <div className="space-y-1.5">
                 <Label className="text-xs">Days (60–3650)</Label>
-                <div className="flex items-center gap-1">
+                <div className="flex flex-wrap items-center gap-1">
                   <Input
                     type="number"
                     min={60}
                     max={3650}
                     value={dayCount}
                     onChange={(e) => setDayCount(Math.min(3650, Math.max(60, Number(e.target.value) || 60)))}
-                    className="h-8 w-20 shrink-0 text-sm"
+                    className="h-8 w-20 shrink-0 text-sm tabular-nums"
                     data-testid="input-duration"
                   />
                   {[90, 180, 365, 730].map((d) => (
@@ -1045,9 +1045,14 @@ export function Simulations({ farmId }: { farmId: number }) {
         </div>
       ) : runs.length === 0 ? (
         <EmptyState
-          icon={<FlaskConical className="h-10 w-10 text-muted-foreground" />}
+          icon={<FlaskConical className="mx-auto h-10 w-10 text-muted-foreground" />}
           title="No runs yet"
           description="Create a run to simulate this farm's season, then open it in the world."
+          action={
+            <Button size="sm" className="gap-1.5" onClick={() => setFormOpen(true)}>
+              <Plus className="h-4 w-4" /> Create first run
+            </Button>
+          }
         />
       ) : (
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">

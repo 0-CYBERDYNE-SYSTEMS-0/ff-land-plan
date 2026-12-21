@@ -155,9 +155,9 @@ const waterFragmentShader = /* glsl */ `
     float shore = 1.0 - depth01;
 
     // Beer-Lambert shallow emerald-olive -> deep garden-pond teal absorption
-    // Commercial aquaculture ponds carry richer phytoplankton chlorophyll turbidity (deep olive-emerald)
-    vec3 shallowTint = mix(vec3(0.055, 0.195, 0.145), vec3(0.048, 0.195, 0.095), uAquaPond);
-    vec3 deepTint = mix(vec3(0.016, 0.095, 0.140), vec3(0.014, 0.095, 0.058), uAquaPond);
+    // Commercial aquaculture ponds carry richer phytoplankton chlorophyll turbidity (deep slate-emerald)
+    vec3 shallowTint = mix(vec3(0.055, 0.195, 0.145), vec3(0.036, 0.165, 0.108), uAquaPond);
+    vec3 deepTint = mix(vec3(0.016, 0.095, 0.140), vec3(0.010, 0.068, 0.062), uAquaPond);
     vec3 waterBody = mix(shallowTint, deepTint, smoothstep(0.08, 0.92, depth01));
 
     // Dual-layer refracted Voronoi caustics glowing in sunlit shallow margins (subdued in turbid aqua ponds)
@@ -169,7 +169,7 @@ const waterFragmentShader = /* glsl */ `
     // Keep water body richly luminous under overcast sky light while darkening properly at night
     float dayAmbientKeep = smoothstep(-0.08, 0.14, L.y);
     float bodyLight = max(dayAmbientKeep * 0.56, 0.36 + 0.70 * clamp(dayPower * 0.48, 0.18, 1.12));
-    waterBody *= bodyLight;
+    waterBody *= bodyLight * mix(1.0, 0.88, cloudCov * uAquaPond);
     waterBody += uSunColor * vec3(0.58, 0.88, 0.76) * caustic * shallowGlow * mix(0.20, 0.06, uAquaPond) * sunVis * (1.0 - cloudCov * 0.82) * (1.0 - uPondIce);
 
     // Subtle concentric paddlewheel aeration current plume anchored to placed aerator
@@ -184,20 +184,30 @@ const waterFragmentShader = /* glsl */ `
     float cosTheta = max(dot(N, V), 0.0);
     float fresnel = 0.02 + 0.98 * pow(1.0 - cosTheta, 5.0);
 
+    // Directional golden-hour horizon warmth matching sky.ts under-cloud amber belt
+    vec2 viewXZ = vWorldPos.xz - cameraPosition.xz;
+    vec2 vDirH = length(viewXZ) > 1e-4 ? normalize(viewXZ) : vec2(0.0, -1.0);
+    vec2 sunDirH = length(L.xz) > 1e-4 ? normalize(L.xz) : vec2(1.0, 0.0);
+    float sunAzAlign = pow(max(dot(vDirH, sunDirH), 0.0), 2.0);
+    float twilEnv = smoothstep(-0.12, 0.03, L.y) * (1.0 - smoothstep(0.12, 0.48, L.y));
+    vec3 horizonGlow = mix(uSkyColor, mix(uSunColor, vec3(1.0, 0.60, 0.34), 0.42), twilEnv * (0.20 + 0.46 * sunAzAlign) * (1.0 - cloudCov * 0.42));
+
     // Live zenith-to-horizon reflection synced with clouds.ts uCloudOffset,
-    // calmed under heavy overcast so water reads deep emerald-teal instead of pale steel-grey.
+    // calmed under heavy overcast so water reads deep slate-blue/emerald instead of pale grey.
     vec3 R = reflect(-V, N);
     float refElev = clamp(R.y, 0.0, 1.0);
-    vec3 skyRef = mix(uSkyColor, uSkyTopColor, pow(refElev, 0.52));
+    vec3 skyRef = mix(horizonGlow, uSkyTopColor, pow(refElev, 0.52));
     vec2 cloudUv = (R.xz / (refElev + 0.26)) * 0.82 + uCloudOffset * 0.62;
     float cloudMask = smoothstep(mix(0.68, 0.26, cloudCov), mix(0.88, 0.58, cloudCov), ffWNoise2(cloudUv) * 0.65 + ffWNoise2(cloudUv * 2.15 + 3.1) * 0.35);
-    vec3 cloudCol = mix(uSkyColor * 0.96, vec3(0.92, 0.93, 0.92), sunVis * (1.0 - cloudCov * 0.72) * 0.72);
+    vec3 cloudCol = mix(horizonGlow * 0.96, vec3(0.92, 0.93, 0.92), sunVis * (1.0 - cloudCov * 0.72) * 0.72);
     skyRef = mix(skyRef, cloudCol, cloudMask * (0.24 + 0.36 * cloudCov) * smoothstep(0.05, 0.32, refElev));
-    skyRef *= mix(1.0, 0.64, cloudCov);
+    // Cool overcast slate tint on aquaculture pond sky reflections preserves depth contrast
+    skyRef *= mix(vec3(1.0), mix(vec3(0.64), vec3(0.56, 0.66, 0.74), uAquaPond), cloudCov);
     skyRef += vec3(0.75, 0.86, 1.15) * uLightningFlash * 0.65;
 
-    float maxRefl = mix(0.86, 0.48, cloudCov);
-    float reflAmt = clamp(mix(fresnel * 0.78, fresnel * 0.32, uAquaPond), 0.02, maxRefl);
+    float maxRefl = mix(0.86, 0.50, cloudCov);
+    float aquaRefl = mix(0.32, 0.42, cloudCov);
+    float reflAmt = clamp(mix(fresnel * 0.78, fresnel * aquaRefl, uAquaPond), 0.02, maxRefl);
     vec3 col = mix(waterBody, skyRef, reflAmt);
 
     // Energy-conserving GGX solar microfacet sparkle (attenuated by overcast clouds)
@@ -235,11 +245,11 @@ const waterFragmentShader = /* glsl */ `
     float meniscus = smoothstep(0.82, 0.92, shore) * (1.0 - smoothstep(0.92, 1.0, shore));
     col += uSkyColor * meniscus * 0.03 * (0.35 + 0.65 * sunVis) * (1.0 - uPondIce * 0.85);
 
-    // Blend cleanly with scene exponential aerial fog so pond matches horizon in mist/rain
+    // Blend cleanly with scene exponential aerial fog matched to golden-hour horizon warmth
     if (uFogDensity > 0.0001) {
       float dist = length(cameraPosition - vWorldPos);
       float fogFactor = 1.0 - exp(-uFogDensity * uFogDensity * dist * dist);
-      col = mix(col, uSkyColor, clamp(fogFactor, 0.0, 1.0));
+      col = mix(col, horizonGlow, clamp(fogFactor, 0.0, 1.0));
     }
 
     // Steep-angle alpha 0.24..0.52 reveals submerged river cobbles on ornamental ponds;

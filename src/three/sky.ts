@@ -168,16 +168,19 @@ const fragmentShader = /* glsl */ `
     // Directional twilight horizon belt along sun azimuth (also stripped during PMREM capture)
     vec2 dirH = normalize(vec2(dir.x, dir.z) + vec2(1e-5));
     vec2 sunH = normalize(vec2(sunDir.x, sunDir.z) + vec2(1e-5));
-    float azGlow = pow(max(dot(dirH, sunH), 0.0), 2.4);
-    float twilElevEnv = smoothstep(-0.14, 0.02, sunDir.y) * (1.0 - smoothstep(0.08, 0.48, sunDir.y));
-    float twilBand = exp(-abs(dir.y) * 5.2) * (0.28 + 0.72 * azGlow) * twilElevEnv * (1.0 - uCloudCover * 0.44) * glowKeep * (1.0 - uConvective * 0.65);
+    float azGlow = pow(max(dot(dirH, sunH), 0.0), 2.2);
+    float twilElevEnv = smoothstep(-0.14, 0.02, sunDir.y) * (1.0 - smoothstep(0.12, 0.56, sunDir.y));
+    float twilBand = exp(-abs(dir.y) * 5.2) * (0.30 + 0.70 * azGlow) * twilElevEnv * (1.0 - uCloudCover * 0.32) * glowKeep * (1.0 - uConvective * 0.72);
+    // Thin warm horizon break peeking underneath overcast cloud decks at dawn/dusk/golden hour
+    float underCloudWarm = exp(-abs(dir.y) * 9.5) * (0.34 + 0.66 * azGlow) * twilElevEnv * (0.35 + 0.65 * uCloudCover) * (1.0 - uConvective * 0.80) * glowKeep;
 
     // Subtle opposite-horizon cobalt-violet belt during dusk/dawn so ridges never sit against flat brown-grey
     float duskZenithBreath = twilElevEnv * smoothstep(0.04, 0.42, dir.y) * (1.0 - uConvective * 0.75) * (1.0 - uSealed);
     skyColor = mix(skyColor, vec3(0.14, 0.22, 0.42), duskZenithBreath * 0.26 * (1.0 - uCloudCover * 0.35));
 
     vec3 sunContribution = (sunDisc * 2.4 + aureole) * uSunColor * sunVis * (1.0 - uSealed);
-    vec3 twilContribution = mix(uSunColor, vec3(0.95, 0.56, 0.34), 0.38) * twilBand * 0.30 * (1.0 - uSealed);
+    vec3 warmGold = mix(uSunColor, vec3(1.0, 0.58, 0.30), 0.44);
+    vec3 twilContribution = (warmGold * twilBand * 0.32 + vec3(1.0, 0.62, 0.34) * underCloudWarm * 0.24) * (1.0 - uSealed);
 
     // Illuminated lunar disc & subtle cool halo at night
     vec3 moonContribution = vec3(0.0);
@@ -474,8 +477,8 @@ export function createSky(scene: THREE.Scene, opts?: { shadowMapSize?: number })
     // Overcast cool-silver lift + twilight cobalt/amber retention (storms stay dark)
     if (cloudCover01 > 0.01) {
       const k = cloudCover01 * cloudCover01 * (1 - 0.14 * cloudCover01);
-      // Let subtle cobalt-to-amber twilight warmth breathe through cloudy dusk/dawn skies
-      const desatStrength = Math.min(0.86, k * (1 - wTwil * 0.36));
+      // Let subtle cobalt-to-amber twilight warmth breathe through cloudy dusk/dawn/golden skies
+      const desatStrength = Math.min(0.82, k * (1 - wTwil * 0.48));
       for (const c of [scratch.top, scratch.horizon, scratch.bottom, scratch.cloud] as const) {
         const lum = 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
         overcastGrey.setRGB(lum * 0.96, lum * 0.99, lum * 1.05);
@@ -495,12 +498,14 @@ export function createSky(scene: THREE.Scene, opts?: { shadowMapSize?: number })
         scratch.cloud.lerp(rainCloudDark, thickOvercast * 0.22);
         scratch.ambient.lerp(rainCloudDark, thickOvercast * 0.16);
       }
-      // Subtle dusk/dawn cobalt zenith & warm horizon glow even under cloud cover
-      const cloudyTwil = wTwil * cloudCover01 * (1 - convective01 * 0.82);
+      // Subtle dusk/dawn/golden-hour cobalt zenith & warm horizon break even under cloud cover
+      const goldenBandEnv = THREE.MathUtils.smoothstep(yn, -0.08, 0.04) * (1 - THREE.MathUtils.smoothstep(yn, 0.14, 0.44));
+      const cloudyTwil = Math.max(wTwil, goldenBandEnv * 0.62) * cloudCover01 * (1 - convective01 * 0.82);
       if (cloudyTwil > 0.01) {
-        scratch.top.lerp(duskCobalt, cloudyTwil * 0.42);
-        scratch.horizon.lerp(duskAmber, cloudyTwil * 0.28);
-        scratch.cloud.lerp(duskAmber, cloudyTwil * 0.18);
+        scratch.top.lerp(duskCobalt, cloudyTwil * 0.34);
+        scratch.horizon.lerp(duskAmber, cloudyTwil * 0.40);
+        scratch.cloud.lerp(duskAmber, cloudyTwil * 0.26);
+        scratch.sun.lerp(PAL_EVE.sun, cloudyTwil * 0.28);
       }
     }
     if (convective01 > 0.05) {
@@ -548,16 +553,16 @@ export function createSky(scene: THREE.Scene, opts?: { shadowMapSize?: number })
     const baseSunI = Math.max(5.2 * dayF * heatBoost, 1.25 * glow * glow) * Math.max(0.14, overcastAtten * fogAtten);
     const sunI = baseSunI + lightningFlash * 5.8;
 
-    const nightFillFloor = wNight * (0.045 + 0.085 * moonPhase);
+    const nightFillFloor = wNight * (0.075 + 0.115 * moonPhase);
     const overcastBounceLift = cloudCover01 * (1 - 0.60 * convective01);
     const ambientI =
       Math.max(nightFillFloor, (0.019 + 0.011 * dayF) * (1 + 1.05 * overcastBounceLift) * Math.max(0.55, stormAtten)) +
       lightningFlash * 0.75;
     const hemiI =
-      Math.max(wNight * (0.08 + 0.14 * moonPhase), (0.11 + 0.12 * dayF) * (1 + 0.85 * overcastBounceLift) * (1 + 0.28 * snowCoverage01) * Math.max(0.55, stormAtten)) +
+      Math.max(wNight * (0.13 + 0.18 * moonPhase), (0.11 + 0.12 * dayF) * (1 + 0.85 * overcastBounceLift) * (1 + 0.28 * snowCoverage01) * Math.max(0.55, stormAtten)) +
       lightningFlash * 0.85;
     const moonElevWeight = THREE.MathUtils.smoothstep(moonDir.y, -0.05, 0.25);
-    const moonI = (0.16 + 0.38 * moonPhase * moonElevWeight) * (1 - THREE.MathUtils.smoothstep(yn, -0.08, 0.10)) * (1 - cloudCover01 * 0.55);
+    const moonI = (0.24 + 0.44 * moonPhase * moonElevWeight) * (1 - THREE.MathUtils.smoothstep(yn, -0.08, 0.10)) * (1 - cloudCover01 * 0.45);
 
     sunLight.position.copy(sunDir).multiplyScalar(SUN_DISTANCE).add(sunLight.target.position);
     sunLight.color.copy(scratch.sun);

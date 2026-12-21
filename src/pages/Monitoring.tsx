@@ -228,7 +228,13 @@ function SensorCard({
                 Offline
               </Badge>
             ) : null}
-            <Button variant="ghost" size="icon" className="h-6 w-6 hover:text-destructive" onClick={() => del.mutate()}>
+            <Button
+              variant="ghost"
+              size="icon"
+              className="h-6 w-6 hover:text-destructive"
+              aria-label={`Delete sensor ${sensor.name}`}
+              onClick={() => del.mutate()}
+            >
               <Trash2 className="w-3.5 h-3.5" />
             </Button>
           </div>
@@ -257,7 +263,7 @@ function SensorCard({
         )}
         <div className="flex items-center justify-between">
           <div>
-            <span className="text-2xl font-bold">{shownValue !== null ? shownValue.toFixed(1) : '—'}</span>
+            <span className="text-2xl font-bold tabular-nums">{shownValue !== null ? shownValue.toFixed(1) : '—'}</span>
             <span className="text-sm text-muted-foreground ml-1">{shownUnit ?? ''}</span>
           </div>
           {shownValue !== null &&
@@ -372,7 +378,7 @@ function NdviPanel({
       <CardContent className="space-y-3">
         <div className="flex items-center justify-between">
           <div>
-            <div className="text-2xl font-bold" style={{ color: ndviColor(avg) }}>
+            <div className="text-2xl font-bold tabular-nums" style={{ color: ndviColor(avg) }}>
               {avg.toFixed(2)}
             </div>
             <div className="text-xs text-muted-foreground">Average NDVI</div>
@@ -397,7 +403,7 @@ function NdviPanel({
             <div key={b.label} className="flex items-center gap-2 text-xs">
               <span className="w-2 h-2 rounded-full flex-shrink-0" style={{ background: b.color }} />
               <span className="text-muted-foreground flex-1">{b.label}</span>
-              <span className="font-medium">{b.count} cells</span>
+              <span className="font-medium tabular-nums">{b.count} cells</span>
             </div>
           ))}
         </div>
@@ -513,7 +519,7 @@ export function Monitoring({ farmId }: { farmId: number }) {
   const unreadAlerts = alerts.filter((a) => !a.isRead).length;
 
   return (
-    <div className="p-6 max-w-6xl mx-auto space-y-5">
+    <div className="p-4 sm:p-6 max-w-6xl mx-auto space-y-5">
       <div className="flex flex-wrap items-center gap-3">
         <Button variant="ghost" size="icon" aria-label="Back to dashboard" onClick={() => navigate('/')}>
           <ArrowLeft className="w-4 h-4" />
@@ -560,7 +566,7 @@ export function Monitoring({ farmId }: { farmId: number }) {
       )}
 
       <p className="text-xs text-muted-foreground">Plan-based estimates — not sensor telemetry</p>
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-3 [&_p.text-2xl]:tabular-nums">
         <Stat
           label="Soil Moisture"
           value={moisture !== null ? `${moisture.toFixed(0)}%` : '—'}
@@ -581,13 +587,17 @@ export function Monitoring({ farmId }: { farmId: number }) {
           }
           progress={demandingShare * 100}
         />
-        <Stat
-          label="Thirsty Cells"
-          value={thirstyCount}
-          sub={plantedCount === 0 ? 'No plan yet' : estimatesOnly ? `Est. of ${plantedCount} planted cells` : `of ${plantedCount} planted cells`}
-          progress={(thirstyCount / Math.max(plantedCount, 1)) * 100}
-        />
-        <Stat label="Active Alerts" value={unreadAlerts} sub={unreadAlerts > 0 ? 'Needs attention' : 'All clear'} progress={Math.min(100, unreadAlerts * 20)} />
+        <div className={thirstyCount > 0 ? '[&_[role=progressbar]>div]:bg-amber-500' : undefined}>
+          <Stat
+            label="Thirsty Cells"
+            value={thirstyCount}
+            sub={plantedCount === 0 ? 'No plan yet' : estimatesOnly ? `Est. of ${plantedCount} planted cells` : `of ${plantedCount} planted cells`}
+            progress={(thirstyCount / Math.max(plantedCount, 1)) * 100}
+          />
+        </div>
+        <div className={unreadAlerts > 0 ? '[&_[role=progressbar]>div]:bg-rose-500' : undefined}>
+          <Stat label="Active Alerts" value={unreadAlerts} sub={unreadAlerts > 0 ? 'Needs attention' : 'All clear'} progress={Math.min(100, unreadAlerts * 20)} />
+        </div>
       </div>
 
       <TwinObservationsPanel farmId={farmId} />
@@ -598,7 +608,7 @@ export function Monitoring({ farmId }: { farmId: number }) {
             <Card className="border-primary/20 bg-primary/5">
               <CardContent className="pt-4 space-y-3">
                 <p className="text-sm font-semibold">Add IoT Sensor</p>
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <Input placeholder="Sensor name (e.g. North Field Probe)" value={draft.name} onChange={(e) => setDraft((d) => ({ ...d, name: e.target.value }))} className="h-8 text-sm" data-testid="input-sensor-name" />
                   <Select value={draft.sensorType} onValueChange={(v) => setDraft((d) => ({ ...d, sensorType: v as SensorType }))}>
                     <SelectTrigger className="h-8 text-sm" data-testid="select-sensor-type">
@@ -615,9 +625,9 @@ export function Monitoring({ farmId }: { farmId: number }) {
                 </div>
                 {TWIN_ENABLED && (
                   <div className="space-y-1">
-                    <label className="text-xs text-muted-foreground">Observation world</label>
+                    <label htmlFor="new-sensor-world" className="text-xs text-muted-foreground">Observation world</label>
                     <Select value={draft.environmentId || (environments.length === 1 ? environments[0]!.id : 'site')} onValueChange={(environmentId) => setDraft((current) => ({ ...current, environmentId }))}>
-                      <SelectTrigger className="h-8 text-sm" aria-label="New sensor observation world"><SelectValue /></SelectTrigger>
+                      <SelectTrigger id="new-sensor-world" className="h-8 text-sm" aria-label="New sensor observation world"><SelectValue /></SelectTrigger>
                       <SelectContent>
                         <SelectItem value="site">Farm-level / outdoor</SelectItem>
                         {environments.map((environment) => <SelectItem key={environment.id} value={environment.id}>{environment.label}</SelectItem>)}
