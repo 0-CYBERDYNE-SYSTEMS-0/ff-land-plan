@@ -15,9 +15,12 @@ Fixes #[issue number] (if applicable)
 ## Testing
 
 - [ ] `npm run typecheck` passes
+- [ ] `npm test` passes
 - [ ] `npm run build` passes
+- [ ] `npm run build:beta` passes
+- [ ] `npm run check:private` passes
 - [ ] Tested manually on localhost:5173
-- [ ] Screenshots attached for visual changes (if applicable)
+- [ ] Before/after evidence attached via Pull Request Artifacts for visual changes (if applicable)
 - [ ] No new `Math.random` in `src/lib/sim/` or `src/creative/`
 - [ ] Docs updated if data seam (`src/lib/api.ts`) or mutation seam (`usePlanEditor.ts`) changed
 

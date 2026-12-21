@@ -15,28 +15,24 @@ If you discover a security vulnerability, please report it privately via GitHub'
 
 ### Local-first architecture
 
-FarmFriend is a client-side SPA with no backend. All plan data is stored in browser localStorage. No data is transmitted to our servers — only to public, keyless APIs:
+By default, FarmFriend keeps workspace state in localStorage (`ff-pro:v1`), simulation runs and observations in IndexedDB (`ff-pro-data`, schema v4), and media in a separate IndexedDB database (`ff-pro-media`). Back up your workspace and save media separately before clearing site data. Workspace backups exclude the media database.
 
-- **Weather data**: [Open-Meteo](https://open-meteo.com) (CC BY 4.0, requires attribution)
-- **Soil data**: [ISRIC SoilGrids](https://soilgrids.org) (CC BY 4.0)
-- **Climate data**: Open-Meteo archive and CMIP6 endpoints (public, keyless)
-- **Other data sources**: Geocoding (Open-Meteo), flood risk, air quality, UV index (Open-Meteo), NASA POWER
+Setting `VITE_API_BASE_URL` routes API requests to a backend. The optional Node.js 20+ server in `src/server/` has no runtime package dependencies and persists data on disk. Clearing browser storage leaves server records intact.
 
-### Third-party API considerations
+### External requests
 
-- All APIs are **keyless and public** — no authentication required.
-- Open-Meteo's free tier is for **non-commercial use**. Commercial deployments must subscribe to an Open-Meteo API plan.
-- All data is fetched with CORS from your browser — inspect Network requests in DevTools to verify.
-- Build your own backend (swap `VITE_API_BASE_URL`) to add authentication, caching, or commercial licensing.
+Location and weather features can send coordinates, place names or ZIP codes to external services, even in local mode.
 
-### Browser security
+- Open-Meteo provides weather, climate and geocoding data. Its [free API](https://open-meteo.com/en/pricing) is limited to non-commercial use. Commercial deployments need a commercial plan.
+- NOAA NWS and NASA POWER provide weather and climate data. Soil lookups use USDA NRCS and ISRIC SoilGrids.
+- BigDataCloud performs reverse geocoding. PHZM looks up USDA plant hardiness zones by ZIP code.
 
-- Plans are stored in `localStorage` under the key `ff-pro:v1` — not shared across origins or domains.
-- Clear your browser cache/storage to delete all local plans.
-- FarmFriend does not set cookies or use tracking pixels.
+### Optional AI scan
+
+Bring-your-own-key (BYOK) AI scanning is off by default. When you enable it and run a scan, the selected provider receives the submitted image and prompt. Review images for sensitive details and keep keys out of issues, screenshots and logs.
 
 ## Keep your deployment secure
 
-- Run `npm run check:private` before committing to prevent accidental secrets in code.
+- Run `npm run check:private` before committing to flag private filenames and exports.
 - If deploying to a custom domain with a backend, secure your API endpoint and verify CORS headers.
 - Use HTTPS in production.

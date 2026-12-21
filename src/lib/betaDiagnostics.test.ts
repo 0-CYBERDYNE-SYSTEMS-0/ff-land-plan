@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   BETA_SUPPORT_DESTINATION,
+  BETA_SUPPORT_DESTINATION_VERIFIED,
   buildDiagnosticSummary,
   formatDiagnosticText,
   sanitizeDiagnosticText,
@@ -8,8 +9,9 @@ import {
 } from './betaDiagnostics';
 
 describe('betaDiagnostics allowlist and sanitization (O-04)', () => {
-  it('keeps support destination explicitly null until verified by launch owner', () => {
-    expect(BETA_SUPPORT_DESTINATION).toBeNull();
+  it('routes beta feedback to the FarmFriend public issue tracker marked pending O-06 verification', () => {
+    expect(BETA_SUPPORT_DESTINATION).toBe('https://github.com/0-CYBERDYNE-SYSTEMS-0/ff-land-plan/issues');
+    expect(BETA_SUPPORT_DESTINATION_VERIFIED).toBe(false);
   });
 
   it('maps routes to coarse page labels without record IDs or query strings', () => {

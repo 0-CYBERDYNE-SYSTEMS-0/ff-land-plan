@@ -7,6 +7,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { getBuildIdentity } from '@/lib/betaProfile';
 import {
   BETA_SUPPORT_DESTINATION,
+  BETA_SUPPORT_DESTINATION_VERIFIED,
   BETA_SUPPORT_STATUS,
   buildDiagnosticSummary,
   FEEDBACK_SEVERITIES,
@@ -200,7 +201,7 @@ export function BetaHelpDialog({
                 <h3 className="font-semibold">1. Supported browsers, workflows &amp; keyboard limits</h3>
                 <p className="text-xs text-muted-foreground leading-relaxed">
                   Use a current desktop or mobile browser (Chromium, Firefox, or Safari) with JavaScript, localStorage, and IndexedDB enabled.
-                  Choose any of the nine represented growing worlds or create a garden, lay out beds and crops in Blueprint (Select V, Brush B, Rect R, Asset A, Erase E, Pick I, Fill G, Line L; Undo/Redo in the toolbar),
+                  Choose any of the 19 represented growing worlds or create a garden, lay out beds and crops in Blueprint (Select V, Brush B, Rect R, Asset A, Erase E, Pick I, Fill G, Line L; Undo/Redo in the toolbar),
                   switch to World for 3D playback and comparison, and open Simulations to run or compare scenarios.
                   Core non-canvas controls (creating gardens, settings, save status, backup/restore, export, and help) work by keyboard.
                   <strong> Keyboard limitation:</strong> full keyboard painting on the pointer-based 2D Blueprint canvas is not yet implemented.
@@ -261,7 +262,7 @@ export function BetaHelpDialog({
               <section className="space-y-1">
                 <h3 className="font-semibold">6. Simulation scope, evidence &amp; confidence classes</h3>
                 <p className="text-xs text-muted-foreground leading-relaxed">
-                  FarmFriend supports independent scenario runs and site-context runs across nine represented worlds, shared water/power assumptions, multiseason/perennial timelines, and fungal substrate cycles.
+                  FarmFriend supports independent scenario runs and site-context runs across 19 represented worlds, shared water/power assumptions, multiseason/perennial timelines, and fungal substrate cycles.
                   Species defaults and selected reference-only cultivars are labeled explicitly with their model version. Results are estimates, not guarantees:
                 </p>
                 <ul className="list-disc pl-5 text-xs text-muted-foreground space-y-1 leading-relaxed">
@@ -280,11 +281,13 @@ export function BetaHelpDialog({
                 <p className="text-xs text-muted-foreground leading-relaxed">
                   {BETA_SUPPORT_DESTINATION ? (
                     <>
-                      Report issues to{' '}
+                      Report issues to the public tracker at{' '}
                       <a href={BETA_SUPPORT_DESTINATION} target="_blank" rel="noreferrer" className="underline text-primary">
                         {BETA_SUPPORT_DESTINATION}
                       </a>
-                      . Proposed acknowledgement target: one business day.
+                      {BETA_SUPPORT_DESTINATION_VERIFIED
+                        ? '. Proposed acknowledgement target: one business day.'
+                        : ' (O-06 triage verification pending; do not post private data or secrets). Proposed acknowledgement target once staffed: one business day.'}
                     </>
                   ) : (
                     <>
@@ -306,7 +309,11 @@ export function BetaHelpDialog({
             <div className="space-y-4">
               {BETA_SUPPORT_DESTINATION ? (
                 <div className="rounded-md border border-border bg-muted/30 p-3 text-xs space-y-1">
-                  <p className="font-medium">Submit through the verified beta channel (user-initiated — nothing is sent automatically):</p>
+                  <p className="font-medium">
+                    {BETA_SUPPORT_DESTINATION_VERIFIED
+                      ? 'Submit through the verified beta channel (user-initiated — nothing is sent automatically):'
+                      : 'Public issue tracker (O-06 triage verification pending; user-initiated — do not post private data or secrets):'}
+                  </p>
                   <a href={BETA_SUPPORT_DESTINATION} target="_blank" rel="noreferrer" className="underline text-primary break-all">
                     {BETA_SUPPORT_DESTINATION}
                   </a>

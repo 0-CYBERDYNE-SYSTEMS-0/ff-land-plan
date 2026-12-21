@@ -1,6 +1,6 @@
 {
   "name": "ff-voxel-twin",
-  "version": "1.0.0",
+  "version": "0.1.0-beta.1",
   "description": "FarmFriend — farm planner and simulator for gardens and small farms",
   "private": true,
   "type": "module",
