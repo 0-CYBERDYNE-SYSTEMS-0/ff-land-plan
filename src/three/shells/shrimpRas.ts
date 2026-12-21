@@ -21,6 +21,7 @@ import {
   addPlane,
   addStrut,
   createShellAssembly,
+  mergeShellAssembly,
   resolveShellHeight,
   type ShellSpec,
 } from './common';
@@ -43,13 +44,13 @@ export function makeArchShrimpRasShell(spec: ShellSpec): THREE.Group {
 
   // --- Calibrated PBR Materials ---------------------------------------------
   const frpMat = new THREE.MeshStandardMaterial({
-    color: tex.frpPanel.map ? '#f3f7fa' : '#eaf0f4',
+    color: tex.frpPanel.map ? '#eaf0f4' : '#e4eaee',
     map: tex.frpPanel.map,
     bumpMap: tex.frpPanel.bumpMap,
     bumpScale: 0.005,
-    roughness: 0.42,
-    metalness: 0.06,
-    envMapIntensity: 0.62,
+    roughness: 0.56,
+    metalness: 0.04,
+    envMapIntensity: 0.42,
   });
   const extCladMat = new THREE.MeshStandardMaterial({
     color: '#5b6a78',
@@ -104,8 +105,9 @@ export function makeArchShrimpRasShell(spec: ShellSpec): THREE.Group {
     roughness: 0.36,
     metalness: 0.65,
   });
+  // Crisp high-CRI diffused LED panels without whiteout bloom hotspots on FRP ceiling
   const ledHdrMat = new THREE.MeshBasicMaterial({
-    color: new THREE.Color(1.38, 1.46, 1.54),
+    color: new THREE.Color(1.06, 1.10, 1.14),
     toneMapped: false,
   });
   const roofDeckMat = new THREE.MeshStandardMaterial({
@@ -207,8 +209,8 @@ export function makeArchShrimpRasShell(spec: ShellSpec): THREE.Group {
     const rz = ledRows === 1 ? 0 : -halfD * 0.44 + (r / (ledRows - 1)) * (depthM * 0.44);
     for (let c = 0; c < ledCols; c++) {
       const cx = ledCols === 1 ? 0 : -halfW * 0.62 + (c / (ledCols - 1)) * (widthM * 0.62);
-      addBox(frame, fixLen, 0.045 * (0.5 + 0.5 * scale), fixWid, cx, ledY, rz, ledHousingMat, { castShadow: false });
-      addBox(frame, fixLen * 0.92, 0.012, fixWid * 0.72, cx, ledY - 0.028, rz, ledHdrMat, { castShadow: false, receiveShadow: false });
+      addBox(frame, fixLen, 0.048 * (0.5 + 0.5 * scale), fixWid + 0.03, cx, ledY, rz, ledHousingMat, { castShadow: false });
+      addBox(frame, fixLen * 0.90, 0.010, fixWid * 0.68, cx, ledY - 0.026, rz, ledHdrMat, { castShadow: false, receiveShadow: false });
     }
   }
 
@@ -315,5 +317,6 @@ export function makeArchShrimpRasShell(spec: ShellSpec): THREE.Group {
     }
   }
 
+  mergeShellAssembly(asm);
   return asm.root;
 }

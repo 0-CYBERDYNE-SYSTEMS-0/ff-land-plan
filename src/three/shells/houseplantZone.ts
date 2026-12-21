@@ -20,6 +20,39 @@ import {
   type ShellSpec,
 } from './common';
 
+let cachedPlasterMap: THREE.DataTexture | null = null;
+function getWarmPlasterMap(): THREE.DataTexture {
+  if (cachedPlasterMap) return cachedPlasterMap;
+  // Deterministic subtle Venetian plaster trowel variation + fine mineral grain
+  const size = 128;
+  const data = new Uint8Array(size * size * 4);
+  const hash = (x: number, y: number) => {
+    let h = (Math.imul(x | 0, 374761393) + Math.imul(y | 0, 668265263)) | 0;
+    h = Math.imul(h ^ (h >>> 13), 1274126177);
+    return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+  };
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const wave =
+        Math.sin((x / size) * Math.PI * 4 + Math.cos((y / size) * Math.PI * 2) * 0.8) * 5 +
+        Math.cos((y / size) * Math.PI * 6 + Math.sin((x / size) * Math.PI * 2) * 0.6) * 4;
+      const grain = (hash(x, y) - 0.5) * 9;
+      const base = Math.max(198, Math.min(242, Math.round(224 + wave + grain)));
+      const idx = (y * size + x) * 4;
+      data[idx + 0] = base;
+      data[idx + 1] = Math.max(192, base - 4);
+      data[idx + 2] = Math.max(182, base - 11);
+      data[idx + 3] = 255;
+    }
+  }
+  const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.needsUpdate = true;
+  cachedPlasterMap = tex;
+  return tex;
+}
+
 export function makeArchHouseplantZoneShell(spec: ShellSpec): THREE.Group {
   const H = resolveShellHeight(spec, 2.2, 1.0);
   const asm = createShellAssembly('arch:houseplant-zone', spec, H, 'south');
@@ -33,28 +66,38 @@ export function makeArchHouseplantZoneShell(spec: ShellSpec): THREE.Group {
   const innerD = Math.max(0.2, depthM - wallT * 2);
 
   // --- Materials ------------------------------------------------------------
+  const plasterMap = getWarmPlasterMap();
   const creamWallMat = new THREE.MeshStandardMaterial({
-    color: '#f2ece1',
-    roughness: 0.88,
-    metalness: 0.02,
-    envMapIntensity: 0.38,
+    color: '#ded7cb',
+    map: plasterMap,
+    roughness: 0.94,
+    metalness: 0.01,
+    envMapIntensity: 0.24,
   });
   const extPlasterMat = new THREE.MeshStandardMaterial({
-    color: '#dcd4c6',
-    roughness: 0.9,
-    metalness: 0.02,
+    color: '#c9c1b4',
+    map: plasterMap,
+    roughness: 0.94,
+    metalness: 0.01,
+    envMapIntensity: 0.22,
   });
   const oakMat = new THREE.MeshStandardMaterial({
-    color: '#b68c5a',
+    color: '#b08655',
     normalMap: cedarTex.normalMap,
     roughness: 0.68,
     metalness: 0.03,
   });
   const blackSteelMat = new THREE.MeshStandardMaterial({
-    color: '#1e2124',
-    roughness: 0.55,
-    metalness: 0.32,
-    envMapIntensity: 1.0,
+    color: '#30363d',
+    roughness: 0.42,
+    metalness: 0.58,
+    envMapIntensity: 1.30,
+  });
+  const steelRimMat = new THREE.MeshStandardMaterial({
+    color: '#5c6570',
+    roughness: 0.34,
+    metalness: 0.72,
+    envMapIntensity: 1.35,
   });
   const glassMat = new THREE.MeshPhysicalMaterial({
     color: '#edf6f9',
@@ -66,21 +109,29 @@ export function makeArchHouseplantZoneShell(spec: ShellSpec): THREE.Group {
     depthWrite: false,
     side: THREE.DoubleSide,
   });
+  // Soft diffused warm-white cabinet LED lens (avoids glare hotspot on back plaster wall)
   const warmLedMat = new THREE.MeshBasicMaterial({
-    color: new THREE.Color(1.48, 1.38, 1.18),
+    color: new THREE.Color(1.08, 1.02, 0.90),
     toneMapped: false,
   });
 
-  // --- 1. Always-Visible Frame: Matte-Black Steel Cabinet Skeleton + Oak Base
+  // --- 1. Always-Visible Frame: Satin Graphite-Black Steel Cabinet Skeleton + Oak Base
   for (const sx of [-1, 1]) {
     for (const sz of [-1, 1]) {
-      addBox(frame, frameW, H, frameW, sx * (halfW - frameW / 2), H / 2, sz * (halfD - frameW / 2), blackSteelMat);
+      const cx = sx * (halfW - frameW / 2);
+      const cz = sz * (halfD - frameW / 2);
+      addBox(frame, frameW, H, frameW, cx, H / 2, cz, blackSteelMat);
+      // Subtle brushed outer corner rim catchlight so cabinet frames crisply against dark void
+      addBox(frame, 0.004, H - 0.01, 0.004, sx * (halfW - 0.002), H / 2, sz * (halfD - 0.002), steelRimMat, { castShadow: false });
     }
   }
   addBox(frame, widthM, frameW, frameW, 0, H - frameW / 2, -halfD + frameW / 2, blackSteelMat);
   addBox(frame, widthM, frameW, frameW, 0, H - frameW / 2, halfD - frameW / 2, blackSteelMat);
   addBox(frame, frameW, frameW, depthM, -halfW + frameW / 2, H - frameW / 2, 0, blackSteelMat);
   addBox(frame, frameW, frameW, depthM, halfW - frameW / 2, H - frameW / 2, 0, blackSteelMat);
+  // Crisp top edge reveal highlight
+  addBox(frame, widthM, 0.004, 0.004, 0, H - 0.002, -halfD + 0.002, steelRimMat, { castShadow: false });
+  addBox(frame, 0.004, 0.004, depthM, -halfW + 0.002, H - 0.002, 0, steelRimMat, { castShadow: false });
 
   // Perimeter plinth with a narrow stepped oak bead.
   addBox(frame, widthM, baseH, frameW, 0, baseH / 2, halfD - frameW / 2, oakMat);
@@ -90,10 +141,13 @@ export function makeArchHouseplantZoneShell(spec: ShellSpec): THREE.Group {
   addBox(frame, innerW, baseH, 0.018, 0, baseH / 2, -halfD + wallT + 0.009, oakMat);
   addBox(frame, 0.018, baseH, innerD, -halfW + wallT + 0.009, baseH / 2, 0, oakMat);
 
-  // Warm-white top cabinet HDR LED light bar
+  // Shielded warm-white top cabinet LED light bar (front/rear baffles cut wall glare)
   const ledLen = Math.max(0.2, widthM * 0.78);
-  addBox(frame, ledLen, 0.022, 0.06, 0, H - frameW - 0.015, 0, blackSteelMat, { castShadow: false });
-  addBox(frame, ledLen * 0.94, 0.012, 0.04, 0, H - frameW - 0.032, 0, warmLedMat, { castShadow: false, receiveShadow: false });
+  const ledZ = Math.min(0.10, depthM * 0.08);
+  addBox(frame, ledLen, 0.022, 0.068, 0, H - frameW - 0.015, ledZ, blackSteelMat, { castShadow: false });
+  addBox(frame, ledLen, 0.022, 0.008, 0, H - frameW - 0.032, ledZ - 0.030, blackSteelMat, { castShadow: false });
+  addBox(frame, ledLen, 0.022, 0.008, 0, H - frameW - 0.032, ledZ + 0.030, blackSteelMat, { castShadow: false });
+  addBox(frame, ledLen * 0.94, 0.010, 0.038, 0, H - frameW - 0.030, ledZ, warmLedMat, { castShadow: false, receiveShadow: false });
 
   // --- 2. Cutaway Walls: Cream Back Walls (N/W) + Sunlit Glass Windows (S/E)
   addDoubleFaceWallPanel(wallNorth, 'north', 0, widthM, 0, H - frameW, -halfD, wallT, extPlasterMat, creamWallMat, 0.4, 0.4);

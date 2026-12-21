@@ -18,6 +18,7 @@ import {
   addPlane,
   addStrut,
   createShellAssembly,
+  mergeShellAssembly,
   resolveShellHeight,
   type ShellSpec,
 } from './common';
@@ -210,5 +211,6 @@ export function makeArchPassiveSolarGreenhouseShell(spec: ShellSpec): THREE.Grou
   addBox(roof, widthM, 0.038, 0.115, 0, H, ridgeZ, alumMat);
   addBox(roof, widthM, 0.058, 0.045, 0, southEaveH, halfD - 0.021, alumMat);
   addBox(roof, widthM, 0.012, 0.036, 0, southEaveH - 0.03, halfD, alumMat);
+  mergeShellAssembly(asm);
   return asm.root;
 }

@@ -13,12 +13,44 @@ import { getPbrTextureSet } from '@/three/pbrAssets';
 import { getShellTextures } from '@/three/shellTextures';
 import {
   addBox,
+  addCylinder,
   addDoubleFaceWallPanel,
   addPlane,
   createShellAssembly,
   resolveShellHeight,
   type ShellSpec,
 } from './common';
+
+let cachedPegboardTex: THREE.DataTexture | null = null;
+function getGaragePegboardTexture(): THREE.DataTexture {
+  if (cachedPegboardTex) return cachedPegboardTex;
+  const size = 64;
+  const data = new Uint8Array(size * size * 4);
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const mx = (x % 8) - 3.5;
+      const my = (y % 8) - 3.5;
+      const hole = Math.hypot(mx, my) < 1.35;
+      const idx = (y * size + x) * 4;
+      if (hole) {
+        data[idx + 0] = 24;
+        data[idx + 1] = 27;
+        data[idx + 2] = 31;
+      } else {
+        data[idx + 0] = 64;
+        data[idx + 1] = 70;
+        data[idx + 2] = 77;
+      }
+      data[idx + 3] = 255;
+    }
+  }
+  const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.needsUpdate = true;
+  cachedPegboardTex = tex;
+  return tex;
+}
 
 export function makeArchGarageShell(spec: ShellSpec): THREE.Group {
   const H = resolveShellHeight(spec, 2.8, 1.4);
@@ -81,12 +113,13 @@ export function makeArchGarageShell(spec: ShellSpec): THREE.Group {
     metalness: 0.65,
   });
   const pegboardMat = new THREE.MeshStandardMaterial({
-    color: '#9c7d5a',
-    roughness: 0.86,
-    metalness: 0.05,
+    color: '#d4d8dd',
+    map: getGaragePegboardTexture(),
+    roughness: 0.58,
+    metalness: 0.42,
   });
   const ledHdrMat = new THREE.MeshBasicMaterial({
-    color: new THREE.Color(1.26, 1.28, 1.24),
+    color: new THREE.Color(1.08, 1.10, 1.08),
     toneMapped: false,
   });
   const foamInsulMat = new THREE.MeshStandardMaterial({
@@ -96,10 +129,10 @@ export function makeArchGarageShell(spec: ShellSpec): THREE.Group {
     envMapIntensity: 0.30,
   });
   const blueDrumMat = new THREE.MeshStandardMaterial({
-    color: '#1d5a8a',
-    roughness: 0.42,
+    color: '#2c5572',
+    roughness: 0.46,
     metalness: 0.08,
-    envMapIntensity: 0.65,
+    envMapIntensity: 0.55,
   });
   const roGlassMat = new THREE.MeshStandardMaterial({
     color: '#d4ebf5',
@@ -114,16 +147,24 @@ export function makeArchGarageShell(spec: ShellSpec): THREE.Group {
     roughness: 0.44,
     metalness: 0.72,
   });
-  const bottleGreenMat = new THREE.MeshStandardMaterial({
-    color: '#2f7a44',
-    roughness: 0.36,
-    metalness: 0.05,
+  const labelBandMat = new THREE.MeshStandardMaterial({
+    color: '#d6d1c6',
+    roughness: 0.82,
+    metalness: 0.02,
   });
-  const bottleAmberMat = new THREE.MeshStandardMaterial({
-    color: '#c97a24',
-    roughness: 0.36,
-    metalness: 0.05,
+  const toolGripMat = new THREE.MeshStandardMaterial({
+    color: '#4e4236',
+    roughness: 0.78,
+    metalness: 0.04,
   });
+  // Muted horticultural HDPE nutrient jug palette (replaces toy primary-color blocks)
+  const jugMats = [
+    new THREE.MeshStandardMaterial({ color: '#7c5634', roughness: 0.44, metalness: 0.04 }), // amber HDPE
+    new THREE.MeshStandardMaterial({ color: '#5a646e', roughness: 0.46, metalness: 0.06 }), // slate HDPE
+    new THREE.MeshStandardMaterial({ color: '#546652', roughness: 0.46, metalness: 0.04 }), // sage olive HDPE
+    new THREE.MeshStandardMaterial({ color: '#bfb9ae', roughness: 0.50, metalness: 0.03 }), // natural ivory HDPE
+    new THREE.MeshStandardMaterial({ color: '#3f474f', roughness: 0.42, metalness: 0.08 }), // charcoal HDPE
+  ];
   const roofDeckMat = new THREE.MeshStandardMaterial({
     color: '#464a50',
     normalMap: roofTex.normalMap,
@@ -146,10 +187,20 @@ export function makeArchGarageShell(spec: ShellSpec): THREE.Group {
   addBox(frame, innerW, stemH, stemT, 0, stemH / 2, -stemZ, stemMat);
   addBox(frame, stemT, stemH, innerD, -stemX, stemH / 2, 0, stemMat);
   addBox(frame, stemT, stemH, innerD, stemX, stemH / 2, 0, stemMat);
+  // Crisp dark rubber/anodized base molding strip grounding stem walls to concrete floor
+  addBox(frame, innerW, 0.026, stemT + 0.012, 0, 0.013, -stemZ, darkMetalMat);
+  addBox(frame, stemT + 0.012, 0.026, innerD, -stemX, 0.013, 0, darkMetalMat);
+  addBox(frame, stemT + 0.012, 0.026, innerD, stemX, 0.013, 0, darkMetalMat);
+  // Thin anodized cap trim sealing drywall transition above stem wall
+  addBox(frame, innerW, 0.014, stemT + 0.008, 0, stemH + 0.007, -stemZ, darkMetalMat);
+  addBox(frame, stemT + 0.008, 0.014, innerD, -stemX, stemH + 0.007, 0, darkMetalMat);
+  addBox(frame, stemT + 0.008, 0.014, innerD, stemX, stemH + 0.007, 0, darkMetalMat);
   const southSegW = Math.max(0, (innerW - doorW) / 2);
   if (southSegW > 0.08) {
     addBox(frame, southSegW, stemH, stemT, -doorW / 2 - southSegW / 2, stemH / 2, stemZ, stemMat);
     addBox(frame, southSegW, stemH, stemT, doorW / 2 + southSegW / 2, stemH / 2, stemZ, stemMat);
+    addBox(frame, southSegW, 0.026, stemT + 0.012, -doorW / 2 - southSegW / 2, 0.013, stemZ, darkMetalMat);
+    addBox(frame, southSegW, 0.026, stemT + 0.012, doorW / 2 + southSegW / 2, 0.013, stemZ, darkMetalMat);
   }
 
   // Exposed ceiling joists & unlit HDR shop LED tubes
@@ -200,25 +251,57 @@ export function makeArchGarageShell(spec: ShellSpec): THREE.Group {
     addBox(wallEast, 0.022, deckY - 1.82, 0.022, innerEastX + 0.01, (deckY + 1.82) * 0.5, panelZ + 0.10, galvMat);
     addBox(wallEast, 0.036, 0.12, 0.09, innerEastX, 0.92, panelZ, galvMat);
 
-    // Dark-slate framed pegboard + hanging pruners/hose + lower steel nutrient bottle shelf
+    // Dark-slate framed perforated steel pegboard + believable muted tool silhouettes + HDPE jug shelf
     const pegZ = Math.min(0.65, innerD * 0.18);
     const pegW = Math.min(1.45, innerD * 0.38);
     addBox(wallEast, 0.026, 0.72, pegW, innerEastX + 0.01, 1.46, pegZ, darkMetalMat);
-    addBox(wallEast, 0.030, 0.66, pegW - 0.06, innerEastX + 0.005, 1.46, pegZ, pegboardMat);
-    // Hanging tools & aluminum spray wand silhouettes on pegboard
-    for (let ti = 0; ti < 4; ti++) {
-      const tz = pegZ - pegW * 0.32 + (ti / 3) * (pegW * 0.64);
-      addBox(wallEast, 0.024, 0.24, 0.035, innerEastX - 0.015, 1.50, tz, galvMat);
-      addBox(wallEast, 0.026, 0.08, 0.055, innerEastX - 0.016, 1.64, tz, bottleGreenMat);
+    addBox(wallEast, 0.030, 0.66, pegW - 0.06, innerEastX + 0.005, 1.46, pegZ, pegboardMat, { tilesPerMeter: 3.2 });
+    // Tool silhouettes hanging on galvanized peg hooks: trowel, pruning shears, saw, spray wand
+    const toolZs = [-0.34, -0.11, 0.12, 0.34];
+    for (let ti = 0; ti < toolZs.length; ti++) {
+      const tz = pegZ + toolZs[ti]! * pegW;
+      // Steel peg hook
+      addBox(wallEast, 0.038, 0.012, 0.012, innerEastX - 0.016, 1.66, tz, galvMat);
+      if (ti === 0) {
+        // Hand trowel (walnut handle + tapered steel blade)
+        addBox(wallEast, 0.016, 0.12, 0.026, innerEastX - 0.020, 1.59, tz, toolGripMat);
+        addBox(wallEast, 0.008, 0.13, 0.058, innerEastX - 0.022, 1.45, tz, galvMat);
+      } else if (ti === 1) {
+        // Pruning shears (twin dark handles + short steel jaws)
+        addBox(wallEast, 0.014, 0.11, 0.018, innerEastX - 0.020, 1.57, tz - 0.018, toolGripMat, { rotX: 0.16 });
+        addBox(wallEast, 0.014, 0.11, 0.018, innerEastX - 0.020, 1.57, tz + 0.018, toolGripMat, { rotX: -0.16 });
+        addBox(wallEast, 0.012, 0.075, 0.030, innerEastX - 0.022, 1.49, tz, galvMat);
+      } else if (ti === 2) {
+        // Pruning saw (curved handle + slim steel blade)
+        addBox(wallEast, 0.016, 0.10, 0.044, innerEastX - 0.020, 1.60, tz, toolGripMat);
+        addBox(wallEast, 0.006, 0.25, 0.032, innerEastX - 0.022, 1.42, tz, galvMat);
+      } else {
+        // Brushed aluminum spray wand + brass-grey trigger collar
+        addCylinder(wallEast, 0.009, 0.009, 0.34, 8, innerEastX - 0.022, 1.47, tz, galvMat);
+        addBox(wallEast, 0.022, 0.07, 0.036, innerEastX - 0.020, 1.62, tz, darkMetalMat);
+      }
     }
-    // Wall-mounted steel shelf with color-coded A/B nutrient bottles & pH jugs
+    // Wall-mounted steel shelf with twin angle brackets & cylindrical horticultural HDPE jugs
     const shelfY = 0.96;
-    addBox(wallEast, 0.20, 0.026, pegW, innerEastX - 0.09, shelfY, pegZ, darkMetalMat);
-    const jugMats = [bottleGreenMat, bottleAmberMat, blueDrumMat, foamInsulMat, bottleGreenMat];
+    addBox(wallEast, 0.20, 0.022, pegW, innerEastX - 0.09, shelfY, pegZ, darkMetalMat);
+    for (const bs of [-0.38, 0.38]) {
+      addBox(wallEast, 0.18, 0.09, 0.020, innerEastX - 0.08, shelfY - 0.055, pegZ + bs * pegW, darkMetalMat);
+    }
+    const jugHeights = [0.22, 0.25, 0.21, 0.26, 0.20];
+    const jugRadii = [0.048, 0.054, 0.046, 0.056, 0.048];
     for (let ji = 0; ji < jugMats.length; ji++) {
       const jz = pegZ - pegW * 0.36 + (ji / (jugMats.length - 1)) * (pegW * 0.72);
-      addBox(wallEast, 0.11, 0.24, 0.11, innerEastX - 0.09, shelfY + 0.135, jz, jugMats[ji]!);
-      addBox(wallEast, 0.045, 0.035, 0.045, innerEastX - 0.09, shelfY + 0.27, jz, darkMetalMat);
+      const jr = jugRadii[ji]!;
+      const jh = jugHeights[ji]!;
+      const bodyH = jh * 0.74;
+      const shoulderH = jh * 0.26;
+      const jx = innerEastX - 0.09;
+      addCylinder(wallEast, jr, jr, bodyH, 12, jx, shelfY + 0.011 + bodyH / 2, jz, jugMats[ji]!);
+      addCylinder(wallEast, jr * 0.42, jr, shoulderH, 12, jx, shelfY + 0.011 + bodyH + shoulderH / 2, jz, jugMats[ji]!);
+      // Muted horizontal wrap-around product label band
+      addCylinder(wallEast, jr + 0.0015, jr + 0.0015, bodyH * 0.44, 12, jx, shelfY + 0.011 + bodyH * 0.48, jz, labelBandMat);
+      // Darker ribbed screw cap
+      addCylinder(wallEast, jr * 0.42, jr * 0.42, 0.028, 10, jx, shelfY + 0.011 + jh + 0.014, jz, darkMetalMat);
     }
 
     // Wall-mounted 4-stage Reverse Osmosis (RO) water filtration manifold (tucked on North-East wall)

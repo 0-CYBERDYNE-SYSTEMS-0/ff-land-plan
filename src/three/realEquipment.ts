@@ -124,9 +124,9 @@ export function getRealEquipmentMaterials(): Record<EquipMaterialKey, THREE.Mate
 
   const charcoalTray = new THREE.MeshStandardMaterial({
     color: 0xffffff,
-    roughness: 0.52,
-    metalness: 0.06,
-    envMapIntensity: 0.45,
+    roughness: 0.72,
+    metalness: 0.03,
+    envMapIntensity: 0.34,
     vertexColors: true,
   });
 
@@ -237,9 +237,9 @@ const COL = {
   questLid: 0x45505c,
 
   // Food-grade white ABS / PVC / HVAC / Polystyrene
-  absWhite: 0xf4f6f8,
-  absRib: 0xfafbfc,
-  absShadow: 0xe2e7ec,
+  absWhite: 0xe7ebee,
+  absRib: 0xe0e5e9,
+  absShadow: 0xd5dce1,
   pvcGleam: 0xf6f8fa,
   pvcCap: 0xe8edf1,
   hvacWhite: 0xf2f4f5,
@@ -780,7 +780,7 @@ export function makeRealPlantRack({
     // flood tray so every rack shelf reads as an active commercial growing bed.
     const matW = trayW - lipT * 2 - 0.10;
     const matD = trayD - lipT * 2 - 0.10;
-    b.box('charcoalTray', matW, 0.05, matD, 0, L + 0.018, 0, 0x3b352e);
+    b.box('charcoalTray', matW, 0.05, matD, 0, L + 0.018, 0, 0x524c46);
 
     // 4 sleek low-profile perimeter tray rim lips (L - 0.10 .. L + 0.18, never burying greens!)
     b.box('whiteAbs', trayW, 0.28, lipT, 0, L + 0.04, -trayD * 0.5 + lipT * 0.5, COL.absShadow);

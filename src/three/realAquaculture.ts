@@ -26,31 +26,49 @@ export function isRealAquacultureSlug(slug: string): boolean {
   return REAL_AQUACULTURE_SLUGS.has(slug);
 }
 
-const NON_SHADOW_MATS = new Set<EquipMaterialKey>([
+type AquaMaterialKey = EquipMaterialKey | 'marineFiberglass';
+
+const NON_SHADOW_MATS = new Set<AquaMaterialKey>([
   'waterSurface',
   'clearPoly',
   'ledWarmHdr',
   'ledAccentCyan',
 ]);
 
+let sharedMarineFiberglassMat: THREE.MeshStandardMaterial | null = null;
+function getMarineFiberglassMat(): THREE.MeshStandardMaterial {
+  if (!sharedMarineFiberglassMat) {
+    sharedMarineFiberglassMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      roughness: 0.42,
+      metalness: 0.08,
+      envMapIntensity: 0.50,
+      vertexColors: true,
+    });
+    sharedMarineFiberglassMat.userData = { photoreal: true, matKey: 'aqua:fiberglass' };
+  }
+  return sharedMarineFiberglassMat;
+}
+
 const COL = {
-  hdpeCharcoal: 0x262d35,
-  hdpeAqua: 0x1e6073,
-  hdpeRim: 0x358298,
-  waterBiofloc: 0x6d713e,
-  waterClear: 0x238ca0,
+  hdpeCharcoal: 0x22282f,
+  hdpeAqua: 0x174d5e,
+  hdpeRim: 0x266578,
+  hdpeFlange: 0x1c242b,
+  waterBiofloc: 0x62663a,
+  waterClear: 0x1d7588,
   stainlessBright: 0xe6ecf1,
   stainlessMid: 0xcdd6de,
   galvSilver: 0xc1cbd4,
-  anodizedCharcoal: 0x2b323b,
-  anodizedSlate: 0x3c4652,
-  anodizedDark: 0x1c2127,
-  whiteAbs: 0xf0f4f7,
+  anodizedCharcoal: 0x262d35,
+  anodizedSlate: 0x35404b,
+  anodizedDark: 0x1a2026,
+  whiteAbs: 0xeaeff3,
   brassBright: 0xd8ae4d,
   castAlum: 0xbac4ce,
-  pontoonBlue: 0x1c698e,
-  paddleYellow: 0xf0b516,
-  motorSlate: 0x2e4152,
+  pontoonBlue: 0x18526e,
+  paddleYellow: 0xe6a814,
+  motorSlate: 0x2b3d4e,
   greenLed: 0x8dffaa,
   cyanReadout: 0xffffff,
 };
@@ -108,9 +126,9 @@ function normalizeGeo(src: THREE.BufferGeometry, colorHex: number): THREE.Buffer
 }
 
 class AquaBuilder {
-  private buckets = new Map<EquipMaterialKey, THREE.BufferGeometry[]>();
+  private buckets = new Map<AquaMaterialKey, THREE.BufferGeometry[]>();
 
-  private push(matKey: EquipMaterialKey, geo: THREE.BufferGeometry): void {
+  private push(matKey: AquaMaterialKey, geo: THREE.BufferGeometry): void {
     let list = this.buckets.get(matKey);
     if (!list) {
       list = [];
@@ -120,7 +138,7 @@ class AquaBuilder {
   }
 
   box(
-    matKey: EquipMaterialKey,
+    matKey: AquaMaterialKey,
     w: number,
     h: number,
     d: number,
@@ -147,7 +165,7 @@ class AquaBuilder {
   }
 
   cyl(
-    matKey: EquipMaterialKey,
+    matKey: AquaMaterialKey,
     rTop: number,
     rBot: number,
     len: number,
@@ -182,12 +200,12 @@ class AquaBuilder {
     ];
     const raw = new THREE.LatheGeometry(profile, 20, x < 0 ? Math.PI : 0, Math.PI);
     raw.translate(x, 0.4, 0);
-    this.push('whiteAbs', normalizeGeo(raw, COL.hdpeAqua));
+    this.push('marineFiberglass', normalizeGeo(raw, COL.hdpeAqua));
     raw.dispose();
   }
 
   torus(
-    matKey: EquipMaterialKey,
+    matKey: AquaMaterialKey,
     radius: number,
     tubeRadius: number,
     radialSegs: number,
@@ -212,7 +230,7 @@ class AquaBuilder {
   }
 
   disc(
-    matKey: EquipMaterialKey,
+    matKey: AquaMaterialKey,
     radius: number,
     segs: number,
     cx: number,
@@ -244,7 +262,8 @@ class AquaBuilder {
       }
       merged.computeBoundingBox();
       merged.computeBoundingSphere();
-      const mesh = new THREE.Mesh(merged, mats[matKey]);
+      const mat = matKey === 'marineFiberglass' ? getMarineFiberglassMat() : mats[matKey];
+      const mesh = new THREE.Mesh(merged, mat);
       mesh.name = `${name}:${matKey}`;
       const opaque = !NON_SHADOW_MATS.has(matKey);
       mesh.castShadow = opaque;
@@ -268,17 +287,34 @@ function buildShrimpRaceway(): THREE.Group {
   // Heavy insulated charcoal HDPE base pad
   b.box('charcoalTray', straightLen + r * 2, 0.4, r * 2 + 0.3, 0, 0.2, 0, COL.hdpeCharcoal);
 
-  // Oblong straight walls + rounded capsule ends
-  b.box('whiteAbs', straightLen, wallH, 0.55, 0, 0.4 + wallH * 0.5, -r + 0.275, COL.hdpeAqua);
-  b.box('whiteAbs', straightLen, wallH, 0.55, 0, 0.4 + wallH * 0.5, r - 0.275, COL.hdpeAqua);
+  // Oblong straight satin marine-teal fiberglass walls + rounded capsule ends
+  b.box('marineFiberglass', straightLen, wallH, 0.55, 0, 0.4 + wallH * 0.5, -r + 0.275, COL.hdpeAqua);
+  b.box('marineFiberglass', straightLen, wallH, 0.55, 0, 0.4 + wallH * 0.5, r - 0.275, COL.hdpeAqua);
   for (const sx of [-straightLen * 0.5, straightLen * 0.5]) {
     b.racewayEnd(sx, r, wallH);
-    b.torus('whiteAbs', r - 0.275, 0.32, 8, 24, sx, 0.4 + wallH, 0, COL.hdpeRim,
+    // Darker structural bolted rim flange & mid-height stiffening rib band
+    b.torus('darkAnodized', r - 0.22, 0.34, 8, 24, sx, 0.4 + wallH, 0, COL.hdpeFlange,
+      { rx: Math.PI * 0.5, rz: -Math.sign(sx) * Math.PI / 2, arc: Math.PI });
+    b.torus('darkAnodized', r + 0.04, 0.14, 6, 20, sx, 0.4 + wallH * 0.55, 0, COL.anodizedSlate,
+      { rx: Math.PI * 0.5, rz: -Math.sign(sx) * Math.PI / 2, arc: Math.PI });
+    b.torus('charcoalTray', r + 0.12, 0.18, 6, 20, sx, 0.56, 0, COL.hdpeCharcoal,
       { rx: Math.PI * 0.5, rz: -Math.sign(sx) * Math.PI / 2, arc: Math.PI });
   }
-  // Raised perimeter stiffening rim lip
-  b.box('whiteAbs', straightLen, 0.46, 0.72, 0, 0.4 + wallH, -r + 0.275, COL.hdpeRim);
-  b.box('whiteAbs', straightLen, 0.46, 0.72, 0, 0.4 + wallH, r - 0.275, COL.hdpeRim);
+  // Darker structural bolted perimeter top flange & grounded base skirt
+  b.box('darkAnodized', straightLen, 0.50, 0.80, 0, 0.4 + wallH, -r + 0.275, COL.hdpeFlange);
+  b.box('darkAnodized', straightLen, 0.50, 0.80, 0, 0.4 + wallH, r - 0.275, COL.hdpeFlange);
+  b.box('marineFiberglass', straightLen, 0.22, 0.72, 0, 0.4 + wallH + 0.08, -r + 0.275, COL.hdpeRim);
+  b.box('marineFiberglass', straightLen, 0.22, 0.72, 0, 0.4 + wallH + 0.08, r - 0.275, COL.hdpeRim);
+  // Mid-height stiffening rib bands + vertical structural pilasters & stainless bolt heads
+  for (const sz of [-r - 0.04, r + 0.04]) {
+    b.box('darkAnodized', straightLen + 0.1, 0.28, 0.18, 0, 0.4 + wallH * 0.55, sz, COL.anodizedSlate);
+    b.box('charcoalTray', straightLen + 0.12, 0.36, 0.26, 0, 0.56, sz, COL.hdpeCharcoal);
+    for (let i = -2; i <= 2; i++) {
+      const px = i * 2.75;
+      b.box('darkAnodized', 0.34, wallH + 0.12, 0.22, px, 0.4 + wallH * 0.5, sz, COL.hdpeFlange);
+      b.cyl('stainlessSteel', 0.065, 0.065, 0.08, 6, px, 0.4 + wallH, sz + Math.sign(sz) * 0.18, COL.stainlessBright, { rx: Math.PI / 2 });
+    }
+  }
 
   // Center longitudinal flow-divider baffle separating counter-rotating channels
   b.box('darkAnodized', straightLen - 0.6, wallH + 0.25, 0.28, 0, 0.4 + wallH * 0.5, 0, COL.anodizedSlate);
@@ -307,12 +343,15 @@ function buildShrimpRaceway(): THREE.Group {
   b.box('whiteAbs', 0.63, 0.31, 0.51, 3, 7.86, 1.65, COL.whiteAbs);
   b.cyl('darkAnodized', 0.12, 0.18, 0.46, 12, 3, 7.5, 1.65, COL.anodizedDark);
 
-  // Return over the near rim and low valved drain along the base.
+  // Return over the near rim and low valved drain along the base with bolted bulkhead collars.
   b.cyl('whiteAbs', 0.16, 0.16, 6.3, 14, -4, 3.92, 4.38, COL.whiteAbs);
+  b.cyl('darkAnodized', 0.26, 0.26, 0.18, 12, -4, 6.55, 4.38, COL.hdpeFlange);
   b.cyl('whiteAbs', 0.18, 0.18, 1.44, 14, -4, 7, 3.79, COL.whiteAbs, { rx: Math.PI / 2 });
   b.cyl('whiteAbs', 0.17, 0.17, 0.63, 14, -4, 6.73, 3.22, COL.whiteAbs);
   b.cyl('whiteAbs', 0.19, 0.19, 9, 14, 0, 0.86, 4.38, COL.whiteAbs, { rz: Math.PI / 2 });
   b.cyl('whiteAbs', 0.2, 0.2, 0.65, 12, 4, 0.86, 4.15, COL.whiteAbs, { rx: Math.PI / 2 });
+  b.cyl('darkAnodized', 0.34, 0.34, 0.16, 12, 4, 0.86, 4.10, COL.hdpeFlange, { rx: Math.PI / 2 });
+  b.cyl('darkAnodized', 0.28, 0.28, 0.22, 10, -2.5, 0.86, 4.38, COL.anodizedSlate, { rz: Math.PI / 2 });
   b.cyl('brass', 0.27, 0.27, 0.48, 10, 3, 0.86, 4.38, COL.brassBright, { rz: Math.PI / 2 });
   b.box('whiteAbs', 0.78, 0.13, 0.17, 3, 1.16, 4.38, 0xca4128);
 
@@ -343,11 +382,25 @@ function buildDrumFilter(): THREE.Group {
   b.box('whiteAbs', 1.6, 2.2, 0.85, -4.6, 4.0, 2.65, COL.whiteAbs);
   b.box('ledAccentCyan', 0.72, 0.32, 0.08, -4.6, 4.45, 3.1, COL.cyanReadout);
 
-  // Adjacent circular MBBR moving-bed biofilter tank (+X)
-  b.cyl('whiteAbs', 1.88, 1.88, 5.1, 28, 3.53, 2.91, -0.52, COL.hdpeAqua, { openEnded: true });
-  b.torus('whiteAbs', 1.88, 0.14, 8, 28, 3.53, 5.48, -0.52, COL.hdpeRim, { rx: Math.PI / 2 });
+  // Adjacent circular MBBR moving-bed biofilter tank (+X) — satin marine fiberglass + structural ribs
+  b.cyl('marineFiberglass', 1.88, 1.88, 5.1, 28, 3.53, 2.91, -0.52, COL.hdpeAqua, { openEnded: true });
+  b.torus('darkAnodized', 1.92, 0.17, 8, 28, 3.53, 5.48, -0.52, COL.hdpeFlange, { rx: Math.PI / 2 });
+  // Grounded base collar skirt & dual mid-height reinforcing flange rings
+  b.cyl('charcoalTray', 2.02, 2.04, 0.38, 28, 3.53, 0.52, -0.52, COL.hdpeCharcoal);
+  b.torus('darkAnodized', 1.92, 0.10, 6, 28, 3.53, 2.15, -0.52, COL.anodizedSlate, { rx: Math.PI / 2 });
+  b.torus('darkAnodized', 1.92, 0.10, 6, 28, 3.53, 3.85, -0.52, COL.anodizedSlate, { rx: Math.PI / 2 });
+  // Vertical bolted stiffening ribs around biofilter perimeter
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * Math.PI * 2 + 0.35;
+    const rx = 3.53 + Math.cos(a) * 1.93;
+    const rz = -0.52 + Math.sin(a) * 1.93;
+    b.box('darkAnodized', 0.18, 4.95, 0.18, rx, 2.95, rz, COL.hdpeFlange, { ry: -a });
+    b.cyl('stainlessSteel', 0.055, 0.055, 0.08, 6, rx, 5.48, rz, COL.stainlessBright);
+  }
   b.disc('waterSurface', 1.87, 28, 3.53, 5.15, -0.52, COL.waterClear);
   b.cyl('whiteAbs', 0.29, 0.29, 2.45, 14, 0.82, 2.2, 0, COL.whiteAbs, { rz: Math.PI / 2 });
+  b.cyl('darkAnodized', 0.42, 0.42, 0.20, 12, 1.66, 2.2, 0, COL.hdpeFlange, { rz: Math.PI / 2 });
+  b.cyl('darkAnodized', 0.42, 0.42, 0.20, 12, -0.22, 2.2, 0, COL.hdpeFlange, { rz: Math.PI / 2 });
 
   // Acrylic fractionator, aerated core, tapered neck and collection cup.
   const x = 0.8;
@@ -420,11 +473,12 @@ function buildAirBlower(): THREE.Group {
 
 function buildPaddlewheelAerator(): THREE.Group {
   const b = new AquaBuilder();
-  // Twin buoyant tapered pontoons running along Z
+  // Twin buoyant tapered marine fiberglass pontoons running along Z
   for (const sx of [-4.2, 4.2]) {
-    b.box('whiteAbs', 1.45, 1.15, 8.2, sx, 0.58, 0, COL.pontoonBlue);
-    b.cyl('whiteAbs', 0.72, 0.72, 1.15, 14, sx, 0.58, -4.1, COL.pontoonBlue);
-    b.cyl('whiteAbs', 0.72, 0.72, 1.15, 14, sx, 0.58, 4.1, COL.pontoonBlue);
+    b.box('marineFiberglass', 1.45, 1.15, 8.2, sx, 0.58, 0, COL.pontoonBlue);
+    b.cyl('marineFiberglass', 0.72, 0.72, 1.15, 14, sx, 0.58, -4.1, COL.pontoonBlue);
+    b.cyl('marineFiberglass', 0.72, 0.72, 1.15, 14, sx, 0.58, 4.1, COL.pontoonBlue);
+    b.box('darkAnodized', 1.56, 0.14, 8.2, sx, 1.12, 0, COL.hdpeFlange);
   }
   for (const x of [-4.2, 4.2]) {
     for (const z of [-4, 4]) {

@@ -522,8 +522,10 @@ function buildSplatTexture(
     for (let tx = 0; tx < splatW; tx++) {
       const fx = ((tx + 0.5) / splatW) * cols;
       // Subtle organic wobble along path borders so borders look hand-brushed
-      const jx = (valueNoise2(fx * 0.9 + 3.1, fz * 0.9 - 1.7) - 0.5) * 0.22;
-      const jz = (valueNoise2(fx * 0.9 - 7.4, fz * 0.9 + 5.2) - 0.5) * 0.22;
+      const jx = (valueNoise2(fx * 0.9 + 3.1, fz * 0.9 - 1.7) - 0.5) * 0.34
+        + (valueNoise2(fx * 2.4 - 1.3, fz * 2.4 + 4.7) - 0.5) * 0.14;
+      const jz = (valueNoise2(fx * 0.9 - 7.4, fz * 0.9 + 5.2) - 0.5) * 0.34
+        + (valueNoise2(fx * 2.4 + 5.1, fz * 2.4 - 2.9) - 0.5) * 0.14;
       const cxRaw = Math.max(0, Math.min(cols - 1, Math.floor(fx)));
       const czRaw = Math.max(0, Math.min(rows - 1, Math.floor(fz)));
       const cxJit = Math.max(0, Math.min(cols - 1, Math.floor(fx + jx)));
@@ -533,10 +535,11 @@ function buildSplatTexture(
       const jitSlug = plan.ground[`${cxJit},${czJit}`];
       const idx = ty * splatW + tx;
 
-      // Pond & river-stone margin stay crisp to the depressed basin
+      // Natural feathered pond bank transitioning into wet river stone & soil
       const pondSdf = samplePondSdf(pondField, fx, fz);
-      if (rawSlug === 'pond' || pondSdf > -0.35) {
-        chA[idx] = smoothstep(-0.35, 0.08, pondSdf);
+      if (rawSlug === 'pond' || pondSdf > -0.45) {
+        chA[idx] = smoothstep(-0.45, 0.18, pondSdf);
+        chB[idx] = Math.max(0, (1 - chA[idx]!) * smoothstep(-0.85, -0.15, pondSdf) * 0.72);
       } else if (rawSlug === 'path-stone' || jitSlug === 'path-stone') {
         chA[idx] = 1;
       } else if (jitSlug === 'path-woodchip') {
@@ -549,11 +552,11 @@ function buildSplatTexture(
     }
   }
 
-  // 2-pass separable soft box/Gaussian feathering (radius 2 texels ≈ 10-12 cm)
+  // 2-pass separable soft box/Gaussian feathering (radius 2 texels ≈ 12-16 cm)
   const blurChannel = (src: Float32Array): Float32Array => {
     const tmp = new Float32Array(total);
     const dst = new Float32Array(total);
-    const wts = [0.12, 0.22, 0.32, 0.22, 0.12];
+    const wts = [0.14, 0.22, 0.28, 0.22, 0.14];
     for (let y = 0; y < splatH; y++) {
       const rowOff = y * splatW;
       for (let x = 0; x < splatW; x++) {
@@ -925,12 +928,14 @@ void main() {`,
   vec2 uvStone = vCloudXZ / 0.82;
 
   float macroVar = ffNoise2(vCloudXZ * 0.48 + 11.4);
+  float microVar = ffNoise2(vCloudXZ * 2.35 - 3.7);
   vec3 rawMulch = texture2D(uMulchMap, uvMulch).rgb;
-  vec3 colMulch = rawMulch * vec3(1.14, 0.94, 0.74) * (0.86 + macroVar * 0.28);
+  vec3 colMulch = rawMulch * vec3(0.94, 0.72, 0.50) * (0.76 + macroVar * 0.30 + microVar * 0.16);
   vec3 rawGravel = texture2D(uGravelMap, uvGravel).rgb;
-  vec3 colGravel = max(vec3(0.02), (rawGravel * 1.08 + (rawGravel - vec3(0.24)) * 0.28)) * vec3(1.03, 1.00, 0.94) * (0.88 + ffNoise2(vCloudXZ * 0.42 - 5.3) * 0.22);
-  vec3 colSoil = texture2D(uSoilMap, uvSoil).rgb * vec3(0.72, 0.68, 0.62) * (0.88 + ffNoise2(vCloudXZ * 0.60 + 2.8) * 0.22);
-  vec3 colStone = texture2D(uStoneMap, uvStone).rgb * vec3(0.90, 0.92, 0.88);
+  vec3 colGravel = max(vec3(0.02), (rawGravel * 0.94 + (rawGravel - vec3(0.24)) * 0.30)) * vec3(0.96, 0.93, 0.87) * (0.82 + ffNoise2(vCloudXZ * 0.42 - 5.3) * 0.24 + microVar * 0.10);
+  vec3 colSoil = texture2D(uSoilMap, uvSoil).rgb * vec3(0.64, 0.58, 0.50) * (0.80 + ffNoise2(vCloudXZ * 0.60 + 2.8) * 0.26 + microVar * 0.12);
+  float stoneMoss = ffNoise2(vCloudXZ * 1.15 + 6.4);
+  vec3 colStone = texture2D(uStoneMap, uvStone).rgb * mix(vec3(0.56, 0.57, 0.51), vec3(0.42, 0.48, 0.34), smoothstep(0.42, 0.82, stoneMoss));
 
   vec3 blendedAlbedo =
     colGrass * wGrass +
@@ -2325,9 +2330,9 @@ function buildRiverBoulderGeometry(seed: number): THREE.BufferGeometry {
   const uv = new Float32Array(pos.count * 2);
   const colors = new Float32Array(pos.count * 3);
 
-  const mossCol = new THREE.Color('#4d5f3e');
-  const stoneMid = new THREE.Color('#9e9c95');
-  const stoneTop = new THREE.Color('#cbc7be');
+  const mossCol = new THREE.Color('#384a2c');
+  const stoneMid = new THREE.Color('#64665c');
+  const stoneTop = new THREE.Color('#8a887d');
   const tmp = new THREE.Color();
 
   const p1 = seed * 3.17;
@@ -2610,6 +2615,8 @@ function buildAquaculturePondFeatures(
   const pvcGeos: THREE.BufferGeometry[] = [];
   const accentRedGeos: THREE.BufferGeometry[] = [];
   const timberGeos: THREE.BufferGeometry[] = [];
+  const cobbleGeos: THREE.BufferGeometry[] = [];
+  const rand = mulberry32((plan.farmId * 2654435761) ^ 0x17b2c3);
 
   for (const region of regions) {
     const runs = extractBoundaryRuns(region);
@@ -2623,29 +2630,29 @@ function buildAquaculturePondFeatures(
     const curbTopY = gradeY + regionOff + 0.055;
     const waterY = baseWaterY + regionOff;
 
-    // 1. Continuous 1.0 mm black HDPE geomembrane anchor curb & sloped inner apron
+    // 1. Weathered timber retention curb + softened slate HDPE inner bank apron + mossy edge cobbles
     for (const run of runs) {
       const horiz = run.side === 'N' || run.side === 'S';
-      const runLenM = (run.end - run.start) * cellM + 0.22;
+      const runLenM = (run.end - run.start) * cellM + 0.24;
       const midAlong = ((run.start + run.end) * 0.5) * cellM - (horiz ? halfW : halfH);
       const edgeCoord = run.fixed * cellM - (horiz ? halfH : halfW);
       const outSign = run.side === 'N' || run.side === 'W' ? -1 : 1;
 
-      // Top anchor-trench ballast cap lip (28 cm wide, 5.5 cm proud of berm)
-      const capW = horiz ? runLenM : 0.28;
-      const capD = horiz ? 0.28 : runLenM;
-      const cap = new THREE.BoxGeometry(capW, 0.068, capD);
+      // Softened slate-charcoal HDPE inner anchor cap tucked inside the timber curb
+      const capW = horiz ? runLenM - 0.12 : 0.22;
+      const capD = horiz ? 0.22 : runLenM - 0.12;
+      const cap = new THREE.BoxGeometry(capW, 0.052, capD);
       cap.translate(
-        horiz ? midAlong : edgeCoord + outSign * 0.10,
-        curbTopY - 0.032,
-        horiz ? edgeCoord + outSign * 0.10 : midAlong,
+        horiz ? midAlong : edgeCoord + outSign * 0.06,
+        curbTopY - 0.036,
+        horiz ? edgeCoord + outSign * 0.06 : midAlong,
       );
       hdpeGeos.push(cap);
 
       // Sloped inner HDPE liner bank skirt descending cleanly into the water column
-      const skirtW = horiz ? runLenM - 0.10 : 0.26;
-      const skirtD = horiz ? 0.26 : runLenM - 0.10;
-      const skirt = new THREE.BoxGeometry(skirtW, 0.024, skirtD);
+      const skirtW = horiz ? runLenM - 0.10 : 0.28;
+      const skirtD = horiz ? 0.28 : runLenM - 0.10;
+      const skirt = new THREE.BoxGeometry(skirtW, 0.026, skirtD);
       if (horiz) skirt.rotateX(-outSign * 0.42);
       else skirt.rotateZ(outSign * 0.42);
       skirt.translate(
@@ -2655,18 +2662,47 @@ function buildAquaculturePondFeatures(
       );
       hdpeGeos.push(skirt);
 
-      // Periodic extruded heat-weld HDPE liner seam strips every ~2.0 m
+      // Weathered cedar/treated embankment retention curb framing the outer bank
+      const curbW = horiz ? runLenM + 0.14 : 0.18;
+      const curbD = horiz ? 0.18 : runLenM + 0.14;
+      const timberCurb = new THREE.BoxGeometry(curbW, 0.115, curbD);
+      timberCurb.translate(
+        horiz ? midAlong : edgeCoord + outSign * 0.24,
+        curbTopY - 0.024,
+        horiz ? edgeCoord + outSign * 0.24 : midAlong,
+      );
+      timberGeos.push(timberCurb);
+
+      // Periodic extruded heat-weld HDPE liner seam strips every ~2.2 m
       const seamCount = Math.max(1, Math.floor((run.end - run.start) * cellM / 2.2));
       for (let si = 1; si <= seamCount; si++) {
         const frac = si / (seamCount + 1);
         const along = (run.start * cellM - (horiz ? halfW : halfH)) + frac * (run.end - run.start) * cellM;
-        const seam = new THREE.BoxGeometry(horiz ? 0.022 : 0.30, 0.012, horiz ? 0.30 : 0.022);
+        const seam = new THREE.BoxGeometry(horiz ? 0.024 : 0.24, 0.012, horiz ? 0.24 : 0.024);
         seam.translate(
-          horiz ? along : edgeCoord + outSign * 0.09,
-          curbTopY + 0.005,
-          horiz ? edgeCoord + outSign * 0.09 : along,
+          horiz ? along : edgeCoord + outSign * 0.06,
+          curbTopY - 0.004,
+          horiz ? edgeCoord + outSign * 0.06 : along,
         );
         hdpeGeos.push(seam);
+      }
+
+      // Scattered mossy bank cobbles along the outer timber toe to soften the rectangle into turf
+      let cPos = 0.25 + rand() * 0.35;
+      const totalRunM = (run.end - run.start) * cellM;
+      while (cPos < totalRunM - 0.20) {
+        const rw = 0.16 + rand() * 0.16;
+        const rh = 0.07 + rand() * 0.06;
+        const rd = 0.13 + rand() * 0.12;
+        const along = (run.start * cellM - (horiz ? halfW : halfH)) + cPos;
+        const stone = buildRiverBoulderGeometry(Math.floor(rand() * 999));
+        stone.scale(rw, rh, rd);
+        stone.rotateY(rand() * Math.PI * 2);
+        const sx = horiz ? along : edgeCoord + outSign * (0.38 + rand() * 0.10);
+        const sz = horiz ? edgeCoord + outSign * (0.38 + rand() * 0.10) : along;
+        stone.translate(sx, heightAt(sx, sz) + rh * 0.18, sz);
+        cobbleGeos.push(stone);
+        cPos += 0.55 + rand() * 0.85;
       }
     }
 
@@ -2717,7 +2753,7 @@ function buildAquaculturePondFeatures(
     valveHandle.translate(inX + 0.06, curbTopY + 0.38, inZ + 0.04);
     accentRedGeos.push(valveHandle);
 
-    // 4. Perimeter galvanized bird-netting support posts (2.15 m tall) & overhead tension cables
+    // 4. Perimeter olive/bronze coated steel bird-netting posts (2.15 m tall), footing plates & tension rails
     const postH = 2.12;
     const padOut = 0.28;
     const x0 = minWx - padOut;
@@ -2730,58 +2766,73 @@ function buildAquaculturePondFeatures(
     const nzPosts = Math.max(2, Math.round(spanD / 2.8));
     const postTopY = curbTopY + postH;
 
-    const addPost = (px: number, pz: number) => {
+    const addPost = (px: number, pz: number, isCorner = false) => {
       const pBase = Math.min(curbTopY, heightAt(px, pz) - 0.04);
       const h = postTopY - pBase;
-      const pole = new THREE.CylinderGeometry(0.024, 0.028, h, 8);
+      const rTop = isCorner ? 0.038 : 0.030;
+      const rBot = isCorner ? 0.044 : 0.035;
+      const pole = new THREE.CylinderGeometry(rTop, rBot, h, 8);
       pole.translate(px, pBase + h * 0.5, pz);
       galvGeos.push(pole);
-      const cap = new THREE.SphereGeometry(0.032, 6, 4);
-      cap.translate(px, postTopY, pz);
+      // Grounded bolted steel footing plate + anchor collar
+      const plateY = Math.max(pBase + 0.05, curbTopY + 0.005);
+      const foot = new THREE.BoxGeometry(isCorner ? 0.18 : 0.14, 0.032, isCorner ? 0.18 : 0.14);
+      foot.translate(px, plateY, pz);
+      galvGeos.push(foot);
+      const collar = new THREE.CylinderGeometry(rBot + 0.016, rBot + 0.022, 0.09, 8);
+      collar.translate(px, plateY + 0.05, pz);
+      galvGeos.push(collar);
+      // Weather cap finial
+      const cap = new THREE.CylinderGeometry(rTop + 0.012, rTop + 0.012, 0.045, 8);
+      cap.translate(px, postTopY + 0.01, pz);
       galvGeos.push(cap);
     };
 
     for (let ix = 0; ix <= nxPosts; ix++) {
       const px = x0 + (ix / nxPosts) * spanW;
-      addPost(px, z0);
-      addPost(px, z1);
-      // Overhead north-south stainless bird-net support wire
+      const corner = ix === 0 || ix === nxPosts;
+      addPost(px, z0, corner);
+      addPost(px, z1, corner);
+      // Overhead north-south bird-net support wire
       if (ix > 0 && ix < nxPosts) {
-        const crossWire = new THREE.CylinderGeometry(0.0055, 0.0055, spanD, 5);
+        const crossWire = new THREE.CylinderGeometry(0.0085, 0.0085, spanD, 5);
         crossWire.rotateX(Math.PI / 2);
-        crossWire.translate(px, postTopY - 0.02, (z0 + z1) * 0.5);
+        crossWire.translate(px, postTopY - 0.03, (z0 + z1) * 0.5);
         galvGeos.push(crossWire);
       }
     }
     for (let iz = 1; iz < nzPosts; iz++) {
       const pz = z0 + (iz / nzPosts) * spanD;
-      addPost(x0, pz);
-      addPost(x1, pz);
+      addPost(x0, pz, false);
+      addPost(x1, pz, false);
       // Overhead east-west bird-net support wire
-      const crossWire = new THREE.CylinderGeometry(0.0055, 0.0055, spanW, 5);
+      const crossWire = new THREE.CylinderGeometry(0.0085, 0.0085, spanW, 5);
       crossWire.rotateZ(Math.PI / 2);
-      crossWire.translate((x0 + x1) * 0.5, postTopY - 0.02, pz);
+      crossWire.translate((x0 + x1) * 0.5, postTopY - 0.03, pz);
       galvGeos.push(crossWire);
     }
-    // Perimeter top tension cables around all 4 edges
+    // Perimeter top rigid header rails around all 4 edges (readable farm frame, not thin wire)
     for (const pz of [z0, z1] as const) {
-      const wire = new THREE.CylinderGeometry(0.007, 0.007, spanW, 5);
-      wire.rotateZ(Math.PI / 2);
-      wire.translate((x0 + x1) * 0.5, postTopY - 0.02, pz);
-      galvGeos.push(wire);
+      const rail = new THREE.CylinderGeometry(0.020, 0.020, spanW, 6);
+      rail.rotateZ(Math.PI / 2);
+      rail.translate((x0 + x1) * 0.5, postTopY - 0.03, pz);
+      galvGeos.push(rail);
     }
     for (const px of [x0, x1] as const) {
-      const wire = new THREE.CylinderGeometry(0.007, 0.007, spanD, 5);
-      wire.rotateX(Math.PI / 2);
-      wire.translate(px, postTopY - 0.02, (z0 + z1) * 0.5);
-      galvGeos.push(wire);
+      const rail = new THREE.CylinderGeometry(0.020, 0.020, spanD, 6);
+      rail.rotateX(Math.PI / 2);
+      rail.translate(px, postTopY - 0.03, (z0 + z1) * 0.5);
+      galvGeos.push(rail);
     }
 
-    // Two galvanized shore mooring bollards at pond waist for paddlewheel tether lines
+    // Two solid shore mooring bollards at pond waist for paddlewheel tether lines
     for (const pz of [minWz - 0.14, maxWz + 0.14] as const) {
-      const bollard = new THREE.CylinderGeometry(0.032, 0.036, 0.42, 8);
+      const bollard = new THREE.CylinderGeometry(0.038, 0.044, 0.44, 8);
       bollard.translate(centerWx, curbTopY + 0.18, pz);
       galvGeos.push(bollard);
+      const bPlate = new THREE.BoxGeometry(0.14, 0.028, 0.14);
+      bPlate.translate(centerWx, curbTopY + 0.006, pz);
+      galvGeos.push(bPlate);
     }
   }
 
@@ -2803,10 +2854,10 @@ function buildAquaculturePondFeatures(
     'AquaculturePondHdpeLiner',
     attachStructureWeatherShader(
       new THREE.MeshStandardMaterial({
-        color: 0x1b2024,
-        roughness: 0.48,
-        metalness: 0.06,
-        envMapIntensity: 0.55,
+        color: 0x262d32,
+        roughness: 0.56,
+        metalness: 0.05,
+        envMapIntensity: 0.46,
       }),
       { porosity: 0.25, snowCapScale: 0.9, cacheId: 'aqua-hdpe-liner' },
     ),
@@ -2823,10 +2874,10 @@ function buildAquaculturePondFeatures(
     galvGeos,
     'AquaculturePondBirdNetPosts',
     new THREE.MeshStandardMaterial({
-      color: 0x9aa6b0,
-      metalness: 0.78,
-      roughness: 0.36,
-      envMapIntensity: 0.95,
+      color: 0x3e4438,
+      metalness: 0.56,
+      roughness: 0.48,
+      envMapIntensity: 0.65,
     }),
   );
   pushMesh(
@@ -2851,8 +2902,28 @@ function buildAquaculturePondFeatures(
   pushMesh(
     timberGeos,
     'AquaculturePondStopLogs',
-    createPbrMaterial('cedar', { color: 0xa6815c, roughness: 0.82, envMapIntensity: 0.32 }),
+    createPbrMaterial('cedar', { color: 0x8f7152, roughness: 0.86, envMapIntensity: 0.30 }),
   );
+  const cobbleMerged = safeMerge(cobbleGeos, true);
+  if (cobbleMerged) {
+    const cobbleMat = attachStructureWeatherShader(
+      createPbrMaterial('stone', {
+        color: 0xffffff,
+        roughness: 0.82,
+        normalScale: 0.92,
+        envMapIntensity: 0.32,
+      }),
+      { porosity: 0.82, snowCapScale: 0.95, cacheId: 'aqua-bank-cobbles' },
+    );
+    cobbleMat.vertexColors = true;
+    owned.geos.push(cobbleMerged);
+    owned.mats.push(cobbleMat);
+    const cobbleMesh = new THREE.Mesh(cobbleMerged, cobbleMat);
+    cobbleMesh.name = 'AquaculturePondBankCobbles';
+    cobbleMesh.castShadow = true;
+    cobbleMesh.receiveShadow = true;
+    out.push(cobbleMesh);
+  }
   return out;
 }
 
@@ -2883,11 +2954,11 @@ function buildPondFeatures(
   const lilyGeos: THREE.BufferGeometry[] = [];
 
   const stoneTints = [
-    new THREE.Color('#c9c5bb'),
-    new THREE.Color('#b4b0a5'),
-    new THREE.Color('#d2cdc2'),
-    new THREE.Color('#a4a89d'),
-    new THREE.Color('#bfb8aa'),
+    new THREE.Color('#7d7c70'),
+    new THREE.Color('#6a6e61'),
+    new THREE.Color('#8a8579'),
+    new THREE.Color('#5d6357'),
+    new THREE.Color('#736e64'),
   ];
 
   for (const region of regions) {

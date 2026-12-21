@@ -357,10 +357,10 @@ export function BlueprintCanvas({ editor, onOpenStarters }: { editor: PlanEditor
       )}
 
       {/* Unified bottom overlay bar — never collides on narrow viewports */}
-      <div className="pointer-events-none absolute inset-x-3 bottom-3 z-10 flex flex-wrap-reverse items-end justify-between gap-2">
+      <div className="pointer-events-none absolute inset-x-2 bottom-2 z-10 flex flex-wrap-reverse items-end justify-between gap-1.5 sm:inset-x-3 sm:bottom-3 sm:gap-2">
         <div
           data-testid="blueprint-status-pill"
-          className="flex min-w-0 max-w-full items-center gap-2 truncate rounded-md bg-background/90 px-2.5 py-1.5 text-xs text-muted-foreground shadow-sm"
+          className="flex min-w-0 max-w-full items-center gap-1.5 truncate rounded-md bg-background/90 px-2 py-1 text-[11px] text-muted-foreground shadow-sm sm:gap-2 sm:px-2.5 sm:py-1.5 sm:text-xs"
         >
           <span className="hidden items-center gap-1 2xl:flex"><Hand className="w-3 h-3" /> Space/middle drag pans</span>
           <span className="hidden 2xl:inline">Wheel zooms around cursor</span>
@@ -371,7 +371,7 @@ export function BlueprintCanvas({ editor, onOpenStarters }: { editor: PlanEditor
         {/* P0-2 + P1-8: layer toggles & zoom cluster */}
         <div
           data-testid="blueprint-zoom-cluster"
-          className="pointer-events-auto ml-auto flex shrink-0 items-center gap-1 rounded-md border border-border bg-background/90 p-0.5 shadow-sm"
+          className="pointer-events-auto ml-auto flex shrink-0 items-center gap-0.5 rounded-md border border-border bg-background/90 p-0.5 shadow-sm sm:gap-1"
         >
         <Button
           variant={showPlants ? 'secondary' : 'ghost'}
@@ -397,7 +397,7 @@ export function BlueprintCanvas({ editor, onOpenStarters }: { editor: PlanEditor
         <Button
           variant="ghost"
           size="sm"
-          className="h-7 w-7 p-0 text-base leading-none"
+          className="h-7 w-6 p-0 text-base leading-none sm:w-7"
           aria-label="Zoom out"
           title="Zoom out"
           onClick={zoomOut}
@@ -406,7 +406,7 @@ export function BlueprintCanvas({ editor, onOpenStarters }: { editor: PlanEditor
         </Button>
         <button
           type="button"
-          className="h-7 min-w-[3rem] rounded-sm px-1 text-xs font-medium tabular-nums text-muted-foreground hover:bg-accent hover:text-foreground"
+          className="h-7 min-w-[2.5rem] rounded-sm px-1 text-[11px] font-medium tabular-nums text-muted-foreground hover:bg-accent hover:text-foreground sm:min-w-[3rem] sm:text-xs"
           title="Reset zoom to 100%"
           onClick={zoomReset}
         >
@@ -415,7 +415,7 @@ export function BlueprintCanvas({ editor, onOpenStarters }: { editor: PlanEditor
         <Button
           variant="ghost"
           size="sm"
-          className="h-7 px-2 text-xs"
+          className="h-7 px-1.5 text-[11px] sm:px-2 sm:text-xs"
           title="Fit to view"
           onClick={zoomFit}
         >
@@ -424,7 +424,7 @@ export function BlueprintCanvas({ editor, onOpenStarters }: { editor: PlanEditor
         <Button
           variant="ghost"
           size="sm"
-          className="h-7 w-7 p-0 text-base leading-none"
+          className="h-7 w-6 p-0 text-base leading-none sm:w-7"
           aria-label="Zoom in"
           title="Zoom in"
           onClick={zoomIn}

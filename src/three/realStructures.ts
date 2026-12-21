@@ -284,10 +284,10 @@ const COL = {
   cedarMid: 0xddc49f,
   cedarDark: 0xa58b6b,
   cedarTrim: 0x6f5741,
-  barnRed: 0xa2342a,
-  paintCream: 0xf0eadb,
+  barnRed: 0xb84436,
+  paintCream: 0xf4eee0,
   paintIvory: 0xe9dfc8,
-  paintWhite: 0xf4f1e8,
+  paintWhite: 0xf8f6f0,
   roofGalv: 0xf2f6f8,
   roofZinc: 0xbac3c9,
   stoneBase: 0xc2beb6,
@@ -1370,13 +1370,17 @@ function buildChickenCoop(widthM: number, depthM: number): RealStructurePart[] {
       b.box('cedar', 0.064, height - deckY, 0.064, sx * (halfW - 0.04), (height + deckY) / 2, z, COL.cedarMid);
     }
   }
-  // Dark recessed chicken pop-hole doorway on front coop wall
+  // Dark recessed chicken pop-hole doorway on front coop wall with crisp cream trim
   b.box('accent', 0.34, 0.42, 0.05, 0, deckY + 0.24, coopZ1 - 0.01, COL.hdpeBlack, { groundAO: false });
-  b.box('cedar', 0.42, 0.045, 0.04, 0, deckY + 0.46, coopZ1 + 0.005, COL.cedarDark);
-  // Small ventilation window with white trim on opposite side
+  b.box('cedar', 0.44, 0.05, 0.045, 0, deckY + 0.47, coopZ1 + 0.01, COL.paintCream);
+  b.box('cedar', 0.045, 0.46, 0.045, -0.19, deckY + 0.24, coopZ1 + 0.01, COL.paintCream);
+  b.box('cedar', 0.045, 0.46, 0.045, 0.19, deckY + 0.24, coopZ1 + 0.01, COL.paintCream);
+  // Small ventilation window with full crisp cream trim on opposite side
   b.box('accent', 0.04, 0.28, 0.36, -halfW - 0.005, deckY + 0.62, coopCenterZ, COL.hdpeBlack, { groundAO: false });
-  b.box('cedar', 0.03, 0.04, 0.42, -halfW - 0.012, deckY + 0.78, coopCenterZ, COL.paintCream);
-  b.box('cedar', 0.03, 0.04, 0.42, -halfW - 0.012, deckY + 0.46, coopCenterZ, COL.paintCream);
+  b.box('cedar', 0.035, 0.045, 0.44, -halfW - 0.014, deckY + 0.78, coopCenterZ, COL.paintCream);
+  b.box('cedar', 0.035, 0.045, 0.44, -halfW - 0.014, deckY + 0.46, coopCenterZ, COL.paintCream);
+  b.box('cedar', 0.035, 0.36, 0.045, -halfW - 0.014, deckY + 0.62, coopCenterZ - 0.20, COL.paintCream);
+  b.box('cedar', 0.035, 0.36, 0.045, -halfW - 0.014, deckY + 0.62, coopCenterZ + 0.20, COL.paintCream);
 
   // --- Side Nesting Box Bump-Out (+X wall) with Hinged Sloped Lid ---
   const nestW = 0.30;
@@ -1403,12 +1407,12 @@ function buildChickenCoop(widthM: number, depthM: number): RealStructurePart[] {
   // --- Slatted Wooden Chicken Ramp with 7 Grip Cleats Descending Into Run ---
   const rampStart: [number, number, number] = [0, deckY + 0.03, coopZ1];
   const rampEnd: [number, number, number] = [0, 0.02, Math.min(halfL - 0.25, coopZ1 + 0.88)];
-  b.beam('cedar', rampStart, rampEnd, 0.28, 0.032, COL.cedarMid);
+  b.beam('cedar', rampStart, rampEnd, 0.29, 0.036, COL.cedarMid);
   for (let c = 1; c <= 7; c++) {
     const f = c / 8;
-    const ry = rampStart[1] + (rampEnd[1] - rampStart[1]) * f + 0.022;
+    const ry = rampStart[1] + (rampEnd[1] - rampStart[1]) * f + 0.026;
     const rz = rampStart[2] + (rampEnd[2] - rampStart[2]) * f;
-    b.box('cedar', 0.27, 0.02, 0.025, 0, ry, rz, COL.cedarDark);
+    b.box('cedar', 0.29, 0.028, 0.034, 0, ry, rz, COL.cedarTrim);
   }
 
   // --- Attached Timber-Framed Hardware-Cloth Enclosed Run ---
@@ -2178,21 +2182,23 @@ function buildBarn(widthM: number, depthM: number): RealStructurePart[] {
     const cy = stoneH + doorsH * 0.5;
     b.box('cedar', leafW, doorsH, 0.05, cx, cy, zDoor, COL.barnRed);
     // Crisp white outer border + X-buck cross braces
-    b.box('cedar', leafW + 0.02, 0.085, 0.06, cx, stoneH + doorsH - 0.04, zDoor + 0.008, COL.paintWhite);
-    b.box('cedar', leafW + 0.02, 0.085, 0.06, cx, stoneH + 0.04, zDoor + 0.008, COL.paintWhite);
-    b.box('cedar', 0.085, doorsH, 0.06, cx - leafW * 0.5 + 0.04, cy, zDoor + 0.008, COL.paintWhite);
-    b.box('cedar', 0.085, doorsH, 0.06, cx + leafW * 0.5 - 0.04, cy, zDoor + 0.008, COL.paintWhite);
-    b.beam('cedar', [cx - leafW * 0.42, stoneH + 0.08, zDoor + 0.025], [cx + leafW * 0.42, stoneH + doorsH - 0.08, zDoor + 0.025], 0.07, 0.025, COL.paintWhite);
-    b.beam('cedar', [cx + leafW * 0.42, stoneH + 0.08, zDoor + 0.025], [cx - leafW * 0.42, stoneH + doorsH - 0.08, zDoor + 0.025], 0.07, 0.025, COL.paintWhite);
+    b.box('cedar', leafW + 0.02, 0.095, 0.068, cx, stoneH + doorsH - 0.04, zDoor + 0.012, COL.paintWhite);
+    b.box('cedar', leafW + 0.02, 0.095, 0.068, cx, stoneH + 0.04, zDoor + 0.012, COL.paintWhite);
+    b.box('cedar', 0.095, doorsH, 0.068, cx - leafW * 0.5 + 0.04, cy, zDoor + 0.012, COL.paintWhite);
+    b.box('cedar', 0.095, doorsH, 0.068, cx + leafW * 0.5 - 0.04, cy, zDoor + 0.012, COL.paintWhite);
+    b.beam('cedar', [cx - leafW * 0.42, stoneH + 0.08, zDoor + 0.032], [cx + leafW * 0.42, stoneH + doorsH - 0.08, zDoor + 0.032], 0.085, 0.034, COL.paintWhite);
+    b.beam('cedar', [cx + leafW * 0.42, stoneH + 0.08, zDoor + 0.032], [cx - leafW * 0.42, stoneH + doorsH - 0.08, zDoor + 0.032], 0.085, 0.034, COL.paintWhite);
   }
 
   // --- Upper Hayloft Window + Protruding Hay-Hood Beam ---
   const loftY = (eaveH + ridgeH) * 0.48 + 0.14;
   b.box('accent', 0.72, 0.76, 0.04, 0, loftY, halfL + 0.01, COL.hdpeBlack, { groundAO: false });
-  b.box('cedar', 0.84, 0.07, 0.06, 0, loftY + 0.39, halfL + 0.02, COL.paintWhite);
-  b.box('cedar', 0.84, 0.07, 0.06, 0, loftY - 0.39, halfL + 0.02, COL.paintWhite);
-  b.box('cedar', 0.07, 0.82, 0.06, -0.39, loftY, halfL + 0.02, COL.paintWhite);
-  b.box('cedar', 0.07, 0.82, 0.06, 0.39, loftY, halfL + 0.02, COL.paintWhite);
+  b.box('cedar', 0.88, 0.08, 0.072, 0, loftY + 0.39, halfL + 0.026, COL.paintWhite);
+  b.box('cedar', 0.88, 0.08, 0.072, 0, loftY - 0.39, halfL + 0.026, COL.paintWhite);
+  b.box('cedar', 0.08, 0.86, 0.072, -0.39, loftY, halfL + 0.026, COL.paintWhite);
+  b.box('cedar', 0.08, 0.86, 0.072, 0.39, loftY, halfL + 0.026, COL.paintWhite);
+  b.beam('cedar', [-0.34, loftY - 0.34, halfL + 0.024], [0.34, loftY + 0.34, halfL + 0.024], 0.048, 0.022, COL.paintWhite);
+  b.beam('cedar', [0.34, loftY - 0.34, halfL + 0.024], [-0.34, loftY + 0.34, halfL + 0.024], 0.048, 0.022, COL.paintWhite);
   // Hay-trolley hood beam protruding from peak
   b.box('cedar', 0.12, 0.14, 0.55, 0, ridgeH - 0.14, halfL + 0.24, COL.cedarDark);
 
@@ -2545,7 +2551,7 @@ function buildGrowTent(widthM: number, depthM: number): RealStructurePart[] {
   const halfD = d * 0.5;
   const oxfordBlack = 0x1e2127;
   const cornerBoot = 0x13161b;
-  const emeraldPiping = 0x2f855a;
+  const emeraldPiping = 0x28473b;
   const warmGlowBack = 0xf5dfb8;
 
   // Matte 1680D black Oxford canvas tent shell (-0.04 .. 2.02 m)

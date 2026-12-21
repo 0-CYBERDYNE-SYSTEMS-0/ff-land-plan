@@ -2062,8 +2062,10 @@ function buildMarigold(b: BotanicalMeshBuilder, H: number, stage: number, sm: St
       const bz = Math.cos(a) * r;
       const by = H * (isCenter ? 0.88 : 0.70 + (i % 3) * 0.08);
       b.addStem([[bx * 0.3, H * 0.28, bz * 0.3], [bx, by - H * 0.06, bz]], H * 0.018, H * 0.012, 3, stemCol, leafBase, UV_WOODY_X);
-      const outerC = i % 2 === 0 ? 0xff7e0f : 0xff9e14;
-      const innerC = i % 2 === 0 ? 0xffc81e : 0xffdf38;
+      // Softened heritage marigold blooms with warm per-plant & per-flower variation
+      const hueShift = rnd();
+      const outerC = lerpHex(0xdc7218, 0xe89c24, (i % 3 === 0 ? hueShift : 1 - hueShift) * 0.85);
+      const innerC = lerpHex(0xc88e20, 0xedb83a, (i % 2 === 0 ? hueShift : 1 - hueShift) * 0.8);
       b.addPompomFlower(bx, by, bz, H * (isCenter ? 0.145 : 0.118 + (i % 2) * 0.018), outerC, innerC, 0.76);
     }
   }
@@ -2765,24 +2767,28 @@ function buildMushroomCluster(
   for (let i = 0; i < count; i++) {
     const isHero = i === 0;
     const a = yawOff + i * 2.39996;
+    const capTintT = rnd();
+    const capWarm = rnd();
     if (kind === 'oyster') {
       // Overlapping rosette of scalloped pearl-oyster caps emerging from vertical bag slit
       const slitY = blockH * (0.42 + (i % 3) * 0.20);
       const sx = Math.sin(a) * blockR * 0.85;
       const sz = Math.cos(a) * blockR * 0.85;
-      const capR = H * (isHero ? 0.22 : 0.14 + (i % 3) * 0.028);
-      const capH = capR * 0.36;
+      const capR = H * (isHero ? 0.22 : 0.14 + (i % 3) * 0.028) * (0.90 + capTintT * 0.20);
+      const capH = capR * (0.32 + capWarm * 0.10);
       const outR = blockR * 0.85 + capR * 0.72;
       const cx = Math.sin(a) * outR;
       const cy = Math.min(H * 0.90, slitY + H * (0.12 + (i % 2) * 0.12));
       const cz = Math.cos(a) * outR;
+      const oTop = lerpHex(capTop, capWarm > 0.5 ? 0xd2c4ad : 0xc8c2b4, capTintT * 0.55);
+      const oMid = lerpHex(capMid, 0xb2a690, capTintT * 0.45);
       b.addStem([[sx * 0.65, slitY, sz * 0.65], [cx, cy - capH * 0.25, cz]], capR * 0.28, capR * 0.20, 5, stemCol, gillCol, UV_WOODY_X);
       b.addFruit({
         x: cx, y: cy, z: cz,
         rx: capR * 1.15, ry: capH,
-        colorTop: capTop, colorMid: capMid, colorBottom: gillCol,
-        sides: 7, rings: 2, taperTop: 0.78, taperBottom: 1.12, tiltZ: 0.24, yaw: a,
-        uvChannelX: UV_PETAL_X,
+        colorTop: oTop, colorMid: oMid, colorBottom: gillCol,
+        sides: 7, rings: 2, taperTop: 0.78, taperBottom: 1.12, tiltZ: 0.20 + capWarm * 0.12, yaw: a,
+        uvChannelX: UV_WOODY_X,
       });
     } else if (kind === 'shiitake') {
       // Chestnut cracked-cap shiitakes bursting from top and upper sides of synthetic log
@@ -2792,9 +2798,11 @@ function buildMushroomCluster(
       const sx = Math.sin(a) * r;
       const sz = Math.cos(a) * r;
       const outR = sidePin ? r + H * 0.14 : r;
-      const capR = H * (isHero ? 0.25 : 0.17 + (i % 2) * 0.04);
-      const capH = capR * 0.46;
+      const capR = H * (isHero ? 0.25 : 0.17 + (i % 2) * 0.04) * (0.90 + capTintT * 0.20);
+      const capH = capR * (0.42 + capWarm * 0.12);
       const mh = sidePin ? Math.min(H * 0.92, baseY + H * 0.22) : H * (isHero ? 0.95 : 0.78);
+      const sTop = lerpHex(capTop, capWarm > 0.5 ? 0xa3744c : 0x744c2e, capTintT * 0.55);
+      const sMid = lerpHex(capMid, 0x875c38, capTintT * 0.40);
       b.addStem(
         [[sx * 0.8, baseY, sz * 0.8], [Math.sin(a) * outR, mh - capH * 0.35, Math.cos(a) * outR]],
         capR * 0.34, capR * 0.26, 5, stemCol, gillCol, UV_WOODY_X,
@@ -2802,18 +2810,20 @@ function buildMushroomCluster(
       b.addFruit({
         x: Math.sin(a) * outR, y: mh - capH * 0.1, z: Math.cos(a) * outR,
         rx: capR, ry: capH,
-        colorTop: capTop, colorMid: capMid, colorBottom: gillCol,
-        sides: 6, rings: 2, taperBottom: 1.08, tiltZ: sidePin ? 0.28 : 0.08, yaw: a,
-        uvChannelX: UV_PETAL_X,
+        colorTop: sTop, colorMid: sMid, colorBottom: gillCol,
+        sides: 6, rings: 2, taperBottom: 1.08, tiltZ: sidePin ? 0.24 + capWarm * 0.10 : 0.06 + capWarm * 0.08, yaw: a,
+        uvChannelX: UV_WOODY_X,
       });
     } else {
-      // Plump ivory button mushrooms clustered tightly across dark peat casing mound
+      // Plump ivory/cremini button mushrooms clustered tightly across dark peat casing mound
       const r = isHero ? 0 : blockR * (0.36 + (i % 3) * 0.22);
       const mh = blockH * 0.8 + H * (isHero ? 0.56 : 0.30 + (i % 3) * 0.10);
       const sx = Math.sin(a) * r;
       const sz = Math.cos(a) * r;
-      const capR = H * (isHero ? 0.23 : 0.15 + (i % 2) * 0.04);
-      const capH = capR * 0.76;
+      const capR = H * (isHero ? 0.23 : 0.15 + (i % 2) * 0.04) * (0.90 + capTintT * 0.18);
+      const capH = capR * (0.70 + capWarm * 0.14);
+      const bTop = lerpHex(capTop, capWarm > 0.45 ? 0xd9cbb5 : 0xe8e0d2, capTintT * 0.60);
+      const bMid = lerpHex(capMid, 0xc3b49e, capTintT * 0.45);
       b.addStem(
         [[sx * 0.85, blockH * 0.55, sz * 0.85], [sx, mh - capH * 0.38, sz]],
         capR * 0.44, capR * 0.34, 5, stemCol, gillCol, UV_WOODY_X,
@@ -2821,9 +2831,9 @@ function buildMushroomCluster(
       b.addFruit({
         x: sx, y: mh - capH * 0.12, z: sz,
         rx: capR, ry: capH,
-        colorTop: capTop, colorMid: capMid, colorBottom: gillCol,
-        sides: 6, rings: 2, taperBottom: 1.05, tiltZ: isHero ? 0 : 0.10, yaw: a,
-        uvChannelX: UV_PETAL_X,
+        colorTop: bTop, colorMid: bMid, colorBottom: gillCol,
+        sides: 6, rings: 2, taperBottom: 1.05, tiltZ: isHero ? 0.03 : 0.08 + capWarm * 0.08, yaw: a,
+        uvChannelX: UV_WOODY_X,
       });
     }
   }

@@ -217,13 +217,13 @@ function buildCountrysideTerrain(
 
   // Linear-space colors calibrated to match realGround.ts's spring meadow border
   // seamlessly, drifting into sunlit hay-meadow patches, lush clover pastures,
-  // mossy hedgerow strips, and cool blue-green misty woodland hills in the distance.
-  const meadowNear = new THREE.Color('#669242');
-  const meadowMid = new THREE.Color('#558139');
-  const cloverLush = new THREE.Color('#619640');
-  const hayGold = new THREE.Color('#95a74d');
-  const hedgerowDark = new THREE.Color('#395c2d');
-  const woodlandMist = new THREE.Color('#476f58');
+  // softer hedgerow strips, and cool blue-sage misty woodland hills in the distance.
+  const meadowNear = new THREE.Color('#6a9646');
+  const meadowMid = new THREE.Color('#5c8640');
+  const cloverLush = new THREE.Color('#699c46');
+  const hayGold = new THREE.Color('#a2b358');
+  const hedgerowDark = new THREE.Color('#466a38');
+  const woodlandMist = new THREE.Color('#5c8176');
   const tmpColor = new THREE.Color();
 
   for (let r = 0; r < rings; r++) {
@@ -286,12 +286,12 @@ function buildCountrysideTerrain(
 
         const elev01 = Math.max(0, Math.min(1, (y - gradeY) / 20.0));
 
-        tmpColor.copy(meadowNear).lerp(meadowMid, tRing * 0.58);
-        tmpColor.lerp(hayGold, hayMask * patchFade * 0.34 * (1 - tRing * 0.42));
-        tmpColor.lerp(cloverLush, cloverMask * patchFade * 0.26 * (1 - tRing * 0.48));
-        tmpColor.lerp(hedgerowDark, hedgeMask * 0.28);
-        // Halved pre-baked mist so valley hills stay crisp under live exponential aerial fog
-        tmpColor.lerp(woodlandMist, Math.min(0.42, Math.pow(tRing, 1.45) * 0.28 + elev01 * 0.10));
+        tmpColor.copy(meadowNear).lerp(meadowMid, tRing * 0.48);
+        tmpColor.lerp(hayGold, hayMask * patchFade * 0.40 * (1 - tRing * 0.36));
+        tmpColor.lerp(cloverLush, cloverMask * patchFade * 0.30 * (1 - tRing * 0.42));
+        tmpColor.lerp(hedgerowDark, hedgeMask * 0.22);
+        // Subtle cool-sage distance blend complementing live sky-matched aerial haze below
+        tmpColor.lerp(woodlandMist, Math.min(0.46, Math.pow(tRing, 1.35) * 0.34 + elev01 * 0.12));
       }
       colors.push(tmpColor.r, tmpColor.g, tmpColor.b);
     }
@@ -475,6 +475,21 @@ void main() {`,
     float ffSpkV = ffSnowSparkle(vWPosV, ffSnowWV, ffViewV, normalize(uSunDir));
     reflectedLight.directSpecular += uSunColor * ffSpkV * ffSnowMaskV * 0.85 * ffSunGateV;
   }`,
+        )
+        .replace(
+          '#include <opaque_fragment>',
+          `// Gentle live sky-matched aerial perspective separates distant valley ridges cleanly
+  // across overcast, sunny, dusk, and night skies while keeping the farm border razor-crisp.
+  if (uWeatherDebugMode == 0) {
+    float ffDistV = length(cameraPosition - vWPosV);
+    float ffHazeRampV = smoothstep(26.0, 152.0, ffDistV);
+    float ffElevEaseV = 1.0 - smoothstep(0.0, 18.0, max(0.0, vWPosV.y)) * 0.12;
+    float ffCovV = clamp(max(uCloudCover3.x, uCloudCover3.y * 0.72), 0.0, 1.0);
+    float ffHazePeakV = mix(0.42, 0.62, ffCovV) * (1.0 - uConvective01 * 0.20);
+    vec3 ffAerialColV = mix(uSkyHorizonColor, uSkyTopColor, 0.18 * (1.0 - ffCovV * 0.45));
+    outgoingLight = mix(outgoingLight, ffAerialColV, ffHazeRampV * ffHazePeakV * ffElevEaseV);
+  }
+  #include <opaque_fragment>`,
         )
         .replace(
           '#include <dithering_fragment>',
@@ -710,7 +725,7 @@ function buildCountrysideTrees(
         new THREE.Color('#2f532c'),
         new THREE.Color('#48723a'),
       ];
-  const distantMistTint = new THREE.Color(hasLeafCard ? '#9dbba4' : '#3a5c47');
+  const distantMistTint = new THREE.Color(hasLeafCard ? '#96afa8' : '#58756e');
 
   const outerMin = Math.max(halfW, halfH) + 10;
   const maxTreeRadius = 152;
@@ -738,8 +753,8 @@ function buildCountrysideTrees(
     const clampedSx = Math.max(0.75, Math.min(1.65, sx));
     const clampedSy = Math.max(0.75, Math.min(1.65, sy));
     const tint = palette[Math.floor(rand() * palette.length)]!.clone();
-    // Subtle cool atmospheric blending on far ridge trees
-    const farBlend = smooth01((dist - 78) / 76) * 0.38;
+    // Subtle cool atmospheric blending on far ridge trees so they sit softly in aerial mist
+    const farBlend = smooth01((dist - 48) / 86) * 0.50;
     if (farBlend > 0.01) tint.lerp(distantMistTint, farBlend);
 
     placements.push({
@@ -864,6 +879,40 @@ function buildCountrysideTrees(
     { cacheId: 'valley-crown', windFlutter: false },
   );
   attachStructureWeatherShader(trunkMat, { porosity: 0.88, snowCapScale: 0.65, cacheId: 'valley-trunk' });
+
+  // Inject matching sky-colored aerial perspective haze on distant valley trees & trunks
+  // without affecting foreground orchard trees (which share attachCanopyWeatherShader).
+  const attachTreeAerialHaze = (mat: THREE.MeshStandardMaterial, posVarying: string, keySuffix: string) => {
+    const baseCompile = mat.onBeforeCompile;
+    const baseKey = mat.customProgramCacheKey();
+    mat.customProgramCacheKey = () => `${baseKey}:haze-${keySuffix}`;
+    mat.onBeforeCompile = (shader, renderer) => {
+      baseCompile.call(mat, shader, renderer);
+      shader.uniforms.uCloudCover3 = WORLD_SHADER_UNIFORMS.uCloudCover3;
+      shader.uniforms.uConvective01 = WORLD_SHADER_UNIFORMS.uConvective01;
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          'void main() {',
+          `uniform vec3 uCloudCover3;
+uniform float uConvective01;
+void main() {`,
+        )
+        .replace(
+          '#include <opaque_fragment>',
+          `if (uWeatherDebugMode == 0) {
+  float ffTreeDist = length(cameraPosition - ${posVarying});
+  float ffTreeHaze = smoothstep(32.0, 148.0, ffTreeDist);
+  float ffTreeCov = clamp(max(uCloudCover3.x, uCloudCover3.y * 0.72), 0.0, 1.0);
+  float ffTreePeak = mix(0.46, 0.66, ffTreeCov) * (1.0 - uConvective01 * 0.20);
+  vec3 ffTreeAerial = mix(uSkyHorizonColor, uSkyTopColor, 0.20 * (1.0 - ffTreeCov * 0.45));
+  outgoingLight = mix(outgoingLight, ffTreeAerial, ffTreeHaze * ffTreePeak);
+}
+#include <opaque_fragment>`,
+        );
+    };
+  };
+  attachTreeAerialHaze(crownMat, 'vWPosC', 'crown');
+  attachTreeAerialHaze(trunkMat, 'vWPosS', 'trunk');
 
   disposables.geos.push(trunkGeo, crownGeo);
   disposables.mats.push(trunkMat, crownMat);
