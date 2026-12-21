@@ -30,7 +30,8 @@ async function world(page: Page) {
 }
 
 test('R-01 S-01 nine seeded worlds in Blueprint and World', async ({ page }) => {
-  test.setTimeout(120000);
+  // All 9 worlds mount WebGL on 2-core SwiftShader CI (historically ~1.8m vs 120s).
+  test.setTimeout(240000);
   await page.clock.install();
   const fixture = JSON.parse(readFileSync('quality/beta/fixtures/environments/nine-worlds-paired.json', 'utf8'));
   expect(new Set(fixture.cases.map((c: { archetype: string }) => c.archetype))).toEqual(new Set([
