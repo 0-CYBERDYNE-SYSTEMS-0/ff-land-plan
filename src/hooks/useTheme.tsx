@@ -25,17 +25,12 @@ function resolveStoredManualTheme(): Theme | null {
     const manual = window.localStorage.getItem(MANUAL_STORAGE_KEY);
     if (manual === 'dark' || manual === 'light') return manual;
 
-    // Earlier versions unconditionally wrote LEGACY_STORAGE_KEY on mount even when
-    // the user never touched the toggle. Treat a legacy entry matching the current
-    // OS scheme as unpinned system tracking; migrate it only when it differs.
-    const legacy = window.localStorage.getItem(LEGACY_STORAGE_KEY);
-    if (legacy === 'dark' || legacy === 'light') {
-      const sys = readSystemTheme();
+    // Earlier versions unconditionally wrote LEGACY_STORAGE_KEY on every mount,
+    // so it cannot distinguish an explicit user choice from an old OS snapshot.
+    // Default legacy-only profiles to system tracking and persist MANUAL_STORAGE_KEY
+    // only after an explicit toggle.
+    if (window.localStorage.getItem(LEGACY_STORAGE_KEY) !== null) {
       window.localStorage.removeItem(LEGACY_STORAGE_KEY);
-      if (legacy !== sys) {
-        window.localStorage.setItem(MANUAL_STORAGE_KEY, legacy);
-        return legacy;
-      }
     }
     return null;
   } catch {

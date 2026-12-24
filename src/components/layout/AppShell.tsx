@@ -377,7 +377,7 @@ export function AppShell({ children }: AppShellProps) {
                 variant="ghost"
                 size="sm"
                 className="h-7 px-1.5 text-[11px] text-muted-foreground"
-                aria-label="Use system theme"
+                aria-label="Auto (use system theme)"
                 title="Clear manual theme override and follow system light/dark preference"
                 onClick={resetToSystem}
               >

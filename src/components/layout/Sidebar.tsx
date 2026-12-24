@@ -145,7 +145,7 @@ export function Sidebar({ widthPx }: { widthPx?: number }) {
               className="h-7 px-2 text-[11px] text-muted-foreground hover:bg-card hover:text-foreground"
               onClick={resetToSystem}
               data-testid="btn-theme-system"
-              aria-label="Use system theme"
+              aria-label="Auto (use system theme)"
               title="Clear manual theme override and follow system light/dark preference"
             >
               Auto
