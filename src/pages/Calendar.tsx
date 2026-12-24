@@ -27,7 +27,7 @@ const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', '
 
 const ACTION_TONE: Record<CalendarAction['type'], string> = {
   sow_indoor: 'bg-teal',
-  transplant: 'bg-jade',
+  transplant: 'bg-jade ring-1 ring-inset ring-foreground/35',
   direct_sow: 'bg-primary',
   harvest: 'bg-terracotta',
 };

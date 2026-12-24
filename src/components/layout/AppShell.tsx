@@ -52,7 +52,7 @@ export function AppShell({ children }: AppShellProps) {
   const [helpOpen, setHelpOpen] = useState(false);
   const [helpTab, setHelpTab] = useState<'help' | 'feedback'>('help');
   const restoreInputRef = useRef<HTMLInputElement>(null);
-  const { theme, toggle } = useTheme();
+  const { theme, isManualOverride, toggle, resetToSystem } = useTheme();
   const { units, toggleUnits } = useUnits();
   const { layout, setPaneSize, resetPaneSize } = usePaneLayout();
   const [viewportWidth, setViewportWidth] = useState(() =>
@@ -371,12 +371,34 @@ export function AppShell({ children }: AppShellProps) {
             >
               <HelpCircle className="w-4 h-4" />
             </Button>
+            {isManualOverride && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="h-7 px-1.5 text-[11px] text-muted-foreground"
+                aria-label="Use system theme"
+                title="Clear manual theme override and follow system light/dark preference"
+                onClick={resetToSystem}
+              >
+                Auto
+              </Button>
+            )}
             <Button
+              type="button"
               variant="ghost"
               size="icon"
               className="h-7 w-7"
               aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
-              onClick={toggle}
+              title={
+                isManualOverride
+                  ? 'Switch theme (or tap Auto to follow system theme)'
+                  : 'Following system theme — tap to override'
+              }
+              onClick={(event) => {
+                if (event.shiftKey) resetToSystem();
+                else toggle();
+              }}
             >
               {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
             </Button>

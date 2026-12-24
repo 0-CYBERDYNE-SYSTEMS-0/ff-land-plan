@@ -46,7 +46,7 @@
     --logo-jade: #39AA73;
 
     /* Burnt Orange / Terracotta Accent */
-    --terracotta: 17 70% 44.1%;
+    --terracotta: 17 72% 42.2%;
     --terracotta-foreground: 48 45% 97.8%;
     --terracotta-border: 19 48% 76%;
     --terracotta-muted: 20 60% 92.2%;
@@ -107,7 +107,7 @@
     --teal: 185 46% 54.9%;
     --teal-foreground: 188 48% 8%;
     --teal-muted: 189 35% 15.1%;
-    --jade: 151 48% 51.4%;
+    --jade: 154 52% 33%;
     --logo-teal: #4CB3BC;
     --logo-jade: #48BE85;
 
@@ -117,8 +117,8 @@
     --terracotta-muted: 16 31% 13.7%;
     --terracotta-ink: 19 82% 72%;
 
-    --destructive: 4 70% 59.6%;
-    --destructive-foreground: 48 45% 97.8%;
+    --destructive: 4 76% 64.5%;
+    --destructive-foreground: 19 58% 6.5%;
     --destructive-border: 4 58% 45%;
 
     --border: 168 19% 19%;

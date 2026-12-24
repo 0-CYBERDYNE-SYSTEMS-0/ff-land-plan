@@ -21,7 +21,7 @@ const PRIMARY_LINKS = [
 const isDemoFarm = (farm: Farm) => isSeedDemoFarm(farm.id);
 
 export function Sidebar({ widthPx }: { widthPx?: number }) {
-  const { theme, toggle } = useTheme();
+  const { theme, isManualOverride, toggle, resetToSystem } = useTheme();
   const { units, toggleUnits } = useUnits();
   const [location] = useLocation();
   const { data: farms = [] } = useFarms();
@@ -136,16 +136,41 @@ export function Sidebar({ widthPx }: { widthPx?: number }) {
         >
           {units === 'imperial' ? 'ft · °F' : 'm · °C'}
         </Button>
-        <Button
-          variant="ghost"
-          size="icon"
-          className="ml-auto h-7 w-7 hover:bg-card"
-          onClick={toggle}
-          data-testid="btn-theme-toggle"
-          aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
-        >
-          {theme === 'dark' ? <Sun className="h-4 w-4 text-terracotta" /> : <Moon className="h-4 w-4" />}
-        </Button>
+        <div className="ml-auto flex items-center gap-1">
+          {isManualOverride && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="h-7 px-2 text-[11px] text-muted-foreground hover:bg-card hover:text-foreground"
+              onClick={resetToSystem}
+              data-testid="btn-theme-system"
+              aria-label="Use system theme"
+              title="Clear manual theme override and follow system light/dark preference"
+            >
+              Auto
+            </Button>
+          )}
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            className="h-7 w-7 hover:bg-card"
+            onClick={(event) => {
+              if (event.shiftKey) resetToSystem();
+              else toggle();
+            }}
+            data-testid="btn-theme-toggle"
+            aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+            title={
+              isManualOverride
+                ? 'Switch theme (or click Auto to follow system theme)'
+                : 'Following system theme — click to override'
+            }
+          >
+            {theme === 'dark' ? <Sun className="h-4 w-4 text-terracotta" /> : <Moon className="h-4 w-4" />}
+          </Button>
+        </div>
       </div>
     </aside>
   );

@@ -45,7 +45,7 @@ const SCENARIO_COLOR: Record<ScenarioType, string> = {
   drought: 'border-terracotta-border bg-terracotta-muted/70 text-terracotta-ink',
   heat_stress: 'border-destructive/35 bg-destructive/10 text-destructive',
   optimal: 'border-primary/30 bg-accent/80 text-accent-foreground',
-  climate_change: 'border-terracotta-border bg-terracotta-muted/45 text-terracotta',
+  climate_change: 'border-terracotta-border bg-terracotta-muted/45 text-terracotta-ink',
 };
 
 const todayISO = () => new Date().toISOString().slice(0, 10);

@@ -36,7 +36,7 @@ colors:
   jade: "#42B67E"
   logo-teal: "#3B9CA4"
   logo-jade: "#39AA73"
-  terracotta: "#BF4E22"
+  terracotta: "#B94A1E"
   terracotta-foreground: "#FCFBF7"
   terracotta-border: "#DFB7A4"
   terracotta-muted: "#F7E7DF"
@@ -105,7 +105,7 @@ Light mode is the default Warm Cream Atelier palette defined in frontmatter. Dar
 | `teal` | `#57B8C1` |
 | `teal-foreground` | `#0B1C1E` |
 | `teal-muted` | `#193034` |
-| `jade` | `#48BF85` |
+| `jade` | `#28805A` |
 | `logo-teal` | `#4CB3BC` |
 | `logo-jade` | `#48BE85` |
 | `terracotta` | `#E47343` |
@@ -113,8 +113,8 @@ Light mode is the default Warm Cream Atelier palette defined in frontmatter. Dar
 | `terracotta-border` | `#6F3F2A` |
 | `terracotta-muted` | `#2E1E18` |
 | `terracotta-ink` | `#F2A27D` |
-| `destructive` | `#E05950` |
-| `destructive-foreground` | `#FCFBF7` |
+| `destructive` | `#E96960` |
+| `destructive-foreground` | `#1A0D07` |
 | `destructive-border` | `#B53930` |
 | `border` | `#273A36` |
 | `input` | `#5E7D75` |
