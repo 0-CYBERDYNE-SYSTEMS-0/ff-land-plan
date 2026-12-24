@@ -45,14 +45,14 @@ const CATEGORIES: { value: CropCategory | 'all'; label: string }[] = [
 ];
 
 const NITROGEN_TONE: Record<string, string> = {
-  low: 'text-green-600',
-  medium: 'text-yellow-600',
-  high: 'text-red-500',
+  low: 'text-primary font-medium',
+  medium: 'text-teal font-medium',
+  high: 'text-terracotta font-medium',
 };
 const SUN_TONE: Record<string, string> = {
-  full: 'text-yellow-500',
-  partial: 'text-orange-400',
-  shade: 'text-slate-500',
+  full: 'text-terracotta',
+  partial: 'text-teal',
+  shade: 'text-muted-foreground',
 };
 
 const NITROGEN_LABEL: Record<string, string> = {
@@ -99,7 +99,7 @@ function CropCard({
       role="button"
       tabIndex={0}
       aria-expanded={open}
-      className="cursor-pointer hover:shadow-md transition-shadow focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+      className="cursor-pointer transition-[border-color,box-shadow] duration-150 hover:border-teal/45 hover:shadow-card-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
       onClick={() => setOpen((o) => !o)}
       onKeyDown={(e) => {
         if (e.target !== e.currentTarget) return;
@@ -113,8 +113,8 @@ function CropCard({
       <CardContent className="pt-4 pb-3 space-y-3">
         <div className="flex items-start gap-3">
           <div
-            className="w-9 h-9 rounded-lg flex items-center justify-center flex-shrink-0"
-            style={{ background: (crop.colorHex || '#4CAF50') + '22' }}
+            className="w-10 h-10 rounded-xl border border-border/65 flex items-center justify-center flex-shrink-0 shadow-xs"
+            style={{ background: (crop.colorHex || '#42B67E') + '1c' }}
           >
             <CropIllustration
               crop={crop}
@@ -123,7 +123,7 @@ function CropCard({
                 crop.emoji ? (
                   <span className="text-lg">{crop.emoji}</span>
                 ) : (
-                  <CropIcon category={crop.category} className="w-4 h-4" style={{ color: crop.colorHex || '#4CAF50' }} />
+                  <CropIcon category={crop.category} className="w-4 h-4" style={{ color: crop.colorHex || '#42B67E' }} />
                 )
               }
             />
@@ -176,29 +176,29 @@ function CropCard({
         </div>
         {open && (
           <div className="border-t border-border pt-3 space-y-3">
-            {crop.description && <p className="text-xs text-muted-foreground">{crop.description}</p>}
+            {crop.description && <p className="text-xs text-muted-foreground leading-relaxed">{crop.description}</p>}
             <div className="grid grid-cols-2 gap-2">
               {[
-                { icon: Droplets, label: 'Water need', val: `${crop.waterNeedMmDay} mm/day`, color: 'text-blue-500' },
+                { icon: Droplets, label: 'Water need', val: `${crop.waterNeedMmDay} mm/day`, color: 'text-teal' },
                 {
                   icon: TrendingUp,
                   label: 'Yield',
                   val: (crop.yieldKgPerPlant ?? 0) > 0 ? perPlantYield(crop.yieldKgPerPlant ?? 0, units) : `${crop.yieldTonHa} t/ha`,
-                  color: 'text-green-600',
+                  color: 'text-primary',
                 },
                 {
                   icon: Thermometer,
                   label: 'Temp range',
                   val: formatTempRange(crop.minTempC, crop.maxTempC, units),
-                  color: 'text-orange-500',
+                  color: 'text-terracotta',
                 },
-                { icon: Sun, label: 'Sunlight', val: crop.sunRequirement ?? 'full', color: 'text-yellow-500' },
+                { icon: Sun, label: 'Sunlight', val: crop.sunRequirement ?? 'full', color: 'text-terracotta' },
               ].map((s) => (
-                <div key={s.label} className="bg-muted rounded-md px-2 py-1.5">
+                <div key={s.label} className="rounded-lg border border-border/60 bg-background/80 px-2.5 py-1.5">
                   <div className="flex items-center gap-1 text-xs text-muted-foreground mb-0.5">
                     <s.icon className={`w-3 h-3 ${s.color}`} /> {s.label}
                   </div>
-                  <div className="text-xs font-medium tabular-nums">{s.val}</div>
+                  <div className="text-xs font-semibold tabular-nums">{s.val}</div>
                 </div>
               ))}
             </div>
@@ -455,12 +455,14 @@ export function Crops() {
             <button
               key={c.value}
               onClick={() => setFilter(c.value)}
-              className={`px-2.5 py-1 rounded-full text-xs font-medium transition-colors ${
-                filter === c.value ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground hover:bg-muted/80'
+              className={`rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
+                filter === c.value
+                  ? 'border-primary-border bg-primary text-primary-foreground shadow-xs'
+                  : 'border-border/80 bg-card text-muted-foreground hover:border-teal/45 hover:text-foreground'
               }`}
             >
               {c.label}
-              {c.value !== 'all' && counts[c.value] ? <span className="ml-1 opacity-70 tabular-nums">{counts[c.value]}</span> : null}
+              {c.value !== 'all' && counts[c.value] ? <span className="ml-1 opacity-75 tabular-nums">{counts[c.value]}</span> : null}
             </button>
           ))}
         </div>

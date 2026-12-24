@@ -26,17 +26,17 @@ import type { Crop } from '@/types';
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 const ACTION_TONE: Record<CalendarAction['type'], string> = {
-  sow_indoor: 'bg-blue-500',
-  transplant: 'bg-green-600',
-  direct_sow: 'bg-emerald-500',
-  harvest: 'bg-amber-500',
+  sow_indoor: 'bg-teal',
+  transplant: 'bg-jade',
+  direct_sow: 'bg-primary',
+  harvest: 'bg-terracotta',
 };
 
-const ACTION_BADGE: Record<CalendarAction['type'], 'default' | 'secondary' | 'outline'> = {
+const ACTION_BADGE: Record<CalendarAction['type'], 'default' | 'secondary' | 'terracotta' | 'outline'> = {
   sow_indoor: 'secondary',
   transplant: 'default',
   direct_sow: 'default',
-  harvest: 'outline',
+  harvest: 'terracotta',
 };
 
 const LEGEND: { type: CalendarAction['type']; label: string }[] = [
@@ -195,9 +195,9 @@ export function Calendar({ farmId }: { farmId: number }) {
                     <div key={month} className="border-l border-border/60 pl-1 first:border-l-0">{month}</div>
                   ))}
                 </div>
-                <Marker left={todayPercent} label="Today" tone="bg-primary" />
-                {frost.last && <Marker left={calendarPercent(frost.last)} label="Last frost" tone="bg-blue-500" />}
-                {frost.first && <Marker left={calendarPercent(frost.first)} label="First frost" tone="bg-blue-500" />}
+                <Marker left={todayPercent} label="Today" tone="bg-terracotta" />
+                {frost.last && <Marker left={calendarPercent(frost.last)} label="Last frost" tone="bg-teal" />}
+                {frost.first && <Marker left={calendarPercent(frost.first)} label="First frost" tone="bg-teal" />}
               </div>
               {cropTracks.map(({ crop, lanes }) => (
                 <div key={crop.id} className="grid grid-cols-[12rem_1fr] items-center gap-2 rounded-sm py-0.5 even:bg-muted/30">

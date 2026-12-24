@@ -41,11 +41,11 @@ import { EmptyState } from '@/components/shared/EmptyState';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 
 const SCENARIO_COLOR: Record<ScenarioType, string> = {
-  baseline: 'text-blue-600',
-  drought: 'text-orange-600',
-  heat_stress: 'text-red-600',
-  optimal: 'text-green-600',
-  climate_change: 'text-purple-600',
+  baseline: 'border-secondary-border bg-secondary/60 text-secondary-foreground',
+  drought: 'border-terracotta-border bg-terracotta-muted/70 text-terracotta-ink',
+  heat_stress: 'border-destructive/35 bg-destructive/10 text-destructive',
+  optimal: 'border-primary/30 bg-accent/80 text-accent-foreground',
+  climate_change: 'border-terracotta-border bg-terracotta-muted/45 text-terracotta',
 };
 
 const todayISO = () => new Date().toISOString().slice(0, 10);

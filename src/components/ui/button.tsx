@@ -4,15 +4,22 @@ import { cva, type VariantProps } from 'class-variance-authority';
 import { cn } from '@/lib/utils';
 
 export const buttonVariants = cva(
-  'inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-md text-sm font-medium focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0',
+  'inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-md text-sm font-medium transition-[background-color,border-color,color,box-shadow,transform,filter] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0',
   {
     variants: {
       variant: {
-        default: 'bg-primary text-primary-foreground border border-primary-border',
-        destructive: 'bg-destructive text-destructive-foreground border border-destructive-border',
-        outline: 'border border-border bg-background shadow-xs active:shadow-none',
-        secondary: 'border border-secondary-border bg-secondary text-secondary-foreground',
-        ghost: 'border border-transparent',
+        default:
+          'bg-primary text-primary-foreground border border-primary-border shadow-xs hover:brightness-[1.06] active:translate-y-[0.5px]',
+        destructive:
+          'bg-destructive text-destructive-foreground border border-destructive-border shadow-xs hover:brightness-[1.06] active:translate-y-[0.5px]',
+        terracotta:
+          'bg-terracotta text-terracotta-foreground border border-terracotta shadow-xs hover:brightness-[1.06] active:translate-y-[0.5px]',
+        outline:
+          'border border-border bg-card text-foreground shadow-xs hover:bg-muted/75 hover:border-input active:shadow-none',
+        secondary:
+          'border border-secondary-border bg-secondary text-secondary-foreground shadow-xs hover:bg-teal/15',
+        ghost:
+          'border border-transparent hover:bg-muted/80 hover:text-foreground',
       },
       size: {
         default: 'min-h-9 px-4 py-2',

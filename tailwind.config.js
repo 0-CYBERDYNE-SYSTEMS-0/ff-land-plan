@@ -18,6 +18,11 @@ export default {
         ring: 'hsl(var(--ring))',
         background: 'hsl(var(--background))',
         foreground: 'hsl(var(--foreground))',
+        sidebar: {
+          DEFAULT: 'hsl(var(--sidebar))',
+          foreground: 'hsl(var(--sidebar-foreground))',
+          border: 'hsl(var(--sidebar-border))',
+        },
         primary: {
           DEFAULT: 'hsl(var(--primary))',
           foreground: 'hsl(var(--primary-foreground))',
@@ -27,6 +32,21 @@ export default {
           DEFAULT: 'hsl(var(--secondary))',
           foreground: 'hsl(var(--secondary-foreground))',
           border: 'hsl(var(--secondary-border))',
+        },
+        teal: {
+          DEFAULT: 'hsl(var(--teal))',
+          foreground: 'hsl(var(--teal-foreground))',
+          muted: 'hsl(var(--teal-muted))',
+        },
+        jade: {
+          DEFAULT: 'hsl(var(--jade))',
+        },
+        terracotta: {
+          DEFAULT: 'hsl(var(--terracotta))',
+          foreground: 'hsl(var(--terracotta-foreground))',
+          border: 'hsl(var(--terracotta-border))',
+          muted: 'hsl(var(--terracotta-muted))',
+          ink: 'hsl(var(--terracotta-ink))',
         },
         destructive: {
           DEFAULT: 'hsl(var(--destructive))',
@@ -62,6 +82,11 @@ export default {
         lg: 'var(--radius)',
         md: 'calc(var(--radius) - 2px)',
         sm: 'calc(var(--radius) - 4px)',
+      },
+      boxShadow: {
+        xs: '0 1px 2px 0 rgb(23 42 38 / 0.05)',
+        card: '0 1px 2px 0 rgb(23 42 38 / 0.04), 0 8px 20px -10px rgb(23 42 38 / 0.08)',
+        'card-hover': '0 2px 4px 0 rgb(23 42 38 / 0.06), 0 14px 28px -12px rgb(23 42 38 / 0.13)',
       },
       keyframes: {
         'live-pulse': {

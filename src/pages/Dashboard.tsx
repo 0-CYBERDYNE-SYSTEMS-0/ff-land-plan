@@ -138,7 +138,7 @@ function PlanThumbnail({ plan, cropById }: { plan: PlanState | null; cropById: M
 
   if (!plan || isEmpty) {
     return (
-      <div className="relative flex h-28 w-full items-center justify-center rounded-md border border-dashed border-border/60 bg-muted/40">
+      <div className="relative flex h-28 w-full items-center justify-center rounded-lg border border-dashed border-border bg-background/75">
         <span className="px-2 text-center text-[11px] text-muted-foreground">
           Empty plot — click Design to start
         </span>
@@ -147,13 +147,13 @@ function PlanThumbnail({ plan, cropById }: { plan: PlanState | null; cropById: M
   }
 
   return (
-    <div className="relative overflow-hidden rounded-md border border-border/60 bg-muted/20">
+    <div className="relative overflow-hidden rounded-lg border border-border/80 bg-background">
       <canvas
         ref={canvasRef}
-        className="block h-28 w-full object-cover transition-transform duration-300 group-hover:scale-[1.02]"
+        className="block h-28 w-full object-cover transition-transform duration-300 group-hover:scale-[1.015]"
         aria-hidden="true"
       />
-      <div className="pointer-events-none absolute bottom-1.5 right-1.5 rounded bg-background/85 px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-muted-foreground backdrop-blur-sm">
+      <div className="pointer-events-none absolute bottom-1.5 right-1.5 rounded-md border border-card-border/80 bg-card/90 px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-muted-foreground shadow-xs backdrop-blur-sm">
         {formatDim(plan.widthM, plan.heightM, units)}
       </div>
     </div>
@@ -203,7 +203,7 @@ function FarmCard({
 
   return (
     <Card
-      className="group flex flex-col overflow-hidden transition-all duration-200 hover:border-primary/40 hover:shadow-md"
+      className="group flex flex-col overflow-hidden transition-[border-color,box-shadow] duration-200 hover:border-teal/45 hover:shadow-card-hover"
       data-testid={`card-farm-${farm.id}`}
     >
       <CardHeader className="px-4 pt-3.5 pb-2">
@@ -224,7 +224,14 @@ function FarmCard({
                 Sample
               </Badge>
             )}
-            <Badge variant="secondary" className="text-[10px] font-medium px-1.5 h-5">
+            <Badge
+              variant={ENCLOSED_SURFACES.has(surface) ? 'secondary' : 'outline'}
+              className={
+                ENCLOSED_SURFACES.has(surface)
+                  ? 'text-[10px] font-medium px-1.5 h-5'
+                  : 'border-primary/25 bg-accent/80 text-[10px] font-medium px-1.5 h-5 text-accent-foreground'
+              }
+            >
               {SURFACE_LABEL[surface] ?? 'Outdoor'}
             </Badge>
             {critical > 0 && (
@@ -233,7 +240,7 @@ function FarmCard({
               </Badge>
             )}
             {unread > 0 && critical === 0 && (
-              <Badge variant="outline" className="text-[10px] px-1.5 h-5 tabular-nums">
+              <Badge variant="terracotta" className="text-[10px] px-1.5 h-5 tabular-nums">
                 {unread}
               </Badge>
             )}
@@ -242,7 +249,7 @@ function FarmCard({
       </CardHeader>
 
       <CardContent className="flex flex-1 flex-col space-y-2.5 px-4 pb-3.5">
-        <Link href={`/farms/${farm.id}/map`} className="block focus:outline-none">
+        <Link href={`/farms/${farm.id}/map`} className="block rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
           <PlanThumbnail plan={plan} cropById={cropById} />
         </Link>
 
@@ -256,17 +263,17 @@ function FarmCard({
         <Progress value={coverage} className="h-1.5" />
 
         <div className="grid grid-cols-3 gap-1.5">
-          <div className="rounded-md bg-muted/60 px-2 py-1.5 text-center">
+          <div className="rounded-lg border border-border/55 bg-background/75 px-2 py-1.5 text-center">
             <div className="text-xs font-semibold tabular-nums">{plantedDisplay}</div>
             {plantedLabel && <div className="text-[10px] text-muted-foreground">{plantedLabel}</div>}
           </div>
-          <div className="rounded-md bg-muted/60 px-2 py-1.5 text-center">
+          <div className="rounded-lg border border-border/55 bg-background/75 px-2 py-1.5 text-center">
             <div className="text-xs font-semibold tabular-nums">
               {planStats ? formatMass(planStats.totalYieldKg, units) : '—'}
             </div>
             <div className="text-[10px] text-muted-foreground">est. yield</div>
           </div>
-          <div className="rounded-md bg-muted/60 px-2 py-1.5 text-center">
+          <div className="rounded-lg border border-border/55 bg-background/75 px-2 py-1.5 text-center">
             <div className="text-xs font-semibold capitalize truncate">{farm.soilType ?? 'loam'}</div>
             <div className="text-[10px] text-muted-foreground truncate">
               {plan
@@ -289,7 +296,7 @@ function FarmCard({
           </Button>
           <Button asChild variant="outline" size="sm" className="flex-1 min-w-20 text-xs gap-1.5 h-8">
             <Link href={`/farms/${farm.id}/simulations`}>
-              <FlaskConical className="w-3.5 h-3.5" /> Simulate
+              <FlaskConical className="w-3.5 h-3.5 text-terracotta" /> Simulate
             </Link>
           </Button>
         </div>
@@ -377,11 +384,11 @@ function ActiveAlertsBanner({ farms }: { farms: Farm[] }) {
   if (unread.length === 0) return null;
 
   return (
-    <Card className="border-yellow-500/30 bg-yellow-500/5">
+    <Card className="border-terracotta-border bg-terracotta-muted/50">
       <CardHeader className="px-4 py-2">
         <div className="flex items-center justify-between gap-2">
-          <CardTitle className="text-xs font-semibold flex items-center gap-1.5">
-            <AlertTriangle className="w-3.5 h-3.5 text-yellow-500" />
+          <CardTitle className="text-xs font-semibold flex items-center gap-1.5 text-terracotta-ink">
+            <AlertTriangle className="w-3.5 h-3.5 text-terracotta" />
             Active Alerts ({unread.length})
           </CardTitle>
           <Button
@@ -403,7 +410,7 @@ function ActiveAlertsBanner({ farms }: { farms: Farm[] }) {
             {a.severity === 'critical' ? (
               <AlertTriangle className="w-3.5 h-3.5 text-destructive flex-shrink-0 mt-0.5" />
             ) : a.severity === 'warning' ? (
-              <AlertTriangle className="w-3.5 h-3.5 text-yellow-500 flex-shrink-0 mt-0.5" />
+              <AlertTriangle className="w-3.5 h-3.5 text-terracotta flex-shrink-0 mt-0.5" />
             ) : (
               <CheckCircle2 className="w-3.5 h-3.5 text-primary flex-shrink-0 mt-0.5" />
             )}
@@ -419,10 +426,10 @@ function ActiveAlertsBanner({ farms }: { farms: Farm[] }) {
 }
 
 const SHORTCUTS = (farmId: number | undefined) => [
-  { icon: Leaf, label: 'Crop Library', href: '/crops', color: 'text-green-600' },
-  { icon: CalendarDays, label: 'Calendar', href: `/farms/${farmId}/calendar`, color: 'text-emerald-600' },
-  { icon: ChartNoAxesColumn, label: 'Simulations', href: `/farms/${farmId}/simulations`, color: 'text-blue-600' },
-  { icon: CloudSun, label: 'Weather', href: `/farms/${farmId}/weather`, color: 'text-orange-600' },
+  { icon: Leaf, label: 'Crop Library', href: '/crops', well: 'bg-accent text-primary' },
+  { icon: CalendarDays, label: 'Calendar', href: `/farms/${farmId}/calendar`, well: 'bg-accent text-accent-foreground' },
+  { icon: ChartNoAxesColumn, label: 'Simulations', href: `/farms/${farmId}/simulations`, well: 'bg-secondary text-teal' },
+  { icon: CloudSun, label: 'Weather', href: `/farms/${farmId}/weather`, well: 'bg-terracotta-muted text-terracotta' },
 ];
 
 // Seeded showcase farms ship with fixed ids 1..9 (src/data/seed.ts); anything
@@ -520,11 +527,11 @@ export function Dashboard() {
       ) : (
         <>
           {userFarms.length === 0 ? (
-            <Card className="border-primary/30 bg-primary/5">
-              <CardContent className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+            <Card className="border-secondary-border bg-gradient-to-r from-secondary/65 via-card to-terracotta-muted/45">
+              <CardContent className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5">
                 <div className="min-w-56 max-w-xl">
-                  <h2 className="text-sm font-semibold flex items-center gap-1.5">
-                    <Mountain className="w-4 h-4 text-primary" />
+                  <h2 className="text-sm font-semibold flex items-center gap-1.5 text-foreground">
+                    <Mountain className="w-4 h-4 text-teal" />
                     Start on Real Land
                   </h2>
                   <p className="text-xs text-muted-foreground mt-0.5 leading-snug">
@@ -539,7 +546,7 @@ export function Dashboard() {
                   </Button>
                   <Button asChild size="sm" variant="outline" className="gap-1.5">
                     <Link href="/farms/new">
-                      <Sprout className="w-3.5 h-3.5" /> Climate Sandbox
+                      <Sprout className="w-3.5 h-3.5 text-primary" /> Climate Sandbox
                     </Link>
                   </Button>
                 </div>
@@ -547,15 +554,15 @@ export function Dashboard() {
             </Card>
           ) : (
             <section className="space-y-2.5">
-              <h2 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                Your Gardens
+              <h2 className="text-sm font-semibold tracking-tight text-foreground">
+                Your gardens
               </h2>
               <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
                 {userFarms.map((farm) => (
                   <FarmCard key={farm.id} farm={farm} crops={crops} cropById={cropById} />
                 ))}
                 <Link href="/farms/new">
-                  <Card className="border-dashed cursor-pointer hover:border-primary hover:bg-primary/5 transition-colors h-full min-h-64 flex items-center justify-center">
+                  <Card className="border-dashed cursor-pointer hover:border-teal/50 hover:bg-secondary/25 transition-colors h-full min-h-64 flex items-center justify-center">
                     <CardContent className="text-center pt-6">
                       <Plus className="w-8 h-8 text-muted-foreground mx-auto mb-2" />
                       <p className="text-sm font-medium text-muted-foreground">Add another garden</p>
@@ -569,8 +576,8 @@ export function Dashboard() {
           {demoFarms.length > 0 && (
             <section className="space-y-2.5">
               <div className="flex items-center justify-between gap-3">
-                <h2 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                  {userFarms.length === 0 ? 'Explore Demo Worlds' : `Demo Worlds (${demoFarms.length})`}
+                <h2 className="text-sm font-semibold tracking-tight text-foreground">
+                  {userFarms.length === 0 ? 'Explore demo worlds' : `Demo worlds (${demoFarms.length})`}
                 </h2>
                 {userFarms.length > 0 && (
                   <Button
@@ -608,9 +615,11 @@ export function Dashboard() {
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
           {SHORTCUTS(firstFarmId).map((s) => (
             <Link key={s.href} href={s.href}>
-              <Card className="cursor-pointer hover:border-primary/40 hover:shadow-sm transition-all">
-                <CardContent className="py-3.5 flex items-center gap-3">
-                  <s.icon className={`w-4 h-4 ${s.color}`} />
+              <Card className="cursor-pointer transition-[border-color,box-shadow] duration-150 hover:border-teal/45 hover:shadow-card-hover">
+                <CardContent className="py-3 flex items-center gap-3">
+                  <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${s.well}`}>
+                    <s.icon className="w-4 h-4" />
+                  </span>
                   <span className="text-sm font-medium">{s.label}</span>
                   <ChevronRight className="w-4 h-4 text-muted-foreground ml-auto" />
                 </CardContent>

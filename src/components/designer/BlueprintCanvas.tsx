@@ -349,7 +349,7 @@ export function BlueprintCanvas({ editor, onOpenStarters }: { editor: PlanEditor
             </div>
           )}
           {placementMessage && (
-            <div role="status" className="rounded-md border border-amber-600/40 bg-background/95 px-3 py-1.5 text-xs font-medium text-amber-900 shadow-sm dark:text-amber-200">
+            <div role="status" className="rounded-md border border-terracotta-border bg-card/95 px-3 py-1.5 text-xs font-medium text-terracotta-ink shadow-sm">
               {placementMessage}
             </div>
           )}
@@ -360,7 +360,7 @@ export function BlueprintCanvas({ editor, onOpenStarters }: { editor: PlanEditor
       <div className="pointer-events-none absolute inset-x-2 bottom-2 z-10 flex flex-wrap-reverse items-end justify-between gap-1.5 sm:inset-x-3 sm:bottom-3 sm:gap-2">
         <div
           data-testid="blueprint-status-pill"
-          className="flex min-w-0 max-w-full items-center gap-1.5 truncate rounded-md bg-background/90 px-2 py-1 text-[11px] text-muted-foreground shadow-sm sm:gap-2 sm:px-2.5 sm:py-1.5 sm:text-xs"
+          className="flex min-w-0 max-w-full items-center gap-1.5 truncate rounded-md border border-card-border/80 bg-card/92 px-2 py-1 text-[11px] text-muted-foreground shadow-xs backdrop-blur-sm sm:gap-2 sm:px-2.5 sm:py-1.5 sm:text-xs"
         >
           <span className="hidden items-center gap-1 2xl:flex"><Hand className="w-3 h-3" /> Space/middle drag pans</span>
           <span className="hidden 2xl:inline">Wheel zooms around cursor</span>
@@ -371,7 +371,7 @@ export function BlueprintCanvas({ editor, onOpenStarters }: { editor: PlanEditor
         {/* P0-2 + P1-8: layer toggles & zoom cluster */}
         <div
           data-testid="blueprint-zoom-cluster"
-          className="pointer-events-auto ml-auto flex shrink-0 items-center gap-0.5 rounded-md border border-border bg-background/90 p-0.5 shadow-sm sm:gap-1"
+          className="pointer-events-auto ml-auto flex shrink-0 items-center gap-0.5 rounded-md border border-card-border bg-card/92 p-0.5 shadow-xs backdrop-blur-sm sm:gap-1"
         >
         <Button
           variant={showPlants ? 'secondary' : 'ghost'}

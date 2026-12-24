@@ -118,7 +118,7 @@ function AlertItem({ alert, onRead }: { alert: Alert; onRead: (id: number) => vo
   return (
     <div
       className={`flex items-start gap-3 p-3 rounded-lg transition-colors ${
-        alert.isRead ? 'opacity-60' : 'bg-yellow-500/5 border border-yellow-500/20'
+        alert.isRead ? 'opacity-60' : 'bg-terracotta-muted/45 border border-terracotta-border/70'
       }`}
     >
       <AlertTriangle className="w-4 h-4 mt-0.5 flex-shrink-0" />
@@ -219,10 +219,10 @@ function SensorCard({
             {virtual ? (
               // Pulse only when the virtual feed is actually hydrating the card.
               <span className="flex items-center gap-1 text-xs text-muted-foreground">
-                <span className="live-pulse w-2 h-2 rounded-full bg-blue-500 block" /> Virtual · Open-Meteo
+                <span className="live-pulse w-2 h-2 rounded-full bg-teal block" /> Virtual · Open-Meteo
               </span>
             ) : manualFresh ? (
-              <span className="text-xs text-green-600">Live</span>
+              <span className="text-xs font-medium text-primary">Live</span>
             ) : !sensor.isActive ? (
               <Badge variant="secondary" className="text-xs">
                 Offline

@@ -4,85 +4,135 @@
 
 @layer base {
   :root {
-    --background: 0 0% 100%;
-    --foreground: 142 25% 12%;
+    color-scheme: light;
 
-    --card: 0 0% 100%;
-    --card-foreground: 142 25% 12%;
-    --card-border: 142 15% 90%;
+    /* Warm off-white cream vellum hierarchy — zero stark #FFFFFF */
+    --background: 42 42% 95.3%;
+    --foreground: 167 29% 12.7%;
 
-    --popover: 0 0% 100%;
-    --popover-foreground: 142 25% 12%;
+    --card: 48 45% 97.8%;
+    --card-foreground: 167 29% 12.7%;
+    --card-border: 40 23% 83.7%;
 
-    --primary: 142 45% 32%;
-    --primary-foreground: 0 0% 100%;
-    --primary-border: 142 45% 28%;
+    --popover: 48 45% 97.8%;
+    --popover-foreground: 167 29% 12.7%;
 
-    --secondary: 142 20% 96%;
-    --secondary-foreground: 142 25% 18%;
-    --secondary-border: 142 15% 88%;
+    --sidebar: 40 37% 92%;
+    --sidebar-foreground: 167 29% 12.7%;
+    --sidebar-border: 39 22% 82.5%;
 
-    --muted: 142 15% 96%;
-    --muted-foreground: 142 10% 45%;
+    /* Logo Color 1 — Botanical Jade (#42B67E family, WCAG AA calibrated) */
+    --primary: 152 54% 31%;
+    --primary-foreground: 48 45% 97.8%;
+    --primary-border: 152 56% 26%;
 
-    --accent: 142 25% 92%;
-    --accent-foreground: 142 25% 18%;
+    /* Logo Color 2 — Slate-Cerulean Teal (#42A4AC family, WCAG AA calibrated) */
+    --secondary: 185 32% 92%;
+    --secondary-foreground: 187 53% 26.1%;
+    --secondary-border: 185 31% 79%;
 
-    --destructive: 0 75% 50%;
-    --destructive-foreground: 0 0% 100%;
-    --destructive-border: 0 75% 42%;
+    --muted: 40 32% 90.8%;
+    --muted-foreground: 166 12% 34.7%;
 
-    --border: 142 15% 90%;
-    --input: 142 15% 90%;
-    --ring: 142 45% 32%;
+    --accent: 148 30% 91.5%;
+    --accent-foreground: 152 55% 23.7%;
 
-    --chart-1: 142 45% 45%;
-    --chart-2: 200 65% 50%;
-    --chart-3: 30 85% 55%;
-    --chart-4: 280 50% 55%;
-    --chart-5: 340 70% 55%;
+    /* Explicit Brand Trio Tokens */
+    --teal: 186 57% 30.4%;
+    --teal-foreground: 48 45% 97.8%;
+    --teal-muted: 185 35% 91.5%;
+    --jade: 151 47% 48.6%;
+    --logo-teal: #3B9CA4;
+    --logo-jade: #39AA73;
 
-    --radius: 0.5rem;
+    /* Burnt Orange / Terracotta Accent */
+    --terracotta: 17 70% 44.1%;
+    --terracotta-foreground: 48 45% 97.8%;
+    --terracotta-border: 19 48% 76%;
+    --terracotta-muted: 20 60% 92.2%;
+    --terracotta-ink: 17 76% 35.1%;
+
+    --destructive: 4 64% 44.1%;
+    --destructive-foreground: 48 45% 97.8%;
+    --destructive-border: 4 66% 37%;
+
+    --border: 39 20% 81%;
+    /* >= 3.4:1 non-text boundary contrast on cream & ivory surfaces (WCAG 1.4.11) */
+    --input: 159 6% 50.6%;
+    --ring: 186 57% 30.4%;
+
+    --chart-1: 152 50% 38%;
+    --chart-2: 186 52% 38%;
+    --chart-3: 17 70% 46%;
+    --chart-4: 168 28% 28%;
+    --chart-5: 35 66% 44%;
+
+    --radius: 0.625rem;
+    --brand-accent-control: hsl(152 54% 31%);
+    accent-color: var(--brand-accent-control);
   }
 
   .dark {
-    --background: 142 25% 6%;
-    --foreground: 142 10% 95%;
+    color-scheme: dark;
 
-    --card: 142 22% 9%;
-    --card-foreground: 142 10% 95%;
-    --card-border: 142 20% 16%;
+    /* Nocturnal conservatory slate hierarchy */
+    --background: 169 27% 8%;
+    --foreground: 42 35% 92.7%;
 
-    --popover: 142 25% 8%;
-    --popover-foreground: 142 10% 95%;
+    --card: 171 25% 11%;
+    --card-foreground: 42 35% 92.7%;
+    --card-border: 168 20% 18.5%;
 
-    --primary: 142 50% 50%;
-    --primary-foreground: 142 25% 8%;
-    --primary-border: 142 50% 42%;
+    --popover: 170 26% 10%;
+    --popover-foreground: 42 35% 92.7%;
 
-    --secondary: 142 20% 14%;
-    --secondary-foreground: 142 10% 95%;
-    --secondary-border: 142 20% 22%;
+    --sidebar: 170 26% 9.4%;
+    --sidebar-foreground: 42 35% 92.7%;
+    --sidebar-border: 168 20% 17%;
 
-    --muted: 142 20% 14%;
-    --muted-foreground: 142 12% 65%;
+    --primary: 151 48% 51.4%;
+    --primary-foreground: 152 41% 8%;
+    --primary-border: 151 48% 43%;
 
-    --accent: 142 20% 18%;
-    --accent-foreground: 142 10% 95%;
+    --secondary: 189 35% 15.1%;
+    --secondary-foreground: 185 49% 81.4%;
+    --secondary-border: 187 32% 24%;
 
-    --destructive: 0 65% 50%;
-    --destructive-foreground: 0 0% 100%;
-    --destructive-border: 0 65% 38%;
+    --muted: 169 23% 14.3%;
+    --muted-foreground: 163 12% 65.7%;
 
-    --border: 142 20% 18%;
-    --input: 142 20% 18%;
-    --ring: 142 50% 50%;
+    --accent: 162 24% 17.5%;
+    --accent-foreground: 42 35% 92.7%;
 
-    --chart-1: 142 50% 55%;
-    --chart-2: 200 65% 60%;
-    --chart-3: 30 85% 65%;
-    --chart-4: 280 60% 65%;
-    --chart-5: 340 75% 65%;
+    --teal: 185 46% 54.9%;
+    --teal-foreground: 188 48% 8%;
+    --teal-muted: 189 35% 15.1%;
+    --jade: 151 48% 51.4%;
+    --logo-teal: #4CB3BC;
+    --logo-jade: #48BE85;
+
+    --terracotta: 18 75% 57.8%;
+    --terracotta-foreground: 19 58% 6.5%;
+    --terracotta-border: 18 45% 30%;
+    --terracotta-muted: 16 31% 13.7%;
+    --terracotta-ink: 19 82% 72%;
+
+    --destructive: 4 70% 59.6%;
+    --destructive-foreground: 48 45% 97.8%;
+    --destructive-border: 4 58% 45%;
+
+    --border: 168 19% 19%;
+    --input: 165 14% 43%;
+    --ring: 185 46% 54.9%;
+
+    --chart-1: 151 48% 54%;
+    --chart-2: 185 50% 56%;
+    --chart-3: 18 76% 60%;
+    --chart-4: 162 28% 68%;
+    --chart-5: 38 78% 62%;
+
+    --brand-accent-control: hsl(151 48% 51.4%);
+    accent-color: var(--brand-accent-control);
   }
 }
 
@@ -90,14 +140,72 @@
   * {
     @apply border-border;
   }
+
   body {
     @apply bg-background text-foreground antialiased;
     font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
     font-feature-settings: 'rlig' 1, 'calt' 1;
+    accent-color: var(--brand-accent-control);
   }
+
+  ::selection {
+    background-color: hsl(var(--teal) / 0.2);
+    color: hsl(var(--foreground));
+  }
+
+  h1,
+  h2 {
+    letter-spacing: -0.02em;
+  }
+
   code,
   pre {
     font-family: 'JetBrains Mono', ui-monospace, monospace;
+  }
+
+  /* Fallback for engines without CSS accent-color support */
+  @supports not (accent-color: auto) {
+    input[type='checkbox'],
+    input[type='radio'] {
+      border: 1.5px solid hsl(var(--input));
+    }
+
+    input[type='range']::-webkit-slider-thumb {
+      background: var(--brand-accent-control);
+    }
+
+    input[type='range']::-moz-range-thumb {
+      background: var(--brand-accent-control);
+    }
+
+    progress::-webkit-progress-value {
+      background-color: var(--brand-accent-control);
+    }
+
+    progress::-moz-progress-bar {
+      background-color: var(--brand-accent-control);
+    }
+  }
+
+  @media (forced-colors: active) {
+    button,
+    input,
+    select,
+    textarea,
+    [role='tab'] {
+      forced-color-adjust: auto;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
   }
 }
 
@@ -114,9 +222,13 @@
     );
   }
 
+  .ff-brand-progress {
+    background-image: linear-gradient(90deg, hsl(var(--teal)) 0%, hsl(var(--primary)) 100%);
+  }
+
   @keyframes ff-toast-in {
     from { opacity: 0; transform: translate(-50%, -8px); }
     to   { opacity: 1; transform: translate(-50%, 0); }
   }
-  .ff-toast-in { animation: ff-toast-in 200ms ease-out; }
+  .ff-toast-in { animation: ff-toast-in 200ms cubic-bezier(0.22, 1, 0.36, 1); }
 }
