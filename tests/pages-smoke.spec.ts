@@ -382,10 +382,12 @@ function medianOfThree(values: number[]): number {
   return sorted[Math.floor(sorted.length / 2)] ?? 0;
 }
 
-async function waitForAllImagesDecoded(page: Page): Promise<number> {
-  await page.evaluate(async () => {
+async function waitForAllImagesDecoded(
+  page: Page,
+): Promise<{ totalCount: number; decodedAtlasCount: number }> {
+  const imgStates = await page.evaluate(async () => {
     const imgs = Array.from(document.querySelectorAll('img'));
-    await Promise.all(
+    return Promise.all(
       imgs.map(async (img) => {
         if (!img.complete) {
           await new Promise<void>((resolve) => {
@@ -395,24 +397,39 @@ async function waitForAllImagesDecoded(page: Page): Promise<number> {
             setTimeout(done, 10_000);
           });
         }
-        if (typeof img.decode === 'function' && img.complete && img.naturalWidth > 0) {
-          await img.decode().catch(() => {});
+        let decodeOk = img.complete && img.naturalWidth > 0;
+        if (decodeOk && typeof img.decode === 'function') {
+          try {
+            await img.decode();
+          } catch {
+            decodeOk = false;
+          }
         }
+        const resolvedRaw = img.currentSrc || img.getAttribute('src') || '';
+        let sameOriginAtlas = false;
+        try {
+          const resolved = new URL(resolvedRaw, window.location.href);
+          sameOriginAtlas =
+            resolved.origin === window.location.origin &&
+            resolved.pathname === '/ff-land-plan/art/crops-atlas.webp';
+        } catch {
+          sameOriginAtlas = false;
+        }
+        return {
+          src: resolvedRaw || '(no src)',
+          alt: img.alt,
+          complete: img.complete,
+          naturalWidth: img.naturalWidth,
+          decodeOk,
+          sameOriginAtlas,
+        };
       }),
     );
   });
-
-  const imgStates = await page.evaluate(() =>
-    Array.from(document.querySelectorAll('img')).map((img) => ({
-      src: img.currentSrc || img.getAttribute('src') || '(no src)',
-      alt: img.alt,
-      complete: img.complete,
-      naturalWidth: img.naturalWidth,
-    })),
-  );
-  const broken = imgStates.filter((img) => !img.complete || img.naturalWidth <= 0);
+  const broken = imgStates.filter((img) => !img.complete || img.naturalWidth <= 0 || !img.decodeOk);
   expect(broken, `All rendered <img> elements must be decoded: ${JSON.stringify(broken)}`).toEqual([]);
-  return imgStates.length;
+  const decodedAtlasCount = imgStates.filter((img) => img.sameOriginAtlas && img.decodeOk).length;
+  return { totalCount: imgStates.length, decodedAtlasCount };
 }
 
 async function runSingleColdVisit(
@@ -547,7 +564,8 @@ async function runSingleColdVisit(
     }
     expect(quietReached, `Expected 2s same-origin network quiet (inFlight=${inFlightSameOrigin.size})`).toBe(true);
 
-    const imgCount = await waitForAllImagesDecoded(page);
+    const decodedImages = await waitForAllImagesDecoded(page);
+    const imgCount = decodedImages.totalCount;
 
     expect(sameOriginResponses.length).toBeGreaterThan(0);
     const badBasePaths = sameOriginResponses.filter((res) => !res.pathname.startsWith('/ff-land-plan/'));
@@ -561,14 +579,15 @@ async function runSingleColdVisit(
     if (options.forbidArt) {
       expect(artList, `${options.key} cold visit must make 0 /art/ requests`).toEqual([]);
       expect(imgCount, `${options.key} cold visit must render 0 icon <img> elements`).toBe(0);
+      expect(decodedImages.decodedAtlasCount).toBe(0);
     } else {
       expect(
         artList,
         `${options.key} cold visit must request /ff-land-plan/art/crops-atlas.webp`,
       ).toContain('/ff-land-plan/art/crops-atlas.webp');
       expect(
-        imgCount,
-        `${options.key} cold visit must render and decode >= ${options.minDecodedAtlasImages} crop illustrations`,
+        decodedImages.decodedAtlasCount,
+        `${options.key} cold visit must mount and decode >= ${options.minDecodedAtlasImages} same-origin /ff-land-plan/art/crops-atlas.webp illustrations after network quiet`,
       ).toBeGreaterThanOrEqual(options.minDecodedAtlasImages);
     }
     if (options.forbidArtWorld) {

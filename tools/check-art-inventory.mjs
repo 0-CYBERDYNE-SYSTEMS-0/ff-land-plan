@@ -53,12 +53,16 @@ function parseArgs(argv) {
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === '--manifest') {
+      if (i + 1 >= argv.length || argv[i + 1]?.startsWith('--')) throw new Error('Missing value for --manifest');
       opts.manifest = argv[++i];
     } else if (arg === '--baseline') {
+      if (i + 1 >= argv.length || argv[i + 1]?.startsWith('--')) throw new Error('Missing value for --baseline');
       opts.baseline = argv[++i];
     } else if (arg === '--mode') {
+      if (i + 1 >= argv.length || argv[i + 1]?.startsWith('--')) throw new Error('Missing value for --mode');
       opts.mode = argv[++i];
     } else if (arg === '--sources') {
+      if (i + 1 >= argv.length || argv[i + 1]?.startsWith('--')) throw new Error('Missing value for --sources');
       const value = argv[++i] ?? '';
       opts.sources = value.split(',').map((s) => s.trim()).filter(Boolean);
     } else if (arg === '--json') {
@@ -73,6 +77,9 @@ function parseArgs(argv) {
 
   if (!opts.manifest) throw new Error('Missing value for --manifest');
   if (opts.baseline === '') throw new Error('Missing value for --baseline');
+  if (opts.sources.length === 0) {
+    throw new Error('--sources must specify at least one runtime art manifest source file');
+  }
   if (!Object.prototype.hasOwnProperty.call(MODE_LIMITS, opts.mode)) {
     throw new Error(`Invalid --mode "${opts.mode}". Expected one of: ${Object.keys(MODE_LIMITS).join(', ')}`);
   }
