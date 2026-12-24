@@ -208,11 +208,12 @@ void main() {`,
   float ffCanopyAO = mix(0.76, 1.07, smoothstep(0.0, 0.78, vCanopyHeight));
   float ffDetailMod = 0.92 + ffLeafGrain * 0.16;
   float ffLeafDetail = 0.0;
+  float ffLeafBlend = 0.0;
   if (vBotanicalUv.x < 1.5) {
     float ffLat = abs(vBotanicalUv.x - 0.5) * 2.0;
     float ffMidrib = exp(-ffLat * ffLat * 58.0) * (1.0 - vBotanicalUv.y * 0.55);
     float ffChevron = pow(max(0.0, cos((vBotanicalUv.y * 7.5 - ffLat * 2.6) * 6.28318)), 10.0) * (1.0 - ffLat * 0.65);
-    float ffLeafBlend = uLeafDetailStrength * (1.0 - smoothstep(4.5, 12.0, length(cameraPosition - vFoliageWorldPos)));
+    ffLeafBlend = uLeafDetailStrength * (1.0 - smoothstep(4.5, 12.0, length(cameraPosition - vFoliageWorldPos)));
     if (ffLeafBlend > 0.0) {
       vec2 ffDetailUv = clamp(vBotanicalUv, 0.03, 0.97);
       ffLeafDetail = (texture2D(uLeafDetailMap, ffDetailUv).r - 128.0 / 255.0) * ffLeafBlend;
@@ -250,7 +251,7 @@ void main() {`,
     float ffMidR = exp(-ffLatR * ffLatR * 48.0);
     float ffRBlend = uLeafDetailStrength * (1.0 - smoothstep(4.5, 12.0, length(cameraPosition - vFoliageWorldPos)));
     float ffRVein = ffRBlend > 0.0 ? (texture2D(uLeafDetailMap, clamp(vBotanicalUv, 0.03, 0.97)).r - 128.0 / 255.0) * ffRBlend : 0.0;
-    roughnessFactor = clamp(0.50 + ffMidR * 0.12 - ffRVein * 0.16 + ffRNoise, 0.24, 0.86);
+    roughnessFactor = clamp(0.50 + ffMidR * 0.12 - ffRVein * 0.16 + ffRNoise, mix(0.28, 0.24, ffRBlend), mix(0.85, 0.86, ffRBlend));
   } else if (vBotanicalUv.x < 2.5) {
     roughnessFactor = clamp(0.22 + ffRNoise * 0.5, 0.14, 0.36);
   } else if (vBotanicalUv.x < 3.5) {
@@ -289,12 +290,19 @@ void main() {`,
   float ffSssWeight = vBotanicalUv.x < 1.5 ? 1.0 : (vBotanicalUv.x < 2.5 ? 0.30 : (vBotanicalUv.x < 3.5 ? 0.0 : 1.35));
   vec3 ffFacing = normalize(vFoliageWorldNormal) * (gl_FrontFacing ? 1.0 : -1.0);
   float ffThrough = max(dot(-ffFacing, uSunDir), 0.0) * ffTop * ffSunUp * ffSssWeight;
-  float ffVeinSss = clamp(1.0 + ffLeafDetail * 3.8, 0.18, 4.0);
   if (ffThrough > 0.0) {
-    vec3 ffSssTint = mix(vec3(1.08, 1.05, 0.70), vec3(1.75, 1.58, 0.52), clamp(ffLeafDetail * 3.0 + 0.18, 0.0, 1.0));
-    outgoingLight += (diffuseColor.rgb + vec3(0.038, 0.056, 0.012) * clamp(ffLeafDetail * 2.8, 0.0, 1.0)) * ffSssTint * uSunColor
-      * (0.30 + 0.70 * ffBack) * ffThrough * ffVeinSss * uSunTranslucency * ffCloudMod * getShadowMask();
-  } else if (vBotanicalUv.x < 1.5 && abs(ffLeafDetail) > 0.001) {
+    vec3 ffBaseSss = diffuseColor.rgb * vec3(1.12, 1.08, 0.72) * uSunColor
+      * (0.24 + 0.65 * ffBack) * ffThrough * uSunTranslucency * ffCloudMod * getShadowMask();
+    if (ffLeafBlend > 0.0) {
+      float ffVeinSss = clamp(1.0 + ffLeafDetail * 3.8, 0.18, 4.0);
+      vec3 ffSssTint = mix(vec3(1.12, 1.08, 0.72), vec3(1.75, 1.58, 0.52), clamp(ffLeafDetail * 3.0 + 0.18, 0.0, 1.0));
+      vec3 ffEnhSss = (diffuseColor.rgb + vec3(0.038, 0.056, 0.012) * clamp(ffLeafDetail * 2.8, 0.0, 1.0)) * ffSssTint * uSunColor
+        * (0.30 + 0.70 * ffBack) * ffThrough * ffVeinSss * uSunTranslucency * ffCloudMod * getShadowMask();
+      outgoingLight += mix(ffBaseSss, ffEnhSss, ffLeafBlend);
+    } else {
+      outgoingLight += ffBaseSss;
+    }
+  } else if (ffLeafBlend > 0.0 && abs(ffLeafDetail) > 0.001) {
     float ffGrazingTrans = smoothstep(-0.38, 0.10, dot(-ffFacing, uSunDir)) * ffTop * ffSunUp;
     outgoingLight += vec3(0.075, 0.095, 0.024) * ffLeafDetail * ffGrazingTrans * uSunColor * uSunTranslucency * ffCloudMod * getShadowMask();
   }

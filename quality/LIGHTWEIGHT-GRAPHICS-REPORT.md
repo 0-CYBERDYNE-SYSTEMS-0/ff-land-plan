@@ -54,7 +54,7 @@ Three independent reviewers in isolated terminals (`t13n` Gemini Helium, `t13j` 
 
 *(Pilot cold-visit deltas also passed `< +100,000` B: Dashboard `+3,764` B with `0` art requests; Crop Library & Blueprint `+62,711` B.)*
 
-### B. Production File Inventory (`tools/check-art-inventory.mjs --mode full`)
+### B. Production File Inventory (`node tools/check-art-inventory.mjs --baseline ~/.cache/ff-lightweight-graphics/baseline/beta-manifest.json --mode full`)
 
 - **Added `art/**` bytes:** `371,362` B (`5` files, `5` referenced, `0` orphans, `0` duplicate SHA-256s, `0` raw/master/source/trial grids).
 - **Positive logical bundle growth (zero credit for deletions):** `+15,680` B (`cropArtManifest.js` `+1,789`, `main.js` `+719`, `main.css` `+27`, `slider.js` `+2,519`, `terrainField.js` `+2,350`, `World3D.js` `+6,941`, `SiteCampus3D.js` `+5`, `textures/LICENSES.md` `+1,330`).

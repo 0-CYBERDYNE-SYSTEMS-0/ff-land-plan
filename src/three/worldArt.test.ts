@@ -290,6 +290,9 @@ it('updates foliage and tuft uniforms with zero draw-call delta and isolates wil
     expect(grassShader.uniforms.uMeadowDetailMap!.value).toBe(placeholder);
     expect(grassShader.uniforms.uMeadowDetailStrength!.value).toBe(0);
     expect(foliageShader.uniforms.uLeafDetailStrength!.value).toBe(0);
+    expect(foliageShader.fragmentShader).toContain('vec3(1.12, 1.08, 0.72)');
+    expect(foliageShader.fragmentShader).toContain('(0.24 + 0.65 * ffBack)');
+    expect(foliageShader.fragmentShader).toContain('mix(ffBaseSss, ffEnhSss, ffLeafBlend)');
     expect(flowerShader.fragmentShader).not.toContain('uMeadowDetailMap');
 
     images.forEach((image) => image.finish());

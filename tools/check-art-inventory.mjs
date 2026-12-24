@@ -37,7 +37,7 @@ const ART_PATH_RE = /(?:^|[^A-Za-z0-9_-])art\/([A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-
 
 function usage() {
   console.error(
-    'Usage: node tools/check-art-inventory.mjs [--manifest <path>] [--baseline <manifest.json>] [--mode pilot|full] [--sources <a,b>] [--json]',
+    'Usage: node tools/check-art-inventory.mjs --baseline <manifest.json> [--manifest <path>] [--mode pilot|full] [--sources <a,b>] [--json]',
   );
 }
 
@@ -175,7 +175,7 @@ function printTable(report) {
 
   if (report.missingFromDist.length > 0) {
     lines.push('');
-    lines.push(`Referenced but not in dist (info): ${report.missingFromDist.join(', ')}`);
+    lines.push(`Referenced but missing from dist: ${report.missingFromDist.join(', ')}`);
   }
 
   if (report.bundleGrowth.length > 0) {
@@ -228,6 +228,20 @@ function main() {
   const forbiddenArt = [];
   let totalArtBytes = 0;
 
+  if (!baseline) {
+    violations.push({
+      code: 'MISSING_BASELINE',
+      message: '--baseline <manifest.json> is required to measure logical bundle growth against release budgets',
+    });
+  }
+  for (const src of missingSources) {
+    violations.push({
+      code: 'MISSING_SOURCE',
+      file: src,
+      message: `Runtime art manifest source not found: ${src}`,
+    });
+  }
+
   for (const [rel, entry] of artEntries) {
     totalArtBytes += entry.bytes;
 
@@ -272,6 +286,13 @@ function main() {
   const missingFromDist = [...referenced]
     .filter((rel) => !current.files.has(rel))
     .sort();
+  for (const rel of missingFromDist) {
+    violations.push({
+      code: 'MISSING_REFERENCED_ART',
+      file: rel,
+      message: `${rel} is referenced by runtime art manifests but missing from ${opts.manifest}`,
+    });
+  }
 
   const addedArt = [];
   let addedArtBytes = 0;

@@ -365,7 +365,8 @@ test('unsupported v4 crop lifecycle is explained in World and retains its stored
 
 interface ColdVisitResult {
   route: string;
-  totalEncodedBytes: number;
+  medianEncodedBytes: number;
+  visitEncodedBytes: number[];
   baselineBytes: number;
   ceilingBytes: number;
   deltaBytes: number;
@@ -374,6 +375,11 @@ interface ColdVisitResult {
   artRequests: string[];
   artWorldRequests: string[];
   textureRequests: string[];
+}
+
+function medianOfThree(values: number[]): number {
+  const sorted = [...values].sort((a, b) => a - b);
+  return sorted[Math.floor(sorted.length / 2)] ?? 0;
 }
 
 async function waitForAllImagesDecoded(page: Page): Promise<number> {
@@ -409,7 +415,7 @@ async function waitForAllImagesDecoded(page: Page): Promise<number> {
   return imgStates.length;
 }
 
-async function runColdVisitArtGate(
+async function runSingleColdVisit(
   browser: Browser,
   options: {
     key: keyof typeof artGateBaselines;
@@ -417,9 +423,17 @@ async function runColdVisitArtGate(
     forbidArt: boolean;
     forbidArtWorld: boolean;
     forbidTextures: boolean;
+    minDecodedAtlasImages: number;
     waitForContent: (page: Page) => Promise<void>;
   },
-): Promise<ColdVisitResult> {
+): Promise<{
+  totalEncodedBytes: number;
+  sameOriginResponseCount: number;
+  imgCount: number;
+  artRequests: string[];
+  artWorldRequests: string[];
+  textureRequests: string[];
+}> {
   const context = await browser.newContext();
   const page = await context.newPage();
   const cdp = await context.newCDPSession(page);
@@ -509,6 +523,17 @@ async function runColdVisitArtGate(
 
     await page.goto(options.route, { waitUntil: 'domcontentloaded' });
     await options.waitForContent(page);
+    if (options.minDecodedAtlasImages > 0) {
+      await expect
+        .poll(
+          async () => page.locator('img[src*="/ff-land-plan/art/crops-atlas.webp"]').count(),
+          {
+            timeout: 15_000,
+            message: `${options.key} must mount decoded crop-atlas <img> elements rather than error fallbacks`,
+          },
+        )
+        .toBeGreaterThanOrEqual(options.minDecodedAtlasImages);
+    }
     await waitForAllImagesDecoded(page);
 
     const quietDeadline = Date.now() + 15_000;
@@ -535,6 +560,16 @@ async function runColdVisitArtGate(
     const textureList = [...textureRequests].sort();
     if (options.forbidArt) {
       expect(artList, `${options.key} cold visit must make 0 /art/ requests`).toEqual([]);
+      expect(imgCount, `${options.key} cold visit must render 0 icon <img> elements`).toBe(0);
+    } else {
+      expect(
+        artList,
+        `${options.key} cold visit must request /ff-land-plan/art/crops-atlas.webp`,
+      ).toContain('/ff-land-plan/art/crops-atlas.webp');
+      expect(
+        imgCount,
+        `${options.key} cold visit must render and decode >= ${options.minDecodedAtlasImages} crop illustrations`,
+      ).toBeGreaterThanOrEqual(options.minDecodedAtlasImages);
     }
     if (options.forbidArtWorld) {
       expect(artWorldList, `${options.key} cold visit must make 0 /art/world/ requests`).toEqual([]);
@@ -543,32 +578,63 @@ async function runColdVisitArtGate(
       expect(textureList, `${options.key} cold visit must make 0 /textures/ requests`).toEqual([]);
     }
 
-    const baselineBytes = artGateBaselines[options.key];
-    const ceilingBytes = baselineBytes + artGateDeltaBudgetBytes;
-    const result: ColdVisitResult = {
-      route: options.route,
+    expect(pageErrors).toEqual([]);
+    return {
       totalEncodedBytes,
-      baselineBytes,
-      ceilingBytes,
-      deltaBytes: totalEncodedBytes - baselineBytes,
       sameOriginResponseCount: sameOriginResponses.length,
       imgCount,
       artRequests: artList,
       artWorldRequests: artWorldList,
       textureRequests: textureList,
     };
-    console.log(`[ART-GATE:${artGateMode}:${options.key}]`, JSON.stringify(result));
-
-    expect(
-      totalEncodedBytes,
-      `${options.key} encoded bytes (${totalEncodedBytes}) must stay strictly below ${ceilingBytes} (baseline ${baselineBytes} + ${artGateDeltaBudgetBytes})`,
-    ).toBeLessThan(ceilingBytes);
-    expect(pageErrors).toEqual([]);
-    return result;
   } finally {
     await cdp.detach().catch(() => {});
     await context.close();
   }
+}
+
+async function runColdVisitArtGate(
+  browser: Browser,
+  options: {
+    key: keyof typeof artGateBaselines;
+    route: string;
+    forbidArt: boolean;
+    forbidArtWorld: boolean;
+    forbidTextures: boolean;
+    minDecodedAtlasImages: number;
+    waitForContent: (page: Page) => Promise<void>;
+  },
+): Promise<ColdVisitResult> {
+  test.setTimeout(90_000);
+  const visits = [];
+  for (let i = 0; i < 3; i += 1) {
+    visits.push(await runSingleColdVisit(browser, options));
+  }
+  const visitEncodedBytes = visits.map((v) => v.totalEncodedBytes);
+  const medianEncodedBytes = medianOfThree(visitEncodedBytes);
+  const baselineBytes = artGateBaselines[options.key];
+  const ceilingBytes = baselineBytes + artGateDeltaBudgetBytes;
+  const representative = visits[1]!;
+  const result: ColdVisitResult = {
+    route: options.route,
+    medianEncodedBytes,
+    visitEncodedBytes,
+    baselineBytes,
+    ceilingBytes,
+    deltaBytes: medianEncodedBytes - baselineBytes,
+    sameOriginResponseCount: representative.sameOriginResponseCount,
+    imgCount: representative.imgCount,
+    artRequests: representative.artRequests,
+    artWorldRequests: representative.artWorldRequests,
+    textureRequests: representative.textureRequests,
+  };
+  console.log(`[ART-GATE:${artGateMode}:${options.key}]`, JSON.stringify(result));
+
+  expect(
+    medianEncodedBytes,
+    `${options.key} 3-visit median encoded bytes (${medianEncodedBytes}; visits=${JSON.stringify(visitEncodedBytes)}) must stay strictly below ${ceilingBytes} (baseline ${baselineBytes} + ${artGateDeltaBudgetBytes})`,
+  ).toBeLessThan(ceilingBytes);
+  return result;
 }
 
 test('Pages cold visit: Dashboard stays under art/byte gates with 0 /art/ and 0 /textures/ requests', async ({ browser }) => {
@@ -578,6 +644,7 @@ test('Pages cold visit: Dashboard stays under art/byte gates with 0 /art/ and 0 
     forbidArt: true,
     forbidArtWorld: true,
     forbidTextures: true,
+    minDecodedAtlasImages: 0,
     waitForContent: async (page) => {
       await expect(page.getByRole('heading', { name: 'Farm Dashboard' })).toBeVisible();
     },
@@ -591,6 +658,7 @@ test('Pages cold visit: Crop Library decodes images and stays under art/byte gat
     forbidArt: false,
     forbidArtWorld: true,
     forbidTextures: true,
+    minDecodedAtlasImages: 20,
     waitForContent: async (page) => {
       await expect(page.getByRole('heading', { name: 'Crop Library' })).toBeVisible();
       await expect(page.getByText('Tomato').first()).toBeVisible();
@@ -605,6 +673,7 @@ test('Pages cold visit: Blueprint decodes images and stays under art/byte gates'
     forbidArt: false,
     forbidArtWorld: true,
     forbidTextures: true,
+    minDecodedAtlasImages: 20,
     waitForContent: async (page) => {
       await expect(page.locator('canvas[tabindex="0"]')).toBeVisible();
       await expect(page.getByRole('button', { name: 'Blueprint', exact: true })).toBeVisible();
