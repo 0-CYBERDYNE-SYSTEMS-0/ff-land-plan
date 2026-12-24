@@ -386,26 +386,45 @@ async function waitForAllImagesDecoded(
   page: Page,
 ): Promise<{ totalCount: number; decodedAtlasCount: number }> {
   const imgStates = await page.evaluate(async () => {
-    const imgs = Array.from(document.querySelectorAll('img'));
-    return Promise.all(
-      imgs.map(async (img) => {
-        if (!img.complete) {
-          await new Promise<void>((resolve) => {
-            const done = () => resolve();
-            img.addEventListener('load', done, { once: true });
-            img.addEventListener('error', done, { once: true });
-            setTimeout(done, 10_000);
-          });
-        }
-        let decodeOk = img.complete && img.naturalWidth > 0;
-        if (decodeOk && typeof img.decode === 'function') {
-          try {
-            await img.decode();
-          } catch {
-            decodeOk = false;
+    const decodedSrcByNode = new WeakMap<HTMLImageElement, string>();
+    for (let pass = 0; pass < 3; pass += 1) {
+      const pending = Array.from(document.querySelectorAll('img')).filter((img) => {
+        const src = img.currentSrc || img.getAttribute('src') || '';
+        return decodedSrcByNode.get(img) !== src;
+      });
+      if (pending.length === 0) break;
+      await Promise.all(
+        pending.map(async (img) => {
+          if (!img.complete) {
+            await new Promise<void>((resolve) => {
+              const done = () => resolve();
+              img.addEventListener('load', done, { once: true });
+              img.addEventListener('error', done, { once: true });
+              setTimeout(done, 10_000);
+            });
           }
-        }
+          const srcAtDecode = img.currentSrc || img.getAttribute('src') || '';
+          let ok = img.complete && img.naturalWidth > 0;
+          if (ok && typeof img.decode === 'function') {
+            try {
+              await img.decode();
+            } catch {
+              ok = false;
+            }
+          }
+          if (ok && (img.currentSrc || img.getAttribute('src') || '') === srcAtDecode) {
+            decodedSrcByNode.set(img, srcAtDecode);
+          }
+        }),
+      );
+    }
+
+    return Array.from(document.querySelectorAll('img'))
+      .filter((img) => img.isConnected)
+      .map((img) => {
         const resolvedRaw = img.currentSrc || img.getAttribute('src') || '';
+        const decodeOk =
+          img.complete && img.naturalWidth > 0 && decodedSrcByNode.get(img) === resolvedRaw;
         let sameOriginAtlas = false;
         try {
           const resolved = new URL(resolvedRaw, window.location.href);
@@ -423,8 +442,7 @@ async function waitForAllImagesDecoded(
           decodeOk,
           sameOriginAtlas,
         };
-      }),
-    );
+      });
   });
   const broken = imgStates.filter((img) => !img.complete || img.naturalWidth <= 0 || !img.decodeOk);
   expect(broken, `All rendered <img> elements must be decoded: ${JSON.stringify(broken)}`).toEqual([]);
