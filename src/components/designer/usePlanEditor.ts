@@ -73,6 +73,7 @@ import { fetchSiteTerrainAndAerial as fetchLandData } from '@/lib/geo/terrainFet
 import { deleteTerrain, isTerrainStale, loadTerrain, saveTerrain, TERRAIN_UPDATED_EVENT, type StoredTerrain } from '@/lib/geo/terrainStore';
 import type { SoilProfile } from '@/lib/soil';
 import { drawPlanInteractive, drawPlanStatic, renderPlanToPng, type RenderOptions, type SimOverlayChannels, type UnderlayRenderOptions } from '@/lib/renderPlan';
+import { useCropArt } from '@/lib/cropArt';
 import {
   deleteUnderlayBlob,
   loadUnderlayBlob,
@@ -551,6 +552,7 @@ export const DESIGNER_CONSTANTS = {
 export function usePlanEditor(farmId: number) {
   const queryClient = useQueryClient();
   const { theme } = useTheme();
+  const cropArt = useCropArt();
   const { data: farm, isLoading: farmLoading } = useFarm(farmId);
   const { data: crops = [], isLoading: cropsLoading } = useQuery<Crop[]>({
     queryKey: ['crops'],
@@ -954,6 +956,8 @@ export function usePlanEditor(farmId: number) {
     ? `${underlayMeta.fetchedAt ?? ''}|${underlayMeta.filename}|${underlayMeta.opacity}|${underlayMeta.scaleMetersPerPx}|${underlayMeta.offsetXM}|${underlayMeta.offsetYM}|${underlayMeta.rotationDeg}|${underlayMeta.naturalWidth}x${underlayMeta.naturalHeight}`
     : '';
 
+  const cropArtCacheKey = cropArt.cacheKey;
+
   const overlayOpts = useMemo(
     () => ({
       ghost,
@@ -965,8 +969,9 @@ export function usePlanEditor(farmId: number) {
       simStress: showSimStress ? simChannels?.stress ?? null : null,
       simReady: showSimReady ? simChannels?.ready ?? null : null,
       underlay: underlayOption,
+      cropArt: cropArt.decodedAtlas,
     }),
-    [companionHalos, ghost, showGround, showPlants, spacingViolations, showSimMoisture, showSimStress, showSimReady, simChannels, underlayOption],
+    [companionHalos, cropArt.decodedAtlas, ghost, showGround, showPlants, spacingViolations, showSimMoisture, showSimStress, showSimReady, simChannels, underlayOption],
   );
 
   const staticLayerRef = useRef<{
@@ -987,6 +992,7 @@ export function usePlanEditor(farmId: number) {
     simStress: Map<string, number> | null;
     simReady: Set<string> | null;
     underlayCacheKey: string;
+    cropArtCacheKey: string;
   } | null>(null);
 
   const redraw = useCallback(() => {
@@ -1028,7 +1034,8 @@ export function usePlanEditor(farmId: number) {
       && cache.simMoisture === (overlayOpts.simMoisture ?? null)
       && cache.simStress === (overlayOpts.simStress ?? null)
       && cache.simReady === (overlayOpts.simReady ?? null)
-      && cache.underlayCacheKey === underlayCacheKey;
+      && cache.underlayCacheKey === underlayCacheKey
+      && cache.cropArtCacheKey === cropArtCacheKey;
 
     if (!cacheValid) {
       const offscreen = cache?.canvas ?? document.createElement('canvas');
@@ -1059,6 +1066,7 @@ export function usePlanEditor(farmId: number) {
           simStress: overlayOpts.simStress ?? null,
           simReady: overlayOpts.simReady ?? null,
           underlayCacheKey,
+          cropArtCacheKey,
         };
         staticLayerRef.current = cache;
       }
@@ -1077,7 +1085,7 @@ export function usePlanEditor(farmId: number) {
       drawPlanStatic(ctx, plan, opts);
       drawPlanInteractive(ctx, plan, opts);
     }
-  }, [conflictCells, cropById, environment, hoverKey, overlayOpts, planVersion, rectPreview, theme, underlayCacheKey]);
+  }, [conflictCells, cropArtCacheKey, cropById, environment, hoverKey, overlayOpts, planVersion, rectPreview, theme, underlayCacheKey]);
 
   const fitToView = useCallback(() => {
     const plan = planRef.current;

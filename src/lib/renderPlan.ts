@@ -3,6 +3,7 @@
 // a remote URL, or the export canvas taints and toBlob() throws.
 
 import type { Crop, Environment, GrowingTargetRef, PlanState, PlanSurface } from '@/types';
+import type { DecodedCropArtAtlas } from '@/lib/cropArt';
 import { assetBySlug } from '@/data/assets';
 import { cellKey, parseKey, planCols, planRows } from '@/lib/plan';
 
@@ -69,6 +70,8 @@ export interface RenderOptions {
   simReady?: Set<string> | null;
   /** Opt-in local photo/aerial sketch trace underlay (default OFF; never passed to PNG export or 3D ground tiles). */
   underlay?: UnderlayRenderOptions | null;
+  /** Opt-in decoded crop illustration atlas for interactive view only (default OFF; never passed to thumbnails, PNG export, or 3D ground tiles). */
+  cropArt?: DecodedCropArtAtlas | null;
 }
 
 /** 2D moisture band fills — mirror SimDrawer.MOISTURE_BANDS (keep in sync). */
@@ -332,7 +335,8 @@ export function drawPlanStatic(ctx: CanvasRenderingContext2D, plan: PlanState, o
 
   // Planting layer — batched by crop color to minimize state changes & path calls.
   if (opts.layers?.plants !== false) {
-    const emoji = cellPx >= EMOJI_MIN_PX;
+    const showIcons = cellPx >= EMOJI_MIN_PX;
+    const cropArt = showIcons ? opts.cropArt ?? null : null;
     const inset = Math.max(0.5, cellPx * 0.06);
     const pillSize = cellPx - inset * 2;
     const r = Math.min(3, cellPx * 0.18);
@@ -354,13 +358,15 @@ export function drawPlanStatic(ctx: CanvasRenderingContext2D, plan: PlanState, o
       coords.push(offsetX + x * cellPx, offsetY + y * cellPx);
     }
 
-    if (emoji) {
+    if (showIcons) {
       ctx.font = `${Math.floor(cellPx * 0.62)}px sans-serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
     }
     const half = cellPx / 2;
     const emojiOffsetY = half + cellPx * 0.04;
+    const artDrawSize = Math.round(cellPx * 0.78);
+    const artOffset = (cellPx - artDrawSize) / 2;
 
     for (const [crop, coords] of plantsByCrop) {
       ctx.fillStyle = crop.colorHex;
@@ -375,7 +381,30 @@ export function drawPlanStatic(ctx: CanvasRenderingContext2D, plan: PlanState, o
           ctx.fillRect(coords[i]! + inset, coords[i + 1]! + inset, pillSize, pillSize);
         }
       }
-      if (emoji && crop.emoji) {
+      if (!showIcons) continue;
+      const artCell = cropArt && !crop.isCustom && crop.id < 1000 && crop.slug &&
+        Object.prototype.hasOwnProperty.call(cropArt.manifest.bySlug, crop.slug)
+        ? cropArt.manifest.bySlug[crop.slug]
+        : null;
+      if (cropArt && artCell) {
+        const { cellPx: srcCellPx, insetPx } = cropArt.manifest;
+        const srcSize = srcCellPx - insetPx * 2;
+        const sx = artCell.col * srcCellPx + insetPx;
+        const sy = artCell.row * srcCellPx + insetPx;
+        for (let i = 0; i < coords.length; i += 2) {
+          ctx.drawImage(
+            cropArt.image,
+            sx,
+            sy,
+            srcSize,
+            srcSize,
+            coords[i]! + artOffset,
+            coords[i + 1]! + artOffset,
+            artDrawSize,
+            artDrawSize,
+          );
+        }
+      } else if (crop.emoji) {
         for (let i = 0; i < coords.length; i += 2) {
           ctx.fillText(crop.emoji, coords[i]! + half, coords[i + 1]! + emojiOffsetY);
         }

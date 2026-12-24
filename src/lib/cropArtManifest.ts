@@ -1,0 +1,93 @@
+export interface CropArtCell {
+  col: number;
+  row: number;
+}
+
+export interface CropArtManifest {
+  atlasPath: string;
+  cols: number;
+  rows: number;
+  cellPx: number;
+  insetPx: number;
+  bySlug: Record<string, CropArtCell>;
+}
+
+export const CROP_ART_MANIFEST: CropArtManifest = {
+  atlasPath: 'art/crops-atlas.webp',
+  cols: 10,
+  rows: 7,
+  cellPx: 88,
+  insetPx: 5,
+  bySlug: {
+    tomato: { col: 0, row: 0 },
+    basil: { col: 1, row: 0 },
+    marigold: { col: 2, row: 0 },
+    parsley: { col: 3, row: 0 },
+    rosemary: { col: 4, row: 0 },
+    lettuce: { col: 5, row: 0 },
+    carrot: { col: 6, row: 0 },
+    radish: { col: 7, row: 0 },
+    kale: { col: 8, row: 0 },
+    cucumber: { col: 9, row: 0 },
+    'bush-bean': { col: 0, row: 1 },
+    pea: { col: 1, row: 1 },
+    pepper: { col: 2, row: 1 },
+    spinach: { col: 3, row: 1 },
+    zucchini: { col: 4, row: 1 },
+    nasturtium: { col: 5, row: 1 },
+    borage: { col: 6, row: 1 },
+    apple: { col: 7, row: 1 },
+    mint: { col: 8, row: 1 },
+    thyme: { col: 9, row: 1 },
+    wheat: { col: 0, row: 2 },
+    eggplant: { col: 1, row: 2 },
+    potato: { col: 2, row: 2 },
+    beet: { col: 3, row: 2 },
+    onion: { col: 4, row: 2 },
+    garlic: { col: 5, row: 2 },
+    leek: { col: 6, row: 2 },
+    arugula: { col: 7, row: 2 },
+    chard: { col: 8, row: 2 },
+    broccoli: { col: 9, row: 2 },
+    cabbage: { col: 0, row: 3 },
+    cauliflower: { col: 1, row: 3 },
+    pumpkin: { col: 2, row: 3 },
+    melon: { col: 3, row: 3 },
+    corn: { col: 4, row: 3 },
+    'pole-bean': { col: 5, row: 3 },
+    strawberry: { col: 6, row: 3 },
+    raspberry: { col: 7, row: 3 },
+    blueberry: { col: 8, row: 3 },
+    cilantro: { col: 9, row: 3 },
+    dill: { col: 0, row: 4 },
+    sage: { col: 1, row: 4 },
+    oregano: { col: 2, row: 4 },
+    chives: { col: 3, row: 4 },
+    sunflower: { col: 4, row: 4 },
+    'crimson-clover': { col: 5, row: 4 },
+    'winter-rye': { col: 6, row: 4 },
+    'oyster-mushroom': { col: 7, row: 4 },
+    'button-mushroom': { col: 8, row: 4 },
+    shiitake: { col: 9, row: 4 },
+    'cannabis-indica': { col: 0, row: 5 },
+    'cannabis-sativa': { col: 1, row: 5 },
+    'cannabis-hybrid': { col: 2, row: 5 },
+    'cannabis-autoflower': { col: 3, row: 5 },
+    'hemp-cbd': { col: 4, row: 5 },
+    chamomile: { col: 5, row: 5 },
+    lavender: { col: 6, row: 5 },
+    'lemon-balm': { col: 7, row: 5 },
+    echinacea: { col: 8, row: 5 },
+    calendula: { col: 9, row: 5 },
+    valerian: { col: 0, row: 6 },
+    'holy-basil': { col: 1, row: 6 },
+    monstera: { col: 2, row: 6 },
+    pothos: { col: 3, row: 6 },
+    'fiddle-leaf-fig': { col: 4, row: 6 },
+    philodendron: { col: 5, row: 6 },
+    calathea: { col: 6, row: 6 },
+    'phalaenopsis-orchid': { col: 7, row: 6 },
+    'jade-succulent': { col: 8, row: 6 },
+    'microgreens-mix': { col: 9, row: 6 },
+  },
+};

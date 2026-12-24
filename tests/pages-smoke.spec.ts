@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Browser, type Page } from '@playwright/test';
 import { cropLibrary } from '../src/data/crops';
 import { cropThermalParams } from '../src/data/cropThermalParams';
 import { targetCellKey } from '../src/lib/growingTargets';
@@ -6,6 +6,14 @@ import { freezeEnvironmentModelInputsV2, freezeRunModelInputsV4 } from '../src/l
 import type { FrozenCropModelParametersV4, RunConfig, RunRecord } from '../src/lib/sim/types';
 
 const previewOrigin = `http://127.0.0.1:${Number(process.env.PORT ?? 4173)}`;
+const artGateMode = process.env.FF_ART_GATE_MODE === 'pilot' ? 'pilot' : 'full';
+const artGateDeltaBudgetBytes = artGateMode === 'pilot' ? 100_000 : 300_000;
+// Unmodified a9b8c58 raw uncompressed preview medians (bytes) under /ff-land-plan/.
+const artGateBaselines = {
+  dashboard: 2_262_395,
+  cropLibrary: 2_262_395,
+  blueprint: 2_262_395,
+} as const;
 const unsupportedRunId = 'run:1:a08-environment-v2-unsupported';
 const unsupportedRunLabel = 'A-08 unsupported environment-v2 fixture';
 const storedSummaryYield = '42.42 kg DM';
@@ -353,4 +361,254 @@ test('unsupported v4 crop lifecycle is explained in World and retains its stored
   await expect(page.getByText(new RegExp(storedSummaryDays))).toHaveCount(0);
   await expect.poll(() => readStoredRunSummary(page, run.id)).toEqual(run.summary);
   expect(pageErrors).toEqual([]);
+});
+
+interface ColdVisitResult {
+  route: string;
+  totalEncodedBytes: number;
+  baselineBytes: number;
+  ceilingBytes: number;
+  deltaBytes: number;
+  sameOriginResponseCount: number;
+  imgCount: number;
+  artRequests: string[];
+  artWorldRequests: string[];
+  textureRequests: string[];
+}
+
+async function waitForAllImagesDecoded(page: Page): Promise<number> {
+  await page.evaluate(async () => {
+    const imgs = Array.from(document.querySelectorAll('img'));
+    await Promise.all(
+      imgs.map(async (img) => {
+        if (!img.complete) {
+          await new Promise<void>((resolve) => {
+            const done = () => resolve();
+            img.addEventListener('load', done, { once: true });
+            img.addEventListener('error', done, { once: true });
+            setTimeout(done, 10_000);
+          });
+        }
+        if (typeof img.decode === 'function' && img.complete && img.naturalWidth > 0) {
+          await img.decode().catch(() => {});
+        }
+      }),
+    );
+  });
+
+  const imgStates = await page.evaluate(() =>
+    Array.from(document.querySelectorAll('img')).map((img) => ({
+      src: img.currentSrc || img.getAttribute('src') || '(no src)',
+      alt: img.alt,
+      complete: img.complete,
+      naturalWidth: img.naturalWidth,
+    })),
+  );
+  const broken = imgStates.filter((img) => !img.complete || img.naturalWidth <= 0);
+  expect(broken, `All rendered <img> elements must be decoded: ${JSON.stringify(broken)}`).toEqual([]);
+  return imgStates.length;
+}
+
+async function runColdVisitArtGate(
+  browser: Browser,
+  options: {
+    key: keyof typeof artGateBaselines;
+    route: string;
+    forbidArt: boolean;
+    forbidArtWorld: boolean;
+    forbidTextures: boolean;
+    waitForContent: (page: Page) => Promise<void>;
+  },
+): Promise<ColdVisitResult> {
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  const cdp = await context.newCDPSession(page);
+  const pageErrors: string[] = [];
+
+  const inFlightSameOrigin = new Set<string>();
+  const requestMeta = new Map<string, { url: string; pathname: string; sameOrigin: boolean }>();
+  const sameOriginResponses: Array<{ pathname: string; status: number; mimeType: string; type: string }> = [];
+  const artRequests = new Set<string>();
+  const artWorldRequests = new Set<string>();
+  const textureRequests = new Set<string>();
+  let totalEncodedBytes = 0;
+  let lastSameOriginActivityAt = Date.now();
+
+  const recordPathFlags = (pathname: string) => {
+    if (pathname.includes('/art/')) artRequests.add(pathname);
+    if (pathname.includes('/art/world/')) artWorldRequests.add(pathname);
+    if (pathname.includes('/textures/')) textureRequests.add(pathname);
+  };
+
+  try {
+    await cdp.send('Network.enable');
+    await cdp.send('Network.setCacheDisabled', { cacheDisabled: true });
+
+    await page.route(
+      (url) =>
+        (url.protocol === 'http:' || url.protocol === 'https:') &&
+        url.hostname !== '127.0.0.1' &&
+        url.hostname !== 'localhost',
+      (route) => route.abort('internetdisconnected'),
+    );
+
+    page.on('pageerror', (error) => pageErrors.push(error.message));
+
+    cdp.on('Network.requestWillBeSent', (event) => {
+      let url: URL;
+      try {
+        url = new URL(event.request.url);
+      } catch {
+        return;
+      }
+      if (url.protocol !== 'http:' && url.protocol !== 'https:') return;
+      const sameOrigin = url.origin === previewOrigin;
+      if (sameOrigin) {
+        inFlightSameOrigin.add(event.requestId);
+        lastSameOriginActivityAt = Date.now();
+        recordPathFlags(url.pathname);
+      }
+      requestMeta.set(event.requestId, { url: event.request.url, pathname: url.pathname, sameOrigin });
+    });
+
+    cdp.on('Network.responseReceived', (event) => {
+      let url: URL;
+      try {
+        url = new URL(event.response.url);
+      } catch {
+        return;
+      }
+      if (url.protocol !== 'http:' && url.protocol !== 'https:') return;
+      if (url.origin !== previewOrigin) return;
+      lastSameOriginActivityAt = Date.now();
+      recordPathFlags(url.pathname);
+      sameOriginResponses.push({
+        pathname: url.pathname,
+        status: event.response.status,
+        mimeType: event.response.mimeType,
+        type: event.type,
+      });
+    });
+
+    cdp.on('Network.loadingFinished', (event) => {
+      const meta = requestMeta.get(event.requestId);
+      if (meta?.sameOrigin) {
+        inFlightSameOrigin.delete(event.requestId);
+        lastSameOriginActivityAt = Date.now();
+        totalEncodedBytes += event.encodedDataLength;
+      }
+    });
+
+    cdp.on('Network.loadingFailed', (event) => {
+      const meta = requestMeta.get(event.requestId);
+      if (meta?.sameOrigin) {
+        inFlightSameOrigin.delete(event.requestId);
+        lastSameOriginActivityAt = Date.now();
+      }
+    });
+
+    await page.goto(options.route, { waitUntil: 'domcontentloaded' });
+    await options.waitForContent(page);
+    await waitForAllImagesDecoded(page);
+
+    const quietDeadline = Date.now() + 15_000;
+    let quietReached = false;
+    while (Date.now() < quietDeadline) {
+      if (inFlightSameOrigin.size === 0 && Date.now() - lastSameOriginActivityAt >= 2_000) {
+        quietReached = true;
+        break;
+      }
+      await page.waitForTimeout(100);
+    }
+    expect(quietReached, `Expected 2s same-origin network quiet (inFlight=${inFlightSameOrigin.size})`).toBe(true);
+
+    const imgCount = await waitForAllImagesDecoded(page);
+
+    expect(sameOriginResponses.length).toBeGreaterThan(0);
+    const badBasePaths = sameOriginResponses.filter((res) => !res.pathname.startsWith('/ff-land-plan/'));
+    expect(badBasePaths, `All same-origin responses must start with /ff-land-plan/`).toEqual([]);
+    const badStatuses = sameOriginResponses.filter((res) => res.status >= 400);
+    expect(badStatuses, `All same-origin responses must have status < 400`).toEqual([]);
+
+    const artList = [...artRequests].sort();
+    const artWorldList = [...artWorldRequests].sort();
+    const textureList = [...textureRequests].sort();
+    if (options.forbidArt) {
+      expect(artList, `${options.key} cold visit must make 0 /art/ requests`).toEqual([]);
+    }
+    if (options.forbidArtWorld) {
+      expect(artWorldList, `${options.key} cold visit must make 0 /art/world/ requests`).toEqual([]);
+    }
+    if (options.forbidTextures) {
+      expect(textureList, `${options.key} cold visit must make 0 /textures/ requests`).toEqual([]);
+    }
+
+    const baselineBytes = artGateBaselines[options.key];
+    const ceilingBytes = baselineBytes + artGateDeltaBudgetBytes;
+    const result: ColdVisitResult = {
+      route: options.route,
+      totalEncodedBytes,
+      baselineBytes,
+      ceilingBytes,
+      deltaBytes: totalEncodedBytes - baselineBytes,
+      sameOriginResponseCount: sameOriginResponses.length,
+      imgCount,
+      artRequests: artList,
+      artWorldRequests: artWorldList,
+      textureRequests: textureList,
+    };
+    console.log(`[ART-GATE:${artGateMode}:${options.key}]`, JSON.stringify(result));
+
+    expect(
+      totalEncodedBytes,
+      `${options.key} encoded bytes (${totalEncodedBytes}) must stay strictly below ${ceilingBytes} (baseline ${baselineBytes} + ${artGateDeltaBudgetBytes})`,
+    ).toBeLessThan(ceilingBytes);
+    expect(pageErrors).toEqual([]);
+    return result;
+  } finally {
+    await cdp.detach().catch(() => {});
+    await context.close();
+  }
+}
+
+test('Pages cold visit: Dashboard stays under art/byte gates with 0 /art/ and 0 /textures/ requests', async ({ browser }) => {
+  await runColdVisitArtGate(browser, {
+    key: 'dashboard',
+    route: '/ff-land-plan/#/',
+    forbidArt: true,
+    forbidArtWorld: true,
+    forbidTextures: true,
+    waitForContent: async (page) => {
+      await expect(page.getByRole('heading', { name: 'Farm Dashboard' })).toBeVisible();
+    },
+  });
+});
+
+test('Pages cold visit: Crop Library decodes images and stays under art/byte gates', async ({ browser }) => {
+  await runColdVisitArtGate(browser, {
+    key: 'cropLibrary',
+    route: '/ff-land-plan/#/crops',
+    forbidArt: false,
+    forbidArtWorld: true,
+    forbidTextures: true,
+    waitForContent: async (page) => {
+      await expect(page.getByRole('heading', { name: 'Crop Library' })).toBeVisible();
+      await expect(page.getByText('Tomato').first()).toBeVisible();
+    },
+  });
+});
+
+test('Pages cold visit: Blueprint decodes images and stays under art/byte gates', async ({ browser }) => {
+  await runColdVisitArtGate(browser, {
+    key: 'blueprint',
+    route: '/ff-land-plan/#/farms/1/map',
+    forbidArt: false,
+    forbidArtWorld: true,
+    forbidTextures: true,
+    waitForContent: async (page) => {
+      await expect(page.locator('canvas[tabindex="0"]')).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Blueprint', exact: true })).toBeVisible();
+      await expect(page.getByText('Ready', { exact: true })).toBeVisible();
+    },
+  });
 });

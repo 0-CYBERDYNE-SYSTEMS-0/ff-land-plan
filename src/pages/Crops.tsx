@@ -29,6 +29,7 @@ import { Badge } from '@/components/ui/badge';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Skeleton } from '@/components/ui/skeleton';
 import { CropIcon } from '@/components/crops/CropIcon';
+import { CropIllustration } from '@/components/crops/CropIllustration';
 import { EmptyState } from '@/components/shared/EmptyState';
 import type { Crop, CropCategory, FrostTolerance } from '@/types';
 
@@ -115,11 +116,17 @@ function CropCard({
             className="w-9 h-9 rounded-lg flex items-center justify-center flex-shrink-0"
             style={{ background: (crop.colorHex || '#4CAF50') + '22' }}
           >
-            {crop.emoji ? (
-              <span className="text-lg">{crop.emoji}</span>
-            ) : (
-              <CropIcon category={crop.category} className="w-4 h-4" style={{ color: crop.colorHex || '#4CAF50' }} />
-            )}
+            <CropIllustration
+              crop={crop}
+              className="w-7 h-7"
+              fallback={
+                crop.emoji ? (
+                  <span className="text-lg">{crop.emoji}</span>
+                ) : (
+                  <CropIcon category={crop.category} className="w-4 h-4" style={{ color: crop.colorHex || '#4CAF50' }} />
+                )
+              }
+            />
           </div>
           <div className="flex-1 min-w-0">
             <div className="flex items-start justify-between gap-1">

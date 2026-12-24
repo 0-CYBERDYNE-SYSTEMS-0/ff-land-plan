@@ -12,6 +12,7 @@ import { attachStructureWeatherShader, bindWeatherSurfaceUniforms, WEATHER_SNOW_
 import { outdoorCellSurfaceY } from '@/three/pbrAssets';
 import { buildOrganicSoilPadGeometry, buildPhotorealCrop, getPhotorealPlantHeight } from '@/three/realPlants';
 import type { TerrainElevationField } from '@/three/terrainField';
+import { bindWorldArtDetail, classifyLeafDetailPattern } from '@/three/worldArt';
 
 /**
  * Plant rendering — one THREE.InstancedMesh per (crop, stage) template.
@@ -84,7 +85,7 @@ const FOLIAGE_UNIFORMS = {
  *  multi-finish roughness (waxy leaves / glossy fruits / matte bamboo stakes /
  *  velvety petals), canopy-depth self-AO, drifting cloud shadows, rain wetness,
  *  specular AA, and golden-hour backlit subsurface translucency. */
-function createFoliageMaterial(swayAmp: number, templateHeight: number): THREE.MeshStandardMaterial {
+function createFoliageMaterial(swayAmp: number, templateHeight: number, leafPattern: 'broad' | 'narrow' | null): THREE.MeshStandardMaterial {
   const mat = new THREE.MeshStandardMaterial({
     vertexColors: true,
     side: THREE.DoubleSide,
@@ -93,7 +94,8 @@ function createFoliageMaterial(swayAmp: number, templateHeight: number): THREE.M
     envMapIntensity: 0.52,
   });
   const normH = Math.max(0.18, templateHeight);
-  mat.customProgramCacheKey = () => 'ff-foliage-std-v5';
+  const leafDetail = bindWorldArtDetail(mat, leafPattern ? `leaf-${leafPattern}` : null);
+  mat.customProgramCacheKey = () => 'ff-foliage-std-v6';
   mat.onBeforeCompile = (shader) => {
     bindWeatherSurfaceUniforms(shader);
     shader.uniforms.uFoliageTime = FOLIAGE_UNIFORMS.uFoliageTime;
@@ -103,6 +105,8 @@ function createFoliageMaterial(swayAmp: number, templateHeight: number): THREE.M
     shader.uniforms.uSunTranslucency = FOLIAGE_UNIFORMS.uSunTranslucency;
     shader.uniforms.uSwayAmp = { value: swayAmp };
     shader.uniforms.uTemplateH = { value: normH };
+    shader.uniforms.uLeafDetailMap = leafDetail.map;
+    shader.uniforms.uLeafDetailStrength = leafDetail.strength;
 
     shader.vertexShader = shader.vertexShader
       .replace(
@@ -177,6 +181,8 @@ void main() {`,
 uniform vec3 uSunDir;
 uniform vec3 uSunColor;
 uniform float uSunTranslucency;
+uniform sampler2D uLeafDetailMap;
+uniform float uLeafDetailStrength;
 uniform float uWetness;
 uniform float uSnowCoverage;
 uniform float uFrostRime;
@@ -201,12 +207,25 @@ void main() {`,
     + ffNoise2(vFoliageWorldPos.xz * 34.0 - vFoliageWorldPos.y * 22.0) * 0.35;
   float ffCanopyAO = mix(0.76, 1.07, smoothstep(0.0, 0.78, vCanopyHeight));
   float ffDetailMod = 0.92 + ffLeafGrain * 0.16;
+  float ffLeafDetail = 0.0;
   if (vBotanicalUv.x < 1.5) {
     float ffLat = abs(vBotanicalUv.x - 0.5) * 2.0;
     float ffMidrib = exp(-ffLat * ffLat * 58.0) * (1.0 - vBotanicalUv.y * 0.55);
     float ffChevron = pow(max(0.0, cos((vBotanicalUv.y * 7.5 - ffLat * 2.6) * 6.28318)), 10.0) * (1.0 - ffLat * 0.65);
-    float ffVein = clamp(ffMidrib * 0.9 + ffChevron * 0.38, 0.0, 1.0);
+    float ffLeafBlend = uLeafDetailStrength * (1.0 - smoothstep(4.5, 12.0, length(cameraPosition - vFoliageWorldPos)));
+    if (ffLeafBlend > 0.0) {
+      vec2 ffDetailUv = clamp(vBotanicalUv, 0.03, 0.97);
+      ffLeafDetail = (texture2D(uLeafDetailMap, ffDetailUv).r - 128.0 / 255.0) * ffLeafBlend;
+    }
+    float ffProcVein = clamp(ffMidrib * 0.9 + ffChevron * 0.38, 0.0, 1.0);
+    float ffVein = mix(ffProcVein, 0.16, ffLeafBlend);
     ffDetailMod *= mix(0.97, 1.09, ffVein);
+    if (ffLeafBlend > 0.0) {
+      float ffPosVein = smoothstep(0.02, 0.36, ffLeafDetail) * ffLeafBlend;
+      float ffNegCell = smoothstep(0.02, 0.38, -ffLeafDetail) * ffLeafBlend;
+      diffuseColor.rgb *= mix(1.0, 0.68, ffNegCell);
+      diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.55, 1.62, 0.86) + vec3(0.052, 0.076, 0.016), ffPosVein * 0.86);
+    }
   } else if (vBotanicalUv.x >= 2.5 && vBotanicalUv.x < 3.5) {
     float ffFiber = ffNoise2(vec2(vFoliageWorldPos.x * 28.0 + vFoliageWorldPos.z * 28.0, vBotanicalUv.y * 5.0));
     ffDetailMod *= (0.91 + ffFiber * 0.18);
@@ -229,7 +248,9 @@ void main() {`,
   if (vBotanicalUv.x < 1.5) {
     float ffLatR = abs(vBotanicalUv.x - 0.5) * 2.0;
     float ffMidR = exp(-ffLatR * ffLatR * 48.0);
-    roughnessFactor = clamp(0.50 + ffMidR * 0.12 + ffRNoise, 0.28, 0.85);
+    float ffRBlend = uLeafDetailStrength * (1.0 - smoothstep(4.5, 12.0, length(cameraPosition - vFoliageWorldPos)));
+    float ffRVein = ffRBlend > 0.0 ? (texture2D(uLeafDetailMap, clamp(vBotanicalUv, 0.03, 0.97)).r - 128.0 / 255.0) * ffRBlend : 0.0;
+    roughnessFactor = clamp(0.50 + ffMidR * 0.12 - ffRVein * 0.16 + ffRNoise, 0.24, 0.86);
   } else if (vBotanicalUv.x < 2.5) {
     roughnessFactor = clamp(0.22 + ffRNoise * 0.5, 0.14, 0.36);
   } else if (vBotanicalUv.x < 3.5) {
@@ -268,9 +289,14 @@ void main() {`,
   float ffSssWeight = vBotanicalUv.x < 1.5 ? 1.0 : (vBotanicalUv.x < 2.5 ? 0.30 : (vBotanicalUv.x < 3.5 ? 0.0 : 1.35));
   vec3 ffFacing = normalize(vFoliageWorldNormal) * (gl_FrontFacing ? 1.0 : -1.0);
   float ffThrough = max(dot(-ffFacing, uSunDir), 0.0) * ffTop * ffSunUp * ffSssWeight;
+  float ffVeinSss = clamp(1.0 + ffLeafDetail * 3.8, 0.18, 4.0);
   if (ffThrough > 0.0) {
-    outgoingLight += diffuseColor.rgb * vec3(1.12, 1.08, 0.72) * uSunColor
-      * (0.24 + 0.65 * ffBack) * ffThrough * uSunTranslucency * ffCloudMod * getShadowMask();
+    vec3 ffSssTint = mix(vec3(1.08, 1.05, 0.70), vec3(1.75, 1.58, 0.52), clamp(ffLeafDetail * 3.0 + 0.18, 0.0, 1.0));
+    outgoingLight += (diffuseColor.rgb + vec3(0.038, 0.056, 0.012) * clamp(ffLeafDetail * 2.8, 0.0, 1.0)) * ffSssTint * uSunColor
+      * (0.30 + 0.70 * ffBack) * ffThrough * ffVeinSss * uSunTranslucency * ffCloudMod * getShadowMask();
+  } else if (vBotanicalUv.x < 1.5 && abs(ffLeafDetail) > 0.001) {
+    float ffGrazingTrans = smoothstep(-0.38, 0.10, dot(-ffFacing, uSunDir)) * ffTop * ffSunUp;
+    outgoingLight += vec3(0.075, 0.095, 0.024) * ffLeafDetail * ffGrazingTrans * uSunColor * uSunTranslucency * ffCloudMod * getShadowMask();
   }
   #include <opaque_fragment>`,
       )
@@ -304,12 +330,9 @@ interface VoxelTemplate {
   padHilled?: boolean;
 }
 
-// Key: `${cropName}|${stage}|${templateHeight.toFixed(3)}`. Height (not
-// surface) is part of the key so a surface switch or crop-definition edit
-// naturally resolves to different templates. Same-name crops share templates —
-// builders key off the name, so their geometry is identical anyway; a shared
-// material means the last-updated crop's stress tint wins (documented,
-// cosmetic, and only reachable via custom crops duplicating a catalog name).
+// Height keys the geometry across surfaces, and leaf pattern keys the material.
+// Identical templates are shared, so the last-updated batch's stress tint wins
+// if a custom crop duplicates a catalog crop's name and template settings.
 const voxelTemplateCache = new Map<string, VoxelTemplate>();
 
 /** Owns the GPU instance buffers for one (crop, stage) of one batch. */
@@ -738,7 +761,8 @@ function getVoxelTemplate(
   templateHeight: number,
   state?: PlantStateVisual,
 ): VoxelTemplate | null {
-  const key = `${crop.name}|${stage}|${state ?? 'alive'}|${templateHeight.toFixed(3)}`;
+  const leafPattern = crop.category === 'fungus' ? null : classifyLeafDetailPattern(crop.slug ?? crop.name);
+  const key = `${crop.name}|${stage}|${state ?? 'alive'}|${templateHeight.toFixed(3)}|${leafPattern ?? ''}`;
   const cached = voxelTemplateCache.get(key);
   if (cached) return cached;
 
@@ -750,7 +774,7 @@ function getVoxelTemplate(
     templateHeight,
     state,
   );
-  const material = createFoliageMaterial(swayAmountFor(crop) * 1.6, templateHeight);
+  const material = createFoliageMaterial(swayAmountFor(crop) * 1.6, templateHeight, leafPattern);
   const tpl: VoxelTemplate = {
     geometry: built.geometry,
     lodGeometry: built.lodGeometry,
