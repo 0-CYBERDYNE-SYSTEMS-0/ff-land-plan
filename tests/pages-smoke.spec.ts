@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Browser, type Page } from '@playwright/test';
 import { cropLibrary } from '../src/data/crops';
 import { cropThermalParams } from '../src/data/cropThermalParams';
 import { targetCellKey } from '../src/lib/growingTargets';
@@ -6,6 +6,14 @@ import { freezeEnvironmentModelInputsV2, freezeRunModelInputsV4 } from '../src/l
 import type { FrozenCropModelParametersV4, RunConfig, RunRecord } from '../src/lib/sim/types';
 
 const previewOrigin = `http://127.0.0.1:${Number(process.env.PORT ?? 4173)}`;
+const artGateMode = process.env.FF_ART_GATE_MODE === 'pilot' ? 'pilot' : 'full';
+const artGateDeltaBudgetBytes = artGateMode === 'pilot' ? 100_000 : 300_000;
+// Unmodified a9b8c58 raw uncompressed preview medians (bytes) under /ff-land-plan/.
+const artGateBaselines = {
+  dashboard: 2_262_395,
+  cropLibrary: 2_262_395,
+  blueprint: 2_262_395,
+} as const;
 const unsupportedRunId = 'run:1:a08-environment-v2-unsupported';
 const unsupportedRunLabel = 'A-08 unsupported environment-v2 fixture';
 const storedSummaryYield = '42.42 kg DM';
@@ -353,4 +361,360 @@ test('unsupported v4 crop lifecycle is explained in World and retains its stored
   await expect(page.getByText(new RegExp(storedSummaryDays))).toHaveCount(0);
   await expect.poll(() => readStoredRunSummary(page, run.id)).toEqual(run.summary);
   expect(pageErrors).toEqual([]);
+});
+
+interface ColdVisitResult {
+  route: string;
+  medianEncodedBytes: number;
+  visitEncodedBytes: number[];
+  baselineBytes: number;
+  ceilingBytes: number;
+  deltaBytes: number;
+  sameOriginResponseCount: number;
+  imgCount: number;
+  artRequests: string[];
+  artWorldRequests: string[];
+  textureRequests: string[];
+}
+
+function medianOfThree(values: number[]): number {
+  const sorted = [...values].sort((a, b) => a - b);
+  return sorted[Math.floor(sorted.length / 2)] ?? 0;
+}
+
+async function waitForAllImagesDecoded(
+  page: Page,
+): Promise<{ totalCount: number; decodedAtlasCount: number }> {
+  const imgStates = await page.evaluate(async () => {
+    const decodedSrcByNode = new WeakMap<HTMLImageElement, string>();
+    for (let pass = 0; pass < 3; pass += 1) {
+      const pending = Array.from(document.querySelectorAll('img')).filter((img) => {
+        const src = img.currentSrc || img.getAttribute('src') || '';
+        return decodedSrcByNode.get(img) !== src;
+      });
+      if (pending.length === 0) break;
+      await Promise.all(
+        pending.map(async (img) => {
+          if (!img.complete) {
+            await new Promise<void>((resolve) => {
+              const done = () => resolve();
+              img.addEventListener('load', done, { once: true });
+              img.addEventListener('error', done, { once: true });
+              setTimeout(done, 10_000);
+            });
+          }
+          const srcAtDecode = img.currentSrc || img.getAttribute('src') || '';
+          let ok = img.complete && img.naturalWidth > 0;
+          if (ok && typeof img.decode === 'function') {
+            try {
+              await img.decode();
+            } catch {
+              ok = false;
+            }
+          }
+          if (ok && (img.currentSrc || img.getAttribute('src') || '') === srcAtDecode) {
+            decodedSrcByNode.set(img, srcAtDecode);
+          }
+        }),
+      );
+    }
+
+    return Array.from(document.querySelectorAll('img'))
+      .filter((img) => img.isConnected)
+      .map((img) => {
+        const resolvedRaw = img.currentSrc || img.getAttribute('src') || '';
+        const decodeOk =
+          img.complete && img.naturalWidth > 0 && decodedSrcByNode.get(img) === resolvedRaw;
+        let sameOriginAtlas = false;
+        try {
+          const resolved = new URL(resolvedRaw, window.location.href);
+          sameOriginAtlas =
+            resolved.origin === window.location.origin &&
+            resolved.pathname === '/ff-land-plan/art/crops-atlas.webp';
+        } catch {
+          sameOriginAtlas = false;
+        }
+        return {
+          src: resolvedRaw || '(no src)',
+          alt: img.alt,
+          complete: img.complete,
+          naturalWidth: img.naturalWidth,
+          decodeOk,
+          sameOriginAtlas,
+        };
+      });
+  });
+  const broken = imgStates.filter((img) => !img.complete || img.naturalWidth <= 0 || !img.decodeOk);
+  expect(broken, `All rendered <img> elements must be decoded: ${JSON.stringify(broken)}`).toEqual([]);
+  const decodedAtlasCount = imgStates.filter((img) => img.sameOriginAtlas && img.decodeOk).length;
+  return { totalCount: imgStates.length, decodedAtlasCount };
+}
+
+async function runSingleColdVisit(
+  browser: Browser,
+  options: {
+    key: keyof typeof artGateBaselines;
+    route: string;
+    forbidArt: boolean;
+    forbidArtWorld: boolean;
+    forbidTextures: boolean;
+    minDecodedAtlasImages: number;
+    waitForContent: (page: Page) => Promise<void>;
+  },
+): Promise<{
+  totalEncodedBytes: number;
+  sameOriginResponseCount: number;
+  imgCount: number;
+  artRequests: string[];
+  artWorldRequests: string[];
+  textureRequests: string[];
+}> {
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  const cdp = await context.newCDPSession(page);
+  const pageErrors: string[] = [];
+
+  const inFlightSameOrigin = new Set<string>();
+  const requestMeta = new Map<string, { url: string; pathname: string; sameOrigin: boolean }>();
+  const sameOriginResponses: Array<{ pathname: string; status: number; mimeType: string; type: string }> = [];
+  const artRequests = new Set<string>();
+  const artWorldRequests = new Set<string>();
+  const textureRequests = new Set<string>();
+  let totalEncodedBytes = 0;
+  let lastSameOriginActivityAt = Date.now();
+
+  const recordPathFlags = (pathname: string) => {
+    if (pathname.includes('/art/')) artRequests.add(pathname);
+    if (pathname.includes('/art/world/')) artWorldRequests.add(pathname);
+    if (pathname.includes('/textures/')) textureRequests.add(pathname);
+  };
+
+  try {
+    await cdp.send('Network.enable');
+    await cdp.send('Network.setCacheDisabled', { cacheDisabled: true });
+
+    await page.route(
+      (url) =>
+        (url.protocol === 'http:' || url.protocol === 'https:') &&
+        url.hostname !== '127.0.0.1' &&
+        url.hostname !== 'localhost',
+      (route) => route.abort('internetdisconnected'),
+    );
+
+    page.on('pageerror', (error) => pageErrors.push(error.message));
+
+    cdp.on('Network.requestWillBeSent', (event) => {
+      let url: URL;
+      try {
+        url = new URL(event.request.url);
+      } catch {
+        return;
+      }
+      if (url.protocol !== 'http:' && url.protocol !== 'https:') return;
+      const sameOrigin = url.origin === previewOrigin;
+      if (sameOrigin) {
+        inFlightSameOrigin.add(event.requestId);
+        lastSameOriginActivityAt = Date.now();
+        recordPathFlags(url.pathname);
+      }
+      requestMeta.set(event.requestId, { url: event.request.url, pathname: url.pathname, sameOrigin });
+    });
+
+    cdp.on('Network.responseReceived', (event) => {
+      let url: URL;
+      try {
+        url = new URL(event.response.url);
+      } catch {
+        return;
+      }
+      if (url.protocol !== 'http:' && url.protocol !== 'https:') return;
+      if (url.origin !== previewOrigin) return;
+      lastSameOriginActivityAt = Date.now();
+      recordPathFlags(url.pathname);
+      sameOriginResponses.push({
+        pathname: url.pathname,
+        status: event.response.status,
+        mimeType: event.response.mimeType,
+        type: event.type,
+      });
+    });
+
+    cdp.on('Network.loadingFinished', (event) => {
+      const meta = requestMeta.get(event.requestId);
+      if (meta?.sameOrigin) {
+        inFlightSameOrigin.delete(event.requestId);
+        lastSameOriginActivityAt = Date.now();
+        totalEncodedBytes += event.encodedDataLength;
+      }
+    });
+
+    cdp.on('Network.loadingFailed', (event) => {
+      const meta = requestMeta.get(event.requestId);
+      if (meta?.sameOrigin) {
+        inFlightSameOrigin.delete(event.requestId);
+        lastSameOriginActivityAt = Date.now();
+      }
+    });
+
+    await page.goto(options.route, { waitUntil: 'domcontentloaded' });
+    await options.waitForContent(page);
+    if (options.minDecodedAtlasImages > 0) {
+      await expect
+        .poll(
+          async () => page.locator('img[src*="/ff-land-plan/art/crops-atlas.webp"]').count(),
+          {
+            timeout: 15_000,
+            message: `${options.key} must mount decoded crop-atlas <img> elements rather than error fallbacks`,
+          },
+        )
+        .toBeGreaterThanOrEqual(options.minDecodedAtlasImages);
+    }
+    await waitForAllImagesDecoded(page);
+
+    const quietDeadline = Date.now() + 15_000;
+    let quietReached = false;
+    while (Date.now() < quietDeadline) {
+      if (inFlightSameOrigin.size === 0 && Date.now() - lastSameOriginActivityAt >= 2_000) {
+        quietReached = true;
+        break;
+      }
+      await page.waitForTimeout(100);
+    }
+    expect(quietReached, `Expected 2s same-origin network quiet (inFlight=${inFlightSameOrigin.size})`).toBe(true);
+
+    const decodedImages = await waitForAllImagesDecoded(page);
+    const imgCount = decodedImages.totalCount;
+
+    expect(sameOriginResponses.length).toBeGreaterThan(0);
+    const badBasePaths = sameOriginResponses.filter((res) => !res.pathname.startsWith('/ff-land-plan/'));
+    expect(badBasePaths, `All same-origin responses must start with /ff-land-plan/`).toEqual([]);
+    const badStatuses = sameOriginResponses.filter((res) => res.status >= 400);
+    expect(badStatuses, `All same-origin responses must have status < 400`).toEqual([]);
+
+    const artList = [...artRequests].sort();
+    const artWorldList = [...artWorldRequests].sort();
+    const textureList = [...textureRequests].sort();
+    if (options.forbidArt) {
+      expect(artList, `${options.key} cold visit must make 0 /art/ requests`).toEqual([]);
+      expect(imgCount, `${options.key} cold visit must render 0 icon <img> elements`).toBe(0);
+      expect(decodedImages.decodedAtlasCount).toBe(0);
+    } else {
+      expect(
+        artList,
+        `${options.key} cold visit must request /ff-land-plan/art/crops-atlas.webp`,
+      ).toContain('/ff-land-plan/art/crops-atlas.webp');
+      expect(
+        decodedImages.decodedAtlasCount,
+        `${options.key} cold visit must mount and decode >= ${options.minDecodedAtlasImages} same-origin /ff-land-plan/art/crops-atlas.webp illustrations after network quiet`,
+      ).toBeGreaterThanOrEqual(options.minDecodedAtlasImages);
+    }
+    if (options.forbidArtWorld) {
+      expect(artWorldList, `${options.key} cold visit must make 0 /art/world/ requests`).toEqual([]);
+    }
+    if (options.forbidTextures) {
+      expect(textureList, `${options.key} cold visit must make 0 /textures/ requests`).toEqual([]);
+    }
+
+    expect(pageErrors).toEqual([]);
+    return {
+      totalEncodedBytes,
+      sameOriginResponseCount: sameOriginResponses.length,
+      imgCount,
+      artRequests: artList,
+      artWorldRequests: artWorldList,
+      textureRequests: textureList,
+    };
+  } finally {
+    await cdp.detach().catch(() => {});
+    await context.close();
+  }
+}
+
+async function runColdVisitArtGate(
+  browser: Browser,
+  options: {
+    key: keyof typeof artGateBaselines;
+    route: string;
+    forbidArt: boolean;
+    forbidArtWorld: boolean;
+    forbidTextures: boolean;
+    minDecodedAtlasImages: number;
+    waitForContent: (page: Page) => Promise<void>;
+  },
+): Promise<ColdVisitResult> {
+  test.setTimeout(90_000);
+  const visits = [];
+  for (let i = 0; i < 3; i += 1) {
+    visits.push(await runSingleColdVisit(browser, options));
+  }
+  const visitEncodedBytes = visits.map((v) => v.totalEncodedBytes);
+  const medianEncodedBytes = medianOfThree(visitEncodedBytes);
+  const baselineBytes = artGateBaselines[options.key];
+  const ceilingBytes = baselineBytes + artGateDeltaBudgetBytes;
+  const representative = visits[1]!;
+  const result: ColdVisitResult = {
+    route: options.route,
+    medianEncodedBytes,
+    visitEncodedBytes,
+    baselineBytes,
+    ceilingBytes,
+    deltaBytes: medianEncodedBytes - baselineBytes,
+    sameOriginResponseCount: representative.sameOriginResponseCount,
+    imgCount: representative.imgCount,
+    artRequests: representative.artRequests,
+    artWorldRequests: representative.artWorldRequests,
+    textureRequests: representative.textureRequests,
+  };
+  console.log(`[ART-GATE:${artGateMode}:${options.key}]`, JSON.stringify(result));
+
+  expect(
+    medianEncodedBytes,
+    `${options.key} 3-visit median encoded bytes (${medianEncodedBytes}; visits=${JSON.stringify(visitEncodedBytes)}) must stay strictly below ${ceilingBytes} (baseline ${baselineBytes} + ${artGateDeltaBudgetBytes})`,
+  ).toBeLessThan(ceilingBytes);
+  return result;
+}
+
+test('Pages cold visit: Dashboard stays under art/byte gates with 0 /art/ and 0 /textures/ requests', async ({ browser }) => {
+  await runColdVisitArtGate(browser, {
+    key: 'dashboard',
+    route: '/ff-land-plan/#/',
+    forbidArt: true,
+    forbidArtWorld: true,
+    forbidTextures: true,
+    minDecodedAtlasImages: 0,
+    waitForContent: async (page) => {
+      await expect(page.getByRole('heading', { name: 'Farm Dashboard' })).toBeVisible();
+    },
+  });
+});
+
+test('Pages cold visit: Crop Library decodes images and stays under art/byte gates', async ({ browser }) => {
+  await runColdVisitArtGate(browser, {
+    key: 'cropLibrary',
+    route: '/ff-land-plan/#/crops',
+    forbidArt: false,
+    forbidArtWorld: true,
+    forbidTextures: true,
+    minDecodedAtlasImages: 20,
+    waitForContent: async (page) => {
+      await expect(page.getByRole('heading', { name: 'Crop Library' })).toBeVisible();
+      await expect(page.getByText('Tomato').first()).toBeVisible();
+    },
+  });
+});
+
+test('Pages cold visit: Blueprint decodes images and stays under art/byte gates', async ({ browser }) => {
+  await runColdVisitArtGate(browser, {
+    key: 'blueprint',
+    route: '/ff-land-plan/#/farms/1/map',
+    forbidArt: false,
+    forbidArtWorld: true,
+    forbidTextures: true,
+    minDecodedAtlasImages: 20,
+    waitForContent: async (page) => {
+      await expect(page.locator('canvas[tabindex="0"]')).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Blueprint', exact: true })).toBeVisible();
+      await expect(page.getByText('Ready', { exact: true })).toBeVisible();
+    },
+  });
 });

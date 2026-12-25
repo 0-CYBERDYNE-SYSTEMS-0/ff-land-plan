@@ -348,14 +348,14 @@ export function DesignerToolbar({
               className={cn(
                 'h-7 gap-1.5 px-2 text-xs transition-colors',
                 showSpacing
-                  ? 'border-amber-500/40 bg-amber-500/15 text-amber-600 hover:bg-amber-500/20 dark:text-amber-300'
-                  : 'border-border/70 text-muted-foreground opacity-70 hover:opacity-100',
+                  ? 'border-terracotta-border bg-terracotta-muted text-terracotta-ink hover:bg-terracotta-muted/80'
+                  : 'border-border/70 text-muted-foreground opacity-75 hover:opacity-100',
               )}
               aria-pressed={showSpacing}
               title={showSpacing ? 'Hide spacing violations' : 'Show spacing violations'}
               onClick={toggleSpacing}
             >
-              <span className={cn('h-1.5 w-1.5 rounded-full', showSpacing ? 'bg-amber-500' : 'bg-muted-foreground/40')} />
+              <span className={cn('h-1.5 w-1.5 rounded-full', showSpacing ? 'bg-terracotta' : 'bg-muted-foreground/40')} />
               <span className="hidden md:inline">Spacing</span>
             </Button>
             <Button
@@ -364,14 +364,14 @@ export function DesignerToolbar({
               className={cn(
                 'h-7 gap-1.5 px-2 text-xs transition-colors',
                 showCompanions
-                  ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-600 hover:bg-emerald-500/20 dark:text-emerald-300'
-                  : 'border-border/70 text-muted-foreground opacity-70 hover:opacity-100',
+                  ? 'border-primary/35 bg-accent text-accent-foreground hover:bg-accent/80'
+                  : 'border-border/70 text-muted-foreground opacity-75 hover:opacity-100',
               )}
               aria-pressed={showCompanions}
               title={showCompanions ? 'Hide companion halos' : 'Show companion halos'}
               onClick={toggleCompanions}
             >
-              <span className={cn('h-1.5 w-1.5 rounded-full', showCompanions ? 'bg-emerald-500' : 'bg-muted-foreground/40')} />
+              <span className={cn('h-1.5 w-1.5 rounded-full', showCompanions ? 'bg-primary' : 'bg-muted-foreground/40')} />
               <span className="hidden md:inline">Companions</span>
             </Button>
             {simActive && (
@@ -384,7 +384,7 @@ export function DesignerToolbar({
                   title={showSimMoisture ? 'Hide soil-moisture bands (sim run)' : 'Show soil-moisture bands (sim run)'}
                   onClick={toggleSimMoisture}
                 >
-                  <span className={cn('h-1.5 w-1.5 rounded-full', showSimMoisture ? 'bg-blue-500' : 'bg-muted-foreground/35')} />
+                  <span className={cn('h-1.5 w-1.5 rounded-full', showSimMoisture ? 'bg-teal' : 'bg-muted-foreground/35')} />
                   Moisture
                 </Button>
                 <Button
@@ -395,7 +395,7 @@ export function DesignerToolbar({
                   title={showSimStress ? 'Hide stress severity (sim run)' : 'Show stress severity (sim run)'}
                   onClick={toggleSimStress}
                 >
-                  <span className={cn('h-1.5 w-1.5 rounded-full', showSimStress ? 'bg-red-500' : 'bg-muted-foreground/35')} />
+                  <span className={cn('h-1.5 w-1.5 rounded-full', showSimStress ? 'bg-destructive' : 'bg-muted-foreground/35')} />
                   Stress
                 </Button>
                 <Button
@@ -406,7 +406,7 @@ export function DesignerToolbar({
                   title={showSimReady ? 'Hide harvest-ready markers (sim run)' : 'Show harvest-ready markers (sim run)'}
                   onClick={toggleSimReady}
                 >
-                  <span className={cn('h-1.5 w-1.5 rounded-full', showSimReady ? 'bg-amber-500' : 'bg-muted-foreground/35')} />
+                  <span className={cn('h-1.5 w-1.5 rounded-full', showSimReady ? 'bg-terracotta' : 'bg-muted-foreground/35')} />
                   Ready
                 </Button>
               </>
@@ -423,7 +423,7 @@ export function DesignerToolbar({
               size="sm"
               className={cn(
                 'h-7 gap-1 px-1.5 text-xs sm:px-2',
-                underlayMeta && 'border-sky-500/40 bg-sky-500/10 text-sky-700 dark:text-sky-300',
+                underlayMeta && 'border-secondary-border bg-secondary text-secondary-foreground',
               )}
               aria-expanded={traceOpen}
               aria-label="Trace Photo"

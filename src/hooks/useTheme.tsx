@@ -4,36 +4,91 @@ type Theme = 'dark' | 'light';
 
 interface ThemeContextValue {
   theme: Theme;
+  isManualOverride: boolean;
   toggle: () => void;
+  resetToSystem: () => void;
 }
 
 const ThemeContext = createContext<ThemeContextValue | undefined>(undefined);
 
-const STORAGE_KEY = 'ff-voxel-twin:theme';
+const LEGACY_STORAGE_KEY = 'ff-voxel-twin:theme';
+const MANUAL_STORAGE_KEY = 'ff-voxel-twin:theme-manual';
 
-function getInitialTheme(): Theme {
+function readSystemTheme(): Theme {
   if (typeof window === 'undefined') return 'light';
-  const stored = window.localStorage.getItem(STORAGE_KEY) as Theme | null;
-  if (stored === 'dark' || stored === 'light') return stored;
   return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
 }
 
+function resolveStoredManualTheme(): Theme | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const manual = window.localStorage.getItem(MANUAL_STORAGE_KEY);
+    if (manual === 'dark' || manual === 'light') return manual;
+
+    // Earlier versions unconditionally wrote LEGACY_STORAGE_KEY on every mount,
+    // so it cannot distinguish an explicit user choice from an old OS snapshot.
+    // Default legacy-only profiles to system tracking and persist MANUAL_STORAGE_KEY
+    // only after an explicit toggle.
+    if (window.localStorage.getItem(LEGACY_STORAGE_KEY) !== null) {
+      window.localStorage.removeItem(LEGACY_STORAGE_KEY);
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 export function ThemeProvider({ children }: { children: ReactNode }) {
-  const [theme, setTheme] = useState<Theme>(getInitialTheme);
+  const [initialManual] = useState<Theme | null>(() => resolveStoredManualTheme());
+  const [isManualOverride, setIsManualOverride] = useState<boolean>(initialManual !== null);
+  const [theme, setTheme] = useState<Theme>(() => initialManual ?? readSystemTheme());
 
   useEffect(() => {
     const root = document.documentElement;
     root.classList.toggle('dark', theme === 'dark');
+    root.style.colorScheme = theme;
+  }, [theme]);
+
+  useEffect(() => {
+    if (isManualOverride || typeof window === 'undefined') return;
+    const media = window.matchMedia('(prefers-color-scheme: dark)');
+    setTheme(media.matches ? 'dark' : 'light');
+    const onChange = (event: MediaQueryListEvent) => {
+      setTheme(event.matches ? 'dark' : 'light');
+    };
+    media.addEventListener('change', onChange);
+    return () => media.removeEventListener('change', onChange);
+  }, [isManualOverride]);
+
+  const toggle = useCallback(() => {
+    setIsManualOverride(true);
+    setTheme((current) => {
+      const next: Theme = current === 'dark' ? 'light' : 'dark';
+      try {
+        window.localStorage.setItem(MANUAL_STORAGE_KEY, next);
+        window.localStorage.removeItem(LEGACY_STORAGE_KEY);
+      } catch {
+        /* ignore */
+      }
+      return next;
+    });
+  }, []);
+
+  const resetToSystem = useCallback(() => {
     try {
-      window.localStorage.setItem(STORAGE_KEY, theme);
+      window.localStorage.removeItem(MANUAL_STORAGE_KEY);
+      window.localStorage.removeItem(LEGACY_STORAGE_KEY);
     } catch {
       /* ignore */
     }
-  }, [theme]);
+    setIsManualOverride(false);
+    setTheme(readSystemTheme());
+  }, []);
 
-  const toggle = useCallback(() => setTheme((t) => (t === 'dark' ? 'light' : 'dark')), []);
-
-  const value = useMemo(() => ({ theme, toggle }), [theme, toggle]);
+  const value = useMemo(
+    () => ({ theme, isManualOverride, toggle, resetToSystem }),
+    [theme, isManualOverride, toggle, resetToSystem],
+  );
 
   return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;
 }

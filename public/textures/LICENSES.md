@@ -19,3 +19,15 @@ for commercial and non-commercial distribution.
 | `pbr/concrete/` | `concrete_floor_02` | CC0 | Greenhouse range, grow room, and vertical warehouse concrete floors |
 | `pbr/metal/` | `metal_plate_02` | CC0 | Industrial trays, hardware, wheelbarrows, and CEA steel frames |
 | `pbr/fabric/` | `hessian_230` | CC0 | Burlap seed bags and woven canvas micro-texture |
+
+## Lightweight Botanical & World Detail Derivatives (`public/art/`)
+
+First-party runtime derivatives generated for FarmFriend (`AGPL-3.0-only`, first-party commercial/open-source redistribution rights via Google Gemini Nano Banana image generation; development trial validated on local MFLUX `FLUX.1-schnell`) and repacked into optimized WebP sheets with raw source grids stored outside the shipped application (see `quality/LIGHTWEIGHT-GRAPHICS-REPORT.md`):
+
+| Local Path (`public/art/`) | Master Slots | Format & Resolution | Usage |
+| --- | --- | --- | --- |
+| `crops-atlas.webp` | 4 (`1..4`) | `880×616` RGBA WebP (`10×7`, `88 px` cells, `5 px` mip-bleed inset) | 70 built-in botanical crop illustrations (Crop Library, Crop Palette, zoomed Blueprint) |
+| `world/leaf-broad.webp` | 1 (`5`) | `512×512` neutral grayscale WebP | Broad-leaf botanical venation detail (`plants.ts`) |
+| `world/leaf-narrow.webp` | 1 (`6`) | `512×512` neutral grayscale WebP | Parallel-vein grass/grain/allium leaf detail (`plants.ts`) |
+| `world/meadow-detail.webp` | 1 (`7`) | `512×512` neutral grayscale WebP | Outdoor meadow blade striations & tip variation (`realGround.ts`) |
+| `world/canopy-orchard.webp` | 1 (`8`) | `512×512` sRGB RGBA cutout WebP | Shared orchard & pastoral valley woodland leaf-card canopy spray (`pbrAssets.ts`) |

@@ -11,14 +11,14 @@ interface ViewToggleProps {
 
 export function ViewToggle({ mode, onChange }: ViewToggleProps) {
   return (
-    <div className="inline-flex items-center rounded-md border border-border bg-background p-1 shadow-sm">
+    <div className="inline-flex items-center rounded-lg border border-border bg-sidebar p-1 shadow-xs">
       <button
         type="button"
         onClick={() => onChange('blueprint')}
         className={cn(
-          'inline-flex items-center gap-1.5 rounded-sm px-3 py-1.5 text-sm font-medium transition-colors',
+          'inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium transition-[background-color,color,box-shadow]',
           mode === 'blueprint'
-            ? 'bg-primary text-primary-foreground'
+            ? 'bg-teal text-teal-foreground shadow-xs'
             : 'text-muted-foreground hover:text-foreground',
         )}
         aria-pressed={mode === 'blueprint'}
@@ -30,9 +30,9 @@ export function ViewToggle({ mode, onChange }: ViewToggleProps) {
         type="button"
         onClick={() => onChange('world')}
         className={cn(
-          'inline-flex items-center gap-1.5 rounded-sm px-3 py-1.5 text-sm font-medium transition-colors',
+          'inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium transition-[background-color,color,box-shadow]',
           mode === 'world'
-            ? 'bg-primary text-primary-foreground'
+            ? 'bg-primary text-primary-foreground shadow-xs'
             : 'text-muted-foreground hover:text-foreground',
         )}
         aria-pressed={mode === 'world'}

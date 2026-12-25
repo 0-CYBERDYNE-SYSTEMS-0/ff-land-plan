@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Leaf, Search, Sprout } from 'lucide-react';
 
+import { CropIllustration } from '@/components/crops/CropIllustration';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
@@ -77,7 +78,11 @@ export function CropPalette({ editor }: { editor: PlanEditor }) {
                     isPlantingTool && activeCropId === crop.id ? 'border-primary bg-primary/10' : 'border-border bg-muted/40',
                   )}
                 >
-                  <span>{crop.emoji ?? <Leaf className="w-3 h-3" />}</span>
+                  <CropIllustration
+                    crop={crop}
+                    className="w-3.5 h-3.5 shrink-0"
+                    fallback={<span>{crop.emoji ?? <Leaf className="w-3 h-3" />}</span>}
+                  />
                   <span className="max-w-20 truncate">{crop.name}</span>
                 </button>
               ))}
@@ -100,7 +105,11 @@ export function CropPalette({ editor }: { editor: PlanEditor }) {
               )}
             >
               <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded" style={{ background: crop.colorHex + '33' }}>
-                {crop.emoji ?? <Leaf className="w-3 h-3" />}
+                <CropIllustration
+                  crop={crop}
+                  className="w-4 h-4"
+                  fallback={crop.emoji ?? <Leaf className="w-3 h-3" />}
+                />
               </span>
               <span className="truncate">{crop.name}</span>
             </button>

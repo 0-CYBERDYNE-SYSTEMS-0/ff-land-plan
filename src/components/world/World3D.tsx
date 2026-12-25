@@ -133,7 +133,8 @@ import { buildShell, disposeShell, releaseShellCache, updateShellCutaway, type S
 import { World3DErrorBoundary } from './World3DErrorBoundary';
 import { createSky, type Sky } from '@/three/sky';
 import { buildStructures, buildEnvironmentAssets, disposeStructures, type StructureGroup } from '@/three/structures';
-import { outdoorGradeY } from '@/three/pbrAssets';
+import { bindOrchardCanopyArt, outdoorGradeY } from '@/three/pbrAssets';
+import { acquireWorldArtSession, estimateWorldArtResidentBytes, getLoadedWorldArtSlots, type WorldArtSession } from '@/three/worldArt';
 import {
   createPortalDiveController,
   createPortalHighlightCage,
@@ -929,6 +930,14 @@ function publishNavPose(mode: FlightMode | null, position: THREE.Vector3, studio
   framingProbeEl.setAttribute('data-pos', position.toArray().map((n) => n.toFixed(2)).join(','));
 }
 
+function publishWorldArtProbe(): void {
+  if (!import.meta.env.DEV || !framingProbeEl) return;
+  const slots = getLoadedWorldArtSlots().join(',');
+  if (framingProbeEl.getAttribute('data-world-art-slots') === slots) return;
+  framingProbeEl.setAttribute('data-world-art-slots', slots);
+  framingProbeEl.setAttribute('data-world-art-bytes', String(estimateWorldArtResidentBytes()));
+}
+
 /** Weather used by the rAF loop until live data arrives (or when offline). */
 const DEFAULT_WEATHER: WeatherCurrent = {
   tempC: 15,
@@ -1103,6 +1112,7 @@ interface PointerHandlers {
 export default function World3D({ editor, cinema = false, onToggleCinema, studioMode = false, onToggleStudioMode, simRun = null, compareRuns, onSaveFork, forkSaving, runEnsemble, onCalculateEnsemble, onCancelEnsemble, runEventsRef }: World3DProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<Engine | null>(null);
+  const worldArtRef = useRef<{ session: WorldArtSession; unbindCanopy?: () => void } | null>(null);
   const groundBatchesRef = useRef<GroundBatch[]>([]);
   const structureBatchesRef = useRef<StructureGroup[]>([]);
   const plantBatchesRef = useRef<PlantBatch[]>([]);
@@ -1239,6 +1249,32 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
     : editor.environment, [playback, editor.environment]);
   const sceneCrops = useMemo(() => runRecord?.config.modelInputs
     ? new Map(runRecord.config.modelInputs.crops.map(c => [c.id, c])) : editor.cropById, [runRecord, editor.cropById]);
+
+  const refreshWorldArt = (scene: THREE.Scene, surface: PlanSurface) => {
+    const botanical = (batch: PlantBatch) => {
+      const crop = sceneCrops.get(batch.cropId);
+      return batch.count > 0 && !batch.fallback && crop != null && crop.category !== 'fungus';
+    };
+    let hasBotanicalCrops = plantBatchesRef.current.some(botanical);
+    for (const { batches } of levelPlantBatchesRef.current.values()) {
+      if (hasBotanicalCrops) break;
+      hasBotanicalCrops = batches.some(botanical);
+    }
+    const content = {
+      surface,
+      hasBotanicalCrops,
+      hasOutdoorGrass: !!scene.getObjectByName('MeadowGrassBlades'),
+      hasOrchardOrValleyTrees: !!scene.getObjectByName('struct-inst:fruit-tree')
+        || Boolean(scene.getObjectByName('CountrysideTrees')?.children.length),
+    };
+    if (worldArtRef.current) {
+      worldArtRef.current.unbindCanopy?.();
+      worldArtRef.current.session.updateScene(content);
+    } else {
+      worldArtRef.current = { session: acquireWorldArtSession({ ...content, scene, search: window.location.search }) };
+    }
+    worldArtRef.current.unbindCanopy = bindOrchardCanopyArt(scene, worldArtRef.current.session);
+  };
 
   const reconcileAllPlantTargets = (
     sourcePlan: PlanState,
@@ -2986,6 +3022,7 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
     const initSealed = SEALED_INTERIOR_SURFACES.has(initSurface);
     const initCeilingM = shellInteriorHeightM(plan, shellRef.current, sceneArchetype, sceneEnvironment) ?? 3.2;
     atmosphereRef.current = buildAtmosphere(plan, engine.scene, initCeilingM, initSurface, terrainFieldRef.current, sceneArchetype);
+    refreshWorldArt(engine.scene, initSurface);
 
     let studioBackdropTex: THREE.CanvasTexture | null = null;
     const getStudioInteriorBg = (): THREE.Color | THREE.CanvasTexture => {
@@ -3483,6 +3520,7 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
         setNavMode(navNow);
       }
       publishNavPose(navNow, engine.camera.position, studioModeRef.current);
+      publishWorldArtProbe();
 
       // Perf HUD
       perfHUDRef.current?.update(engine.renderer, dt);
@@ -3661,6 +3699,10 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
 
     return () => {
       engine.removeUpdate(update);
+      worldArtRef.current?.unbindCanopy?.();
+      worldArtRef.current?.session.release();
+      worldArtRef.current = null;
+      publishWorldArtProbe();
       lensOverlayRef.current?.dispose();
       lensOverlayRef.current = null;
       lensViewsRef.current = undefined;
@@ -4081,6 +4123,7 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
     dressingRef.current = buildDressing(plan, engine.scene, terrainFieldRef.current);
     if (atmosphereRef.current) atmosphereRef.current.dispose();
     atmosphereRef.current = buildAtmosphere(plan, engine.scene, interiorHeightM ?? 3.2, currentSurface, terrainFieldRef.current, sceneArchetype);
+    refreshWorldArt(engine.scene, currentSurface);
 
     // Ghosts
     disposeGhostPlants(undoGhostsRef.current);
@@ -4287,6 +4330,7 @@ export default function World3D({ editor, cinema = false, onToggleCinema, studio
     dressingRef.current = buildDressing(plan, engine.scene, terrainField);
     if (atmosphereRef.current) atmosphereRef.current.dispose();
     atmosphereRef.current = buildAtmosphere(plan, engine.scene, 3.2, activeSurface, terrainField, sceneArchetype);
+    refreshWorldArt(engine.scene, activeSurface);
     weatherFXRef.current?.setPlanContext(plan, false, terrainField);
 
     const framing = resolveWorldFraming(plan, shellRef.current, 3.2, engine.camera.aspect, sceneEnvironment?.id, terrainField);

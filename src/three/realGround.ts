@@ -47,6 +47,7 @@ import {
 import { waterSurfaceLayout } from '@/three/water';
 import type { GroundBatch } from '@/three/ground';
 import { FLAT_TERRAIN_FIELD, type TerrainElevationField } from '@/three/terrainField';
+import { bindWorldArtDetail } from '@/three/worldArt';
 
 export interface OutdoorGroundOptions {
   terrainField?: TerrainElevationField;
@@ -1231,12 +1232,19 @@ function attachMeadowWindShader(
   cacheKey: string,
   swayScale = 0.044,
   tipRimStrength = 1.0,
+  enableMeadowDetail = false,
 ): THREE.MeshStandardMaterial {
-  mat.customProgramCacheKey = () => `${cacheKey}-w2`;
+  const detail = enableMeadowDetail ? bindWorldArtDetail(mat, 'meadow-detail') : null;
+  const detailVaryings = detail ? 'varying vec3 vMeadowWorldPos;\nvarying vec2 vMeadowBladePhase;' : '';
+  mat.customProgramCacheKey = () => `${cacheKey}-w2${detail ? '-detail' : ''}`;
   mat.onBeforeCompile = (shader) => {
     bindWeatherSurfaceUniforms(shader);
     shader.uniforms.uSwayScale = { value: swayScale };
     shader.uniforms.uTipRim = { value: tipRimStrength };
+    if (detail) {
+      shader.uniforms.uMeadowDetailMap = detail.map;
+      shader.uniforms.uMeadowDetailStrength = detail.strength;
+    }
 
     shader.vertexShader = shader.vertexShader
       .replace(
@@ -1249,6 +1257,7 @@ uniform float uSnowCoverage;
 uniform float uSwayScale;
 varying vec2 vCloudXZ;
 varying float vBladeH;
+${detailVaryings}
 void main() {`,
       )
       .replace(
@@ -1287,7 +1296,10 @@ void main() {`,
     ffVertW = instanceMatrix * ffVertW;
   #endif
   ffVertW = modelMatrix * ffVertW;
-  vCloudXZ = ffVertW.xz;`,
+  vCloudXZ = ffVertW.xz;${detail ? `
+  vMeadowWorldPos = ffVertW.xyz;
+  float ffTuftPhase = fract(sin(dot(ffAnchorXZ, vec2(41.13, 27.91))) * 43758.5453);
+  vMeadowBladePhase = vec2(uv.x, ffTuftPhase);` : ''}`,
       );
 
     shader.fragmentShader = shader.fragmentShader
@@ -1304,12 +1316,32 @@ uniform vec3 uSkyTopColor;
 uniform float uTipRim;
 uniform int uWeatherDebugMode;
 varying float vBladeH;
+${detailVaryings}
+${detail ? 'uniform sampler2D uMeadowDetailMap;\nuniform float uMeadowDetailStrength;' : ''}
 ${CLOUD_SHADOW_GLSL_PARS}
 void main() {`,
       )
       .replace(
         '#include <color_fragment>',
-        `#include <color_fragment>
+        `#include <color_fragment>${detail ? `
+  float ffTipVariation = 1.0;
+  float ffCamDist = length(cameraPosition - vMeadowWorldPos);
+  float ffMeadowBlend = uMeadowDetailStrength * (1.0 - smoothstep(4.5, 12.5, ffCamDist));
+  if (ffMeadowBlend > 0.0) {
+    float ffPhase = vMeadowBladePhase.y;
+    vec2 ffDetailUv = clamp(vec2(0.05 + vMeadowBladePhase.x * 0.18 + ffPhase * 0.74,
+                                0.06 + vBladeH * 0.88), 0.03, 0.97);
+    vec2 ffClumpUv = clamp(fract(vMeadowWorldPos.xz * 0.62) * 0.86 + 0.07, 0.04, 0.96);
+    float ffMeadowGrain = texture2D(uMeadowDetailMap, ffDetailUv).r - 128.0 / 255.0;
+    float ffClumpGrain = texture2D(uMeadowDetailMap, ffClumpUv).r - 128.0 / 255.0;
+    // Deep organic root-sheath AO + clump contrast + sunlit golden-straw/chartreuse blade tips
+    float ffSheathAO = mix(0.56, 1.15, smoothstep(0.0, 0.50, vBladeH));
+    float ffRibSignal = ffMeadowGrain * 1.65 + ffClumpGrain * 1.35 + (ffPhase - 0.5) * 0.52;
+    diffuseColor.rgb *= mix(1.0, ffSheathAO, ffMeadowBlend * 0.92) * clamp(1.0 + ffRibSignal * 0.76 * ffMeadowBlend, 0.50, 1.58);
+    float ffSunTip = clamp(ffRibSignal + 0.22, 0.0, 1.0) * smoothstep(0.22, 0.92, vBladeH) * ffMeadowBlend;
+    diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.48, 1.32, 0.68) + vec3(0.068, 0.076, 0.018), ffSunTip * 0.82);
+    ffTipVariation += (ffMeadowGrain * 2.1 + (ffPhase - 0.5) * 0.55) * ffMeadowBlend;
+  }` : ''}
   diffuseColor.rgb *= (1.0 - 0.30 * uWetness - 0.22 * uIceGlaze);
   // Heatwave/drought parched golden-straw meadow grass
   vec3 ffDryBlade = mix(diffuseColor.rgb * vec3(1.42, 1.06, 0.52) + vec3(0.04, 0.025, 0.005), vec3(0.48, 0.37, 0.18), 0.45);
@@ -1331,7 +1363,7 @@ void main() {`,
   reflectedLight.directDiffuse *= ffCloud;
   float ffTip = vBladeH * vBladeH;
   vec3 ffSunLit = reflectedLight.directDiffuse;
-  reflectedLight.directDiffuse += ffSunLit * vec3(0.20, 0.28, 0.08) * ffTip * uTipRim * (1.0 - uSnowCoverage * 0.85);
+  reflectedLight.directDiffuse += ffSunLit * vec3(0.20, 0.28, 0.08) * ffTip * uTipRim ${detail ? '* ffTipVariation ' : ''}* (1.0 - uSnowCoverage * 0.85);
   if (uIceGlaze > 0.05 || uWetness > 0.25) {
     vec3 ffSkyB = mix(uSkyHorizonColor, uSkyTopColor, 0.45) * vec3(0.90, 0.96, 1.10);
     // Crisp glassy ice tip glint ONLY on blade tips (no milky flat haze over grass!)
@@ -1546,6 +1578,7 @@ function buildMeadowGrassAndFlowers(
     'ff-meadow-grass-v1',
     0.044,
     1.0,
+    true,
   );
   owned.geos.push(tuftGeo);
   owned.mats.push(tuftMat);

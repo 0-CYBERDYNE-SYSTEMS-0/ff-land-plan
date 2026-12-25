@@ -52,7 +52,7 @@ export function AppShell({ children }: AppShellProps) {
   const [helpOpen, setHelpOpen] = useState(false);
   const [helpTab, setHelpTab] = useState<'help' | 'feedback'>('help');
   const restoreInputRef = useRef<HTMLInputElement>(null);
-  const { theme, toggle } = useTheme();
+  const { theme, isManualOverride, toggle, resetToSystem } = useTheme();
   const { units, toggleUnits } = useUnits();
   const { layout, setPaneSize, resetPaneSize } = usePaneLayout();
   const [viewportWidth, setViewportWidth] = useState(() =>
@@ -276,14 +276,14 @@ export function AppShell({ children }: AppShellProps) {
 
       {mobileOpen && (
         <div className="lg:hidden fixed inset-0 z-50 flex">
-          <div className="absolute inset-0 bg-black/50" onClick={() => setMobileOpen(false)} />
-          <aside className="relative w-64 max-w-[85vw] bg-card border-r border-border flex flex-col">
-            <div className="flex items-center justify-between gap-2 border-b border-border px-3 py-2.5">
-              <div className="flex items-center gap-2 min-w-0">
-                <div className="text-primary shrink-0">
-                  <Logo size={22} />
+          <div className="absolute inset-0 bg-black/50 backdrop-blur-[1px]" onClick={() => setMobileOpen(false)} />
+          <aside className="relative flex w-64 max-w-[85vw] flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground">
+            <div className="flex items-center justify-between gap-2 border-b border-sidebar-border px-3 py-2.5">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-card-border bg-card shadow-xs">
+                  <Logo size={20} />
                 </div>
-                <span className="truncate text-sm font-bold">FarmFriend</span>
+                <span className="truncate text-sm font-bold tracking-tight">FarmFriend</span>
               </div>
               <Button
                 type="button"
@@ -299,7 +299,7 @@ export function AppShell({ children }: AppShellProps) {
             <div className="lg:hidden flex-1 overflow-y-auto">
               <SidebarMobile onNavigate={() => setMobileOpen(false)} />
             </div>
-            <div className="border-t border-border p-3 space-y-2">
+            <div className="border-t border-sidebar-border bg-card/40 p-3 space-y-2">
               <div className="flex items-center gap-2">
                 <Button
                   type="button"
@@ -341,14 +341,14 @@ export function AppShell({ children }: AppShellProps) {
       )}
 
       <div className="min-w-0 flex-1 flex flex-col overflow-hidden">
-        <header className="lg:hidden flex items-center gap-2 px-3 py-2.5 border-b border-border bg-card">
+        <header className="lg:hidden flex items-center gap-2.5 border-b border-sidebar-border bg-sidebar px-3 py-2">
           <Button variant="ghost" size="icon" className="h-8 w-8 shrink-0" aria-label="Open navigation menu" onClick={() => setMobileOpen(true)}>
             <Menu className="w-4 h-4" />
           </Button>
-          <div className="text-primary shrink-0">
-            <Logo size={24} />
+          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-card-border bg-card shadow-xs">
+            <Logo size={20} />
           </div>
-          <span className="font-bold text-sm truncate">FarmFriend</span>
+          <span className="font-bold text-sm tracking-tight truncate">FarmFriend</span>
           <div className="ml-auto flex shrink-0 items-center gap-1">
             <Button
               variant="ghost"
@@ -371,12 +371,34 @@ export function AppShell({ children }: AppShellProps) {
             >
               <HelpCircle className="w-4 h-4" />
             </Button>
+            {isManualOverride && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="h-7 px-1.5 text-[11px] text-muted-foreground"
+                aria-label="Auto (use system theme)"
+                title="Clear manual theme override and follow system light/dark preference"
+                onClick={resetToSystem}
+              >
+                Auto
+              </Button>
+            )}
             <Button
+              type="button"
               variant="ghost"
               size="icon"
               className="h-7 w-7"
               aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
-              onClick={toggle}
+              title={
+                isManualOverride
+                  ? 'Switch theme (or tap Auto to follow system theme)'
+                  : 'Following system theme — tap to override'
+              }
+              onClick={(event) => {
+                if (event.shiftKey) resetToSystem();
+                else toggle();
+              }}
             >
               {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
             </Button>
@@ -430,7 +452,7 @@ export function AppShell({ children }: AppShellProps) {
         )}
         <main id="main-content" tabIndex={-1} className="flex-1 overflow-y-auto focus:outline-none">
           {pendingRestoreBlocked ? (
-            <section className="mx-auto my-10 max-w-2xl space-y-4 rounded-lg border border-amber-500/40 bg-card p-6" role="alert" data-testid="interrupted-restore-screen">
+            <section className="mx-auto my-10 max-w-2xl space-y-4 rounded-xl border border-terracotta/45 bg-card p-6 shadow-card" role="alert" data-testid="interrupted-restore-screen">
               <h1 className="text-xl font-semibold">An interrupted workspace restore needs recovery</h1>
               <p className="text-sm text-muted-foreground">
                 Normal editing and autosave are paused so partial old and new records cannot be mixed or overwritten by sample data.
@@ -491,7 +513,7 @@ export function AppShell({ children }: AppShellProps) {
             </section>
           ) : children}
         </main>
-        <footer className="hidden lg:flex items-center justify-between gap-2 border-t border-border bg-card/60 px-4 py-1 text-[11px] text-muted-foreground min-w-0">
+        <footer className="hidden lg:flex items-center justify-between gap-2 border-t border-sidebar-border bg-sidebar/80 px-4 py-1.5 text-[11px] text-muted-foreground min-w-0">
           <span className="min-w-0 truncate">Browser-local workspace · no cloud sync · optional weather/location lookups query named public providers</span>
           <div className="flex shrink-0 items-center gap-1.5">
             <button
@@ -617,11 +639,11 @@ function SidebarMobile({ onNavigate }: { onNavigate: () => void }) {
                 onClick={onNavigate}
                 aria-current={active ? 'page' : undefined}
                 className={cn(
-                  'flex items-center gap-2.5 mx-2 px-3 py-2 rounded-md text-sm transition-colors',
+                  'relative flex items-center gap-2.5 mx-2 px-3 py-2 rounded-lg text-sm transition-colors',
                   active
-                    ? 'bg-primary/15 text-primary font-medium'
-                    : 'text-muted-foreground hover:bg-muted hover:text-foreground',
-                  muted && 'opacity-60 text-xs',
+                    ? 'border border-card-border bg-card font-semibold text-foreground shadow-xs before:absolute before:bottom-1.5 before:left-0 before:top-1.5 before:w-[3px] before:rounded-r-full before:bg-terracotta'
+                    : 'text-muted-foreground hover:bg-card/65 hover:text-foreground',
+                  muted && 'opacity-65 text-xs',
                 )}
               >
                 <link.icon className="w-4 h-4 flex-shrink-0" />
@@ -645,10 +667,10 @@ function SidebarMobile({ onNavigate }: { onNavigate: () => void }) {
             onClick={onNavigate}
             aria-current={active ? 'page' : undefined}
             className={cn(
-              'flex items-center gap-2.5 mx-2 px-3 py-2 rounded-md text-sm transition-colors',
+              'relative flex items-center gap-2.5 mx-2 px-3 py-2 rounded-lg text-sm transition-colors',
               active
-                ? 'bg-primary/15 text-primary font-medium'
-                : 'text-muted-foreground hover:bg-muted hover:text-foreground',
+                ? 'border border-card-border bg-card font-semibold text-foreground shadow-xs before:absolute before:bottom-1.5 before:left-0 before:top-1.5 before:w-[3px] before:rounded-r-full before:bg-terracotta'
+                : 'text-muted-foreground hover:bg-card/65 hover:text-foreground',
             )}
           >
             <link.icon className="w-4 h-4 flex-shrink-0" />

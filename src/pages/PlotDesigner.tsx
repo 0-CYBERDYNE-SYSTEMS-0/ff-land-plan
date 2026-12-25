@@ -678,7 +678,7 @@ export function PlotDesigner({ farmId }: { farmId: number }) {
             <ViewToggle mode={viewMode} onChange={setViewMode} />
             <div className="flex items-center gap-2">
               <Badge
-                variant={saveState === 'error' ? 'destructive' : 'secondary'}
+                variant={saveState === 'error' ? 'destructive' : saveState === 'dirty' ? 'terracotta' : 'secondary'}
                 role={saveState === 'error' ? 'alert' : undefined}
                 className="gap-1 whitespace-nowrap"
               >
@@ -741,7 +741,7 @@ export function PlotDesigner({ farmId }: { farmId: number }) {
               onClick={openSimulation}
               title={viewMode === 'world' ? 'Open simulation controls' : 'Open the Simulations page'}
             >
-              <Play className="h-3.5 w-3.5" /> Simulate
+              <Play className="h-3.5 w-3.5 text-terracotta" /> Simulate
             </Button>
           </div>
         </div>
@@ -787,7 +787,7 @@ export function PlotDesigner({ farmId }: { farmId: number }) {
             : undefined
         }
       >
-        <div className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-lg border border-border bg-card">
+        <div className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-xl border border-card-border bg-card shadow-card">
           {!fullBleedWorld && (
             <DesignerToolbar
               editor={editor}
@@ -854,7 +854,7 @@ export function PlotDesigner({ farmId }: { farmId: number }) {
                 above the fold without burying them beneath starter templates or
                 forcing endless vertical scroll. */}
             <div
-              className="grid grid-cols-3 gap-1 rounded-lg border border-border bg-muted/40 p-1"
+              className="grid grid-cols-3 gap-1 rounded-xl border border-sidebar-border bg-sidebar p-1"
               role="tablist"
               aria-label="Designer panels"
             >
@@ -863,29 +863,29 @@ export function PlotDesigner({ farmId }: { farmId: number }) {
                 role="tab"
                 aria-selected={railTab === 'build'}
                 onClick={() => setRailTab('build')}
-                className={`flex items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-medium transition-colors ${
+                className={`flex items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-medium transition-colors ${
                   railTab === 'build'
-                    ? 'bg-background text-foreground shadow-sm'
+                    ? 'border border-card-border bg-card text-foreground shadow-xs'
                     : 'text-muted-foreground hover:text-foreground'
                 }`}
               >
-                <Palette className="h-3.5 w-3.5" /> Build
+                <Palette className="h-3.5 w-3.5 text-primary" /> Build
               </button>
               <button
                 type="button"
                 role="tab"
                 aria-selected={railTab === 'insights'}
                 onClick={() => setRailTab('insights')}
-                className={`flex items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-medium transition-colors ${
+                className={`flex items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-medium transition-colors ${
                   railTab === 'insights'
-                    ? 'bg-background text-foreground shadow-sm'
+                    ? 'border border-card-border bg-card text-foreground shadow-xs'
                     : 'text-muted-foreground hover:text-foreground'
                 }`}
               >
-                <BarChart3 className="h-3.5 w-3.5" />
+                <BarChart3 className="h-3.5 w-3.5 text-teal" />
                 <span>Insights</span>
                 {editor.stats && editor.stats.perCrop.length > 0 && (
-                  <span className="rounded-full bg-primary/15 px-1.5 text-[10px] font-semibold tabular-nums text-primary">
+                  <span className="rounded-full bg-terracotta-muted px-1.5 text-[10px] font-semibold tabular-nums text-terracotta-ink">
                     {editor.stats.perCrop.length}
                   </span>
                 )}
@@ -895,20 +895,20 @@ export function PlotDesigner({ farmId }: { farmId: number }) {
                 role="tab"
                 aria-selected={railTab === 'starters'}
                 onClick={() => setRailTab('starters')}
-                className={`flex items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-medium transition-colors ${
+                className={`flex items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-medium transition-colors ${
                   railTab === 'starters'
-                    ? 'bg-background text-foreground shadow-sm'
+                    ? 'border border-card-border bg-card text-foreground shadow-xs'
                     : 'text-muted-foreground hover:text-foreground'
                 }`}
               >
-                <LayoutGrid className="h-3.5 w-3.5" /> Starters
+                <LayoutGrid className="h-3.5 w-3.5 text-terracotta" /> Starters
               </button>
             </div>
 
             <div className="min-h-0 flex-1 space-y-3 overflow-y-auto pr-1">
               {railTab === 'build' && (
                 <>
-                  <div className="grid grid-cols-2 gap-1 rounded-md border border-border bg-muted/30 p-0.5" role="tablist" aria-label="Build palette">
+                  <div className="grid grid-cols-2 gap-1 rounded-lg border border-sidebar-border bg-sidebar p-0.5" role="tablist" aria-label="Build palette">
                     <button
                       type="button"
                       role="tab"
@@ -917,9 +917,9 @@ export function PlotDesigner({ farmId }: { farmId: number }) {
                         setBuildTab('plants');
                         if (editor.tool === 'asset') editor.setTool('brush');
                       }}
-                      className={`rounded px-2 py-1 text-xs font-medium transition-colors ${
+                      className={`rounded-md px-2 py-1 text-xs font-medium transition-colors ${
                         buildTab === 'plants'
-                          ? 'bg-background text-foreground shadow-sm'
+                          ? 'border border-card-border bg-card text-foreground shadow-xs'
                           : 'text-muted-foreground hover:text-foreground'
                       }`}
                     >
@@ -933,9 +933,9 @@ export function PlotDesigner({ farmId }: { farmId: number }) {
                         setBuildTab('structures');
                         if (editor.tool === 'brush') editor.setTool('asset');
                       }}
-                      className={`rounded px-2 py-1 text-xs font-medium transition-colors ${
+                      className={`rounded-md px-2 py-1 text-xs font-medium transition-colors ${
                         buildTab === 'structures'
-                          ? 'bg-background text-foreground shadow-sm'
+                          ? 'border border-card-border bg-card text-foreground shadow-xs'
                           : 'text-muted-foreground hover:text-foreground'
                       }`}
                     >

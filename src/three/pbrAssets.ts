@@ -9,6 +9,7 @@
  */
 import * as THREE from 'three';
 import { HDRLoader } from 'three/examples/jsm/loaders/HDRLoader.js';
+import type { WorldArtSession } from '@/three/worldArt';
 
 // ---------------------------------------------------------------------------
 // Shared Outdoor Elevation Datum (single source of truth across ground,
@@ -335,6 +336,153 @@ export type LeafCardVariant =
 
 const leafTextureCache = new Map<LeafCardVariant, THREE.CanvasTexture>();
 
+/** Downsample sRGB color in linear light, weighting texels by their alpha so
+ * transparent gutters do not darken the canopy edges. */
+function downsampleCanopyMip(
+  source: Uint8Array, width: number, height: number, nextW: number, nextH: number, srgb: Float32Array,
+): Uint8Array<ArrayBuffer> {
+  const data = new Uint8Array(nextW * nextH * 4);
+  const encode = (c: number) => 255 * (c < 0.0031308 ? c * 12.92 : 1.055 * c ** (1 / 2.4) - 0.055);
+  for (let y = 0; y < nextH; y++) {
+    const y0 = Math.floor(y * height / nextH);
+    const y1 = Math.floor((y + 1) * height / nextH);
+    for (let x = 0; x < nextW; x++) {
+      const x0 = Math.floor(x * width / nextW);
+      const x1 = Math.floor((x + 1) * width / nextW);
+      let r = 0, g = 0, b = 0, alpha = 0;
+      for (let sy = y0; sy < y1; sy++) {
+        for (let sx = x0; sx < x1; sx++) {
+          const i = (sy * width + sx) * 4;
+          const weight = source[i + 3]!;
+          r += srgb[source[i]!]! * weight;
+          g += srgb[source[i + 1]!]! * weight;
+          b += srgb[source[i + 2]!]! * weight;
+          alpha += weight;
+        }
+      }
+      if (alpha === 0) continue;
+      const i = (y * nextW + x) * 4;
+      data[i] = Math.round(encode(r / alpha));
+      data[i + 1] = Math.round(encode(g / alpha));
+      data[i + 2] = Math.round(encode(b / alpha));
+      data[i + 3] = Math.round(alpha / ((x1 - x0) * (y1 - y0)));
+    }
+  }
+  return data;
+}
+
+const VALLEY_ALPHA_CUTOFF = Math.ceil(0.42 * 255);
+
+/** Bias each filtered mip toward the base's alpha-tested area. Keep one visible
+ * texel when that area is too small to represent at the coarsest levels. */
+function preserveCanopyCoverage(data: Uint8Array, coverage: number): Uint8Array {
+  if (coverage === 0) return data;
+  const histogram = new Uint32Array(256);
+  for (let i = 3; i < data.length; i += 4) {
+    const alpha = data[i]!;
+    histogram[alpha] = histogram[alpha]! + 1;
+  }
+  const target = Math.max(1, Math.round(coverage * data.length / 4));
+  let atAlphaTest = 0;
+  for (let i = VALLEY_ALPHA_CUTOFF; i < histogram.length; i++) atAlphaTest += histogram[i]!;
+  if (target === atAlphaTest) return data;
+  let covered = 0;
+  let cutoff = 255;
+  for (; cutoff > 1; cutoff--) {
+    covered += histogram[cutoff]!;
+    if (covered >= target) break;
+  }
+  const scale = VALLEY_ALPHA_CUTOFF / cutoff;
+  const adjusted = data.slice();
+  for (let i = 3; i < data.length; i += 4) adjusted[i] = Math.min(255, Math.floor(data[i]! * scale + 1e-6));
+  return adjusted;
+}
+
+/** Build an explicit mip pyramid for the orchard and valley alpha-tested cards. */
+export function createOrchardCanopyTexture(image: HTMLImageElement): THREE.DataTexture | null {
+  if (
+    typeof document === 'undefined' ||
+    typeof document.createElement !== 'function' ||
+    !image.complete ||
+    !image.naturalWidth ||
+    !image.naturalHeight
+  ) return null;
+  const width = image.naturalWidth;
+  const height = image.naturalHeight;
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+  ctx.drawImage(image, 0, 0);
+  const pixels = ctx.getImageData(0, 0, width, height).data;
+  const base = new Uint8Array(pixels.length);
+  let covered = 0;
+  // Canvas reads top-to-bottom. DataTexture uploads bottom-to-top.
+  for (let y = 0; y < height; y++) {
+    const start = y * width * 4;
+    const end = start + width * 4;
+    base.set(pixels.subarray(start, end), (height - y - 1) * width * 4);
+    for (let i = start + 3; i < end; i += 4) {
+      if (pixels[i]! >= VALLEY_ALPHA_CUTOFF) covered++;
+    }
+  }
+
+  const srgb = Float32Array.from({ length: 256 }, (_, i) => {
+    const c = i / 255;
+    return c < 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  });
+  const texture = new THREE.DataTexture(base, width, height);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.magFilter = THREE.LinearFilter;
+  texture.anisotropy = 4;
+  texture.offset.set(0.03, 0.03);
+  texture.repeat.set(0.94, 0.94);
+  texture.mipmaps = [{ data: base, width, height }];
+  let raw = base;
+  let w = width, h = height;
+  while (w > 1 || h > 1) {
+    const nextW = Math.max(1, Math.floor(w / 2));
+    const nextH = Math.max(1, Math.floor(h / 2));
+    raw = downsampleCanopyMip(raw, w, h, nextW, nextH, srgb);
+    w = nextW;
+    h = nextH;
+    texture.mipmaps.push({ data: preserveCanopyCoverage(raw, covered / (width * height)), width: w, height: h });
+  }
+  return texture;
+}
+
+/** Scope the atlas swap to this scene's draws (including its shadow pass).
+ * Orchard structure materials can be cached across worlds. */
+export function bindOrchardCanopyArt(scene: THREE.Scene, session: WorldArtSession): (() => void) | undefined {
+  const fallback = leafTextureCache.get('orchard');
+  if (!fallback || !session.hasSlot('canopy-orchard')) return;
+  const materials = new Set<THREE.MeshStandardMaterial>();
+  scene.traverse((object) => {
+    const material = (object as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined;
+    if (material?.map === fallback) materials.add(material);
+  });
+  if (materials.size === 0) return;
+
+  const before = scene.onBeforeRender;
+  const after = scene.onAfterRender;
+  const restore = () => { for (const material of materials) material.map = fallback; };
+  scene.onBeforeRender = (...args) => {
+    before.apply(scene, args);
+    const map = getLeafCardTexture('orchard', session);
+    if (map !== fallback) for (const material of materials) material.map = map;
+  };
+  scene.onAfterRender = (...args) => {
+    restore();
+    after.apply(scene, args);
+  };
+  return () => {
+    restore();
+    scene.onBeforeRender = before;
+    scene.onAfterRender = after;
+  };
+}
+
 function makeCanvas(size = 256): { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D } | null {
   if (!isBrowserEnv()) return null;
   const canvas = document.createElement('canvas');
@@ -427,8 +575,12 @@ function drawVeinedLeaf(
  * texture (`SRGBColorSpace`, crisp veining, organic silhouette) for use with
  * `alphaTest: 0.42` + `THREE.DoubleSide` foliage cards.
  */
-export function getLeafCardTexture(variant: LeafCardVariant): THREE.CanvasTexture | null {
+export function getLeafCardTexture(variant: LeafCardVariant, worldArt?: WorldArtSession): THREE.Texture | null {
   if (!isBrowserEnv()) return null;
+  if (variant === 'orchard') {
+    const atlas = worldArt?.getTexture('canopy-orchard');
+    if (atlas) return atlas;
+  }
   const hit = leafTextureCache.get(variant);
   if (hit) return hit;
 

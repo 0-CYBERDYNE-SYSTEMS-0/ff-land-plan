@@ -97,7 +97,7 @@ function EnvironmentCard({ lat, lng }: { lat: number; lng: number }) {
             <span className="text-muted-foreground">Ozone</span>
             <span className="font-medium">{ozone.toFixed(0)} μg/m³</span>
             {ozone >= OZONE_LEAF_RISK_UG_M3 && (
-              <Badge variant="secondary" className="text-amber-600">
+              <Badge variant="terracotta">
                 leaf-damage risk for sensitive crops
               </Badge>
             )}
@@ -105,10 +105,10 @@ function EnvironmentCard({ lat, lng }: { lat: number; lng: number }) {
         )}
         {fr && (
           <div className="flex items-start gap-2 text-sm">
-            <Waves className="w-4 h-4 text-blue-500 mt-0.5" />
+            <Waves className="w-4 h-4 text-teal mt-0.5" />
             <div>
               <span className="text-muted-foreground">Regional river flow</span>{' '}
-              <span className={fr.riskLevel === 'high' ? 'text-amber-600' : 'text-muted-foreground'}>
+              <span className={fr.riskLevel === 'high' ? 'text-terracotta font-medium' : 'text-muted-foreground'}>
                 {fr.riskLevel === 'low' ? 'Near-normal' : 'Elevated'} nearby river flow (
                 {fr.dischargeM3s.toFixed(2)} m³/s) — regional GloFAS indicator, not a yard-level warning
               </span>
@@ -157,8 +157,8 @@ function DiseasePressureCard({ lat, lng }: { lat: number; lng: number }) {
           <span className="text-muted-foreground">7-day blight/mildew index</span>
           <span className="font-medium">{dp.index} / 100</span>
           <Badge
-            variant={dp.riskLevel === 'high' ? 'destructive' : 'secondary'}
-            className={dp.riskLevel === 'high' ? 'capitalize' : dp.riskLevel === 'moderate' ? 'text-amber-600 capitalize' : 'capitalize'}
+            variant={dp.riskLevel === 'high' ? 'destructive' : dp.riskLevel === 'moderate' ? 'terracotta' : 'secondary'}
+            className="capitalize"
           >
             {dp.riskLevel}
           </Badge>
@@ -254,8 +254,8 @@ export function Weather({ farmId }: { farmId: number }) {
           label: 'Growing Conditions',
           score: growingScore,
           desc: growingScore >= 70 ? 'Good' : growingScore >= 40 ? 'Fair' : 'Stressful',
-          color: growingScore >= 70 ? 'text-green-600' : growingScore >= 40 ? 'text-amber-600' : 'text-red-500',
-          bar: growingScore >= 70 ? 'bg-green-500' : growingScore >= 40 ? 'bg-amber-500' : 'bg-red-500',
+          color: growingScore >= 70 ? 'text-primary' : growingScore >= 40 ? 'text-terracotta' : 'text-destructive',
+          bar: growingScore >= 70 ? 'bg-primary' : growingScore >= 40 ? 'bg-terracotta' : 'bg-destructive',
         },
         {
           label: 'Irrigation Need',
