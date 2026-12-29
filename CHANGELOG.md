@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased — main after v0.1.0-beta.1
+
+- PR #118 added lightweight botanical graphics in `public/art/`, a warm cream atelier palette, the stepped FF monogram, `DESIGN.md`, and cold-visit end-to-end gates.
+- PR #119 updated 14 dependencies.
+- Refreshed the README and guides, added AI-assisted local installation instructions, and updated the showcase and UI imagery.
+
 ## v0.1.0-beta.1 — 2026-12-21 (pre-release)
 
 - Explore 19 growing worlds across 21 demo worlds, including aquaculture settings and an urban rooftop with a city skyline.

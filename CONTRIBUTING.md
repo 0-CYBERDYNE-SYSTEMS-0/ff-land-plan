@@ -4,15 +4,17 @@ Thank you for your interest in contributing! FarmFriend is a collaborative proje
 
 ## Prerequisites
 
-- **Node.js** >= 20.0.0 (see `package.json`)
+- **Node.js** >= 20.0.0 per `package.json`; use a current supported LTS for Vite and Vitest (see the [installation notes](README.md#install--run-locally))
 - **npm** 10+
 
 ## Getting started
 
+For guided setup, including AI-assisted instructions, see [Install & run locally](README.md#install--run-locally).
+
 1. Fork and clone the repository.
 2. Install dependencies:
    ```bash
-   npm install
+   npm ci
    ```
 3. Start the dev server:
    ```bash
@@ -29,6 +31,7 @@ npm test               # Vitest unit tests — must pass (use --maxWorkers=4 on 
 npm run typecheck      # TypeScript strict mode — must pass
 npm run build          # Standard production build — must pass
 npm run build:beta     # Beta profile build + dist/beta-manifest.json
+npm run test:e2e       # Playwright production Pages-path suite (19 specs in 3 files)
 npm run check:private  # Checks for accidental secrets/exports
 ```
 
@@ -52,7 +55,7 @@ diff in the PR; an unexplained snapshot change is a bug.
 All changes land via pull requests to `main`. The current [CI workflow](.github/workflows/ci.yml) runs three jobs.
 
 - Typecheck, Vitest and the standard production build, with `dist/` uploaded as a workflow artifact.
-- Playwright against the production Pages build under `/ff-land-plan/` (`npm run test:e2e`).
+- Playwright against the production Pages build under `/ff-land-plan/` (`npm run test:e2e`; 19 specs in 3 files).
 - Full-history Gitleaks scan and the private-file guard (`npm run check:private`).
 
 The extra report and fixture checks, demo/server/beta builds and beta manifest check on `ci/beta-05-workflow` do not run automatically in this workflow.
@@ -76,10 +79,11 @@ Two "seams" (pluggable interfaces) serve every page:
 
 ### React version
 
-React 19 (`^19.3.1`, matching `package.json`). Keep `react`, `react-dom`, and `@types/react*` aligned as one unit.
+React `^19.3.1`, TypeScript `^7.1.2`, Vite `^8.4.5`, and Vitest `5.1.2` match `package.json`. Keep `react`, `react-dom`, and `@types/react*` aligned as one unit.
 
 ## Documentation
 
+- `DESIGN.md` — warm cream atelier palette, stepped FF monogram and botanical graphic guidance
 - `docs/USER-GUIDE.md` — step-by-step farmer & beta-participant guide
 - `README.md` — overview, stack, scripts, endpoints, backend swap guide, attribution
 - `AGENTS.md` / `HANDOFF.md` — current architecture, traps, checkpoints, and verification notes

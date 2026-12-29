@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/readme/hero-homestead-3d.jpg" alt="FarmFriend Land Plan rendering the Master Homestead & CEA Compound in photoreal 3D — glass greenhouse, barn, shade house, orchard apple tree, raised beds, hive, and compost station under clear daylight." width="100%">
+  <img src="docs/readme/hero-showcase-banner.jpg" alt="FarmFriend showcase of farm planning and the 3D growing world." width="100%">
 </p>
 
 <h1 align="center">FarmFriend Land Plan</h1>
@@ -18,14 +18,14 @@
 </p>
 
 <p align="center">
-  <b>No account · No cloud upload · Local-first in your browser · Optional self-hosted Node 20+ server</b>
+  <b>No account · Local-first browser workspace · Optional public data lookups</b>
 </p>
 
 <p align="center">
   <a href="docs/USER-GUIDE.md"><b>User Guide</b></a> ·
   <a href="#1-minute-tour">1-Minute Tour</a> ·
   <a href="#all-19-growing-worlds">19 Growing Worlds</a> ·
-  <a href="#run-it-in-30-seconds">Quickstart</a> ·
+  <a href="#install--run-locally">Quickstart / Install</a> ·
   <a href="#weather-land-studio--3d-edit">Land Studio &amp; Weather</a> ·
   <a href="#pull-request-artifacts--visual-reviews">PR Artifacts</a> ·
   <a href="#architecture">Architecture</a> ·
@@ -51,13 +51,20 @@ Every square on the Blueprint is **25 cm × 25 cm on the ground**. Edit a bed in
 <table>
   <tr>
     <td width="50%" valign="top">
-      <img src="docs/readme/plot-designer.png" alt="North Meadow in 2D Blueprint with Spacing and Companions overlays and Plan Stats." width="100%">
+      <img src="docs/readme/plot-designer.png" alt="North Meadow in 2D Blueprint with the Spacing overlay and botanical crop palette." width="100%">
       <br><sub><b>2D Blueprint</b> — 25 cm grid, 8 drafting tools, spacing &amp; companion overlays, trace-photo underlay, and live Plan Stats.</sub>
     </td>
     <td width="50%" valign="top">
       <img src="docs/readme/world-north-meadow.jpg" alt="North Meadow rendered in photoreal 3D World at clear noon with raised beds, polytunnel, greenhouse, coop, shed, and apple tree." width="100%">
       <br><sub><b>Photoreal 3D World</b> — PBR textures, daylight HDRI, single-sun shadows, ducks, bees, butterflies, and interior walk-throughs.</sub>
     </td>
+  </tr>
+</table>
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/readme/demo-blueprint-to-3d.jpg" alt="From a 2D blueprint to the same farm in 3D." width="100%"><br><sub><b>From blueprint to world</b> — one plan, two views.</sub></td>
+    <td width="50%"><img src="docs/readme/demo-season-compare.jpg" alt="Comparing seasonal views of a growing world." width="100%"><br><sub><b>Compare seasons</b> — explore possible outcomes as planning estimates.</sub></td>
   </tr>
 </table>
 
@@ -69,9 +76,71 @@ Every square on the Blueprint is **25 cm × 25 cm on the ground**. Edit a bed in
 | **19 growing worlds (nestable)** | Open fields, orchards, glass greenhouses, hoophouses, walipinis, shade houses, urban rooftops, garages, grow tents, mushroom houses, vertical warehouses, ISO containers, houseplant cabinets, shrimp RAS, aquaponics rafts, and outdoor fish ponds — **Russian-doll nestable up to 4 levels deep** with 1:1 walk-in portals. |
 | **3D Land Studio & real terrain** | Search an address on a satellite map, **drag your parcel box or pull any of 8 resize handles** (opposite edge pinned), pull real 3D slopes and treelines, shape earthworks, and inspect multi-horizon soil profiles. |
 | **Coupled 3D weather & lenses** | Rain streaks, reflective puddles/ripples, snowfall accumulation and roof caps (strictly excluded from roofs/interiors), frost, drought, full-moon nights, **Forecast** time-lapse playback, and draped **Moisture / VPD / Frost / Snowpack** lenses. |
-| **Deterministic simulations** | Run **`60–3,650`-day** scenarios (`crop-model-v1..v5`, `environment-v1..v3`, `aquaculture-v1`) with frozen plans & weather series, **Ghost A/B comparison**, salinity guardrails, and zero hidden randomness. |
-| **Hardware & Quick Capture** | **28** brand-neutral hardware archetypes with import/export JSON config (plus one-click AI research prompt — zero bundled AI keys), EXIF photo log, voice/text notes, and Sensor / Soil Lab CSV import. |
+| **Deterministic simulations** | Run **60–3,650-day** scenarios for one selected world with a frozen plan and weather series. Ordinary new UI runs use `crop-model-v1` and optionally `environment-v1`; other versioned models remain in the engine for supported records. |
+| **Hardware & Quick Capture** | **28** brand-neutral hardware archetypes with import/export JSON config (plus an AI research prompt), EXIF photo log, voice/text notes, and Sensor / Soil Lab CSV import. Browser mode does not connect live hardware. |
 | **Portable & responsive UX** | Click-and-drag **resizable workspace panes** (saved cleanly outside your plan blob), mobile-friendly responsive chrome (`390px–1440px+`), and **atomic journaled v2 JSON backups** with conflict detection & recovery. |
+
+---
+
+## Install & run locally
+
+FarmFriend runs on your computer; no FarmFriend account, API key, or database is needed. Choose the path that feels comfortable. The setup downloads software and packages from the internet; optional weather, maps, and other lookups may contact public providers when you use them.
+
+### 1. New to coding? Ask a free AI chat for help
+
+Open a free AI chat such as ChatGPT, Claude, or Gemini and paste the prompt below. You will run the commands yourself on your computer.
+
+```text
+Help me install and run the open-source FarmFriend app locally. I have no coding experience. First ask whether I use macOS, Windows, or Linux, then guide me one small step at a time and wait for my result before proceeding.
+
+Help me install an official Node.js LTS release, version 20 or newer, from https://nodejs.org/ and Git from https://git-scm.com/. Prefer a current LTS release at least 22.12 so the test tools are supported. Show how to open Terminal on macOS/Linux or PowerShell on Windows, and check node --version, npm --version, and git --version. If Node is older than 20, guide me to upgrade it.
+
+Help me choose a local folder and run these commands, explaining each one:
+git clone https://github.com/0-CYBERDYNE-SYSTEMS-0/ff-land-plan.git
+cd ff-land-plan
+npm ci
+npm run dev
+
+Then help me open http://localhost:5173 in my browser and stop the server with Ctrl+C when finished. If port 5173 is busy, use the local URL Vite prints or show me how to choose another localhost port. If Windows PowerShell blocks npm scripts, explain a safe session-only workaround or use Command Prompt; do not permanently weaken my system settings. On macOS, explain how to install Apple's Command Line Tools if Git asks for them.
+
+Keep the app and development server local to my computer. Do not ask for API keys, accounts, passwords, or other secrets. Do not ask me to upload my files or share private paths. Explain any error in plain language and suggest only the next safe troubleshooting step.
+```
+
+### 2. Using an AI coding agent?
+
+Open Codex, Claude Code, Cursor, Antigravity, or another coding agent in the local folder where you want the project, and paste:
+
+```text
+Install and run FarmFriend locally. Check that Git and Node.js 20 or newer are available, and tell me if a prerequisite is missing. Clone https://github.com/0-CYBERDYNE-SYSTEMS-0/ff-land-plan.git, enter ff-land-plan, run npm ci, and start npm run dev on localhost. Verify that the local URL responds and report the URL and any blockers. Do not edit repository files, deploy, expose the server to the network, or ask for secrets, API keys, passwords, or accounts.
+```
+
+### 3. Terminal quickstart
+
+Install a current [Node.js LTS](https://nodejs.org/) and [Git](https://git-scm.com/). The package declares Node 20+, but Vite requires Node 20.19+ within the 20.x line or Node 22.12+; Vitest 5 supports Node 22.12+ within the 22.x line, 24.x, or 26+. Choose a current supported LTS to run the full toolchain. In Terminal (macOS/Linux), PowerShell, or Command Prompt (Windows), run:
+
+```sh
+git clone https://github.com/0-CYBERDYNE-SYSTEMS-0/ff-land-plan.git
+cd ff-land-plan
+npm ci
+npm run dev
+```
+
+Open [http://localhost:5173](http://localhost:5173), or the localhost address printed by Vite if that port is busy. Stop it with `Ctrl+C`. macOS may offer to install Command Line Tools when Git first runs; on Windows, use Command Prompt if PowerShell's execution policy blocks `npm`. All 21 demo farms are available without an account. The voxel browsers are at `/showcase.html` and `/gallery.html`.
+
+| Profile | Command | What it does |
+| --- | --- | --- |
+| Standard development | `npm run dev` | Local-first app; all six core-loop flags default to on. |
+| Demo development | `npm run dev:demo` | Development server with all six flags explicitly on. |
+| Beta development | `npm run dev:beta` | Local browser beta profile with an empty API base. |
+| Standard build | `npm run build` | Type-check and build the standard production app. |
+| Demo build | `npm run build:demo` | Type-check and build with the six flags explicitly on. |
+| Beta build | `npm run build:beta` | Build the browser beta and its manifest. |
+| GitHub Pages | `npm run build:pages` / `npm run preview:pages` | Build for `/ff-land-plan/` and preview that build locally. |
+| Experimental server | `npm run build:server && npm run start:server` | Build and start the optional unauthenticated API on `127.0.0.1:8787`; outside the browser beta. |
+
+On Windows, the demo and beta profile scripts use POSIX-style environment assignments; run those profiles in Git Bash. The standard quickstart works in PowerShell or Command Prompt.
+
+The optional server has **no general authentication**; `FF_WEBHOOK_TOKEN` protects webhook and NDVI ingest routes only. Do not expose it to an untrusted network. See [Security](SECURITY.md).
 
 ---
 
@@ -151,11 +220,11 @@ FarmFriend ships **21 ready-made demo farms** (`1–9` core + `101–112` showca
   <tr>
     <td width="33%" valign="top">
       <img src="docs/readme/world-shrimp-ras.jpg" alt="Indoor whiteleg shrimp RAS hall with bolted marine-teal fiberglass tanks and drum filter." width="100%">
-      <br><sub><b>Shrimp RAS Hall</b> — marine-teal tanks, drum filter &amp; TAN→NO₂→NO₃ mass balance.</sub>
+      <br><sub><b>Shrimp RAS Hall</b> — marine-teal tanks and a drum filter layout.</sub>
     </td>
     <td width="33%" valign="top">
       <img src="docs/readme/world-aquaponics.jpg" alt="Aquaponics raft house with cooling-pad wall shadows and deep-water lettuce rafts." width="100%">
-      <br><sub><b>Aquaponics Raft House</b> — deep-water rafts, evaporative pad &amp; salinity guardrails.</sub>
+      <br><sub><b>Aquaponics Raft House</b> — deep-water rafts, fish tanks and evaporative pad.</sub>
     </td>
     <td width="33%" valign="top">
       <img src="docs/readme/world-aqua-pond.jpg" alt="Outdoor aquaculture pond with bird-net frame, cedar curb, paddlewheel aerator, and raised beds." width="100%">
@@ -213,6 +282,8 @@ FarmFriend ships **21 ready-made demo farms** (`1–9` core + `101–112` showca
   </tr>
 </table>
 
+In Blueprint, use `[` / `]` to change brush size and Space-drag to pan. In World, `Tab` toggles 3D Edit, `X` toggles X-Ray, `W A S D` moves in Walk, Fly, or Studio, and `Esc` exits.
+
 ---
 
 ## Clean, everyday planning screens
@@ -220,7 +291,7 @@ FarmFriend ships **21 ready-made demo farms** (`1–9` core + `101–112` showca
 <table>
   <tr>
     <td width="50%" valign="top">
-      <img src="docs/readme/ui-dashboard.png" alt="Farm Dashboard showing compact beta welcome card, alerts, Start on Real Land banner, and live blueprint thumbnails of demo worlds above the fold." width="100%">
+      <img src="docs/readme/ui-dashboard.png" alt="Farm Dashboard showing alerts, Start on Real Land, and blueprint thumbnails of demo worlds." width="100%">
       <br><sub><b>Dashboard</b> — live blueprint previews, alerts, and 21 demo worlds ready to explore.</sub>
     </td>
     <td width="50%" valign="top">
@@ -238,30 +309,17 @@ FarmFriend ships **21 ready-made demo farms** (`1–9` core + `101–112` showca
       <br><sub><b>Live Weather</b> — VPD, soil depth profiles, NWS alerts &amp; 15-minute nowcast.</sub>
     </td>
   </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/readme/ui-quick-capture.png" alt="Quick Context Capture panel open in Blueprint." width="100%">
+      <br><sub><b>Quick Capture</b> — record photos, notes, and imported observations.</sub>
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/readme/ui-simulations-done.png" alt="Completed 120-day Normal Weather simulation with estimated yield and water use." width="100%">
+      <br><sub><b>Simulation results</b> — compare planning estimates for a selected world.</sub>
+    </td>
+  </tr>
 </table>
-
----
-
-## Run it in 30 seconds
-
-Requires **[Node.js](https://nodejs.org) 20+**.
-
-```sh
-git clone https://github.com/0-CYBERDYNE-SYSTEMS-0/ff-land-plan.git
-cd ff-land-plan
-npm ci
-npm run dev
-```
-
-Open `http://localhost:5173`. All **21 demo worlds** load automatically — no account, database, or API key required. Standalone voxel asset browsers also live at `/showcase.html` and `/gallery.html`.
-
-| Profile | Command | What it does |
-| --- | --- | --- |
-| **Standard dev** | `npm run dev` | Local-first app with all 6 core-loop flags enabled by default |
-| **Demo build** | `npm run build:demo` | Explicit all-flags-on production build |
-| **Beta profile** | `npm run build:beta` | Strict local-only beta build (`VITE_API_BASE_URL` must be empty) + SHA-256 `dist/beta-manifest.json` |
-| **Pages static** | `npm run build:pages` | Build under `/ff-land-plan/` base path (`npm run preview:pages` to test locally) |
-| **Optional backend** | `npm run build:server && npm run start:server` | Zero-dep Node 20+ API server on `127.0.0.1:8787/api` (cross-device sync, webhooks, commercial Open-Meteo proxy) |
 
 ---
 
@@ -294,7 +352,7 @@ To view the **Artifacts** tab on GitHub.com: **Profile picture → Feature previ
 - It requires no account and does **not** upload plans, runs, or observations in default/beta browser mode (optional external lookups send coordinates, search text, or US ZIP codes directly to the public providers listed under [Data sources & attribution](#data-sources--attribution)).
 - Simulation outputs are **planning estimates, not guarantees** — zero measured-trial validation claims are made today (see [quality/beta/05-DELIVERY-PACKET.md](quality/beta/05-DELIVERY-PACKET.md)).
 - No live third-party hardware/vendor connection is promised in the browser beta; observations use manual entry or CSV import (the optional Node server adds token-guarded webhooks).
-- Full-workspace JSON backups intentionally exclude local binary media (`ff-pro-media`: saved photos, trace underlays, voice notes) and display excluded counts on export/restore.
+- Full-workspace JSON backups exclude local binary media (`ff-pro-media`: photos, trace underlays, voice notes) and the refetchable terrain and satellite tile cache (`ff-pro-terrain`).
 
 ---
 
@@ -324,11 +382,13 @@ flowchart LR
     UIX["localStorage: ff-pro:ui-layout:v1 (pane sizes)"]
     IDB["IndexedDB: ff-pro-data v4 (runs, seasons, obs, journal)"]
     MED["IndexedDB: ff-pro-media v1 (photos, underlays, voice)"]
+    TER["IndexedDB: ff-pro-terrain v1 (refetchable terrain and satellite tiles)"]
     BK["Atomic v2 Backup JSON"]
   end
 
-  SRV["Optional Node 20+ Backend (src/server/)"]
-  EXT["Optional Public Providers (Open-Meteo, NOAA NWS, NASA POWER, SoilGrids, USDA)"]
+  SRV["Experimental Node 20+ Backend (unauthenticated, localhost by default)"]
+  EXT["Optional providers: Open-Meteo, NOAA NWS, NASA POWER, SoilGrids, USDA, BigDataCloud, PHZM, USGS, Esri, OpenStreetMap / Overpass"]
+  AI["Optional BYOK provider or local Ollama AI scan"]
 
   BP --> ED --> API
   W3 --> ED
@@ -341,6 +401,9 @@ flowchart LR
   API --> ST
   API --> IDB
   API -. "media only" .-> MED
+  LS3 -. "terrain tile cache" .-> TER
+  LS3 -. "terrain, imagery and maps" .-> EXT
+  OPS -. "opt-in AI scan" .-> AI
   API -. "VITE_API_BASE_URL" .-> SRV
   API -. "read-only lookups" .-> EXT
   ST --- BK
@@ -351,16 +414,16 @@ flowchart LR
 
 ## Developer reference
 
-Community & release docs: **[User Guide](docs/USER-GUIDE.md)** · **[CHANGELOG](CHANGELOG.md)** · **[CONTRIBUTING](CONTRIBUTING.md)** · **[SECURITY](SECURITY.md)** · **[CODE_OF_CONDUCT](CODE_OF_CONDUCT.md)** · **[Issues & Beta Feedback](https://github.com/0-CYBERDYNE-SYSTEMS-0/ff-land-plan/issues)**
+Community & release docs: **[User Guide](docs/USER-GUIDE.md)** · **[CHANGELOG](CHANGELOG.md)** · **[CONTRIBUTING](CONTRIBUTING.md)** · **[SECURITY](SECURITY.md)** · **[DESIGN](DESIGN.md)** · **[CODE_OF_CONDUCT](CODE_OF_CONDUCT.md)** · **[Issues & Beta Feedback](https://github.com/0-CYBERDYNE-SYSTEMS-0/ff-land-plan/issues)**
 
 <details>
 <summary><b>Tech stack, pages &amp; project layout</b></summary>
 <br>
 
-- **Stack:** React 19 (`^19.3.1`), TypeScript (`^7.0.2`), Vite 8 (`^8.4.2`), Three.js (`^0.187.0`, `AgXToneMapping`, daylight HDRI IBL, PBR materials, selective bloom), `camera-controls`, Tailwind CSS 3, Wouter (hash routing), TanStack Query v5, Recharts, Radix UI, `react-hook-form` + Zod, `exifr`, `suncalc`, Sonner, Lucide React, Vitest 5, Playwright.
+- **Stack:** React 19 (`^19.3.1`), TypeScript (`^7.1.2`), Vite 8 (`^8.4.5`), Three.js (`^0.187.0`, `AgXToneMapping`, daylight HDRI IBL, PBR materials, selective bloom), `camera-controls`, Tailwind CSS 3, Wouter `^3.13.0` (hash routing), TanStack Query `^5.108.9`, Recharts `^3.11.3`, Radix UI, `react-hook-form` `^7.94.0` + Zod, `exifr`, `suncalc`, Sonner, Lucide React `^1.95.0`, Vitest `5.1.2`, Playwright `^1.66.0`.
 - **Routes:** `/` (`Dashboard`), `/crops` (`Crops`), `/farms/new` & `/farms/:id/edit` (`FarmForm`), `/farms/:id/map` (`PlotDesigner` — 2D Blueprint + 3D World + Land Studio + Site Campus), `/farms/:id/calendar` (`Calendar`), `/farms/:id/weather` (`Weather`), `/farms/:id/simulations` (`Simulations`), `/farms/:id/monitoring` (`Monitoring`).
-- **Verification commands:** `npm run typecheck` · `npx vitest run --maxWorkers=4` (`141` files / `949` tests) · `npm run build` · `npm run build:beta` · `npm run build:pages` · `npm run test:e2e` (`16` Playwright specs) · `npm run check:private` · `tools/spatial-gauntlet.mjs` · `tools/weather-gauntlet.mjs`.
-- **Key directories:** `src/three/` (photoreal `real*.ts`, 19 `shells/`, `atmosphere.ts`, `sky.ts`, `water.ts`, `weatherSurface.ts`, `siteWorld.ts`), `src/creative/` (preserved 170+ voxel builders), `src/lib/sim/` (pure deterministic engine: `crop-model-v1..v5`, `environment-v1..v3`, `aquaculture-v1`, `lifecycle-v1`, `resources-v1`), `src/data/` (70 crops, 10 reference cultivars, 56 assets, 22 templates, 28 hardware archetypes, 21 demo worlds), `src/server/` (optional Node 20+ backend), `quality/` (specs, RFCs, `beta/05-DELIVERY-PACKET.md`).
+- **Verification commands:** `npm run typecheck` · `npm test` (`143` files / `976` tests at the main checkpoint) · `npm run build` · `npm run build:beta` · `npm run build:pages` · `npm run test:e2e` (`19` Playwright specs in `3` files) · `npm run check:private` · `tools/spatial-gauntlet.mjs` · `tools/weather-gauntlet.mjs`.
+- **Key directories:** `src/three/` (photoreal `real*.ts`, `shells/`, `atmosphere.ts`, `sky.ts`, `water.ts`, `weatherSurface.ts`, `siteWorld.ts`), `src/creative/` (preserved 170+ voxel builders), `src/lib/sim/` (pure deterministic engine: `crop-model-v1..v5`, `environment-v1..v3`, `aquaculture-v1`, `lifecycle-v1`, `resources-v1`), `src/data/` (70 crops, 10 reference cultivars, 56 assets, 22 templates, 28 hardware archetypes, 21 demo worlds), `public/art/` (botanical crop graphics), `src/server/` (experimental Node 20+ backend), `quality/` (specs, RFCs, `beta/05-DELIVERY-PACKET.md`).
 - **URL hooks (DEV / QA, place BEFORE `#`):** `/?ffview=world&fftime=<0..1>&ffweather=<preset>&ffdebug=1#/farms/1/map`.
 
 </details>
@@ -441,7 +504,7 @@ Community & release docs: **[User Guide](docs/USER-GUIDE.md)** · **[CHANGELOG](
 - Versioned additive contracts: `crop-model-v1..v5` (ordinary new runs default to `crop-model-v1`), `environment-v1..v3`, `aquaculture-v1`, `assets-v1..v2`, `resources-v1`, `lifecycle-v1` (up to `3,650` days per run). Unsupported/legacy records preserve their stored summary rather than replaying against current catalogs.
 - Observations carry durable `evidenceOrigin` (`synthetic | measured | reference-model | unknown`); legacy records stay `unknown` and are never promoted to `measured`.
 - Farm-level `/plan` routes are a single-world compatibility adapter; multi-world farms always target an explicit `environmentId`.
-- Storage keys: `ff-pro:v1` (plans/worlds/settings), `ff-pro:ui-layout:v1` (resizable pane sizes), `ff-pro-data` IDB v4 (`runs`, `seasons`, `ensembles`, `observations`, `calibrations`, `restoreJournal`), `ff-pro-media` IDB v1 (local binary media, excluded from JSON backups).
+- Storage keys: `ff-pro:v1` (plans/worlds/settings), `ff-pro:ui-layout:v1` (resizable pane sizes), `ff-pro-data` IDB v4 (`runs`, `seasons`, `ensembles`, `observations`, `calibrations`, `restoreJournal`), `ff-pro-media` IDB v1 (local binary media), `ff-pro-terrain` IDB v1 (refetchable terrain and satellite tiles). Media and terrain caches are excluded from JSON backups.
 
 </details>
 
@@ -454,6 +517,7 @@ In browser-local / beta mode, optional lookups call these public providers direc
 - **Historical meteorological ensemble fallback:** [NASA POWER](https://power.larc.nasa.gov) (public domain).
 - **Soil properties:** [ISRIC SoilGrids](https://soilgrids.org) (CC BY 4.0) and [USDA NRCS Soil Data Access](https://sdmdataaccess.nrcs.usda.gov).
 - **Reverse geocoding & US hardiness zone:** BigDataCloud client reverse-geocode (`api.bigdatacloud.net`) and PHZM API (`phzmapi.org`).
+- **Terrain, imagery & maps:** USGS 3DEP elevation and NAIP imagery, Esri World Imagery, and OpenStreetMap tiles and Overpass.
 - **Optional bring-your-own AI scan** (Quick Capture): off by default; only contacted if you enter your own API key or local Ollama URL and trigger a scan.
 
 ## License
