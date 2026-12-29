@@ -1,6 +1,6 @@
 # HANDOFF — FarmFriend Land Plan
 
-> Current checkout (2026-12-18): FarmFriend (`AGPL-3.0-only`) is a local-first
+> Current baseline (`origin/main` 26e9a79): FarmFriend (`AGPL-3.0-only`) is a local-first
 > farm planner and deterministic digital-twin simulator built with React 19,
 > TypeScript, and Vite 8, with an optional Node 20+ backend (`src/server/`).
 > This document preserves dated implementation logs below; where historical
@@ -9,7 +9,15 @@
 > Note: [`ROADMAP.md`](ROADMAP.md) is dated 2026-09-30 (pre-twin and
 > pre-photoreal); beta qualification specs live under `quality/beta/`.
 
-## Current checkpoint — 2026-12-18
+## Current checkpoint — origin/main `26e9a79`
+
+- **Release and design:** `0.1.0-beta.1` plus PR #118's botanical graphics in `public/art/`, warm cream atelier UI, stepped FF monogram, `DESIGN.md` and cold-visit gates; PR #119 bumped 14 dependencies.
+- **Scope:** 19 world archetypes, 21 demo farms, 70 crops plus 10 reference-only cultivars, 56 assets, 22 starter templates and 28 brand-neutral hardware types. Ordinary new UI runs target one world using `crop-model-v1` and optionally `environment-v1`; results are estimates with no measured-trial accuracy claim.
+- **Verification baseline:** 143 Vitest files / 976 tests and 19 Playwright specs in 3 files. Re-run `npm run check:private`, `npm run typecheck`, `npm test`, `npm run build`, and `npm run test:e2e` for a current change.
+- **Browser stores:** localStorage `ff-pro:v1` and `ff-pro:ui-layout:v1`; IndexedDB `ff-pro-data` v4, `ff-pro-media` v1 and `ff-pro-terrain` v1. JSON backups exclude media and the refetchable terrain/satellite cache. Optional lookups contact public providers.
+- **Backend:** `src/server/` is experimental, unauthenticated and localhost-only by default; `FF_WEBHOOK_TOKEN` protects webhook/NDVI ingestion only. It is outside the browser beta.
+
+## Historical checkpoint — 2026-12-18
 
 - **Git & branch state:** `main` merged PR #101 (`7945fda`, `README.md` 3D showcase) and PR #102 (`d0a6458`, `BETA-02A`–`05`, photo log `f9288a8`, illustrated `docs/USER-GUIDE.md`). Branch `feat/beta-05-closeout-code` (`c35f94a`) closes all remaining automatable beta engineering, review, and `R-01`–`R-11` Playwright E2E items (both `f9288a8` and `c35f94a` passed Prime read-only review with 0 blocking defects). Pre-existing untracked `marketing/farmfriend-demo/` (121 files) remains untouched and excluded.
 - **Workflow split:** The `.github/workflows/ci.yml` beta-gate expansion (`+9/-3`) remains saved on local branch `ci/beta-05-workflow` (`68b18a3`) because the active `gh` token lacks `workflow` scope. Both `tests/beta-qualification.spec.ts` and `tests/beta-qualification-extended.spec.ts` run automatically on `main`'s existing `npm run test:e2e` job.
@@ -18,7 +26,7 @@
 - **Release status:** **`NOT READY`** per `quality/beta/05-DELIVERY-PACKET.md` pending strictly human/external gates: `O-06` (PM-verified support destination & triage owners), `O-07`/`R-12` (5 observed first-time human sessions), continuous-daily measured-trial holdouts (`A-06`/`E-07`/`L-07`), `R-11` throttled load `< 5 s` under gzipped/production delivery (`11.3 s` measured against uncompressed `no-cache` `preview-pages.mjs`; save `591 ms` PASS), and 6 human sign-offs.
 - **User & developer docs:** illustrated 10-step grower guide at [`docs/USER-GUIDE.md`](docs/USER-GUIDE.md) (11 live screenshots); `README.md` upgraded with photoreal 3D showcase (23 `docs/readme/` assets incl. `1280×640` `social-preview.png`), Mermaid diagram, `AGPL-3.0-only` license fix, collapsible 60-route API contract, `dev:beta`/`build:beta`, 50 crops / 45 assets, `ff-pro-data` IDB v4, `ff-pro-media`, and backup v2; `CONTRIBUTING.md` updated to React 19 + current CI checks; `ROADMAP.md` and legacy `marketing/` folders marked as historical snapshots.
 
-## Current checkpoint — 2026-12-16
+## Historical checkpoint — 2026-12-16
 
 All active branches have been consolidated and merged into a single `main`
 branch via green PRs. The app is locally runnable (client and optional backend);
@@ -81,7 +89,7 @@ npm run dev
 ```
 
 Verify changes with `npm test`, `npm run typecheck`, `npm run build`, and
-`npm run check:private`. To run the optional multi-device Node backend, run
+`npm run check:private`. To run the experimental unauthenticated localhost-only Node backend, run
 `npm run build:server` and `npm run start:server` (see `README.md` for env vars
 and `VITE_API_BASE_URL`). The GitHub Pages production build uses
 `npm run build:pages`; `npm run test:e2e` checks the build under
@@ -578,7 +586,7 @@ Monitoring and Dashboard. Don't migrate or delete; the designer uses
    crops — plans persist cropIds in localStorage. Template data stores crop
    NAMES and resolves them to ids at apply time.
 6. **TS strict + noUnusedLocals/noUnusedParameters**: unused imports fail the
-   build. `npm run lint` is broken repo-wide (no ESLint installed);
+   build. No `npm run lint` script or ESLint/Biome linter is configured;
    `npm run typecheck` is the gate.
 7. **React 19** — this is the current dependency version (see `package.json`).
    The 3D renderer remains vanilla three.js by architectural choice, not because

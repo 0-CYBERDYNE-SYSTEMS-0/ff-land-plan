@@ -1,36 +1,56 @@
 # CLAUDE.md
 
 This file provides guidance to Claude Code (claude.ai/code) when working with
-code in this repository. Last refreshed 2026-11-21 against `4345378` on
-`feat/env-flagship-craft`.
-
-> **Note (2026-12-18):** For current architecture—including the photoreal 9-world `World3D` layer, Digital-Twin Weather Phase 2, the optional Node 20+ backend, the beta build profile, and current test/file counts—use [`AGENTS.md`](AGENTS.md) and [`HANDOFF.md`](HANDOFF.md) as the authoritative reference.
+code in this repository. Refreshed for `0.1.0-beta.1` against `origin/main` `26e9a79`. See
+[`AGENTS.md`](AGENTS.md), [`HANDOFF.md`](HANDOFF.md), and
+[`DESIGN.md`](DESIGN.md) for architecture, checkpoint and visual guidance.
 
 ## Project
 
-FarmFriend Voxel Digital Twin — a React 19 + TypeScript + Vite SPA for farm
-planning (voxel crop map, weather, sensors, simulations) with a procedural
-voxel 3D world. The directory is `ff-land-plan` but the package name is
-`ff-voxel-twin`; both refer to this project.
+FarmFriend is a React 19 + TypeScript + Vite local-first farm planner with
+2D Blueprint, photoreal Three.js 3D worlds and deterministic simulations. The
+separate `src/creative/` library powers the voxel showcase. The directory is
+`ff-land-plan`; the package name is `ff-voxel-twin`.
+
+There are 19 world archetypes, 21 demo farms (1–9 and 101–112), 70 crops plus
+10 reference-only cultivars, 56 assets, 22 templates and 28 hardware archetypes.
+Ordinary new runs use `crop-model-v1` and optionally `environment-v1` for one
+selected world; they are estimates, with no measured-trial accuracy claim or
+live hardware connection. `public/art/` holds botanical illustrations; PR #118
+introduced the cream atelier palette, stepped monogram and `DESIGN.md`.
+
+Five browser stores: localStorage `ff-pro:v1` and `ff-pro:ui-layout:v1`;
+IndexedDB `ff-pro-data` v4, `ff-pro-media` v1 and `ff-pro-terrain` v1. JSON
+backups exclude media and the refetchable terrain cache. Optional lookups contact
+public providers. `src/server/` is experimental, unauthenticated and bound to
+localhost by default; `FF_WEBHOOK_TOKEN` guards webhook/NDVI routes only.
 
 ## Commands
 
 ```bash
-npm run dev            # Vite dev server on http://localhost:5173
-npm test               # Vitest unit tests
-npm run test:e2e       # Playwright production Pages-path smoke
-npm run build          # tsc -b && vite build → dist/
-npm run preview        # serve the production build on port 4173
-npm run typecheck      # tsc --noEmit — the primary verification gate
-npm run check:private  # filename guard against committing env/keys/data exports
+npm run dev            # standard Vite dev server
+npm run dev:demo       # demo development profile
+npm run dev:beta       # browser beta development profile
+npm run build          # typecheck and standard production build
+npm run build:demo     # demo production build
+npm run build:beta     # beta production build and manifest
+npm run build:pages    # build for /ff-land-plan/
+npm run preview        # preview the production build
+npm run preview:pages  # preview the Pages-path build
+npm run build:server   # build the experimental Node server
+npm run start:server   # start the server on 127.0.0.1:8787 by default
+npm test               # Vitest unit suite
+npm run test:e2e       # Playwright Pages-path suite
+npm run typecheck      # TypeScript gate
+npm run check:private  # private filename/content guard
 ```
 
 Caveats:
 
-- No linter configured; `npm run typecheck` is the gate. TS strict +
+- No Biome/ESLint linter or `npm run lint` script is configured; `npm run typecheck` is the gate. TS strict +
   `noUnusedLocals`/`noUnusedParameters`: an unused import fails the build.
-- `npm test` runs the Vitest unit suite (42 files / 234 tests as of
-  2026-11-21). Verification = tests + typecheck +
+- `npm test` runs the Vitest unit suite (143 files / 976 tests at the
+  `26e9a79` checkpoint); `npm run test:e2e` runs 19 Playwright specs in 3 files. Verification = tests + typecheck +
   build; use the headless screenshot harness for UI smoke checks:
   `node tools/appshot.mjs "<url>" <out.png>
   [WxH] [--gate] [--expect "<text>"] [--vt <ms>]` (~40 s/shot; Chrome killed
@@ -77,14 +97,15 @@ Frontends:
    must be opt-in `RenderOptions` flags defaulting OFF.
 2. **World3D** (vanilla three.js island, lazy-loaded): mount-once init effect
    (`[sceneReady, farmId]` deps; refs or the `planVersion` effect elsewhere);
-   sky.ts owns THE single sun; live weather reaches rAF via a ref. Test hooks
+   sky.ts owns THE single sun; live weather reaches rAF via a ref. `Tab` toggles
+   3D Edit Studio and `X` toggles X-Ray. Test hooks
    BEFORE the hash: `/?ffview=world&fftime=<0..1>&ffdebug=1#/farms/1/map`.
 3. **Creative library** (`src/creative/`): 170+ deterministic voxel builders
    in five registries (terrain / crops×6 stages / structures /
    creatures+tools / environments — the shell/interior monoliths are split
    per-piece under `environments/shells/`, `interior/`, `scenes/` behind
-   API-stable barrels), consumed by thin adapters in `src/three/`
-   (`plants/ground/structures/shell/animals/dressing.ts`). Seeded PRNG only —
+   API-stable barrels), used by the voxel showcase. Runtime `World3D` uses
+   photoreal `src/three/real*.ts` modules. Seeded PRNG only —
    never `Math.random`. One voxel = 10 cm. Preview:
    `showcase.html#lane=a|b|c|d|e|u` (`only=id`, `mode=sheet|big`, `view=plan`
    — lane `u` renders environment pieces as isolated unit cells).
@@ -116,8 +137,7 @@ warehouse` (`PlanSurface`, per canvas via Settings drawer). Enclosed surfaces
 swap shell/floor/ambient and shelter the sim — see
 `quality/MISSION-ENVIRONMENTS.md`.
 
-**Environment readiness** (2026-11-11): nine archetypes
-(`src/creative/archetypes.ts`) drive shells, spaces and equipment through
+**Environment readiness**: archetypes drive shells, spaces and equipment through
 `src/three/{shell,structures,plants}.ts`. Shell makers take an additive
 `ShellSpec.heightM`, and `src/three/shell.ts` caches one shell keyed
 `archetype|widthM|depthM|heightKey` where `heightKey` comes from the saved
@@ -146,9 +166,8 @@ sizing effect keyed on `isLoading`.
 5. Custom crop ids start at 1000; plans persist ids in localStorage.
 6. World3D uses vanilla three.js; preserve its existing lifecycle and adapters.
 7. Query params go BEFORE the hash; params inside the hash break wouter
-   (NotFound). Seed ships farms 1–9 (`src/data/seed.ts`; 8 = hoophouse,
-   9 = warehouse), but a browser with an older localStorage store may lack
-   the newer ones.
+   (NotFound). Seed ships farms 1–9 and 101–112 (`src/data/seed.ts`; 8 = hoophouse,
+   9 = warehouse), but an older localStorage store may lack newer farms.
 8. Continuously rendering pages (World3D, sim runs) never quiesce under
    virtual time; appshot falls back to its Chrome `--timeout` (25 s with
    `--vt`, `--vt 0` = real-time dump, override via `FF_SHOT_TIMEOUT_MS`).
@@ -160,7 +179,7 @@ sizing effect keyed on `isLoading`.
    from saved `layout.usableHeightM`, and `three/shell.ts` caches one shell
    keyed `archetype|widthM|depthM|heightKey`.
 
-## Flagship environments craft overhaul (IN PROGRESS)
+## Flagship environments craft overhaul (complete)
 
 Lane E went through an 8-round builder↔critic craft program. **Read
 `quality/MISSION-ENVIRONMENTS-CRAFT.md` first** (rubric, per-piece file
@@ -171,8 +190,7 @@ every light claim at 1x). Then `quality/QUALITY_BAR.md` +
 `artifacts/env-craft/` (gitignored; curated subset tracked — force-add new
 evidence). **All 21 unit pieces now PASS** (the 5 REVISE pieces closed in
 rounds R9-R16; verdicts + closing renders in `artifacts/env-craft/rounds/
-r9-close5/` … `r15-close5/`). **Resume at: wave 2** — scene-level
-composition passes over `environments/scenes/`. Loop mechanics (dev server
+r9-close5/` … `r15-close5/`). **Wave 2 is complete** — scene-level composition passes landed in `eb58f9b`. Loop mechanics (dev server
 :5173, appshot incantation, FF_CHROME_BIN, orchestrator-commits) are in the
 "Flagship environments craft overhaul" section of `AGENTS.md`.
 

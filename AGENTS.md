@@ -1,11 +1,9 @@
 # AGENTS.md
 
 This file provides guidance to AI coding agents (Codex / Claude Code / ZCode)
-when working with code in this repository. Last refreshed 2026-12-16 against
-`f608736` on `main` (PR #97 photoreal 9-world `World3D` + spatial studio +
-weather Phase 1, PR #98 dependency bumps, and PR #99 Digital-Twin Weather
-Phase 2 + geolocation + optional Node backend, over the preserved
-`src/creative/**` voxel library).
+when working with code in this repository. Refreshed for `0.1.0-beta.1` against `origin/main`
+`26e9a79` after PR #118 (botanical art, atelier brand and `DESIGN.md`) and
+PR #119 (dependency updates). Historical milestones below are dated records.
 
 ## Project
 
@@ -13,24 +11,49 @@ FarmFriend — a React 19 + TypeScript + Vite 8 SPA (`AGPL-3.0-only`) for farm
 planning (2D crop blueprint, coupled weather & forecasting, sensors,
 simulations, zero-friction farmer context capture) with a photoreal
 architectural Three.js 3D digital-twin world (`src/three/`), an optional
-zero-dependency Node 20+ backend (`src/server/`), and a deterministic voxel
+experimental, unauthenticated Node 20+ backend (`src/server/`, localhost-only
+by default), and a deterministic voxel
 creative showcase library (`src/creative/`). The directory is `ff-land-plan`
 and the package name is `ff-voxel-twin`; both refer to this project.
+
+The browser beta includes 19 growing-world archetypes, 21 demo farms (1–9 and
+101–112), 70 crops (50 baseline + 20 v5), 10 reference-only cultivars, 56
+placeable assets, 22 starter templates, and 28 brand-neutral hardware types.
+Ordinary new runs use `crop-model-v1` and optionally `environment-v1` for one
+selected world over 60–3,650 days. Other versioned modules in `src/lib/sim/`
+serve supported records; do not claim measured-trial accuracy, guaranteed
+harvests, or live hardware connectivity.
+
+The five browser stores are `ff-pro:v1` (plans, worlds, settings, weather bias)
+and `ff-pro:ui-layout:v1` (pane sizes) in localStorage; IndexedDB `ff-pro-data`
+v4 (runs, seasons, ensembles, observations, calibrations, restore journal),
+`ff-pro-media` v1 (photos, underlays, voice) and `ff-pro-terrain` v1
+(refetchable terrain and satellite tiles). JSON backups exclude media and terrain.
+Optional lookups contact public providers; optional BYOK/local Ollama AI scans
+are off by default. The server has no general authentication; `FF_WEBHOOK_TOKEN`
+protects webhook/NDVI ingest routes only. See `SECURITY.md`.
+
+`DESIGN.md` defines the warm cream atelier UI and stepped FF monogram;
+`public/art/` contains the lightweight botanical crop illustrations.
 
 ## Commands
 
 ```bash
-npm run dev        # Vite dev server on http://localhost:5173
-npm test           # Vitest unit tests
-npm run test:e2e   # Playwright production smoke at /ff-land-plan/
-npm run build      # tsc -b && vite build → dist/
-npm run build:server  # vite SSR bundle of src/server/cli.ts → dist-server/cli.js
-npm run start:server  # run the optional Node 20+ backend (default 127.0.0.1:8787)
-npm run build:pages   # static build with /ff-land-plan/ base path
-npm run preview:pages # serve the Pages-path build locally
-npm run preview    # serve the production build on port 4173
-npm run typecheck  # tsc --noEmit — the primary verification gate
-npm run check:private  # filename guard against committing env/keys/data exports
+npm run dev            # standard Vite dev server
+npm run dev:demo       # demo development profile
+npm run dev:beta       # browser beta development profile
+npm run build          # typecheck and standard production build
+npm run build:demo     # demo production build
+npm run build:beta     # beta production build and manifest
+npm run build:pages    # build for /ff-land-plan/
+npm run preview        # preview the production build
+npm run preview:pages  # preview the Pages-path build
+npm run build:server   # build the experimental Node server
+npm run start:server   # start the server on 127.0.0.1:8787 by default
+npm test               # Vitest unit suite
+npm run test:e2e       # Playwright Pages-path suite
+npm run typecheck      # TypeScript gate
+npm run check:private  # private filename/content guard
 ```
 
 ## CI/CD
@@ -40,7 +63,7 @@ to `main` with three parallel jobs: `test + typecheck + build` (uploads `dist/`
 as an artifact), the Playwright production Pages-path smoke (`npm run test:e2e`),
 and `secret + private-file scan` (gitleaks over full git history, pinned binary,
 plus `tools/check-private-files.mjs` — locally: `npm run check:private`). The
-Playwright job validates the static build under `/ff-land-plan/` and uploads its
+Playwright job runs 19 specs in three files against `/ff-land-plan/` and uploads its
 smoke screenshot/trace artifacts. Use `tools/appshot.mjs` locally for additional
 route-specific screenshots. `.github/workflows/pages.yml` is manually dispatched;
 its `deploy_to_pages` boolean defaults to false and the deploy job runs only when
@@ -59,7 +82,8 @@ automatically.
 
 Caveats:
 
-- No linter configured; `npm run typecheck` is the gate. TS strict +
+- No Biome or ESLint linter is configured, and no `npm run lint` script exists;
+  `npm run typecheck` is the gate. TS strict +
   `noUnusedLocals`/`noUnusedParameters`: an unused import fails the build.
 - `npm test` runs the Vitest unit suite. `npm run test:e2e` runs the Playwright
   production Pages-path smoke. Verification = tests + typecheck + build; use the
@@ -147,11 +171,13 @@ Frontends consuming those seams:
    engine adds ambient + hemisphere bounce only — never add a second sun). Time-of-day/date-scrub test hooks:
    `?ffview=world&fftime=<0..1>&ffdebug=1` placed BEFORE the hash
    (`/?params#/farms/1/map`) — params inside the hash fragment break wouter
-   matching. Seed ships farms 1–9 (`src/data/seed.ts`; 1–4 outdoor, 5 tent,
-   6 indoor mushroom room, 7 glass greenhouse range, 8 hoophouse, 9 vertical
-   warehouse), though an older localStorage store may lack newer ones.
+   matching. Seed ships 21 demo farms (`1–9` core in `src/data/seed.ts` plus
+   `101–112` showcase in `src/data/showcaseDemos.ts`, covering all 19
+   growing-world archetypes), though an older localStorage store may lack newer
+   ones.
    - **Photoreal Architectural World3D layer (`src/three/real*.ts` + `pbrAssets.ts`):**
-     All 9 runtime worlds render with smooth architectural PBR geometry and
+     All 19 growing-world archetypes render with smooth architectural PBR
+     geometry and
      11 CC0 Poly Haven PBR texture sets (`grass`, `soil`, `mulch`, `gravel`,
      `cedar`, `roof`, `stone`, `bark`, `concrete`, `metal`, `fabric`) plus a
      1K daylight sky HDRI (`public/textures/hdri/day_sky_1k.hdr`; see
@@ -191,17 +217,21 @@ Frontends consuming those seams:
        deck-band, post-run, clearance, and footprint contract). Never pass
        `userData.photoreal === true` materials through `upgradeVoxelMaterial`
        or `optimizeVoxelGeometry`.
-     - `realPlants.ts` (wired via `plants.ts`): sculpted single-draw-call
-       botanical crops for all 50 catalog crops (stages 0–5 + lifecycle states +
-       silhouette `lodGeometry` for `:hero` LOD promotion), UV-encoded multi-
-       finish PBR foliage shader, smooth organic moisture soil pads, and
-       physical tier-ceiling height caps (`resolvePhotorealBatchHeight`) so
-       enclosed crops never double-shrink below realistic scale.
+     - `realPlants.ts` + `realPlantsV5.ts` (wired via `plants.ts`): sculpted
+       single-draw-call botanical crops for all 70 catalog crops (50 baseline +
+       20 v5, stages 0–5 + lifecycle states + silhouette `lodGeometry` for
+       `:hero` LOD promotion), UV-encoded multi-finish PBR foliage shader,
+       smooth organic moisture soil pads, and physical tier-ceiling height caps
+       (`resolvePhotorealBatchHeight`) so enclosed crops never double-shrink
+       below realistic scale.
      - `realAnimals.ts` (`animals.ts`) & `realDressing.ts` (`dressing.ts`):
        sculpted animated fauna rigs and PBR galvanized/cedar/burlap garden props.
-     - `shells/{tent,greenhouse,hoophouse,indoor,warehouse,container,coldframe}.ts`
-       + `shellTextures.ts`: architectural PBR enclosed shells with 4-wall +
-       roof cutaway (`shells.test.ts`). Multi-bay `greenhouse.ts` and
+     - `shells/*.ts` (`aquaponicsHouse`, `coldframe`, `container`, `garage`,
+       `greenhouse`, `hoophouse`, `houseplantZone`, `indoor`, `mushroomHouse`,
+       `passiveSolarGreenhouse`, `shadeHouse`, `shrimpRas`, `tent`,
+       `urbanTerrace`, `warehouse`) + `shellTextures.ts`: architectural PBR
+       enclosed, rooftop, and aquaculture shells with 4-wall + roof cutaway
+       (`shells.test.ts`). Multi-bay `greenhouse.ts` and
        `hoophouse.ts` orient odd bay counts along the long axis so central
        walkways stay unobstructed at eye height.
      - `clouds.ts` + `atmosphere.ts` + `water.ts`: deterministic 3-layer domed
@@ -351,6 +381,7 @@ redesign within them, never edit tests; orchestrator commits, builders don't.
 
 ## Related docs (read before changing sensitive areas)
 
+- `DESIGN.md` — warm cream atelier palette, stepped monogram and botanical UI.
 - `HANDOFF.md` — current status, code map, traps, verification gates.
 - `README.md` — REST endpoint contract + backend swap instructions.
 - `SPEC.md` — product spec/scope (Amendments section binding for the designer).

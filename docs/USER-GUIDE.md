@@ -2,6 +2,8 @@
 
 Want to see how many beds fit in your yard, or compare two watering plans for a greenhouse? Start with a demo. A **farm** is a site you manage. A **world** is one growing space on that site, like a garden, greenhouse or tent. You can draw it from above and walk through the same plan in 3D.
 
+[Install and run FarmFriend locally](../README.md#install--run-locally) if you have not set it up yet.
+
 **Your work saves in this browser.** In the browser beta there’s no account or automatic cloud sync. Changes to demos save too. Before clearing site data or moving to another device, [back up your work](#back-up-or-move-your-work) and save photos separately.
 
 [Find a demo](#find-a-demo) · [Draw a plan](#draw-a-plan-in-blueprint) · [Shape the land](#shape-the-land-in-3d) · [Set up equipment](#set-up-equipment) · [Record observations](#record-what-you-see) · [Compare runs](#compare-two-simulations) · [Get help](#get-help)
@@ -26,7 +28,7 @@ Want to see how many beds fit in your yard, or compare two watering plans for a 
 
 ## Find a demo
 
-The **21 ready-made demo worlds** cover **19 growing-world types**. Several farms use the same type, and one farm can contain several spaces. Look for the name on the Dashboard. The numbers below are farm IDs.
+The **21 ready-made demo farms** cover **19 growing-world types**. Several farms use the same type, and one farm can contain several spaces. Look for the name on the Dashboard. The numbers below are farm IDs.
 
 | Farms | What to open | What to try |
 |---|---|---|
@@ -95,7 +97,7 @@ Open **3D World → Land Studio**. Try **Load Demo Sloped Hills** to practise, o
 
 **3D World** opens in viewing mode. Drag to look around, right-drag to move sideways and scroll to zoom. Choose **Walk** or **Fly**, move with `W A S D` and press **Esc** to leave that mode.
 
-![Backyard Homestead in 3D with view and navigation controls.](./readme/hero-homestead-3d.jpg)
+![Master Homestead & CEA Compound, Farm 101, in 3D with view and navigation controls.](./readme/hero-homestead-3d.jpg)
 
 | When you want to… | Choose… |
 |---|---|
@@ -163,7 +165,7 @@ Try answering one question first. **How much more water might my garden need in 
 
 ![Run setup with weather, watering, start date and duration.](./readme/ui-simulations.png)
 
-Each run keeps a snapshot. Later changes to Blueprint leave past results intact. For a commercial site, compare a room on its own with a site run that shares water and power across rooms. Keep the resource limits in mind when comparing totals.
+Each run keeps a snapshot. Later changes to Blueprint leave past results intact. Ordinary new runs use `crop-model-v1` and optionally `environment-v1` for one selected world. Keep the selected world and its resource limits in mind when comparing totals.
 
 ![Completed simulation with estimated yield, water use and stress.](./readme/ui-simulations-done.png)
 
@@ -187,7 +189,7 @@ Each run keeps a snapshot. Later changes to Blueprint leave past results intact.
 
 **Export Full Backup** saves a version 2 JSON file with farms, plans, custom crops, simulation records and observations. Find it in the desktop footer or choose **☰ → Backup** on mobile. Keep the file private because it can include exact locations.
 
-**Save media separately.** The backup excludes local photos, trace images and voice recordings. Download photos from **Capture → Photo / EXIF → Saved local photos** and keep your originals. A plan picture or CSV schedule alone cannot restore a workspace.
+**Save media separately.** The backup excludes local photos, trace images and voice recordings stored in `ff-pro-media`, along with the refetchable 3D terrain and satellite tile cache in `ff-pro-terrain`. Download photos from **Capture → Photo / EXIF → Saved local photos** and keep your originals. A plan picture or CSV schedule alone cannot restore a workspace.
 
 1. On the destination browser, choose **Restore Backup** or **☰ → Restore**. Select the JSON file.
 2. Check the preview counts and warnings. Choose **Download current backup first** to protect what’s already there.
@@ -197,6 +199,6 @@ Each run keeps a snapshot. Later changes to Blueprint leave past results intact.
 
 ## Get help
 
-Location, satellite and weather lookups can send search terms or coordinates to outside services. The [Open-Meteo free tier](https://open-meteo.com/en/pricing) is for non-commercial use only. Commercial growers should check their deployment’s plan before using that service.
+Location, satellite and weather lookups can send search terms or coordinates to outside services, including USGS 3DEP elevation and NAIP imagery, Esri World Imagery, and OpenStreetMap tiles and Overpass. The [Open-Meteo free tier](https://open-meteo.com/en/pricing) is for non-commercial use only. Commercial growers should check their deployment’s plan before using that service.
 
 Open **Help → Report a problem** and review the diagnostic preview. For [GitHub Issues](https://github.com/0-CYBERDYNE-SYSTEMS-0/ff-land-plan/issues), include your browser, the steps you took and what you expected to happen. Remove private details from screenshots. Keep backups, keys and exact addresses out of public reports. Report security concerns [privately](../SECURITY.md).
